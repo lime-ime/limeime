@@ -28,6 +28,16 @@ import UIKit
 
 final class KeyboardViewControllerTest: XCTestCase {
 
+    @MainActor
+    func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Scroll edge effects require iOS 26") }
+        let scroll = CandidateScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 48))
+        XCTAssertTrue(scroll.topEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.leftEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.rightEdgeEffect.isHidden)
+    }
+
     private struct KeyboardLayoutFixture: Decodable {
         let rows: [KeyboardRowFixture]
     }
