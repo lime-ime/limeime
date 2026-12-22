@@ -2882,6 +2882,132 @@ final class SearchServerTest: XCTestCase {
                        "cap should equal similiarList when similiarEnable=true")
     }
 
+    func testLDConsumption() {
+        let ss = makeSearchServerWithSpy(SpyLimeDB(), tableName: "phonetic")
+        let m = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 0, recordType: Mapping.RecordType.partialMatchToCode)
+        let learned = Mapping(id: 2, code: "sucl", word: "你好", score: 1, baseScore: 0)
+        XCTAssertEqual(ss.getRealCodeLength(mapping: learned, composing: "su3cl3wu0"), 6)
+        for (input, suffix) in [("su3cl3","cl3"), ("suc","c"), ("su3",""), ("abc","")] {
+            XCTAssertEqual(String(input.dropFirst(ss.getRealCodeLength(mapping: m, composing: input))), suffix)
+        }
+    }
+
+    func testLDSelectedReadingAndIncompleteLookup() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        let girl = Mapping(id: 1, code: "sm3", word: "女", score: 0, baseScore: 0, recordType: Mapping.RecordType.partialMatchToCode)
+        let child = Mapping(id: 2, code: "c96", word: "孩", score: 0, baseScore: 0, recordType: Mapping.RecordType.exactMatchToCode)
+        spy.readings = ["女": [Mapping(id: 3, code: "bj3", word: "女", score: 0, baseScore: 0), girl],
+                        "孩": [child], "子": [Mapping(id: 4, code: "", word: "子", score: 0, baseScore: 0)]]
+        ss.addLDPhrase(girl, ending: false)
+        ss.addLDPhrase(Mapping(id: 5, code: "xyz", word: "孩子", score: 0, baseScore: 0), ending: true)
+        ss.addLDPhrase(girl, ending: false)
+        ss.addLDPhrase(Mapping(id: 6, code: "xyz", word: "孩天", score: 0, baseScore: 0), ending: true)
+        ss.addLDPhrase(girl, ending: false)
+        ss.addLDPhrase(child, ending: true)
+        ss.learnLDPhrase()
+        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code }, ["smc9", "sc"])
+        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.word }, ["女孩", "女孩"])
+        XCTAssertEqual(spy.readings["女"]?.map { $0.code }, ["bj3", "sm3"])
+    }
+
+    func testLDRejectsMissingOrEmptyLookupAndContinues() {
+        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 1)
+        let hao = Mapping(id: 2, code: "cl3", word: "好", score: 0, baseScore: 1)
+        for absent in [false, true] {
+            for multi in [false, true] {
+                for first in [false, true] {
+                    let spy = SpyLimeDB()
+                    let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+                    spy.readings["好"] = [hao]
+                    if !absent {
+                        spy.readings["天"] = [Mapping(id: 3, code: "", word: "天", score: 0, baseScore: 1)]
+                    }
+                    let bad = Mapping(id: multi ? 4 : 0, code: multi ? "clwu0" : "",
+                                      word: multi ? "好天" : "天", score: 0, baseScore: 1)
+                    ss.addLDPhrase(first ? bad : ni, ending: false)
+                    ss.addLDPhrase(first ? ni : bad, ending: true)
+                    ss.addLDPhrase(ni, ending: false)
+                    ss.addLDPhrase(hao, ending: true)
+                    ss.learnLDPhrase()
+                    XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word }, ["sucl你好", "sc你好"])
+                }
+            }
+        }
+    }
+
+    func testLDLayouts() throws {
+        let db = try LimeDB(path: tempURL.path)
+        let ss = SearchServer(db: db)
+        ss.setTableName("phonetic")
+        let m = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 100)
+        for (layout, input) in [("et_41","ne3hz3"), ("hsu","nefhwf"), ("eten26","nejhzj")] {
+            ss.setPhoneticKeyboardType(layout)
+            XCTAssertEqual(db.preProcessingRemappingCode(input), "su3cl3", layout)
+            XCTAssertEqual(ss.runtimeLearningCode(input), "sucl", layout)
+            XCTAssertEqual(ss.getRealCodeLength(mapping: m, composing: layout == "hsu" ? "nehw" : "nehz"), 2, layout)
+            XCTAssertEqual(ss.getRealCodeLength(mapping: m, composing: input), 3, layout)
+        }
+    }
+
+    func testLDHistoryAndOrder() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy)
+        ss.smartChineseInput = true
+        spy.getMappingByCodeResponses["su"] = ["你", "尼"].map {
+            Mapping(id: 1, code: "su3", word: $0, score: 0, baseScore: 100)
+        }
+        for _ in 0..<2 {
+            XCTAssertEqual(ss.getMappingByCode("su").map { $0.word }, ["su", "你", "尼"])
+            XCTAssertFalse(ss._testBestSuggestionStack.isEmpty)
+            _ = ss.getRealCodeLength(mapping: spy.getMappingByCodeResponses["su"]![0], composing: "su3clwu0")
+            XCTAssertTrue(ss._testBestSuggestionStack.isEmpty)
+            ss.clearSuggestionContext()
+        }
+    }
+
+    func testLDTableSwitchAndInterruptedSequence() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "cj")
+        XCTAssertEqual(ss.maxCodeLength, 5)
+        ss.setTableName("phonetic")
+        XCTAssertEqual(ss.maxCodeLength, 4)
+        ss.addLDPhrase(Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 1), ending: false)
+        ss.addLDPhrase(nil, ending: true)
+        ss.addLDPhrase(Mapping(id: 2, code: "wu0", word: "天", score: 0, baseScore: 1), ending: true)
+        XCTAssertTrue(ss._testLdPhraseListArray.isEmpty)
+    }
+
+    func testLDRuntimeToneVariantsWriteOnce() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 100)
+        let hao = Mapping(id: 2, code: "cl3", word: "好", score: 0, baseScore: 100)
+        var partial = ni
+        partial.setPartialMatchToCodeRecord()
+        spy.getMappingByCodeResponses = ["su3": [ni], "su3cl": [partial], "su3cl3": [partial],
+                                         "cl": [hao], "cl3": [hao]]
+        for code in ["su3", "su3cl", "su3cl3"] { _ = ss.getMappingByCode(code) }
+        let selection = Mapping(id: 0, code: "su3cl3", word: "你好", score: 0, baseScore: 1,
+                                recordType: Mapping.RecordType.runtimeBuiltPhrase)
+        _ = ss.getRealCodeLength(mapping: selection, composing: "su3cl3")
+        let done = expectation(description: "runtime writes drained")
+        ss.postFinishInput { done.fulfill() }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(spy.mappingRecordCallArgs.filter { $0.word == "你好" }.map { $0.code }, ["sucl"])
+        XCTAssertNil(ss._testMappingCache["phonetic:su3cl3:50"])
+        XCTAssertEqual(ss.runtimeLearningCode("su3", singleCharacter: true), "su3")
+    }
+
+    func testLDIdenticalShortcut() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        ss.addLDPhrase(Mapping(id: 1, code: "u", word: "一", score: 0, baseScore: 1), ending: false)
+        ss.addLDPhrase(Mapping(id: 2, code: "j3", word: "五", score: 0, baseScore: 1), ending: true)
+        ss.learnLDPhrase()
+        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code }, ["uj"])
+    }
+
     // MARK: - Spy-based helpers
 
     /// Creates a SearchServer backed by the given spy (no real SQLite file needed).
@@ -2966,7 +3092,9 @@ final class SpyLimeDB: LimeDBProtocol {
         onGetMappingByCode?()
         return r
     }
-    func getMappingByWord(_ keyword: String?, table: String) -> [Mapping]? { nil }
+    func preProcessingRemappingCode(_ code: String?) -> String { code ?? "" }
+    var readings: [String: [Mapping]] = [:]
+    func getMappingByWord(_ keyword: String?, table: String) -> [Mapping]? { readings[keyword ?? ""] }
 
     // MARK: LimeDBProtocol — related phrases
     func isRelatedPhraseExist(_ pword: String?, _ cword: String?) -> Mapping? { nil }

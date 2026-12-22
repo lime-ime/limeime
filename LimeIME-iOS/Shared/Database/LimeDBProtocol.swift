@@ -37,6 +37,7 @@ protocol LimeDBProtocol: AnyObject {
     var learnRelatedWords: Bool { get set }
     var similarCodeCandidatesCap: Int { get set }
     var sortSuggestions: Bool { get set }
+    func preProcessingRemappingCode(_ code: String?) -> String
     var phoneticKeyboardType: String { get set }
 
     // MARK: IM / table management

@@ -1620,6 +1620,14 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("currentSearchID &+= 1"))
     }
 
+    func testLDCommitAndBackspaceUseConsumedLengthAndCloseSession() throws {
+        let source = try String(contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),
+                                encoding: .utf8)
+        XCTAssertTrue(source.contains("if mComposing.count > codeLen && !forceClearAfterCommit"))
+        XCTAssertTrue(source.contains("private func clearComposing(force: Bool) {\n        endInterruptedLD()"))
+        XCTAssertTrue(source.contains("searchServer?.addLDPhrase(nil, ending: true)"))
+    }
+
     func testNormalCandidateSelectionDoesNotUseLimeEndkeyPolicy() throws {
         let source = try String(
             contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),
