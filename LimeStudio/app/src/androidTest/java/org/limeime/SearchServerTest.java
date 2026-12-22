@@ -1098,7 +1098,7 @@ public class SearchServerTest {
         String remapped = "remapped";
         String initial = "initial";
         String query = "queryAppend";
-        coderemapcache.put(remapped, new LinkedList<>(Arrays.asList(remapped, initial)));
+        coderemapcache.put(cacheKey(remapped), new LinkedList<>(Arrays.asList(remapped, initial)));
 
         Mapping remap = new Mapping();
         remap.setWord("remapWord");
@@ -1114,7 +1114,7 @@ public class SearchServerTest {
         List<Mapping> result = callGetMappingByCodeFromCacheOrDB(query, false);
         assertNotNull(result);
 
-        List<String> updated = coderemapcache.get(remapped);
+        List<String> updated = coderemapcache.get(cacheKey(remapped));
         assertTrue(updated.contains(query));
         assertTrue(updated.size() >= 3);
 
@@ -1360,6 +1360,9 @@ public class SearchServerTest {
         low.setBasescore(220);
 
         callMakeRunTimeSuggestion("tt", Arrays.asList(top, mid, low));
+        assertEquals(400, top.getBasescore());
+        assertEquals(250, mid.getBasescore());
+        assertEquals(220, low.getBasescore());
 
         assertEquals(3, suggestionLoL.size());
         List<Pair<Mapping, String>> best = suggestionLoL.get(suggestionLoL.size() - 1);
@@ -1556,6 +1559,21 @@ public class SearchServerTest {
         assertTrue(suggestionLoL.isEmpty());
         assertTrue(bestSuggestionStack.isEmpty());
         assertFalse(getStatic("abandonPhraseSuggestion", Boolean.class));
+    }
+
+    @Test(timeout = 5000)
+    public void testLDFrontPickClearsHistory() throws Exception {
+        setStatic("tablename", "phonetic");
+        Mapping ni = new Mapping();
+        ni.setCode("su3");
+        ni.setWord("你");
+        ni.setExactMatchToCodeRecord();
+        ni.setBasescore(100);
+        callMakeRunTimeSuggestion("su", Collections.singletonList(ni));
+        assertFalse(SearchServer.bestSuggestionStack.isEmpty());
+        assertEquals(2, searchServer.getRealCodeLength(ni, "suclwu0"));
+        assertTrue(SearchServer.bestSuggestionStack.isEmpty());
+        assertTrue(SearchServer.suggestionLoL.isEmpty());
     }
 
     @Test(timeout = 5000)
@@ -7356,7 +7374,7 @@ public class SearchServerTest {
             
             arrayList4.add(phraseList4);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList4});
-            assertTrue("Should learn at least the first word", stub2.ldPhraseAddCount > 0);
+            assertEquals("Missing 果 invalidates the whole phrase", 0, stub2.ldPhraseAddCount);
             
         } finally {
             setStatic("dbadapter", originalDbadapter);
@@ -7874,7 +7892,7 @@ public class SearchServerTest {
             phraseList9.add(m9b);
             arrayList9.add(phraseList9);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList9});
-            assertTrue("Partial match unit2 should trigger reverse lookup", stub9.getMappingByWordCallCount > 0);
+            assertEquals("Use the selected partial row", 0, stub9.getMappingByWordCallCount);
 
             // Sub-test 10: Unit2 code2 empty (L1416)
             StubLimeDBForLearning stub10 = new StubLimeDBForLearning(appContext);

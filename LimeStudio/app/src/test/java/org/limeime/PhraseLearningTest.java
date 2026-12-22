@@ -1,0 +1,70 @@
+package org.limeime;
+
+import org.junit.Test;
+import org.limeime.data.Mapping;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public class PhraseLearningTest {
+    private static Mapping row(String word, String code) {
+        Mapping row = new Mapping();
+        row.setId(1);
+        row.setWord(word);
+        row.setCode(code);
+        row.setExactMatchToCodeRecord();
+        return row;
+    }
+
+    @Test public void commitsOnlyConsumedKeys() {
+        for (String input : Arrays.asList("su3cl3", "suc", "su3", "su", "su3 ", "abc")) {
+            int n = PhraseLearning.consumed("su3", input);
+            String suffix = PhraseLearning.hasRemainder(input, n) ? input.substring(n) : "";
+            assertEquals(input, input.equals("su3cl3") ? "cl3" : input.equals("suc") ? "c" : "", suffix);
+        }
+    }
+
+    @Test public void partialRowsKeepPickedReadingAndOrder() {
+        Mapping girl = row("女", "sm3");
+        girl.setPartialMatchToCodeRecord();
+        Mapping child = row("孩", "c96");
+        child.setPartialMatchToCodeRecord();
+        List<Mapping> rows = Arrays.asList(row("女", "bj3"), girl);
+        List<String> codes = new ArrayList<>();
+        PhraseLearning.learn(Arrays.asList(girl, child), true, word -> rows,
+                (code, word) -> codes.add(code + word));
+        assertEquals(Arrays.asList("smc9女孩", "sc女孩"), codes);
+        assertSame(girl, rows.get(1));
+    }
+
+    @Test public void failedUnitsNeverWriteFragmentsOrSkipNextPhrase() {
+        List<String> writes = new ArrayList<>();
+        Mapping ni = row("你", "su3"), hao = row("好", "cl3"), missing = row("好天", "clwu0");
+        for (List<Mapping> phrase : Arrays.asList(Arrays.asList(ni, missing), Arrays.asList(missing, ni),
+                Arrays.asList(row("天", null), hao), Arrays.asList(row("你", null), hao))) {
+            PhraseLearning.learn(phrase, true, word -> word.equals("天") ? null :
+                    Collections.singletonList(word.equals("你") ? ni : hao),
+                    (code, word) -> writes.add(code + word));
+        }
+        assertEquals(Arrays.asList("sucl你好", "sc你好"), writes);
+    }
+
+    @Test public void identicalCodesWriteOnce() {
+        List<String> writes = new ArrayList<>();
+        PhraseLearning.learn(Arrays.asList(row("一", "u"), row("五", "j3")), true,
+                word -> null, (code, word) -> writes.add(code));
+        assertEquals(Collections.singletonList("uj"), writes);
+    }
+
+    @Test public void validateSecondRecordIndependently() {
+        Mapping second = row("好", "cl3");
+        second.setRelatedPhraseRecord();
+        assertTrue(PhraseLearning.validSecond(second));
+        second.setEnglishSuggestionRecord();
+        assertFalse(PhraseLearning.validSecond(second));
+    }
+}

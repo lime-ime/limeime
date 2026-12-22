@@ -623,6 +623,8 @@ public class LimeDBTest {
         
         // Test updating existing record with same code and word (should update, not create new)
         limeDB.addOrUpdateMappingRecord(testCode, testWord);
+        assertTrue(limeDB.getMappingByWord(testWord, "custom").stream()
+                .anyMatch(row -> testCode.equals(row.getCode()) && row.getScore() == 2));
         int countAfterUpdate = limeDB.countRecords("custom", null, null);
         assertEquals("Count should remain same after update with same word", countAfter, countAfterUpdate);
         
