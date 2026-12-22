@@ -304,18 +304,29 @@ final class LDQPHostUITest: XCTestCase {
 
     /// Starts a new client and a new keyboard process, so no memory cache can supply a result.
     private func startSession() {
-        for attempt in 1...2 {
-            host.terminate()
-            killKeyboard()
-            host.launch()
+        for attempt in 1...4 {
+            if attempt == 3 {
+                let other = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+                other.launch()
+                other.terminate()
+            }
+            if attempt == 2 {
+                host.buttons["ldqp_end"].tap()
+                Thread.sleep(forTimeInterval: 1)
+            } else {
+                host.terminate()
+                killKeyboard()
+                host.launch()
+            }
             let field = host.textFields["ldqp_field"]
             XCTAssertTrue(field.waitForExistence(timeout: 20))
             // A simulator with a hardware keyboard hides the software keyboard until a touch.
             if !waitUntil(2, isKeyboardVisible) { field.tap() }
             if waitUntil(8, isKeyboardVisible) { break }
-            // iOS 27 once did not start the extension again right after its process was killed.
-            record("no keyboard, attempt \(attempt)")
-            XCTAssertLessThan(attempt, 2, "no software keyboard:\n\(host.debugDescription)")
+            // On iOS 27 LIME is sometimes drawn while XCUITest does not see its keys. Nothing has been typed
+            // yet, so open it again: first in place, then with new processes after another app.
+            record("no keyboard elements, attempt \(attempt)")
+            XCTAssertLessThan(attempt, 4, "no keyboard elements:\n\(host.debugDescription)")
         }
         keys = [:]
         for _ in 0..<4 {
