@@ -1639,6 +1639,35 @@ public class SearchServerTest {
     }
 
     @Test(timeout = 5000)
+    public void testRuntimePhraseUsesOneStandardCodeAcrossToneVariants() throws Exception {
+        LimeDB original = getStatic("dbadapter", LimeDB.class);
+        Object originalPref = setLearnPhraseForTest(true);
+        StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext) {
+            @Override public String preProcessingRemappingCode(String code) {
+                return code.replace("ne", "su").replace("hz", "cl");
+            }
+        };
+        stub.latch = new CountDownLatch(1);
+        setStatic("dbadapter", stub);
+        try {
+            Mapping phrase = new Mapping();
+            phrase.setWord("你好");
+            phrase.setCode("ne3hz3");
+            phrase.setRuntimeBuiltPhraseRecord();
+            SearchServer.suggestionLoL.clear();
+            SearchServer.suggestionLoL.add(Arrays.asList(
+                    new Pair<>(phrase, "ne3hz"), new Pair<>(phrase, "ne3hz3")));
+            assertEquals(6, searchServer.getRealCodeLength(phrase, "ne3hz3"));
+            assertTrue(stub.latch.await(1, TimeUnit.SECONDS));
+            assertEquals("sucl", stub.added.get(0).first);
+            assertEquals("你好", stub.added.get(0).second);
+        } finally {
+            setStatic("dbadapter", original);
+            setInstanceField(searchServer, "mLIMEPref", originalPref);
+        }
+    }
+
+    @Test(timeout = 5000)
     public void test_getRealCodeLength_runtime_phrase_learning_disabled_by_learn_phrase() throws Exception {
         List<List<Pair<Mapping, String>>> suggestionLoL = getStatic("suggestionLoL", List.class);
         Stack<Pair<Mapping, String>> bestSuggestionStack = getStatic("bestSuggestionStack", Stack.class);
