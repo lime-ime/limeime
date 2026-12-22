@@ -3774,6 +3774,36 @@ public class LimeDBTest {
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
+    public void tonedPrefixSurvivesPhraseLookupAndKeepsExactPhraseFirst() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String keyboard = prefs.getString("phonetic_keyboard_type", null);
+        String similar = prefs.getString("similiar_list", null);
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        sql.beginTransaction();
+        try {
+            prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20").apply();
+            db.setTableName("phonetic");
+            // Shadow any installed dictionary only for this transaction.
+            sql.execSQL("CREATE TEMP TABLE phonetic (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                    + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES "
+                    + "('s','s','ㄋ',0,0),('su3','su','你',0,43541),('cl3','cl','好',0,41078)");
+            List<Mapping> rows = db.getMappingByCode("su3cl3", true, false);
+            Mapping ni = rows.stream().filter(row -> "你".equals(row.getWord())).findFirst().get();
+            assertTrue(ni.isPartialMatchToCodeRecord());
+            assertEquals("cl3", "su3cl3".substring(PhraseLearning.consumed(ni.getCode(), "su3cl3")));
+            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES ('sucl','sucl','你好',1,0)");
+            assertEquals("你好", db.getMappingByCode("su3cl3", true, false).get(0).getWord());
+        } finally {
+            sql.endTransaction();
+            prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
+        }
+    }
+
+    @Test(timeout = 5000)
     public void testLimeDBGetMappingByCodeWithPhoneticBranches() {
         // Test getMappingByCode with phonetic table specific branches
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();

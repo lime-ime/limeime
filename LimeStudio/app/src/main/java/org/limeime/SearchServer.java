@@ -1349,6 +1349,9 @@ public class SearchServer {
             // addScore() writes back the same stale score + 1, so the DB appears
             // "stuck" at the first bump. Issue #49 follow-up.
             List<String> evictedPrefixes = updateSimilarCodeCache(code);
+            // A runtime phrase is being inserted independently. Rewarming here can
+            // race its insert and repopulate the typed alias with pre-insert rows.
+            if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
             try {
                 getMappingByCode(code, !isPhysicalKeyboardPressed, false, true);
                 for (String prefix : evictedPrefixes) {
