@@ -243,6 +243,11 @@ public class SearchServerTest {
         }
 
         @Override
+        public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+            addOrUpdateMappingRecord(code, word);
+        }
+
+        @Override
         public String getCodeListStringByWord(String word) {
             return codeListResponse;
         }
@@ -8154,6 +8159,11 @@ public class SearchServerTest {
         public void addOrUpdateMappingRecord(String code, String word) {
             ldPhraseAddCount++;
             lastLearnedLDPhrase = word;
+        }
+
+        @Override
+        public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+            addOrUpdateMappingRecord(code, word);
         }
 
         @Override
