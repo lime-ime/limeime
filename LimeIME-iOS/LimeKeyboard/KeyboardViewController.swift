@@ -1206,7 +1206,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// next keyboard show. Mirrors Android's per-onStartInput `im.keyboard` re-read.
     private func refreshPhoneticKeyboardPrefs() {
         // 1. Pref-side (controls DB remap path inside LimeDB)
-        let freshType = sharedDefaults?.string(forKey: "phonetic_keyboard_type") ?? phoneticKeyboardType
+        let freshType = Self.phoneticPreferenceType(
+            sharedDefaults?.string(forKey: "phonetic_keyboard_type") ?? phoneticKeyboardType)
         if freshType != phoneticKeyboardType {
             phoneticKeyboardType = freshType
             searchServer?.setPhoneticKeyboardType(phoneticKeyboardType)
@@ -1245,6 +1246,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 applyHeight()
             }
         }
+    }
+
+    // KeyboardPickerView stores keyboard.code, while the IM detail picker stores
+    // the remap type. Normalize existing preferences before both search and layout.
+    static func phoneticPreferenceType(_ stored: String) -> String {
+        stored == "phoneticet41" ? "et_41" : stored
     }
 
     /// Maps only phonetic preferences whose visible layout can be derived without consulting the
@@ -1474,7 +1481,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         hasSound                = d?.bool(forKey: "sound_on_keypress")                          ?? false
         keypressSoundVolume     = d?.string(forKey: "keypress_sound_volume") ?? "-1"
         mPersistentLanguageMode = d?.bool(forKey: "persistent_language_mode")                   ?? false
-        phoneticKeyboardType    = d?.string(forKey: "phonetic_keyboard_type")                   ?? "phonetic"
+        phoneticKeyboardType    = Self.phoneticPreferenceType(
+            d?.string(forKey: "phonetic_keyboard_type") ?? "phonetic")
         autoCommit              = d?.integer(forKey: "auto_commit")                             ?? 0
         similiarEnable          = (d?.object(forKey: "similiar_enable")           as? Bool)     ?? true
         similiarList            = (d?.object(forKey: "similiar_list")             as? Int)      ?? 20

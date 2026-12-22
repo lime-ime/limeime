@@ -2458,6 +2458,18 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller.hotReverseLookup(for: im), "array30")   // hot still wins
     }
 
+    func testETEN41LayoutPickerAndPhoneticTypeUseSameRemap() {
+        for value in ["phoneticet41", "et_41"] {
+            let type = KeyboardViewController.phoneticPreferenceType(value)
+            XCTAssertEqual(type, "et_41")
+            XCTAssertEqual(KeyboardViewController.phoneticVisibleLayoutId(
+                for: type, persistedLayoutId: "lime_number"), "lime_et_41")
+        }
+        for value in ["hsu", "et26", "standard", "eten26_symbol"] {
+            XCTAssertEqual(KeyboardViewController.phoneticPreferenceType(value), value)
+        }
+    }
+
     // #156: Phonetic et41 must resolve directly to the ETEN 41-key layout. #191: English
     // ETEN26/HSU variants must retain their persisted lime/limenum layout; only the explicit
     // symbol variants (and legacy et26 spelling) use dedicated symbol-face layouts.
