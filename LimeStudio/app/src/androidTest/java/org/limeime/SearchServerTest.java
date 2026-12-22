@@ -4720,10 +4720,12 @@ public class SearchServerTest {
     public void test_3_4_5_2_setTableName_valid_code_switches_table() throws Exception {
         String originalTable = searchServer.getTablename();
         try {
-            // Use a valid table (phonetic - should always be valid)
+            searchServer.setTableName("cj", false, false);
+            assertEquals(5, (int) getStatic("maxCodeLength", Integer.class));
             String validTable = "phonetic";
             searchServer.setTableName(validTable, false, false);
             assertEquals("setTableName should switch to new table", validTable, searchServer.getTablename());
+            assertEquals(4, (int) getStatic("maxCodeLength", Integer.class));
         } finally {
             // Restore original table
             searchServer.setTableName(originalTable, false, false);
@@ -6333,7 +6335,16 @@ public class SearchServerTest {
         setStatic("dbadapter", stub);
         setInstanceField(searchServer, "mLIMEPref", mockPref);
         try {
-            invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
+            List<Mapping> active = Collections.singletonList(m1);
+            Object originalActive = getStatic("LDPhraseList", Object.class);
+            try {
+                setStatic("LDPhraseList", active);
+                Object pairs = invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
+                assertEquals(Collections.singletonList(mockScorelist), pairs);
+                assertSame(active, getStatic("LDPhraseList", Object.class));
+            } finally {
+                setStatic("LDPhraseList", originalActive);
+            }
             // High score should trigger LD phrase learning
             assertTrue("High score should trigger LD learning", stub.relatedPhraseAddCount > 0);
         } finally {

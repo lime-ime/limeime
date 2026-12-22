@@ -1259,12 +1259,15 @@ public class SearchServer {
 
             List<Pair<Mapping, String>> entries = new ArrayList<>();
             HashSet<List<String>> seen = new HashSet<>();
+            HashSet<String> typedCodes = new HashSet<>();
             for (Pair<Mapping, String> pair : suggestionLoL.get(suggestionLoL.size() - 1)) {
                 if (!selectedMapping.getWord().startsWith(pair.first.getWord())) continue;
                 if (pair.first.getWord().length() > 8) break;
                 String learned = pair.second;
                 if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                    learned = PhraseLearning.withoutTones(dbadapter.preProcessingRemappingCode(learned));
+                    typedCodes.add(learned);
+                    learned = dbadapter.preProcessingRemappingCode(learned);
+                    if (codePointLength(pair.first.getWord()) > 1) learned = PhraseLearning.withoutTones(learned);
                 }
                 if (!learned.isEmpty() && seen.add(Arrays.asList(learned, pair.first.getWord()))) {
                     entries.add(new Pair<>(pair.first, learned));
@@ -1275,6 +1278,7 @@ public class SearchServer {
                     dbadapter.addOrUpdateMappingRecord(entry.second, entry.first.getWord());
                     removeRemappedCodeCachedMappings(entry.second);
                 }
+                for (String typed : typedCodes) removeRemappedCodeCachedMappings(typed);
             }).start();
         }
 
@@ -1795,7 +1799,7 @@ public class SearchServer {
 
             int i = 0;
             do {
-                exactMatchMapping = completeCodeResultList.get(i);
+                exactMatchMapping = new Mapping(completeCodeResultList.get(i));
                 int score = exactMatchMapping.getBasescore();
                 if (score < MIN_SCORE_THRESHOLD) {
                     score = MIN_SCORE_THRESHOLD;

@@ -21,6 +21,8 @@ public class PhraseLearningTest {
     }
 
     @Test public void commitsOnlyConsumedKeys() {
+        assertEquals(6, PhraseLearning.consumed("sucl", "su3cl3wu0"));
+        assertEquals(4, PhraseLearning.consumed("sucl", "su"));
         for (String input : Arrays.asList("su3cl3", "suc", "su3", "su", "su3 ", "abc")) {
             int n = PhraseLearning.consumed("su3", input);
             String suffix = PhraseLearning.hasRemainder(input, n) ? input.substring(n) : "";

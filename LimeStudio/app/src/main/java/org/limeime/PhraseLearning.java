@@ -38,7 +38,19 @@ final class PhraseLearning {
     static int consumed(String code, String input) {
         if (code == null || code.isEmpty()) return input.length();
         String plain = withoutTones(code);
-        if (code.equals(plain) || input.startsWith(code)) return Math.min(code.length(), input.length());
+        if (code.equals(plain)) {
+            // Learned rows omit tones. Count the corresponding physical keys.
+            int matched = 0;
+            for (int i = 0; i < input.length(); i++) {
+                char key = input.charAt(i);
+                if ("3467 ".indexOf(key) >= 0) continue;
+                if (matched == code.length()) return i;
+                if (key != code.charAt(matched)) return code.length();
+                matched++;
+            }
+            return matched == code.length() ? input.length() : code.length();
+        }
+        if (input.startsWith(code)) return code.length();
         return !plain.isEmpty() && input.startsWith(plain) ? plain.length() : input.length();
     }
 
