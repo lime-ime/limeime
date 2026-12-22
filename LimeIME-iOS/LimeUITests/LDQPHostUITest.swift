@@ -270,7 +270,9 @@ final class LDQPHostUITest: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         }
         ["General", "Keyboard", "Keyboards", "Add New Keyboard", "萊姆輸入法"].forEach(open)
-        XCTAssertTrue(waitUntil(10, isEnabled), "LIME was not added:\n\(settings.debugDescription)")
+        // The list shows the new keyboard at once. iOS writes the preference file later.
+        XCTAssertTrue(settings.cells["org.limeime.keyboard"].waitForExistence(timeout: 20),
+                      "LIME was not added:\n\(settings.debugDescription)")
         open("萊姆輸入法")
         let access = settings.switches.firstMatch
         XCTAssertTrue(access.waitForExistence(timeout: 10), settings.debugDescription)
@@ -279,7 +281,7 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertTrue(allow.waitForExistence(timeout: 10), settings.debugDescription)
         allow.tap()
         XCTAssertTrue(waitUntil(10) { access.value as? String == "1" }, settings.debugDescription)
-        XCTAssertTrue(waitUntil(20, isEnabled), "LIME is not in the keyboard list")
+        XCTAssertTrue(waitUntil(60, isEnabled), "LIME is not in the stored keyboard list")
         settings.terminate()
     }
 
