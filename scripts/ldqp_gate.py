@@ -152,7 +152,7 @@ def create_simulator():
     return output("xcrun", "simctl", "create", "LDQP-Gate", phone, runtime["identifier"])
 
 
-def prepare_simulator(device, client, created):
+def prepare_simulator(device, apps, created):
     """The host suite itself switches LIME on in Settings when the device is new."""
     if created:
         # English Settings, and no region keyboards between the system keyboard and LIME.
@@ -161,7 +161,8 @@ def prepare_simulator(device, client, created):
             run("xcrun", "simctl", "spawn", device, "defaults", "write", "-g", key, *value)
         run("xcrun", "simctl", "shutdown", device)  # The running system keeps the old values.
         run("xcrun", "simctl", "bootstatus", device, "-b")
-    run("xcrun", "simctl", "install", device, client)
+    for app in apps:
+        run("xcrun", "simctl", "install", device, app)
 
 
 def ios(args):
@@ -187,7 +188,9 @@ def ios(args):
             run(*xcodebuild("build-for-testing", scheme), stdout=(out / f"{suite}-build.log").open("w"))
             if suite == "ios-host":
                 with tempfile.TemporaryDirectory() as folder:
-                    prepare_simulator(device, build_client(Path(folder)), not args.device)
+                    # Install LIME too: on a new device only the unit suite would have done it.
+                    lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
+                    prepare_simulator(device, [lime, build_client(Path(folder))], not args.device)
             only = [f"-only-testing:{target}/{name}" for name in required(suite)]
             if suite == "ios-unit" and args.full:
                 only = [f"-only-testing:{target}"]
