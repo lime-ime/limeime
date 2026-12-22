@@ -1921,16 +1921,8 @@ public class LIMEService extends InputMethodService
 
                         // Jeremy '11,7,28 for continuous typing (LD)
                         // Jeremy '12,6,2 get real committed code length from searchserver
-                        boolean composingNotFinish = false;
-                        //Jeremy '15,6,2 retrieve real code length with selectedCandidate using exact code match stack in search server
                         int committedCodeLength = SearchSrv.getRealCodeLength(selectedCandidate, mComposing.toString());
-
-                        if (DEBUG)
-                            Log.i(TAG, "commitTyped(): committedCodeLength = " + committedCodeLength);
-
-                        if (mComposing.length() > selectedCandidate.getCode().length()) {
-                            composingNotFinish = true;
-                        }
+                        boolean composingNotFinish = PhraseLearning.hasRemainder(mComposing, committedCodeLength);
 
                         boolean shouldUpdateCandidates = false;
                         if (composingNotFinish) {
@@ -5219,6 +5211,11 @@ public class LIMEService extends InputMethodService
             if (ic != null && mPredictionOn) ic.setComposingText(mComposing, 1);
             updateCandidates();
         } else if (length == 1) {
+            if (!LDComposingBuffer.isEmpty()) {
+                LDComposingBuffer = "";
+                SearchSrv.addLDPhrase(null, true);
+                SearchSrv.clearRunTimeSuggestion(false);
+            }
             //Jeremy '12,4, 21 force clear the last characacter in composing
             clearComposing(true);
             //Jeremy '12,4,29 use mEnglishOnly instead of onIM

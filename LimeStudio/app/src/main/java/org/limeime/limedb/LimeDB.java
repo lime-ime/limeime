@@ -4651,6 +4651,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     //int scoreColumn = cursor.getColumnIndex(FIELD_SCORE);
                     //int relatedColumn = cursor.getColumnIndex(FIELD_RELATED);
 
+                    munit.setId(getCursorString(cursor, FIELD_ID));
                     munit.setCode(getCursorString(cursor, FIELD_CODE));
                     munit.setWord(getCursorString(cursor, FIELD_WORD));
                     munit.setScore(getCursorInt(cursor, FIELD_SCORE));
