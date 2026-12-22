@@ -237,6 +237,7 @@ public class SearchServer {
             Log.e(TAG, "setTableName(): Invalid table name: " + table);
             throw new IllegalArgumentException("Invalid table name: " + table);
         }
+        if (!table.equals(tablename)) endPhrasesOfTable(tablename);
         dbadapter.setTableName(table);
         tablename = table;
         hasNumberMapping = numberMapping;
@@ -365,6 +366,10 @@ public class SearchServer {
      * @return A unique string key for the cache.
      */
     private String cacheKey(String code) {
+        return cacheKey(code, tablename);
+    }
+
+    private String cacheKey(String code, String table) {
         // Snapshot non-volatile fields — teardown/reinit on other threads can null
         // them between the check below and later reads, causing NPE in orphan
         // prefetch threads during test process shutdown.
@@ -377,17 +382,17 @@ public class SearchServer {
         String key;
         //Jeremy '11,6,17 Separate physical keyboard cache with keyboardtype
         if (isPhysicalKeyboardPressed) {
-            if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                key = pref.getPhysicalKeyboardType() + db.getTableName()
+            if (table.equals(LIME.DB_TABLE_PHONETIC)) {
+                key = pref.getPhysicalKeyboardType() + table
                         + pref.getPhoneticKeyboardType() + code;
             } else {
-                key = pref.getPhysicalKeyboardType() + db.getTableName() + code;
+                key = pref.getPhysicalKeyboardType() + table + code;
             }
         } else {
-            if (tablename.equals(LIME.DB_TABLE_PHONETIC))
-                key = db.getTableName() + pref.getPhoneticKeyboardType() + code;
+            if (table.equals(LIME.DB_TABLE_PHONETIC))
+                key = table + pref.getPhoneticKeyboardType() + code;
             else
-                key = db.getTableName() + code;
+                key = table + code;
         }
         return key;
     }
@@ -398,6 +403,11 @@ public class SearchServer {
      *
      * @param abandonSuggestion true if the suggestion process should be abandoned.
      */
+    /** A later chain wins a tie with earlier chains, but not with a phrase of its own. */
+    private static boolean isBetter(int score, int highest, boolean tieWins) {
+        return score > highest || (tieWins && score == highest);
+    }
+
     // synchronized: mutates suggestionLoL/bestSuggestionStack, which makeRunTimeSuggestion
     // iterates under the same instance monitor from an overlapping query thread — an
     // unlocked clear here raced it into ConcurrentModificationException (Vitals, v6.1.30).
@@ -557,13 +567,16 @@ public class SearchServer {
                 if (DEBUG || dumpRunTimeSuggestion)
                     Log.i(TAG, "makeRunTimeSuggestion() no exact match on complete code = " + code + ", time elapsed = " + (System.currentTimeMillis() - startTime));
 
-                int highestScore = 0, highestRelatedScore = 0, i = 0, highestScoreIndex = 0;
+                // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
+                // Otherwise the order depends on how many searches fast typing skipped.
+                int highestScore = 0, highestRelatedScore = 0, i = 0, highestScoreIndex = -1;
                 //iterate all previous exact match mapping and check for exact match on remaining code.
                 List<List<Pair<Mapping, String>>> suggestionLoLSnapShot = new LinkedList<>(suggestionLoL);
                 for (List<Pair<Mapping, String>> suggestionList : suggestionLoLSnapShot) {
                     List<Pair<Mapping, String>> seedSuggestionList = suggestionLoL.remove(0);
                     if (highestScoreIndex > 0) highestScoreIndex--;
                     int lolSize = suggestionLoL.size();
+                    boolean tieWins = true;
 
                     for (Pair<Mapping, String> p : suggestionList) {
                         String pCode = p.second;
@@ -617,7 +630,7 @@ public class SearchServer {
                                 }
                                 if (relatedMapping != null
                                         && relatedMapping.getBasescore() >= highestRelatedScore
-                                        && (averageScore + SCORE_ADJUSTMENT_INCREMENT) > highestScore
+                                        && isBetter(averageScore + SCORE_ADJUSTMENT_INCREMENT, highestScore, tieWins)
                                         ) {
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
@@ -631,12 +644,13 @@ public class SearchServer {
                                     newSuggestionList.add(new Pair<>(suggestMapping, code));
                                     suggestionLoL.add(newSuggestionList);
                                     highestScoreIndex = suggestionLoL.size() - 1;
+                                    tieWins = false;
                                     if (DEBUG || dumpRunTimeSuggestion)
                                         Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase verified from related table ="
                                                 + phrase + ", basescore from related table = " + highestRelatedScore + " " +
                                                 ", new average score = " + highestScore + " , highestScoreIndex = " + highestScoreIndex+ ", time elapsed =" + (System.currentTimeMillis() - startTime));
                                 } else if (//highestRelatedScore == 0 &&// no mapping is verified from related table
-                                        averageScore > highestScore) {
+                                        isBetter(averageScore, highestScore, tieWins)) {
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
                                     suggestMapping.setCode(code);
@@ -648,6 +662,7 @@ public class SearchServer {
                                     newSuggestionList.add(new Pair<>(suggestMapping, code));
                                     suggestionLoL.add(newSuggestionList);
                                     highestScoreIndex = suggestionLoL.size() - 1;
+                                    tieWins = false;
 
                                     if (DEBUG || dumpRunTimeSuggestion)
                                         Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase =" + phrase
@@ -665,7 +680,7 @@ public class SearchServer {
                     if (DEBUG || dumpRunTimeSuggestion)
                         Log.i(TAG, "makeRunTimeSuggestion() : remaing cod search +" + i +"th run.  time elapsed = " + (System.currentTimeMillis()-startTime));
                 }
-                if (!suggestionLoL.isEmpty() && highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
+                if (highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
                     List<Pair<Mapping, String>> bestSuggestionList = suggestionLoL.remove(highestScoreIndex);
                     suggestionLoL.add(bestSuggestionList);
                 }
@@ -1273,12 +1288,13 @@ public class SearchServer {
                     entries.add(new Pair<>(pair.first, learned));
                 }
             }
+            final String table = tablename;
             new Thread(() -> {
                 for (Pair<Mapping, String> entry : entries) {
-                    dbadapter.addOrUpdateMappingRecord(entry.second, entry.first.getWord());
-                    removeRemappedCodeCachedMappings(entry.second);
+                    dbadapter.addOrUpdateMappingRecord(table, entry.second, entry.first.getWord(), -1);
+                    removeRemappedCodeCachedMappings(entry.second, table);
                 }
-                for (String typed : typedCodes) removeRemappedCodeCachedMappings(typed);
+                for (String typed : typedCodes) removeRemappedCodeCachedMappings(typed, table);
             }).start();
         }
 
@@ -1384,6 +1400,16 @@ public class SearchServer {
             scores = new ArrayList<>(scorelist);
             scorelist.clear();
         }
+        ArrayList<List<Mapping>> phrases = takeFinishedPhrases();
+        // The user can switch the table before the worker runs.
+        final String table = tablename;
+        new Thread(() -> {
+            phrases.addAll(learnRelatedPhrase(scores));
+            learnLDPhrase(phrases, table);
+        }).start();
+    }
+
+    private static ArrayList<List<Mapping>> takeFinishedPhrases() {
         ArrayList<List<Mapping>> phrases = new ArrayList<>();
         synchronized (LD_LOCK) {
             if (LDPhraseListArray != null) {
@@ -1391,10 +1417,16 @@ public class SearchServer {
                 LDPhraseListArray.clear();
             }
         }
-        new Thread(() -> {
-            phrases.addAll(learnRelatedPhrase(scores));
-            learnLDPhrase(phrases);
-        }).start();
+        return phrases;
+    }
+
+    /** A phrase belongs to the table it was typed in. Its codes mean nothing in the next one. */
+    private void endPhrasesOfTable(String table) {
+        synchronized (LD_LOCK) {
+            LDPhraseList = null;
+        }
+        ArrayList<List<Mapping>> phrases = takeFinishedPhrases();
+        if (!phrases.isEmpty()) new Thread(() -> learnLDPhrase(phrases, table)).start();
     }
 
     /**
@@ -1459,14 +1491,18 @@ public class SearchServer {
     }
 
     private void learnLDPhrase(ArrayList<List<Mapping>> phrases) {
+        learnLDPhrase(phrases, tablename);
+    }
+
+    private void learnLDPhrase(ArrayList<List<Mapping>> phrases, String table) {
         if (phrases == null) return;
         for (List<Mapping> phrase : phrases) {
-            PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(tablename),
-                    word -> dbadapter.getMappingByWord(word, tablename),
+            PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(table),
+                    word -> dbadapter.getMappingByWord(word, table),
                     (code, word) -> {
-                        dbadapter.addOrUpdateMappingRecord(code, word);
-                        removeRemappedCodeCachedMappings(code);
-                        updateSimilarCodeCache(code);
+                        dbadapter.addOrUpdateMappingRecord(table, code, word, -1);
+                        removeRemappedCodeCachedMappings(code, table);
+                        updateSimilarCodeCache(code, table);
                     });
         }
     }
@@ -1477,17 +1513,21 @@ public class SearchServer {
      * @param code The original code.
      */
     private void removeRemappedCodeCachedMappings(String code) {
+        removeRemappedCodeCachedMappings(code, tablename);
+    }
+
+    private void removeRemappedCodeCachedMappings(String code, String table) {
         if (DEBUG)
             Log.i(TAG, "removeRemappedCodeCachedMappings() on code ='" + code + "' coderemapcache.size=" + coderemapcache.size());
-        List<String> codelist = coderemapcache.get(cacheKey(code));
+        List<String> codelist = coderemapcache.get(cacheKey(code, table));
         if (codelist != null) {
             for (String entry : codelist) {
                 if (DEBUG)
                     Log.i(TAG, "removeRemappedCodeCachedMappings() remove code= '" + entry + "' from cache.");
-                cache.remove(cacheKey(entry));
+                cache.remove(cacheKey(entry, table));
             }
         } else
-            cache.remove(cacheKey(code)); //Jeremy '12,6,6 no remap. remove the code mapping from cache.
+            cache.remove(cacheKey(code, table)); //Jeremy '12,6,6 no remap. remove the code mapping from cache.
     }
 
     /**
@@ -1498,6 +1538,10 @@ public class SearchServer {
      *         callers can re-warm them from the DB on the current thread.
      */
     private List<String> updateSimilarCodeCache(String code) {
+        return updateSimilarCodeCache(code, tablename);
+    }
+
+    private List<String> updateSimilarCodeCache(String code, String table) {
         if (DEBUG)
             Log.i(TAG, "updateSimilarCodeCache(): code = '" + code + "'");
         List<String> evictedPrefixes = new LinkedList<>();
@@ -1507,7 +1551,7 @@ public class SearchServer {
         if (len > 5) len = 5; //Jeremy '12,6,7 change max backward level to 5.
         for (int k = 1; k < len; k++) {
             String key = code.substring(0, code.length() - k);
-            cachekey = cacheKey(key);
+            cachekey = cacheKey(key, table);
             cachedList = cache.get(cachekey);
             if (DEBUG)
                 Log.i(TAG, "updateSimilarCodeCache(): cachekey = '" + cachekey + "' cachedList == null :" + (cachedList == null));
@@ -1517,7 +1561,7 @@ public class SearchServer {
             } else {
                 if (DEBUG)
                     Log.i(TAG, "updateSimilarCodeCache(): code not in cache. update to db only on code = '" + key + "'");
-                removeRemappedCodeCachedMappings(key);
+                removeRemappedCodeCachedMappings(key, table);
             }
         }
         // Prefetch if code length == 1 (moved outside loop since loop doesn't execute when code.length() == 1)
