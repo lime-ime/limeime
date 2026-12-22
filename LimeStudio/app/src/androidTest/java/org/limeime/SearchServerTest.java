@@ -1095,10 +1095,9 @@ public class SearchServerTest {
     public void test_3_1_10_10_remapcache_appends_existing() throws Exception {
         ConcurrentHashMap<String, List<String>> coderemapcache = getStatic("coderemapcache", ConcurrentHashMap.class);
         coderemapcache.clear();
-        String remapped = "remapped";
-        String initial = "initial";
-        String query = "queryAppend";
-        coderemapcache.put(cacheKey(remapped), new LinkedList<>(Arrays.asList(remapped, initial)));
+        String remapped = "canonical" + System.nanoTime();
+        String initial = remapped + "first";
+        String query = remapped + "second";
 
         Mapping remap = new Mapping();
         remap.setWord("remapWord");
@@ -1111,14 +1110,16 @@ public class SearchServerTest {
         StubLimeDBSuccess stub = new StubLimeDBSuccess(appContext, stubResult);
         setStatic("dbadapter", stub);
 
-        List<Mapping> result = callGetMappingByCodeFromCacheOrDB(query, false);
-        assertNotNull(result);
-
-        List<String> updated = coderemapcache.get(cacheKey(remapped));
-        assertTrue(updated.contains(query));
-        assertTrue(updated.size() >= 3);
-
-        setStatic("dbadapter", original);
+        try {
+            assertNotNull(callGetMappingByCodeFromCacheOrDB(initial, false));
+            assertNotNull(callGetMappingByCodeFromCacheOrDB(query, false));
+            List<String> updated = coderemapcache.get(cacheKey(remapped));
+            assertNotNull(updated);
+            assertTrue(updated.toString(), updated.contains(initial));
+            assertTrue(updated.toString(), updated.contains(query));
+        } finally {
+            setStatic("dbadapter", original);
+        }
     }
 
     /**
@@ -8027,7 +8028,7 @@ public class SearchServerTest {
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList13});
             assertEquals("Multi-char word2 pushing baseWord >= 5 should stop learning", 0, stub13.ldPhraseAddCount);
 
-            // Sub-test 14: Phonetic LDCode length <= 1 (L1458 false branch)
+            // Sub-test 14: LD and QP resolve to the same code.
             StubLimeDBForLearning stub14 = new StubLimeDBForLearning(appContext);
             stub14.setupMappingForReverseLookup("ㄅ", "b3", "1");
             stub14.setupMappingForReverseLookup("ㄆ", "p ", "2");
@@ -8050,8 +8051,7 @@ public class SearchServerTest {
             arrayList14.add(phraseList14);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList14});
             // After tone removal "b3p " -> "bp" (length 2), LDCode should be saved
-            // But QPCode "bp" should also be length 2, so both should be saved
-            assertTrue("Phonetic should save codes when length > 1", stub14.ldPhraseAddCount >= 2);
+            assertEquals("Identical LD and QP codes must be saved once", 1, stub14.ldPhraseAddCount);
 
             // Sub-test 15: Phonetic QPCode length <= 1 (L1463 false branch)
             StubLimeDBForLearning stub15 = new StubLimeDBForLearning(appContext);
