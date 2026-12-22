@@ -2762,6 +2762,48 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(very.contains { $0.word == "很" })
     }
 
+    private func phoneticServer(_ rows: [(String, String, Int, Int)]) throws -> SearchServer {
+        let db = try makeLimeDB()
+        try withRawDB { raw in
+            try raw.execute(sql: """
+                CREATE TABLE phonetic (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,
+                    word TEXT, score INTEGER, basescore INTEGER, related TEXT)
+                """)
+            for (code, word, score, base) in rows {
+                let plain = code.filter { !"3467 ".contains($0) }
+                try raw.execute(sql: "INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES (?,?,?,?,?)",
+                                arguments: [code, plain, word, score, base])
+            }
+        }
+        let ss = SearchServer(db: db)
+        ss.initialCache()
+        ss.setTableName("phonetic")
+        ss.smartChineseInput = true
+        return ss
+    }
+
+    func testTonedFrontPickKeepsRest() throws {
+        let ss = try phoneticServer([("s","ㄋ",0,0), ("su3","你",0,43541), ("cl3","好",0,41078)])
+        let input = "su3cl3"
+        var rows: [Mapping] = []
+        for i in 1...input.count { rows = ss.getMappingByCode(String(input.prefix(i))) }
+        let picked = try XCTUnwrap(rows.first { $0.word == "你" })
+        XCTAssertEqual(picked.code, "su3")
+        let rest = String(input.dropFirst(ss.getRealCodeLength(mapping: picked, composing: input)))
+        XCTAssertEqual(rest, "cl3")
+        XCTAssertTrue(ss.getMappingByCode(rest).contains { $0.word == "好" })
+    }
+
+    func testLearnedPhraseExtendsHistory() throws {
+        let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078),
+                                     ("wu0","天",0,27164), ("sucl","你好",1,0)])
+        let input = "suclwu0"
+        var rows: [Mapping] = []
+        for i in 1...input.count { rows = ss.getMappingByCode(String(input.prefix(i))) }
+        XCTAssertTrue(rows.contains { $0.word == "你好天" && $0.isRuntimeBuiltPhraseRecord },
+                      String(describing: rows.map { $0.word }))
+    }
+
     // MARK: - 25. getCodeListStringByWord
 
     func testLimeDBGetCodeListStringByWord() throws {

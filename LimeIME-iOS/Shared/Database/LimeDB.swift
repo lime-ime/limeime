@@ -1221,10 +1221,15 @@ final class LimeDB {
         // Jeremy '15,6,6 always search no tone code for phonetic
         var codeCol = "code"
         let tonePresent = queryCode.range(of: ".+[3467 ].*", options: .regularExpression) != nil
+        var tonedFront = ""
         let toneNotLast = queryCode.range(of: ".+[3467 ].+", options: .regularExpression) != nil
         if table == "phonetic" {
             if tonePresent {
                 // LD phrase if tone symbols present but not in last character or length > 4
+                // Keep the first toned reading alongside toneless phrase matches.
+                if toneNotLast, let end = queryCode.dropFirst().firstIndex(where: { "3467 ".contains($0) }) {
+                    tonedFront = String(queryCode[...end]).trimmingCharacters(in: .whitespaces)
+                }
                 if toneNotLast || queryCode.count > 4 {
                     queryCode = queryCode.replacingOccurrences(of: "[3467 ]", with: "", options: .regularExpression)
                 }
@@ -1243,11 +1248,15 @@ final class LimeDB {
         let limitClause = getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : LimeDB.INITIAL_RESULT_LIMIT
         // Mirrors Android: " (" + codeCol + " ='" + escapedCode + "' " + extraExactMatchClause + ") "
         let exactMatchCondition = " (\(codeCol) ='\(escapedCode)' \(extraExactClause)) "
-        let selectClause: String
+        var selectClause: String
         if similarCodeCandidatesCap <= 0 {
             selectClause = exactMatchCondition
         } else {
             selectClause = expandBetweenSearchClause(column: codeCol, code: queryCode) + extraSelectClause
+            if !tonedFront.isEmpty {
+                let escaped = tonedFront.replacingOccurrences(of: "'", with: "''")
+                selectClause += " OR code = '\(escaped)'"
+            }
         }
 
         // Jeremy '15, 6, 1 between search clause without using related column for better sorting order.

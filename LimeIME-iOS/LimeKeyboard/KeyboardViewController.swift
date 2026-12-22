@@ -557,6 +557,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // the keyboard is dismissed.
         hideComposingPopup()
         teardownKeyPreview()
+        endInterruptedLD()
         // postFinishInput() snapshots scorelist + ldPhraseListArray and dispatches to background
         // internally. The dismiss flush is only a best-effort fast path, queued after that
         // completion so every learning write submitted by this session is visible first.
@@ -2602,8 +2603,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     // MARK: - iOS Composing Simulation (spec §12)
 
+    private func endInterruptedLD() {
+        guard !LDComposingBuffer.isEmpty else { return }
+        LDComposingBuffer = ""
+        searchServer?.addLDPhrase(nil, ending: true)
+        searchServer?.clearSuggestionContext()
+    }
+
     /// Clear composing state. `force=true` removes inline chars from the document.
     private func clearComposing(force: Bool) {
+        endInterruptedLD()
         if force {
             isSelfUpdate = true
             for _ in 0..<composingLength { textDocumentProxy.deleteBackward() }
@@ -3319,7 +3328,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             || candidate.isChinesePunctuationRecord
             || (searchServer?.isWBTable == true)
 
-        if mComposing.count > candidate.code.count && !forceClearAfterCommit {
+        if mComposing.count > codeLen && !forceClearAfterCommit {
             // Remaining composing code → re-establish inline and re-query
             var remaining = String(mComposing.dropFirst(min(codeLen, mComposing.count)))
             if remaining.hasPrefix(" ") { remaining = String(remaining.dropFirst()) }
@@ -3344,8 +3353,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         committedCandidate = candidate
         if forceClearAfterCommit {
             clearComposing(force: true)
-            LDComposingBuffer = ""
-            if learnPhrase { searchServer?.addLDPhrase(nil, ending: true) }
         } else {
             finishComposing()
             // Signal LD learning end if buffer had accumulated
