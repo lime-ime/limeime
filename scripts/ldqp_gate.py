@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""LD/QP regression gate. Coverage map: docs/LDQP_REGRESSION_GATE.md
+
+  ldqp_gate.py ios [--device UDID] [--out DIR]     needs a Mac with Xcode
+  ldqp_gate.py android [--out DIR]                 needs one connected emulator (ANDROID_SERIAL)
+  ldqp_gate.py check SUITE REPORT...               checks reports only
+
+Every test in ldqp_required_tests.txt must run and pass. A missing, skipped, failed or
+repeated-with-failure test, an empty report and a failed command all fail the gate.
+"""
+import argparse
+import json
+import os
+import platform
+import plistlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
+SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
+CLIENT = "org.limeime.ldqphost"
+KEYBOARD = "org.limeime.keyboard"
+
+
+class GateError(Exception):
+    pass
+
+
+def required(suite, path=REQUIRED):
+    """Lines are `suite Class/test`; blank lines and # comments are ignored."""
+    tests = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        fields = line.split("#")[0].split()
+        if not fields:
+            continue
+        if len(fields) != 2 or fields[0] not in SUITES or fields[1].count("/") != 1:
+            raise GateError(f"{path.name}:{number}: bad line")
+        if fields[0] == suite:
+            tests.append(fields[1])
+    if not tests:
+        raise GateError(f"{suite}: no required tests are listed")
+    if len(tests) != len(set(tests)):
+        raise GateError(f"{suite}: a required test is listed twice")
+    return tests
+
+
+def junit_results(path):
+    files = sorted(path.rglob("TEST-*.xml")) if path.is_dir() else [path]
+    if not files:
+        raise GateError(f"no JUnit report in {path}")
+    for file in files:
+        for case in ET.parse(file).getroot().iter("testcase"):
+            status = "Passed"
+            for tag, name in (("skipped", "Skipped"), ("failure", "Failed"), ("error", "Failed")):
+                if case.find(tag) is not None:
+                    status = name
+            yield f"{case.get('classname').rsplit('.', 1)[-1]}/{case.get('name')}", status
+
+
+def xcresult_results(path):
+    text = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(path)],
+                          check=True, stdout=subprocess.PIPE).stdout
+
+    def visit(node):
+        if node.get("nodeType") == "Test Case":
+            # Only a clean pass counts: an expected failure is not one.
+            yield node["nodeIdentifier"].removesuffix("()"), node.get("result", "Unknown")
+        for child in node.get("children", []):
+            yield from visit(child)
+
+    for node in json.loads(text)["testNodes"]:
+        yield from visit(node)
+
+
+def check(suite, reports, path=REQUIRED):
+    wanted = required(suite, path)
+    found = {}
+    for report in map(Path, reports):
+        if not report.exists():
+            raise GateError(f"{suite}: missing report {report}")
+        parse = xcresult_results if report.suffix == ".xcresult" else junit_results
+        for name, status in parse(report):
+            found.setdefault(name, []).append(status)
+    if not found:
+        raise GateError(f"{suite}: the reports contain no tests")
+    problems = [f"{name}: {', '.join(found.get(name, ['not run']))}" for name in wanted
+                if set(found.get(name, [])) != {"Passed"}]
+    counts = {}
+    for statuses in found.values():
+        for status in statuses:
+            counts[status] = counts.get(status, 0) + 1
+    print(f"{suite}: {len(wanted) - len(problems)} of {len(wanted)} required tests passed; "
+          f"reported {dict(sorted(counts.items()))}", flush=True)
+    others = [name for name, statuses in found.items() if "Failed" in statuses and name not in wanted]
+    if problems or others:
+        raise GateError("\n  ".join([f"{suite}:"] + problems + [f"{name}: Failed" for name in others]))
+
+
+def run(*command, **options):
+    print("+", " ".join(map(str, command)), flush=True)
+    return subprocess.run([str(part) for part in command], check=True, **options)
+
+
+def output(*command):
+    return subprocess.run([str(part) for part in command], check=True, text=True,
+                          stdout=subprocess.PIPE).stdout.strip()
+
+
+def run_and_check(suite, reports, command, **options):
+    """Reports even when the test command failed, so that the log names the broken tests."""
+    failure = None
+    try:
+        run(*command, **options)
+    except subprocess.CalledProcessError as error:
+        failure = f"{suite}: the test command failed with status {error.returncode}"
+    try:
+        check(suite, reports)
+    except (GateError, OSError, ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError) as error:
+        return "\n".join(filter(None, [failure, str(error)]))
+    return failure
+
+
+# iOS
+
+def build_client(folder, minimum="16.0"):
+    source = ROOT / "LimeIME-iOS/LimeUITestHost"
+    app = folder / "LDQPHost.app"
+    app.mkdir(parents=True)
+    info = plistlib.loads((source / "Info.plist").read_bytes())
+    sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
+    run("xcrun", "--sdk", "iphonesimulator", "swiftc", "-parse-as-library", "-sdk", sdk, "-target",
+        f"{platform.machine()}-apple-ios{minimum}-simulator", source / "Host.swift",
+        "-o", app / info["CFBundleExecutable"])
+    shutil.copy(source / "Info.plist", app)
+    run("codesign", "--force", "--sign", "-", app)
+    return app
+
+
+def create_simulator():
+    phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+    runtimes = [r for r in json.loads(output("xcrun", "simctl", "list", "-j", "runtimes", "available"))["runtimes"]
+                if r["platform"] == "iOS" and phone in [t["identifier"] for t in r["supportedDeviceTypes"]]]
+    if not runtimes:
+        raise GateError("no iOS runtime for iPhone 17")
+    runtime = max(runtimes, key=lambda r: [int(part) for part in r["version"].split(".")])
+    return output("xcrun", "simctl", "create", "LDQP-Gate", phone, runtime["identifier"])
+
+
+def prepare_simulator(device, client, created):
+    """The host suite itself switches LIME on in Settings when the device is new."""
+    if created:
+        # English Settings, and no region keyboards between the system keyboard and LIME.
+        for key, *value in (("AppleLanguages", "-array", "en-US"), ("AppleLocale", "-string", "en_US"),
+                            ("AppleKeyboards", "-array", "en_US@sw=QWERTY;hw=Automatic")):
+            run("xcrun", "simctl", "spawn", device, "defaults", "write", "-g", key, *value)
+        run("xcrun", "simctl", "shutdown", device)  # The running system keeps the old values.
+        run("xcrun", "simctl", "bootstatus", device, "-b")
+    run("xcrun", "simctl", "install", device, client)
+
+
+def ios(args):
+    out = args.out / "ios"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    derived = args.derived or out / "DerivedData"
+    device = args.device
+    problems = []
+    try:
+        device = device or create_simulator()
+        print(f"simulator {device}", flush=True)
+        run("xcrun", "simctl", "bootstatus", device, "-b")
+
+        def xcodebuild(action, scheme, *extra):
+            return ["xcodebuild", action, "-project", ROOT / "LimeIME-iOS/LimeIME.xcodeproj", "-scheme", scheme,
+                    "-destination", f"id={device}", "-derivedDataPath", derived,
+                    "-parallel-testing-enabled", "NO", *(args.xcode or []), *extra]
+
+        for suite, scheme, target in (("ios-unit", "LimeIME", "LimeTests"), ("ios-host", "LimeUITests", "LimeUITests")):
+            if args.only and suite != args.only:
+                continue
+            run(*xcodebuild("build-for-testing", scheme), stdout=(out / f"{suite}-build.log").open("w"))
+            if suite == "ios-host":
+                with tempfile.TemporaryDirectory() as folder:
+                    prepare_simulator(device, build_client(Path(folder)), not args.device)
+            only = [f"-only-testing:{target}/{name}" for name in required(suite)]
+            if suite == "ios-unit" and args.full:
+                only = [f"-only-testing:{target}"]
+            result = out / f"{suite}.xcresult"
+            problems.append(run_and_check(suite, [result],
+                                          xcodebuild("test-without-building", scheme, "-resultBundlePath", result, *only),
+                                          stdout=(out / f"{suite}.log").open("w")))
+    finally:
+        # Only the device that this run created, also after a failure or a signal.
+        if device and not args.device:
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(number, signal.SIG_IGN)
+            subprocess.run(["xcrun", "simctl", "shutdown", device], check=False, stderr=subprocess.DEVNULL)
+            run("xcrun", "simctl", "delete", device)
+    return problems
+
+
+# Android
+
+def android(args):
+    out = args.out / "android"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    studio = ROOT / "LimeStudio"
+    build = studio / "app/build"
+    gradle = [studio / "gradlew", "-p", studio, "--no-daemon", "--stacktrace", *(args.gradle or [])]
+    problems = []
+
+    def suite(name, results, command):
+        if args.only and name != args.only:
+            return
+        # An old report must never count.
+        shutil.rmtree(results, ignore_errors=True)
+        problem = run_and_check(name, [results], command)
+        if results.exists():
+            shutil.copytree(results, out / name)
+        problems.append(problem)
+
+    unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in required("android-unit")]
+    suite("android-unit", build / "test-results/testDebugUnitTest",
+          gradle + [":app:testDebugUnitTest", "--rerun", *unit])
+    # Separate processes, because the host suite replaces the running keyboard service.
+    for name in ("android-search", "android-host"):
+        classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in required(name))
+        suite(name, build / "outputs/androidTest-results/connected",
+              gradle + [":app:connectedDebugAndroidTest",
+                        f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, action in (("ios", ios), ("android", android)):
+        command = commands.add_parser(name)
+        command.set_defaults(action=action)
+        command.add_argument("--out", type=Path, default=ROOT / "build/ldqp-gate")
+        command.add_argument("--only", choices=[suite for suite in SUITES if suite.startswith(name)],
+                             help="run one suite while working on it; this is not the complete gate")
+        command.add_argument("--full", action="store_true", help="run the complete unit suite, not only the gate")
+    commands.choices["ios"].add_argument("--device", help="existing simulator; the default creates and deletes one")
+    commands.choices["ios"].add_argument("--derived", type=Path)
+    commands.choices["ios"].add_argument("--xcode", action="append", help="extra xcodebuild argument")
+    commands.choices["android"].add_argument("--gradle", action="append", help="extra Gradle argument")
+    checker = commands.add_parser("check")
+    checker.add_argument("suite", choices=SUITES)
+    checker.add_argument("reports", nargs="+")
+    checker.set_defaults(action=lambda args: check(args.suite, args.reports))
+    args = parser.parse_args()
+    # Turn a stop request into an exception, so that the cleanup runs.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda received, _: sys.exit(128 + received))
+    if getattr(args, "out", None):
+        args.out = args.out.resolve()
+    try:
+        problems = list(filter(None, args.action(args) or []))
+    except (GateError, OSError, subprocess.CalledProcessError) as error:
+        problems = [str(error)]
+    for problem in problems:
+        print(f"GATE FAILED: {problem}", file=sys.stderr)
+    if not problems:
+        print(f"{args.only} passed, other suites not run" if getattr(args, "only", None) else "GATE PASSED")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
