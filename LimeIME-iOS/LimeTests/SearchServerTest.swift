@@ -3126,6 +3126,24 @@ final class SearchServerTest: XCTestCase {
         }
     }
 
+    /// The best front wins a tie, no matter how many searches fast typing skipped.
+    func testLDTiedPhrasesKeepBestFrontAtAnyTypingSpeed() {
+        let spy = SpyLimeDB()
+        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 43541)
+        var partial = ni
+        partial.setPartialMatchToCodeRecord()
+        spy.getMappingByCodeResponses = [
+            "su": [ni, Mapping(id: 2, code: "su6", word: "尼", score: 0, baseScore: 863)],
+            "suc": [partial], "sucl": [partial],
+            "cl": [Mapping(id: 3, code: "cl3", word: "好", score: 0, baseScore: 41078)]]
+        for typed in [["su", "suc", "sucl"], ["su", "sucl"]] {
+            let ss = makeSearchServerWithSpy(spy)
+            ss.smartChineseInput = true
+            let words = typed.map { ss.getMappingByCode($0).map(\.word) }.last
+            XCTAssertEqual(words?.dropFirst().first, "你好", "\(typed)")
+        }
+    }
+
     func testLDIdenticalShortcut() {
         let spy = SpyLimeDB()
         let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
