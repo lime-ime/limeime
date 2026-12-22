@@ -420,11 +420,14 @@ final class SearchServer {
             // Stage B: remaining-code search (mirrors Android lines 473-582)
             var highestScore = 0
             var highestRelatedScore = 0
-            var highestScoreIndex = 0
+            // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
+            // Otherwise the order depends on how many searches fast typing skipped.
+            var highestScoreIndex = -1
             let snapshot = suggestionLoL
 
             for seedSuggestionList in snapshot {
                 let lolSizeBefore = suggestionLoL.count
+                var tieWins = true
                 // Remove this list from front of suggestionLoL
                 if let idx = suggestionLoL.firstIndex(where: { list in
                     guard list.count == seedSuggestionList.count else { return false }
@@ -436,6 +439,9 @@ final class SearchServer {
                     // Only shift the tracked index when the removed entry was at or before it
                     if idx <= highestScoreIndex && highestScoreIndex > 0 { highestScoreIndex -= 1 }
                 }
+
+                // A later chain wins a tie with earlier chains, but not with a phrase of its own.
+                func isBetter(_ score: Int) -> Bool { score > highestScore || (tieWins && score == highestScore) }
 
                 for pair in seedSuggestionList {
                     let pCode = pair.code
@@ -481,7 +487,7 @@ final class SearchServer {
 
                     if let rm = relatedMapping,
                        rm.baseScore >= highestRelatedScore,
-                       (averageScore + scoreAdjustmentIncrement) > highestScore {
+                       isBetter(averageScore + scoreAdjustmentIncrement) {
                         highestRelatedScore = rm.baseScore
                         highestScore = averageScore + scoreAdjustmentIncrement
                         let suggest = Mapping(id: 0, code: code, word: phrase,
@@ -492,7 +498,8 @@ final class SearchServer {
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
                         highestScoreIndex = suggestionLoL.count - 1
-                    } else if averageScore > highestScore {
+                        tieWins = false
+                    } else if isBetter(averageScore) {
                         highestScore = averageScore
                         let suggest = Mapping(id: 0, code: code, word: phrase,
                                               score: 0,
@@ -502,6 +509,7 @@ final class SearchServer {
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
                         highestScoreIndex = suggestionLoL.count - 1
+                        tieWins = false
                     }
                 }
 
@@ -512,7 +520,7 @@ final class SearchServer {
             }
 
             // Promote best to tail
-            if !suggestionLoL.isEmpty && highestScoreIndex != suggestionLoL.count - 1
+            if highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.count - 1
                && highestScoreIndex < suggestionLoL.count {
                 let best = suggestionLoL.remove(at: highestScoreIndex)
                 suggestionLoL.append(best)
