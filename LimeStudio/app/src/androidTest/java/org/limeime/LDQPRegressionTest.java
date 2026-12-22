@@ -51,7 +51,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Bugs 5 to 7 and 16 to 20 and table ownership of learned phrases, through the real search calls and the
+ * Bugs 5 to 7 and 16 to 21 and table ownership of learned phrases, through the real search calls and the
  * real finish worker. Workers are coordinated with latches. See docs/LDQP_REGRESSION_GATE.md.
  */
 @RunWith(AndroidJUnit4.class)
@@ -68,6 +68,8 @@ public class LDQPRegressionTest {
     private static class TestDB extends LimeDB {
         final Map<String, List<Mapping>> rows = new ConcurrentHashMap<>();
         final List<String> writes = Collections.synchronizedList(new ArrayList<>());
+        final List<String> related = Collections.synchronizedList(new ArrayList<>());
+        volatile int relatedScore = 21;
         volatile CountDownLatch expectedWrites = new CountDownLatch(0);
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
@@ -98,7 +100,8 @@ public class LDQPRegressionTest {
                     throw new AssertionError(e);
                 }
             }
-            return 21;
+            related.add(pword + cword);
+            return relatedScore;
         }
 
         @Override public void addOrUpdateMappingRecord(String code, String word) {
@@ -173,19 +176,25 @@ public class LDQPRegressionTest {
     /** Bug 16: the longest rest that can complete a runtime phrase depends on the current table. */
     @Test(timeout = 10000)
     public void bug16_maxCodeLengthFollowsTable() throws Exception {
+        // Two keys, because the table prefetch caches every single key.
         for (String table : new String[]{"cj", "phonetic"}) {
-            db.rows.put(table + ":a", Collections.singletonList(row("甲", "a", 100)));
-            Mapping partial = row("甲", "a", 100);
+            Mapping partial = row("甲", "aa", 100);
             partial.setPartialMatchToCodeRecord();
-            db.rows.put(table + ":abcdef", Collections.singletonList(partial));
-            db.rows.put(table + ":bcdef", Collections.singletonList(row("乙", "bcdef", 100)));
+            db.rows.put(table + ":aa", Collections.singletonList(row("甲", "aa", 100)));
+            for (String rest : new String[]{"bcde", "bcdef"}) {
+                db.rows.put(table + ":aa" + rest, Collections.singletonList(partial));
+                db.rows.put(table + ":" + rest, Collections.singletonList(row("乙", rest, 100)));
+            }
         }
-        server.setTableName("cj", false, false);
-        assertTrue(words(search("a", "abcdef")).contains("甲乙"));
-        server.clearRunTimeSuggestion(false);
-        server.setTableName("phonetic", false, false);
-        List<String> phonetic = words(search("a", "abcdef"));
-        assertFalse(phonetic.toString(), phonetic.contains("甲乙"));
+        for (String table : new String[]{"cj", "phonetic"}) {
+            server.setTableName(table, false, false);
+            for (String rest : new String[]{"bcde", "bcdef"}) {
+                List<String> found = words(search("aa", "aa" + rest));
+                assertEquals(table + " " + rest + " " + found,
+                        table.equals("cj") || rest.length() == 4, found.contains("甲乙"));
+                server.clearRunTimeSuggestion(false);
+            }
+        }
     }
 
     /** Bug 17: a null code must not stop the worker of the real end of input. */
@@ -257,6 +266,23 @@ public class LDQPRegressionTest {
         db.writes.clear();
         server.addLDPhrase(row("孩", "c96", 100), true);
         finishAndExpect("phonetic wu0j0 天晚", "phonetic wj 天晚", "phonetic smc9 女孩", "phonetic sc 女孩");
+    }
+
+    /** Bug 21: the type check of the second word reads the second word. */
+    @Test(timeout = 10000)
+    public void bug21_typedCodeIsNoSecondWord() throws Exception {
+        Mapping front = row("你", "su3", 100);
+        front.setRelatedPhraseRecord();
+        Mapping typed = row("cl", "cl", 0);
+        typed.setComposingCodeRecord();
+        scoreList().addAll(Arrays.asList(front, typed, row("天", "wu0", 100), row("晚", "j03", 100)));
+        db.relatedScore = 1; // No phrase yet, only the pair.
+        db.entered = new CountDownLatch(1);
+        db.release = new CountDownLatch(0);
+        server.postFinishInput();
+        assertTrue(db.entered.await(5, TimeUnit.SECONDS));
+        awaitWorkers();
+        assertEquals(Collections.singletonList("天晚"), db.related);
     }
 
     /** The best front wins a tie, no matter how many searches fast typing skipped. */
