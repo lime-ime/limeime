@@ -304,14 +304,19 @@ final class LDQPHostUITest: XCTestCase {
 
     /// Starts a new client and a new keyboard process, so no memory cache can supply a result.
     private func startSession() {
-        host.terminate()
-        killKeyboard()
-        host.launch()
-        let field = host.textFields["ldqp_field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
-        // A simulator with a hardware keyboard hides the software keyboard until a touch.
-        if !waitUntil(2, isKeyboardVisible) { field.tap() }
-        XCTAssertTrue(waitUntil(8, isKeyboardVisible), "no software keyboard:\n\(host.debugDescription)")
+        for attempt in 1...2 {
+            host.terminate()
+            killKeyboard()
+            host.launch()
+            let field = host.textFields["ldqp_field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            // A simulator with a hardware keyboard hides the software keyboard until a touch.
+            if !waitUntil(2, isKeyboardVisible) { field.tap() }
+            if waitUntil(8, isKeyboardVisible) { break }
+            // iOS 27 once did not start the extension again right after its process was killed.
+            record("no keyboard, attempt \(attempt)")
+            XCTAssertLessThan(attempt, 2, "no software keyboard:\n\(host.debugDescription)")
+        }
         keys = [:]
         for _ in 0..<4 {
             // A new device covers its first keyboard with a tip.
