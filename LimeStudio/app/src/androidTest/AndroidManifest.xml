@@ -6,5 +6,12 @@
             android:exported="true"
             android:multiprocess="true"
             android:taskAffinity="" />
+        <!-- LDQPHostTest: a client in its own process, like any other app. -->
+        <activity
+            android:name="org.limeime.LDQPHostActivity"
+            android:exported="true"
+            android:configChanges="keyboard|keyboardHidden|orientation"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
     </application>
 </manifest>
