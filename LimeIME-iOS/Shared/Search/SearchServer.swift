@@ -116,6 +116,7 @@ final class SearchServer {
         // Keep LimeDB's own currentTableName in sync — getMappingByCode(softKeyboard:) uses it.
         db.setTableName(name)
         guard name != currentTableName else { return }
+        endPhrasesOfCurrentTable()
         currentTableName = name
         maxCodeLength = name.hasPrefix("cj") ? 5 : 4
         clearAllCaches()
@@ -191,6 +192,10 @@ final class SearchServer {
                 }
             }
         }
+        // Dual-code layouts have no LD: one pick takes the whole buffer. Mirrors Android.
+        if isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType) {
+            realCodeLen = composing.count
+        }
         realCodeLen = min(realCodeLen, composing.count)
         if realCodeLen < 1 { realCodeLen = 1 }
 
@@ -214,9 +219,9 @@ final class SearchServer {
                     guard let self = self else { return }
                     for (code, word) in entries where !code.isEmpty {
                         try? self.db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName)
-                        self.removeRemappedCodeCachedMappings(code)
+                        self.removeRemappedCodeCachedMappings(code, tableName: tableName)
                     }
-                    for typed in typedCodes { self.removeRemappedCodeCachedMappings(typed) }
+                    for typed in typedCodes { self.removeRemappedCodeCachedMappings(typed, tableName: tableName) }
                 }
             }
         }
@@ -596,8 +601,11 @@ final class SearchServer {
     /// Batch related-phrase learning over the session's committed word pairs.
     /// Mirrors Android SearchServer.learnRelatedPhrase(List<Mapping>) lines 1272-1322.
     /// Called from postFinishInput via background task.
-    private func learnRelatedPhrase(_ localScorelist: [Mapping]) {
-        guard candidateSuggestion && localScorelist.count > 1 else { return }
+    /// Returns the pairs that became phrases. The worker must not touch the live phrase list,
+    /// because the user can already be picking the next phrase.
+    private func learnRelatedPhrase(_ localScorelist: [Mapping]) -> [[Mapping]] {
+        var phrases: [[Mapping]] = []
+        guard candidateSuggestion && localScorelist.count > 1 else { return phrases }
         for i in 0..<localScorelist.count - 1 {
             let unit  = localScorelist[i]
             let unit2 = localScorelist[i + 1]
@@ -619,11 +627,9 @@ final class SearchServer {
             relatedCache.removeValue(forKey: "I|" + unit.word)
             relatedCache.removeValue(forKey: "F|" + unit.word)
             cacheLock.unlock()
-            if score > 20 && learnPhrasePref {
-                addLDPhrase(unit, ending: false)
-                addLDPhrase(unit2, ending: true)
-            }
+            if score > 20 && learnPhrasePref { phrases.append([unit, unit2]) }
         }
+        return phrases
     }
 
     // MARK: - LD Learning (spec §9 addLDPhrase / learnLDPhrase)
@@ -642,17 +648,31 @@ final class SearchServer {
 
     /// Called from postFinishInput — drains current ldPhraseListArray (deprecated direct path).
     func learnLDPhrase() {
+        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName)
+    }
+
+    private func takeFinishedPhrases() -> [[Mapping]] {
         learnLock.lock()
-        let toLearn = ldPhraseListArray
+        defer { learnLock.unlock() }
+        let phrases = ldPhraseListArray
         ldPhraseListArray = []
+        return phrases
+    }
+
+    /// A phrase belongs to the table it was typed in. Its codes mean nothing in the next one.
+    private func endPhrasesOfCurrentTable() {
+        learnLock.lock()
+        ldPhraseList = []
         learnLock.unlock()
-        learnLDPhraseList(toLearn)
+        let phrases = takeFinishedPhrases()
+        guard !phrases.isEmpty else { return }
+        let tableName = currentTableName
+        learningQueue.async { [weak self] in self?.learnLDPhraseList(phrases, tableName: tableName) }
     }
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
     /// Each phraselist is a sequence of committed mappings forming a multi-char phrase.
-    private func learnLDPhraseList(_ toLearn: [[Mapping]]) {
-        let tableName = currentTableName
+    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String) {
         let tones: Set<Character> = ["3", "4", "6", "7", " "]
 
         for phrase in toLearn {
@@ -722,24 +742,24 @@ final class SearchServer {
 
                 // Write on the last pair only (mirrors Android i+1 == phraselist.size - 1)
                 if i + 1 == phrase.count - 1 {
-                    if isPhoneticTable {
+                    if tableName == "phonetic" {
                         let ldCode = baseCode.filter { !tones.contains($0) }.lowercased()
                         let qpLower = qpCode.lowercased()
                         if ldCode.count > 1 {
                             try? db.addOrUpdateMappingRecord(code: ldCode, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(ldCode)
-                            updateSimilarCodeCache(ldCode)
+                            removeRemappedCodeCachedMappings(ldCode, tableName: tableName)
+                            updateSimilarCodeCache(ldCode, tableName: tableName)
                         }
                         if qpLower.count > 1 && qpLower != ldCode {
                             try? db.addOrUpdateMappingRecord(code: qpLower, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(qpLower)
-                            updateSimilarCodeCache(qpLower)
+                            removeRemappedCodeCachedMappings(qpLower, tableName: tableName)
+                            updateSimilarCodeCache(qpLower, tableName: tableName)
                         }
                     } else if baseCode.count > 1 {
                         let bc = baseCode.lowercased()
                         try? db.addOrUpdateMappingRecord(code: bc, word: baseWord, tableName: tableName)
-                        removeRemappedCodeCachedMappings(bc)
-                        updateSimilarCodeCache(bc)
+                        removeRemappedCodeCachedMappings(bc, tableName: tableName)
+                        updateSimilarCodeCache(bc, tableName: tableName)
                     }
                 }
             }
@@ -938,23 +958,16 @@ final class SearchServer {
         scorelistLock.unlock()
 
         // Snapshot continuous-typing LD phrases accumulated so far.
-        learnLock.lock()
-        let continuousLD = ldPhraseListArray
-        ldPhraseListArray = []
-        learnLock.unlock()
+        let continuousLD = takeFinishedPhrases()
+        // The user can switch the table before the worker runs.
+        let tableName = currentTableName
 
         learningQueue.async { [weak self] in
             defer { completion?() }
             guard let self = self else { return }
-            // learnRelatedPhrase runs first — may call addLDPhrase for high-score RP pairs.
-            // Mirrors Android postFinishInput ordering (SearchServer.java lines 1250–1259).
-            self.learnRelatedPhrase(snapshot)
-            // Snapshot RP-triggered LD phrases added by learnRelatedPhrase.
-            self.learnLock.lock()
-            let rpLD = self.ldPhraseListArray
-            self.ldPhraseListArray = []
-            self.learnLock.unlock()
-            self.learnLDPhraseList(continuousLD + rpLD)
+            // Mirrors Android postFinishInput ordering: related pairs first.
+            let pairs = self.learnRelatedPhrase(snapshot)
+            self.learnLDPhraseList(continuousLD + pairs, tableName: tableName)
         }
     }
 
@@ -1141,9 +1154,10 @@ final class SearchServer {
 
     /// Invalidates all cache entries that may hold mappings for `code`,
     /// regardless of whether they were stored under the raw-limit or all-records key (H7 fix).
-    private func removeRemappedCodeCachedMappings(_ code: String) {
+    private func removeRemappedCodeCachedMappings(_ code: String, tableName: String? = nil) {
+        let tableName = tableName ?? currentTableName
         let lowered = code.lowercased()
-        let baseKey = "\(currentTableName):\(lowered)"
+        let baseKey = "\(tableName):\(lowered)"
         let removeKey: (String) -> Void = { [weak self] key in
             guard let self = self else { return }
             self.mappingCache.removeValue(forKey: key)
@@ -1153,7 +1167,7 @@ final class SearchServer {
         cacheLock.lock()
         if let codelist = coderemap[baseKey] {
             for entry in codelist {
-                removeKey("\(currentTableName):\(entry.lowercased())")
+                removeKey("\(tableName):\(entry.lowercased())")
             }
         } else {
             removeKey(baseKey)
@@ -1165,20 +1179,21 @@ final class SearchServer {
     /// Returns the prefix codes that were actually present in cache and evicted,
     /// so the caller can re-warm them without an extra dispatch hop.
     @discardableResult
-    private func updateSimilarCodeCache(_ code: String) -> [String] {
+    private func updateSimilarCodeCache(_ code: String, tableName: String? = nil) -> [String] {
+        let tableName = tableName ?? currentTableName
         let len = min(code.count, 5)
         guard len > 1 else { return [] }
         var evictedPrefixes: [String] = []
         for k in 1..<len {
             let key = String(code.prefix(code.count - k))
-            let cacheKeyBase = "\(currentTableName):\(key.lowercased())"
+            let cacheKeyBase = "\(tableName):\(key.lowercased())"
             cacheLock.lock()
             // Check all possible limit-suffix variants that getMappingByCode may store.
             let wasInCache = mappingCache[cacheKeyBase] != nil
                           || mappingCache["\(cacheKeyBase):50"] != nil
                           || mappingCache["\(cacheKeyBase):210"] != nil
             cacheLock.unlock()
-            removeRemappedCodeCachedMappings(key)  // clears plain + :50 + :210 variants
+            removeRemappedCodeCachedMappings(key, tableName: tableName)  // clears plain + :50 + :210 variants
             if wasInCache {
                 evictedPrefixes.append(key)
             }

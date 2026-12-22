@@ -511,6 +511,11 @@ final class LimeDB {
         return _progressPercentageDone
     }
 
+    /// ETEN 26 and HSU keys can each mean two symbols. LD is not supported on them.
+    static func isDualCodeKeyboard(_ type: String) -> Bool {
+        type.hasPrefix("eten26") || type == "et26" || type.hasPrefix("hsu")
+    }
+
     static func isCodeDualMapped() -> Bool {
         return _codeDualMapped
     }
