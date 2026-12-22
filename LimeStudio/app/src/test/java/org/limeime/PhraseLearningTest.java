@@ -21,6 +21,7 @@ public class PhraseLearningTest {
     }
 
     @Test public void commitsOnlyConsumedKeys() {
+        assertEquals(3, PhraseLearning.consumed("wu0", "wu0 fu4"));
         assertEquals(6, PhraseLearning.consumed("sucl", "su3cl3wu0"));
         assertEquals(4, PhraseLearning.consumed("sucl", "su"));
         for (String input : Arrays.asList("su3cl3", "suc", "su3", "su", "su3 ", "abc")) {
@@ -53,6 +54,26 @@ public class PhraseLearningTest {
                     (code, word) -> writes.add(code + word));
         }
         assertEquals(Arrays.asList("sucl你好", "sc你好"), writes);
+    }
+
+    @Test public void missingAndEmptyRowsRejectEachPositionAndResume() {
+        for (boolean absent : new boolean[]{true, false}) {
+            for (boolean multi : new boolean[]{true, false}) {
+                for (boolean first : new boolean[]{true, false}) {
+                    List<String> writes = new ArrayList<>();
+                    Mapping bad = row(multi ? "好天" : "天", "");
+                    Mapping ni = row("你", "su3"), hao = row("好", "cl3");
+                    List<Mapping> invalid = first ? Arrays.asList(bad, ni) : Arrays.asList(ni, bad);
+                    for (List<Mapping> phrase : Arrays.asList(invalid, Arrays.asList(ni, hao))) {
+                        PhraseLearning.learn(phrase, true, word -> {
+                            if (word.equals("好")) return Collections.singletonList(hao);
+                            return absent ? Collections.emptyList() : Collections.singletonList(row("天", ""));
+                        }, (code, word) -> writes.add(code + word));
+                    }
+                    assertEquals(Arrays.asList("sucl你好", "sc你好"), writes);
+                }
+            }
+        }
     }
 
     @Test public void identicalCodesWriteOnce() {

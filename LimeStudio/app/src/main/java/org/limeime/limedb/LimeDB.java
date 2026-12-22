@@ -2060,6 +2060,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                     String codeCol = FIELD_CODE;
 
+                    String tonedFront = "";
                     final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
                     final boolean toneNotLast = code.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
 
@@ -2067,6 +2068,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         if (tonePresent) {
                             //LD phrase if tone symbols present but not in last character or in last character but the length > 4
                             // (phonetic combinations never has length >4)
+                            // Keep the first toned reading available as a partial candidate
+                            // while looking up the entire phrase without tones.
+                            if (toneNotLast && !isCodeDualMapped()) {
+                                for (int i = 1; i < code.length() - 1; i++) {
+                                    if ("3467 ".indexOf(code.charAt(i)) >= 0) {
+                                        tonedFront = code.substring(0, i + 1).trim();
+                                        break;
+                                    }
+                                }
+                            }
                             if (toneNotLast || (code.length() > 4))
                                 code = code.replaceAll("[3467 ]", "");
 
@@ -2092,6 +2103,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         selectClause = exactMatchCondition;
                     } else {
                         selectClause = expandBetweenSearchClause(codeCol, code) + extraSelectClause;
+                        if (!tonedFront.isEmpty()) {
+                            selectClause += " OR code = '" + tonedFront.replace("'", "''") + "'";
+                        }
                     }
                     // Sort key order (issue #49 follow-up):
                     //   1. exactmatch DESC                      -- exact hits always above partial hits

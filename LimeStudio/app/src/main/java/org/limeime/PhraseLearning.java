@@ -43,6 +43,7 @@ final class PhraseLearning {
             int matched = 0;
             for (int i = 0; i < input.length(); i++) {
                 char key = input.charAt(i);
+                if (key == ' ' && matched == code.length()) return i; // Host trims the separator.
                 if ("3467 ".indexOf(key) >= 0) continue;
                 if (matched == code.length()) return i;
                 if (key != code.charAt(matched)) return code.length();
