@@ -530,7 +530,11 @@ final class LDQPHostUITest: XCTestCase {
         }
         host.terminate()
         killKeyboard()
-        var statement = "BEGIN; DELETE FROM phonetic; DELETE FROM related; DELETE FROM learn_outbox;"
+        var statement = "BEGIN; DELETE FROM phonetic; DELETE FROM related;"
+        // LIME creates this table with its first journal entry.
+        if try !query("SELECT name, name, 0 FROM sqlite_master WHERE name='learn_outbox'").isEmpty {
+            statement += "DELETE FROM learn_outbox;"
+        }
         for row in dictionary {
             let plain = String(row.code.enumerated().filter { $0.offset == 0 || !"3467 ".contains($0.element) }.map(\.element))
             statement += "INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES('\(row.code)','\(plain)','\(row.word)',0,\(row.base));"
