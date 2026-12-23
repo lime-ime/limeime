@@ -30,6 +30,7 @@ android-search LDQPDictionaryTest/phraseTakesExactlyItsTypedKeys
 android-search LDQPDictionaryTest/typedTonesDecideTheOrder
 android-search LDQPDictionaryTest/spaceKeepsTheOrder
 android-search LDQPDictionaryTest/spaceThatIsNoToneKeepsTheList
+android-search LDQPDictionaryTest/spaceKeepsTheRuntimePhrase
 android-search LDQPDictionaryTest/phraseTakesEveryPrefixOfItsKeys
 android-search LDQPDictionaryTest/tonelessInputAndScoresKeepTheirOrder
 android-search LDQPDictionaryTest/lookupsStayFast
@@ -65,6 +66,7 @@ android-host LDQPHostTest/dictionaryMainScenarios
 android-host LDQPHostTest/enterTakesFirstCandidateAfterScrolledPick
 android-host LDQPHostTest/spaceTwicePicksFirstCandidate
 android-host LDQPHostTest/fastSpacesPickHighlightedCandidate
+android-host LDQPHostTest/spaceKeepsRuntimePhrase
 android-host LDQPHostTest/pickedPhraseMovesUp
 
 ios-unit SearchServerTest/testLDConsumption
@@ -93,6 +95,7 @@ ios-unit LimeDBTest/testDictionaryPhraseTakesExactlyItsTypedKeys
 ios-unit LimeDBTest/testDictionaryTypedTonesDecideTheOrder
 ios-unit LimeDBTest/testDictionarySpaceKeepsTheOrder
 ios-unit LimeDBTest/testDictionarySpaceThatIsNoToneKeepsTheList
+ios-unit LimeDBTest/testDictionarySpaceKeepsTheRuntimePhrase
 ios-unit LimeDBTest/testDictionaryPhraseTakesEveryPrefixOfItsKeys
 ios-unit LimeDBTest/testDictionaryPickedPhraseMovesUp
 ios-unit LimeDBTest/testDictionaryTonelessInputAndScoresKeepTheirOrder
@@ -127,4 +130,5 @@ ios-host LDQPHostUITest/testDictionaryPhraseTakesItsKeysAndFrontStays
 ios-host LDQPHostUITest/testDictionaryMainScenarios
 ios-host LDQPHostUITest/testSpaceTwicePicksFirstCandidate
 ios-host LDQPHostUITest/testFastSpacesPickHighlightedCandidate
+ios-host LDQPHostUITest/testSpaceKeepsRuntimePhrase
 ios-host LDQPHostUITest/testPickedPhraseMovesUp

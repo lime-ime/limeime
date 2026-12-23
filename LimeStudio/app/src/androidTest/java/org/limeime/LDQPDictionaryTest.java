@@ -44,6 +44,7 @@ import org.limeime.limedb.LimeDB;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -70,7 +71,7 @@ public class LDQPDictionaryTest {
     public static void openDictionary() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         file = new File(context.getCacheDir(), "ldqp-dictionary.db");
-        unzipDictionary(file);
+        unzipDictionary("phoneticcomplete.zip", file);
         prefs = PreferenceManager.getDefaultSharedPreferences(context);
         savedKeyboard = prefs.getString("phonetic_keyboard_type", null);
         savedSimilar = prefs.getString("similiar_list", null);
@@ -91,8 +92,8 @@ public class LDQPDictionaryTest {
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", savedKeyboard).putString("similiar_list", savedSimilar).commit());
     }
 
-    static void unzipDictionary(File target) throws Exception {
-        try (InputStream asset = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("phoneticcomplete.zip");
+    static void unzipDictionary(String name, File target) throws Exception {
+        try (InputStream asset = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(name);
              ZipInputStream zip = new ZipInputStream(asset); FileOutputStream out = new FileOutputStream(target)) {
             assertNotNull(zip.getNextEntry());
             byte[] buffer = new byte[65536];
@@ -282,6 +283,72 @@ public class LDQPDictionaryTest {
         expectFirst("rup wu0 ", "今天", "今");
         expectFirst("5 ul4", "只要");
         assertNotEquals(words(db.getMappingByCode("rupwu0", true, false)), words(db.getMappingByCode("rup wu0 ", true, false)));
+    }
+
+    /** Fourth review: a space that is no first tone keeps the phrase that LIME builds with smart input. */
+    @Test(timeout = 120000)
+    public void spaceKeepsTheRuntimePhrase() throws Exception {
+        checkRuntimePhrases("suclcl", "你好好", "ej/ru", "攻擊", "rup wu0", "今天", "su3cl3wu0", "你好天");
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File small = new File(context.getCacheDir(), "ldqp-dictionary-small.db");
+        unzipDictionary("phonetic.zip", small);
+        sql.execSQL("ATTACH DATABASE '" + small.getPath() + "' AS small");
+        sql.execSQL("DROP VIEW temp.phonetic");
+        sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM small.phonetic");
+        try {
+            checkRuntimePhrases("sucl", "你好", "eji6cj84", "國華", "1j4nj04", "不算", "su3cl3", "你好", "su3 cl3", "你好");
+        } finally {
+            sql.execSQL("DROP VIEW temp.phonetic");
+            sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM dictionary.phonetic");
+            sql.execSQL("DETACH DATABASE small");
+            assertTrue(small.delete());
+        }
+    }
+
+    private static void checkRuntimePhrases(String... inputs) throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Field adapter = SearchServer.class.getDeclaredField("dbadapter");
+        adapter.setAccessible(true);
+        boolean smart = prefs.getBoolean("smart_chinese_input", true);
+        assertTrue(prefs.edit().putBoolean("smart_chinese_input", true).commit());
+        SearchServer server = new SearchServer(context);
+        Object original = adapter.get(null);
+        adapter.set(null, db);
+        try {
+            server.setTableName("cj", false, false);
+            server.setTableName("phonetic", false, false);
+            for (int i = 0; i < inputs.length; i += 2) {
+                String input = inputs[i], phrase = inputs[i + 1];
+                List<String> plain = words(typeKeys(server, input, ""));
+                assertEquals(input, phrase, plain.get(0));
+                assertEquals(input + " and a space", plain, words(typeKeys(server, input + " ", input)));
+                assertEquals(input + " after Backspace", plain, words(typeKeys(server, input, input.substring(0, input.length() - 1))));
+                assertEquals(input + " after Backspace and a space", plain, words(typeKeys(server, input + " ", input)));
+                List<String> next = words(typeKeys(server, input + "w", input));
+                typeKeys(server, input + " ", "");
+                assertEquals(input + ", a space and w", next, words(typeKeys(server, input + " w", input + " ")));
+                // Fast typing skips the search for the input without the space.
+                typeKeys(server, input.substring(0, input.length() - 1), "");
+                List<Mapping> fast = server.getMappingByCode(input + " ", true, false);
+                assertEquals(input + " and a fast space", plain, words(fast.subList(1, fast.size())));
+                // The phrase takes its keys, and a key after them stays.
+                String code = fast.get(1).getCode();
+                assertFalse(input, PhraseLearning.hasRemainder(input + " ", PhraseLearning.consumed(code, input + " ")));
+                assertEquals(input, "w", (input + " w").substring(PhraseLearning.consumed(code, input + " w")).trim());
+            }
+        } finally {
+            server.initialCache();
+            adapter.set(null, original);
+            assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
+        }
+    }
+
+    /** Searches as the keyboard does, for every key after {@code typed}. Returns the last list without the typed code. */
+    private static List<Mapping> typeKeys(SearchServer server, String input, String typed) throws Exception {
+        if (typed.isEmpty()) server.initialCache();
+        List<Mapping> rows = null;
+        for (int end = typed.length() + 1; end <= input.length(); end++) rows = server.getMappingByCode(input.substring(0, end), true, false);
+        return rows.subList(1, rows.size());
     }
 
     /** Second review H2: a phrase takes every typed key, however many of its keys are still missing. */

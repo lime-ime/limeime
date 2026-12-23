@@ -2185,6 +2185,19 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return code.substring(0, end);
     }
 
+    /** The typed keys that say something: the lookup and the runtime phrase use the same ones. */
+    public String searchKeys(String typed) {
+        if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
+        String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
+        if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
+        String kept = withoutPickingSpace(standard);
+        StringBuilder keys = new StringBuilder();
+        for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
+            if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));
+        }
+        return keys.toString();
+    }
+
     /**
      * The typed keys without the spaces that say nothing, for the lookup. A space after a tone says nothing. After
      * other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a

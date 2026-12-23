@@ -53,9 +53,9 @@ jobs:
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             printf '%s\n' "$files"
             shared='^(scripts/.*ldqp|\.github/workflows/ldqp-gate\.yml$)'
-            shared="$shared|^Database/phoneticcomplete\.zip$"
+            shared="$shared|^Database/phonetic(complete)?\.zip$"
             grep -Eq "$shared|^LimeStudio/" <<<"$files" || android=false
-            grep -Eq "$shared|^LimeIME-iOS/|^Database/phonetic\.zip$" <<<"$files" || ios=false
+            grep -Eq "$shared|^LimeIME-iOS/" <<<"$files" || ios=false
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"

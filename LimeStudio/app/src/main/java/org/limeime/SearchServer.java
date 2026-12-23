@@ -118,6 +118,7 @@ public class SearchServer {
     protected static List<List<Pair<Mapping, String>>> suggestionLoL;
     protected static Stack<Pair<Mapping, String>> bestSuggestionStack;
     protected static String lastCode; // preserved the last code queried from LIMEService
+    private static String lastTyped; // The same input with every typed space.
 
     //Jeremy '15,6,21
     private static int maxCodeLength = 4;
@@ -495,6 +496,17 @@ public class SearchServer {
      * @param completeCodeResultList A list of mappings that exactly match the current code (or parts of it).
      */
     protected synchronized void makeRunTimeSuggestion(String code, List<Mapping> completeCodeResultList) {
+        makeRunTimeSuggestion(code, dbadapter == null ? code : dbadapter.searchKeys(code), completeCodeResultList);
+    }
+
+    /** The chains use {@code code}, the keys without the spaces that are no first tone. A phrase carries the typed keys. */
+    private synchronized void makeRunTimeSuggestion(String typed, String code, List<Mapping> completeCodeResultList) {
+        // Only such a space came or went, so the phrases stay.
+        boolean sameKeys = code.equals(lastCode) && !typed.equals(lastTyped) && suggestionLoL != null && !suggestionLoL.isEmpty();
+        lastTyped = typed;
+        if (sameKeys) return;
+        final String phraseCode = code.endsWith(" ") ? typed : typed.replaceAll(" +$", "");
+
         // Front characters can stand between the exact rows.
         if (completeCodeResultList != null && !completeCodeResultList.isEmpty()
                 && completeCodeResultList.get(0).isExactMatchToCodeRecord()) {
@@ -643,8 +655,11 @@ public class SearchServer {
 
                     for (Pair<Mapping, String> p : suggestionList) {
                         String pCode = p.second;
-                        if (pCode.length() < code.length() && code.startsWith(pCode) && code.length() - pCode.length() <= maxCodeLength) {
-                            String remainingCode = code.substring(pCode.length());
+                        if (pCode.length() < code.length() && code.startsWith(pCode)) {
+                            // A space is a tone, not one of the keys of a syllable. At the start it belongs to the word before.
+                            String remainingCode = code.substring(pCode.length()).replaceAll("^ +", "");
+                            int remainingLength = remainingCode.trim().length();
+                            if (remainingLength == 0 || remainingLength > maxCodeLength) continue;
                             if (DEBUG || dumpRunTimeSuggestion)
                                 Log.i(TAG, "makeRunTimeSuggestion() working on previous exact match item = " + p.first.getWord() +
                                         " with base score = " + p.first.getBasescore() + ", average score = " + p.first.getBasescore() / p.first.getWord().length() +
@@ -697,7 +712,7 @@ public class SearchServer {
                                         ) {
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
-                                    suggestMapping.setCode(code);
+                                    suggestMapping.setCode(phraseCode);
                                     suggestMapping.setWord(phrase);
                                     highestRelatedScore = relatedMapping.getBasescore();
                                     suggestMapping.setScore(highestRelatedScore);
@@ -716,7 +731,7 @@ public class SearchServer {
                                         isBetter(averageScore, highestScore, tieWins)) {
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
-                                    suggestMapping.setCode(code);
+                                    suggestMapping.setCode(phraseCode);
                                     suggestMapping.setWord(phrase);
                                     highestScore = averageScore;
                                     suggestMapping.setBasescore(highestScore * phraseLen);
@@ -1082,9 +1097,10 @@ public class SearchServer {
         if (!prefetchCache && mLIMEPref.getSmartChineseInput() && abandonPhraseSuggestion && code.length()==1){
             clearRunTimeSuggestion(false);
         }
+        String keys = dbadapter.searchKeys(code);
         // make run-time suggestion '15, 6, 9 Jeremy.
         if (!abandonPhraseSuggestion && !prefetchCache && mLIMEPref.getSmartChineseInput()) {
-            makeRunTimeSuggestion(code, resultList);
+            makeRunTimeSuggestion(code, keys, resultList);
         }
 
         // 12,6,4 Jeremy. Descending  abc ab a... Build the result candidate list.
@@ -1151,8 +1167,8 @@ public class SearchServer {
 
             //Jeremy '15,7,16 check english suggestion if code length > maxCodeLength
             Mapping englishSuggestion = null;
-            if(code.length() > maxCodeLength) {
-                List<Mapping> englishSuggestions = getEnglishSuggestions(code);
+            if(keys.length() > maxCodeLength) {
+                List<Mapping> englishSuggestions = getEnglishSuggestions(keys);
                 if(englishSuggestions!=null && !englishSuggestions.isEmpty()) {
                     englishSuggestion = englishSuggestions.get(0);
                     englishSuggestion.setRuntimeBuiltPhraseRecord();
