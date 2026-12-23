@@ -84,13 +84,8 @@ final class LimeDatabaseFile {
             if (db.getVersion() > version) {
                 throw new LimeFileException(R.string.error_restore_newer, "version " + db.getVersion());
             }
-            // Only what every version of LIME had, so that no old backup is refused.
-            needColumns(db, LIME.DB_TABLE_RELATED, LIME.DB_RELATED_COLUMN_PWORD, LIME.DB_RELATED_COLUMN_CWORD);
-            needColumns(db, LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE, LIME.DB_IM_COLUMN_TITLE, LIME.DB_IM_COLUMN_DESC);
-            needColumns(db, LIME.DB_TABLE_KEYBOARD, LIME.DB_KEYBOARD_COLUMN_CODE);
-            if (!hasMappingTable(db)) {
-                throw new LimeFileException(R.string.error_restore_file, "no table of an input method");
-            }
+            String missing = missingInLime(db);
+            if (missing != null) throw new LimeFileException(R.string.error_restore_file, missing);
 
             db.beginTransaction();
             try {
@@ -143,6 +138,23 @@ final class LimeDatabaseFile {
         db.execSQL("UPDATE related SET score=COALESCE(" + scores[0] + ",0), basescore=COALESCE(" + scores[1] + ",0)");
     }
 
+    /**
+     * Looks only for what every version of LIME had, so that no old database is refused. A locked database
+     * throws, so it never looks like one of another app.
+     *
+     * @return what is missing, or null if this is a database of LIME
+     */
+    static String missingInLime(SQLiteDatabase db) {
+        if (!hasColumns(db, LIME.DB_TABLE_RELATED, LIME.DB_RELATED_COLUMN_PWORD, LIME.DB_RELATED_COLUMN_CWORD)) {
+            return "no usable table related";
+        }
+        if (!hasColumns(db, LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE, LIME.DB_IM_COLUMN_TITLE, LIME.DB_IM_COLUMN_DESC)) {
+            return "no usable table im";
+        }
+        if (!hasColumns(db, LIME.DB_TABLE_KEYBOARD, LIME.DB_KEYBOARD_COLUMN_CODE)) return "no usable table keyboard";
+        return hasMappingTable(db) ? null : "no table of an input method";
+    }
+
     private static boolean hasMappingTable(SQLiteDatabase db) {
         try (Cursor cursor = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)) {
             while (cursor.moveToNext()) {
@@ -153,10 +165,8 @@ final class LimeDatabaseFile {
         return false;
     }
 
-    private static void needColumns(SQLiteDatabase db, String table, String... names) {
-        if (!columns(db, table).containsAll(Arrays.asList(names))) {
-            throw new LimeFileException(R.string.error_restore_file, "no usable table " + table);
-        }
+    private static boolean hasColumns(SQLiteDatabase db, String table, String... names) {
+        return columns(db, table).containsAll(Arrays.asList(names));
     }
 
     /**
@@ -212,14 +222,29 @@ final class LimeDatabaseFile {
     static boolean setAside(Context context, File live) {
         File damaged = new File(context.getNoBackupFilesDir(), live.getName() + ".damaged");
         if (damaged.exists()) damaged = new File(damaged.getPath() + "2");
-        deleteSideFiles(damaged);
-        if (!live.renameTo(damaged)) {
+        return move(live, damaged);
+    }
+
+    /**
+     * Moves a {@code lime.db} away that is the database of another app. LIME until 6.1.38 accepted one in a
+     * restore. All of them stay, and none takes the place of a damaged database of LIME.
+     */
+    static boolean setForeignAside(Context context, File live) {
+        String path = new File(context.getNoBackupFilesDir(), live.getName() + ".foreign").getPath();
+        File foreign = new File(path);
+        for (int number = 2; foreign.exists(); number++) foreign = new File(path + number);
+        return move(live, foreign);
+    }
+
+    private static boolean move(File live, File aside) {
+        deleteSideFiles(aside);
+        if (!live.renameTo(aside)) {
             Log.e(TAG, "Cannot move " + live);
             return false;
         }
         for (String suffix : SIDE_FILES) {
             File file = new File(live.getPath() + suffix);
-            if (file.exists() && !file.renameTo(new File(damaged.getPath() + suffix))) Log.w(TAG, "Cannot move " + file);
+            if (file.exists() && !file.renameTo(new File(aside.getPath() + suffix))) Log.w(TAG, "Cannot move " + file);
         }
         return true;
     }
