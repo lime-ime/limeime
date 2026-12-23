@@ -746,20 +746,33 @@ public class DataSafetyTest {
     public void damagedLiveDatabaseIsKeptAndLimeStarts() throws Exception {
         File live = liveFile();
         File aside = new File(context.getNoBackupFilesDir(), "lime.db.damaged");
+        File newest = new File(aside.getPath() + "2");
         try {
-            for (int seed = 1; seed <= 2; seed++) {
-                byte[] damaged = noise(20_000 + seed);
-                datasource.close();
-                write(live, damaged);
+            LimeDB.clearDamageNotice(context);
+            byte[] first = noise(20_001);
+            assertStartsWithDefault(live, first);
+            assertArrayEquals("the damaged file stays", first, readFile(aside));
+            assertTrue("the user must see it", LimeDB.hasDamageNotice(context));
 
-                assertTrue("LIME must start", datasource.openDBConnection(true));
-
-                assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
-                assertArrayEquals("the newest damaged file stays", damaged, readFile(aside));
-            }
+            // A cut off file is damaged too, and the first one still stays.
+            byte[] second = noise(5_000);
+            assertStartsWithDefault(live, second);
+            assertArrayEquals("the first damaged file stays", first, readFile(aside));
+            assertArrayEquals("the newest damaged file stays", second, readFile(newest));
+            assertStartsWithDefault(live, noise(20_003));
+            assertArrayEquals("the first damaged file stays", first, readFile(aside));
         } finally {
+            LimeDB.clearDamageNotice(context);
             if (aside.exists()) assertTrue(aside.delete());
+            if (newest.exists()) assertTrue(newest.delete());
         }
+    }
+
+    private void assertStartsWithDefault(File live, byte[] damaged) throws Exception {
+        datasource.close();
+        write(live, damaged);
+        assertTrue("LIME must start", datasource.openDBConnection(true));
+        assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
     }
 
     // ---------------------------------------------------------------- fault 9: only to report

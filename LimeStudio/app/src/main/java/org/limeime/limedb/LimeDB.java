@@ -7709,6 +7709,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         ensureCurrentDatabase();
     }
 
+    /** True if LIME had to start with the default database, and the user has not seen that yet. */
+    public static boolean hasDamageNotice(Context context) {
+        return LimeDatabaseFile.damageNotice(context).exists();
+    }
+
+    /** The user has seen it. */
+    public static void clearDamageNotice(Context context) {
+        File notice = LimeDatabaseFile.damageNotice(context);
+        if (notice.exists() && !notice.delete()) Log.w(TAG, "Cannot delete " + notice);
+    }
+
     /**
      * Resets all LIME settings to factory defaults.
      * 

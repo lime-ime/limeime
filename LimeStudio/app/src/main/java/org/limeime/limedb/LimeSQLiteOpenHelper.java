@@ -92,6 +92,7 @@ public abstract class LimeSQLiteOpenHelper {
             // LIME must start, but the words of the user may still be readable with other tools.
             Log.e(TAG, "The database is damaged, starting with the default one", e);
             if (!LimeDatabaseFile.setAside(mContext, mContext.getDatabasePath(mName))) return null;
+            LimeDatabaseFile.leaveDamageNotice(mContext);
             return openWritableDatabase();
         }
     }
@@ -122,6 +123,11 @@ public abstract class LimeSQLiteOpenHelper {
 
         final int minDatabaseSizeBytes = 10000; // Minimum valid database file size
         if (!dbPath.exists() || dbPath.length() < minDatabaseSizeBytes) {
+            if (dbPath.exists()) {
+                // Cut off. An empty file has nothing to keep.
+                if (dbPath.length() > 0 && !LimeDatabaseFile.setAside(mContext, dbPath)) return null;
+                LimeDatabaseFile.leaveDamageNotice(mContext);
+            }
 
             try {
                 LimeDatabaseFile.installDefault(mContext, dbPath);
