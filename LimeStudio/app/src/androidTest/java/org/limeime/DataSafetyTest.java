@@ -6,6 +6,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.fail;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -25,7 +26,6 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
 import org.junit.AfterClass;
-import org.junit.Assume;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -52,6 +52,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -916,26 +917,84 @@ public class DataSafetyTest {
         assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
     }
 
-    // ---------------------------------------------------------------- fault 9: only to report
+    // ---------------------------------------------------------------- fault 9: the input method in use
 
-    /** Runs only with {@code -e dataSafetyReportOnly true}: it shows a fault that is not in this work. */
     @Test
-    public void fault9_backupOfSettingsHasTheActiveInputMethods() throws Exception {
-        Assume.assumeTrue("true".equals(
-                InstrumentationRegistry.getArguments().getString("dataSafetyReportOnly")));
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String before = prefs.getString("keyboard_list", null);
-        try {
-            assertTrue(prefs.edit().putString("keyboard_list", "custom;phonetic").commit());
+    public void fault9_backupOfSettingsHasTheInputMethodInUse() throws Exception {
+        withInputMethodInUse("custom", prefs -> {
             byte[] manifest = PreferenceBackupAdapter.exportManifestBytes(context);
-            assertTrue(prefs.edit().remove("keyboard_list").commit());
+            assertTrue(prefs.edit().putString("keyboard_list", "phonetic").commit());
 
             assertTrue(PreferenceBackupAdapter.restoreManifest(context, new ByteArrayInputStream(manifest)));
 
-            assertEquals("custom;phonetic", prefs.getString("keyboard_list", null));
+            assertEquals("custom", prefs.getString("keyboard_list", null));
+        });
+    }
+
+    @Test
+    public void fault9_backupWithoutInputMethodKeepsThePresentOne() throws Exception {
+        withInputMethodInUse("custom", prefs -> {
+            for (String preferences : new String[]{"{}", "{\"keyboard_list\":\"\"}"}) {
+                String manifest = "{\"schema\":1,\"sourcePlatform\":\"android\",\"preferences\":" + preferences + "}";
+                assertTrue(PreferenceBackupAdapter.restoreManifest(context, new ByteArrayInputStream(text(manifest))));
+                assertEquals(preferences, "custom", prefs.getString("keyboard_list", null));
+            }
+        });
+    }
+
+    /** LIME before the manifest saved the settings as one Java object, and the restore clears the present ones. */
+    @Test
+    public void fault9_oldBackupWithoutInputMethodKeepsThePresentOne() throws Exception {
+        withInputMethodInUse("custom", prefs -> {
+            Map<String, ?> all = prefs.getAll();
+            try {
+                assertTrue(prefs.edit().putString("keyboard_state", "0;6").commit());
+                java.util.HashMap<String, Object> old = new java.util.HashMap<>();
+                old.put("auto_cap", true);
+                File file = new File(dir, "old-settings");
+                try (java.io.ObjectOutputStream output = new java.io.ObjectOutputStream(new FileOutputStream(file))) {
+                    output.writeObject(old);
+                }
+
+                server.restoreDefaultSharedPreference(file);
+
+                assertTrue(prefs.getBoolean("auto_cap", false));
+                assertEquals("custom", prefs.getString("keyboard_list", null));
+                assertEquals("0;6", prefs.getString("keyboard_state", null));
+            } finally {
+                putBack(prefs, all);
+            }
+        });
+    }
+
+    private interface WithPreferences {
+        void run(SharedPreferences prefs) throws Exception;
+    }
+
+    private void withInputMethodInUse(String code, WithPreferences test) throws Exception {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String before = prefs.getString("keyboard_list", null);
+        try {
+            assertTrue(prefs.edit().putString("keyboard_list", code).commit());
+            test.run(prefs);
         } finally {
             prefs.edit().putString("keyboard_list", before).commit();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void putBack(SharedPreferences prefs, Map<String, ?> all) {
+        SharedPreferences.Editor editor = prefs.edit().clear();
+        for (Map.Entry<String, ?> entry : all.entrySet()) {
+            Object value = entry.getValue();
+            if (value instanceof Boolean) editor.putBoolean(entry.getKey(), (Boolean) value);
+            else if (value instanceof Integer) editor.putInt(entry.getKey(), (Integer) value);
+            else if (value instanceof Long) editor.putLong(entry.getKey(), (Long) value);
+            else if (value instanceof Float) editor.putFloat(entry.getKey(), (Float) value);
+            else if (value instanceof String) editor.putString(entry.getKey(), (String) value);
+            else if (value instanceof java.util.Set) editor.putStringSet(entry.getKey(), (java.util.Set<String>) value);
+        }
+        editor.commit();
     }
 
     // ---------------------------------------------------------------- what must be true after a refusal
