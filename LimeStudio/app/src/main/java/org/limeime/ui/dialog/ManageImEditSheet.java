@@ -99,7 +99,7 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_delete_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && record != null) {
-                        hostFragment.removeRecord(record.getIdAsInt());
+                        hostFragment.removeRecord(record);
                     }
                     dismiss();
                 })
@@ -120,7 +120,7 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_update_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && record != null) {
-                        hostFragment.updateRecord(record.getIdAsInt(), code, score, word);
+                        hostFragment.updateRecord(record, code, score, word);
                     }
                     dismiss();
                 })

@@ -713,16 +713,16 @@ final class LimeDB {
             switch mutation {
             case let .addMapping(table, code, word, score):
                 return try addMapping(table: table, code: code, word: word, score: score, db: db)
-            case let .updateMapping(table, id, code, word, score):
-                return try updateMapping(table: table, id: id, code: code, word: word, score: score, db: db)
-            case let .deleteMapping(table, id):
-                return try deleteMapping(table: table, id: id, db: db)
+            case let .updateMapping(table, id, old, code, word, score):
+                return try updateMapping(table: table, id: id, code: code, word: word, score: score, old: old, db: db)
+            case let .deleteMapping(table, id, old):
+                return try deleteMapping(table: table, id: id, old: old, db: db)
             case let .addRelated(parentWord, childWord, score):
                 return try addRelated(parentWord: parentWord, childWord: childWord, score: score, db: db)
-            case let .updateRelated(id, parentWord, childWord, score):
-                return try updateRelated(id: id, parentWord: parentWord, childWord: childWord, score: score, db: db)
-            case let .deleteRelated(id):
-                return try deleteRelated(id: id, db: db)
+            case let .updateRelated(id, old, parentWord, childWord, score):
+                return try updateRelated(id: id, old: old, parentWord: parentWord, childWord: childWord, score: score, db: db)
+            case let .deleteRelated(id, old):
+                return try deleteRelated(id: id, old: old, db: db)
             case let .clearTable(table):
                 return try clearEditorTable(table, db: db)
             }
@@ -808,19 +808,11 @@ final class LimeDB {
     }
 
     private func updateMapping(table: String, id: String, code: String, word: String, score: Int,
-                               db: Database) throws -> EditorMutationResult {
+                               old: LimeRecord?, db: Database) throws -> EditorMutationResult {
         try validateMappingKey(table: table, code: code, word: word)
         guard let rowID = Int64(id) else { throw DBServerError.invalidEditorMutation("invalid row id") }
         try ensureMappingTable(table, db: db)
-        guard let old = try Row.fetchOne(db,
-                                         sql: "SELECT code, word FROM \(table) WHERE _id = ? AND word IS NOT NULL LIMIT 1",
-                                         arguments: [rowID]),
-              let oldCode = old["code"] as String?,
-              let oldWord = old["word"] as String?,
-              !oldCode.isEmpty,
-              !oldWord.isEmpty else {
-            throw DBServerError.recordNotFound(id)
-        }
+        let (oldCode, oldWord) = try wordOfMapping(table: table, id: id, old: old, db: db)
 
         let oldCount = try logicalMappingCount(table: table, code: oldCode, word: oldWord, db: db)
         let sameKey = oldCode == code && oldWord == word
@@ -854,18 +846,24 @@ final class LimeDB {
         return EditorMutationResult(rowID: rowID, affectedRows: max(oldCount, db.changesCount))
     }
 
-    private func deleteMapping(table: String, id: String, db: Database) throws -> EditorMutationResult {
+    private func wordOfMapping(table: String, id: String, old: LimeRecord?, db: Database) throws -> (String, String) {
+        if let old {
+            guard try logicalMappingCount(table: table, code: old.code, word: old.word, db: db) > 0 else {
+                throw DBServerError.recordNotFound(id)
+            }
+            return (old.code, old.word)
+        }
         guard let rowID = Int64(id) else { throw DBServerError.invalidEditorMutation("invalid row id") }
-        guard isValidMappingEditorTable(table) else { throw LimeDBError.invalidTableName(table) }
-        guard let old = try Row.fetchOne(db,
-                                         sql: "SELECT code, word FROM \(table) WHERE _id = ? AND word IS NOT NULL LIMIT 1",
-                                         arguments: [rowID]),
-              let oldCode = old["code"] as String?,
-              let oldWord = old["word"] as String?,
-              !oldCode.isEmpty,
-              !oldWord.isEmpty else {
+        guard let row = try Row.fetchOne(db, sql: "SELECT code, word FROM \(table) WHERE _id = ?", arguments: [rowID]),
+              let code = row["code"] as String?, let word = row["word"] as String?, !code.isEmpty, !word.isEmpty else {
             throw DBServerError.recordNotFound(id)
         }
+        return (code, word)
+    }
+
+    private func deleteMapping(table: String, id: String, old: LimeRecord?, db: Database) throws -> EditorMutationResult {
+        guard isValidMappingEditorTable(table) else { throw LimeDBError.invalidTableName(table) }
+        let (oldCode, oldWord) = try wordOfMapping(table: table, id: id, old: old, db: db)
         try db.execute(sql: "DELETE FROM \(table) WHERE code = ? AND word = ? AND word IS NOT NULL",
                        arguments: [oldCode, oldWord])
         let affected = db.changesCount
@@ -891,18 +889,25 @@ final class LimeDB {
         return EditorMutationResult(rowID: rowID, affectedRows: 1)
     }
 
-    private func updateRelated(id: Int64, parentWord: String, childWord: String, score: Int,
-                               db: Database) throws -> EditorMutationResult {
-        try validateRelatedKey(parentWord: parentWord, childWord: childWord)
-        guard let old = try Row.fetchOne(db,
-                                         sql: "SELECT pword, cword FROM related WHERE _id = ? AND cword IS NOT NULL LIMIT 1",
-                                         arguments: [id]),
-              let oldParent = old["pword"] as String?,
-              let oldChild = old["cword"] as String?,
-              !oldParent.isEmpty,
-              !oldChild.isEmpty else {
+    private func wordsOfRelated(id: Int64, old: Related?, db: Database) throws -> (String, String) {
+        if let old {
+            guard try logicalRelatedCount(parentWord: old.parentWord, childWord: old.childWord, db: db) > 0 else {
+                throw DBServerError.recordNotFound("\(id)")
+            }
+            return (old.parentWord, old.childWord)
+        }
+        guard let row = try Row.fetchOne(db, sql: "SELECT pword, cword FROM related WHERE _id = ?", arguments: [id]),
+              let parent = row["pword"] as String?, let child = row["cword"] as String?,
+              !parent.isEmpty, !child.isEmpty else {
             throw DBServerError.recordNotFound("\(id)")
         }
+        return (parent, child)
+    }
+
+    private func updateRelated(id: Int64, old: Related?, parentWord: String, childWord: String, score: Int,
+                               db: Database) throws -> EditorMutationResult {
+        try validateRelatedKey(parentWord: parentWord, childWord: childWord)
+        let (oldParent, oldChild) = try wordsOfRelated(id: id, old: old, db: db)
         let oldCount = try logicalRelatedCount(parentWord: oldParent, childWord: oldChild, db: db)
         let sameKey = oldParent == parentWord && oldChild == childWord
         let newKeyVacant = try logicalRelatedCount(parentWord: parentWord, childWord: childWord, db: db) == 0
@@ -931,16 +936,8 @@ final class LimeDB {
         return EditorMutationResult(rowID: id, affectedRows: max(oldCount, db.changesCount))
     }
 
-    private func deleteRelated(id: Int64, db: Database) throws -> EditorMutationResult {
-        guard let old = try Row.fetchOne(db,
-                                         sql: "SELECT pword, cword FROM related WHERE _id = ? AND cword IS NOT NULL LIMIT 1",
-                                         arguments: [id]),
-              let oldParent = old["pword"] as String?,
-              let oldChild = old["cword"] as String?,
-              !oldParent.isEmpty,
-              !oldChild.isEmpty else {
-            throw DBServerError.recordNotFound("\(id)")
-        }
+    private func deleteRelated(id: Int64, old: Related?, db: Database) throws -> EditorMutationResult {
+        let (oldParent, oldChild) = try wordsOfRelated(id: id, old: old, db: db)
         try db.execute(sql: "DELETE FROM related WHERE pword = ? AND cword = ? AND cword IS NOT NULL",
                        arguments: [oldParent, oldChild])
         let affected = db.changesCount

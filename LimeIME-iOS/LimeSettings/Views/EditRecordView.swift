@@ -105,7 +105,7 @@ struct EditRecordView: View {
     private func saveRecord() {
         Task {
             let result = await manageImController.updateRecord(
-                table: tableName, id: record.id, code: code, word: word, score: score)
+                table: tableName, id: record.id, old: record, code: code, word: word, score: score)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()
@@ -117,8 +117,12 @@ struct EditRecordView: View {
 
     private func deleteRecord() {
         Task {
-            _ = await manageImController.deleteRecord(table: tableName, id: record.id)
-            presentationMode.wrappedValue.dismiss()
+            switch await manageImController.deleteRecord(table: tableName, id: record.id, old: record) {
+            case .success:
+                presentationMode.wrappedValue.dismiss()
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

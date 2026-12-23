@@ -67,13 +67,13 @@ public class ManageRelatedDeletionRefreshTest {
         setField(fragment, "relatedlist", source);
         setField(fragment, "manageImController", controller);
 
-        fragment.removeRelated(1);
+        fragment.removeRelated(source.get(0));
 
         assertEquals(
                 "The current page must remain unchanged until the controller supplies a new snapshot",
                 2,
                 source.size());
-        Mockito.verify(controller).deleteRelatedPhrase(1);
+        Mockito.verify(controller).deleteRelatedPhrase(source.get(0));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

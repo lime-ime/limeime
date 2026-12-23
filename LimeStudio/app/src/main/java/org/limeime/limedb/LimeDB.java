@@ -571,6 +571,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         Record record = new Record();
         record.setId(getCursorString(cursor, LIME.DB_COLUMN_ID));
         record.setCode(getCursorString(cursor, LIME.DB_COLUMN_CODE));
+        record.setCodeorig(getCursorString(cursor, LIME.DB_COLUMN_CODE)); // getCode() makes it lower case.
         record.setCode3r(getCursorString(cursor, LIME.DB_COLUMN_CODE3R));
         record.setWord(getCursorString(cursor, LIME.DB_COLUMN_WORD));
         record.setRelated(getCursorString(cursor, LIME.DB_COLUMN_RELATED));

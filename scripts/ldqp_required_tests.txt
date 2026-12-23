@@ -205,3 +205,9 @@ android-search DataSafetyTest/export_thatFailsLeavesNoFileAndSaysSo
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
 ios-unit DataSafetyTest/testExportsOneAfterTheOtherAreComplete
 ios-unit DataSafetyTest/testExportThatFailsLeavesNoFile
+
+# Not LD/QP: a page that was open before a restore changes only its own row
+android-search DataSafetyTest/openPage_changesOnlyItsOwnPair
+android-search DataSafetyTest/openPage_changesOnlyItsOwnWord
+ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnPair
+ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnWord

@@ -47,5 +47,9 @@ public interface ManageRelatedView extends ViewUpdateListener {
      * Refreshes the phrase list display.
      */
     void refreshPhraseList();
+
+    /** The last change is not saved: the pair is gone, or the database is in use. */
+    default void onUnchanged() {
+    }
 }
 
