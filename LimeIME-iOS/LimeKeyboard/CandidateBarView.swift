@@ -942,8 +942,7 @@ final class CandidateBarView: UIView {
 
         if isSelected {
             // Full opacity also for the composing code (mirrors mColorComposingCodeHighlight).
-            button.setTitleColor(LayoutMetrics.CandidateBar.pillText(theme: theme, barText: effectiveCandiText),
-                                 for: .normal)
+            button.setTitleColor(LayoutMetrics.CandidateBar.pillText, for: .normal)
         } else if isComposingCode {
             button.setTitleColor(
                 effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha),
