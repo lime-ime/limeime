@@ -969,6 +969,19 @@ public class LIMEBaseKeyboard {
         return mTotalHeight;
     }
 
+    /** Stretches or shrinks the rows, so that the keyboard gets this height. */
+    public void fitHeight(int height) {
+        if (height <= 0 || mTotalHeight <= 0 || height == mTotalHeight) return;
+        final float scale = (float) height / mTotalHeight;
+        for (Key key : mKeys) {
+            int bottom = Math.round((key.y + key.height) * scale);
+            key.y = Math.round(key.y * scale);
+            key.height = bottom - key.y;
+        }
+        mTotalHeight = height;
+        mGridNeighbors = null;
+    }
+
     public int getMinWidth() {
         return mTotalWidth;
     }
