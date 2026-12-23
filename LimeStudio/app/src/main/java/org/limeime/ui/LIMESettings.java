@@ -236,6 +236,7 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         // Don't process intent in onCreate during tests to avoid blocking startActivitySync()
         if (!isRunningInTestMode()) {
             intentHandler.processIntent(getIntent());
+            showDamageNotice();
         }
 
         String versionStr = "";
@@ -263,6 +264,16 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
             mLIMEPref.setParameter("current_version", versionStr);
         }
 
+    }
+
+    /** LIME starts with the default database if its own is damaged. The user must know why the words are gone. */
+    private void showDamageNotice() {
+        if (!DBServer.hasDamageNotice(this)) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(R.string.database_damaged_notice)
+                .setCancelable(false)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> DBServer.clearDamageNotice(this))
+                .show();
     }
 
     public static boolean shouldShowInitialHelpDialog(String currentVersion, String versionStr) {

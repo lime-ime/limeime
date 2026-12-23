@@ -123,6 +123,16 @@ public class  DBServer {
 		return instance;
 	}
 
+	/** See {@link LimeDB#hasDamageNotice(Context)} */
+	public static boolean hasDamageNotice(Context context) {
+		return LimeDB.hasDamageNotice(context);
+	}
+
+	/** See {@link LimeDB#clearDamageNotice(Context)} */
+	public static void clearDamageNotice(Context context) {
+		LimeDB.clearDamageNotice(context);
+	}
+
 	/**
 	 * Get the singleton instance if already initialized.
 	 * Use this when you're certain the instance has been created.

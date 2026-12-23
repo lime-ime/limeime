@@ -205,11 +205,13 @@ final class LimeDatabaseFile {
     }
 
     /**
-     * Moves a damaged {@code lime.db} away. There is never more than one such file. It is not in the
-     * folder of the databases, so that the backup of Android does not get twice the size.
+     * Moves a damaged {@code lime.db} away, before LIME starts with the default one. The first damaged file
+     * has the words of the user, so it always stays. Of later ones, only the newest is kept. They are not in
+     * the folder of the databases, so that the backup of Android does not get twice the size.
      */
     static boolean setAside(Context context, File live) {
         File damaged = new File(context.getNoBackupFilesDir(), live.getName() + ".damaged");
+        if (damaged.exists()) damaged = new File(damaged.getPath() + "2");
         deleteSideFiles(damaged);
         if (!live.renameTo(damaged)) {
             Log.e(TAG, "Cannot move " + live);
@@ -220,6 +222,19 @@ final class LimeDatabaseFile {
             if (file.exists() && !file.renameTo(new File(damaged.getPath() + suffix))) Log.w(TAG, "Cannot move " + file);
         }
         return true;
+    }
+
+    /** This file exists until the user has seen that LIME started with the default database. */
+    static File damageNotice(Context context) {
+        return new File(context.getNoBackupFilesDir(), "database_damaged_notice");
+    }
+
+    static void leaveDamageNotice(Context context) {
+        try {
+            if (!damageNotice(context).createNewFile()) Log.i(TAG, "The user has not seen the last notice yet");
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot leave a notice about the damaged database", e);
+        }
     }
 
     static void copy(InputStream input, OutputStream output) throws IOException {
