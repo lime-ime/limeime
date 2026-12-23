@@ -539,8 +539,9 @@ private func validateRestoreArchive(_ url: URL) throws {
             let ratio = Double(entry.uncompressedSize) / Double(entry.compressedSize)
             if ratio > maxRestoreCompressionRatio { throw DBServerError.zipBombDetected }
         }
-        let components = entry.path.split(separator: "/", omittingEmptySubsequences: true)
-        if entry.path.isEmpty || entry.path.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
+        let name = DBServer.backupEntryName(entry.path)
+        let components = name.split(separator: "/", omittingEmptySubsequences: true)
+        if name.isEmpty || name.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
             throw DBServerError.unsafeZipEntry(entry.path)
         }
     }
