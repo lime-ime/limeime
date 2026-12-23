@@ -4235,6 +4235,37 @@ final class LimeDB {
                 code3r    TEXT
             )
         """)
+        try LimeDB.ensureCodeIndexes(tableName, in: db)
+    }
+
+    /// The shipped database has these tables without an index, so every search read all their rows.
+    static let tablesShippedWithoutIndex = ["cj5", "ecj", "wb"]
+
+    /// Creates the missing indexes for a search by code. The order of the candidates does not depend on them: every
+    /// search ends its order with `_id`. The tables have indexes with different names, so this looks at the columns.
+    static func ensureCodeIndexes(_ table: String, in db: Database) throws {
+        let columns = try Row.fetchAll(db, sql: "PRAGMA main.table_info(\"\(table)\")").compactMap { $0["name"] as String? }
+        let indexed = try Row.fetchAll(db, sql: "PRAGMA main.index_list(\"\(table)\")").compactMap { index -> String? in
+            guard let name = index["name"] as String? else { return nil }
+            return try Row.fetchOne(db, sql: "PRAGMA main.index_info(\"\(name)\")")?["name"]
+        }
+        // Only phonetic is searched without tones.
+        for column in table == "phonetic" ? ["code", "code3r"] : ["code"]
+        where columns.contains(column) && !indexed.contains(column) {
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS main.\"\(table)_idx_\(column)\" ON \"\(table)\" (\(column))")
+        }
+    }
+
+    /// For databases that exist already. It writes, so the keyboard must not call it when it opens.
+    func createMissingCodeIndexes() {
+        guard !checkDBConnection() else { return }
+        do {
+            try dbQueue.write { db in
+                for table in LimeDB.tablesShippedWithoutIndex { try LimeDB.ensureCodeIndexes(table, in: db) }
+            }
+        } catch {
+            NSLog("LimeDB: creating the missing indexes failed: \(error)")
+        }
     }
 
     // MARK: - Import: separate-connection copy (was ATTACH DATABASE)
