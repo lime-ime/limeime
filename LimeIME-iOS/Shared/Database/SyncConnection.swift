@@ -387,24 +387,27 @@ enum DatabaseFile {
         }
     }
 
-    /// The same for the keyboard. Two keyboards can run at the same time, so a new copy may still be in use.
-    static func deleteOldCopiesOfKeyboard(hot: URL, appGroup: URL?, olderThan age: TimeInterval = 600) {
-        deleteFiles(in: hot, olderThan: age) {
+    /// The same for the keyboard. Two keyboards can run at the same time, so a copy of the last ten minutes may
+    /// still be in use.
+    static func deleteOldCopiesOfKeyboard(hot: URL, appGroup: URL?, now: Date = Date()) {
+        let limit = now.addingTimeInterval(-600)
+        deleteFiles(in: hot, before: limit) {
             $0.hasPrefix(".hot-rebuild.") || $0.hasPrefix("lime.db.sync_tmp") || $0.hasPrefix("lime.db.default_tmp")
         }
         guard let appGroup else { return }
-        deleteFiles(in: SyncPaths.outboxDir(appGroup), olderThan: age) {
+        deleteFiles(in: SyncPaths.outboxDir(appGroup), before: limit) {
             $0.hasPrefix(".backup.") && $0.contains(".limedb.tmp")
         }
     }
 
-    private static func deleteFiles(in folder: URL, olderThan age: TimeInterval = 0, where isOwn: (String) -> Bool) {
+    private static func deleteFiles(in folder: URL, before limit: Date? = nil, where isOwn: (String) -> Bool) {
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where isOwn(name) {
             let url = folder.appendingPathComponent(name)
-            if age > 0 {
-                guard let changed = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
-                      changed.timeIntervalSinceNow < -age else { continue }
+            if let limit {
+                // A copy keeps the modification date of its source. This date is the one of the copy itself.
+                guard let changed = try? url.resourceValues(forKeys: [.attributeModificationDateKey])
+                        .attributeModificationDate, changed < limit else { continue }
             }
             try? fm.removeItem(at: url)
         }

@@ -472,13 +472,18 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(app.filter(exists), [])
         XCTAssertEqual(keyboard.filter(exists), keyboard)
 
-        // The other keyboard may be working on a new one.
-        LimeIME.DatabaseFile.deleteOldCopiesOfKeyboard(hot: hotDir, appGroup: coldDir)
-        XCTAssertEqual(keyboard.filter(exists), keyboard)
+        // The other keyboard may be working on a new one. A copy has the date of its source, which can be old.
+        let source = try file("source.db", Data("x".utf8))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: source.path)
         for url in keyboard {
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: url.path)
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.copyItem(at: source, to: url)
+            let date = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+            XCTAssertLessThan(try XCTUnwrap(date).timeIntervalSinceNow, -3000, "the copy must look old")
         }
         LimeIME.DatabaseFile.deleteOldCopiesOfKeyboard(hot: hotDir, appGroup: coldDir)
+        XCTAssertEqual(keyboard.filter(exists), keyboard)
+        LimeIME.DatabaseFile.deleteOldCopiesOfKeyboard(hot: hotDir, appGroup: coldDir, now: Date(timeIntervalSinceNow: 3600))
         XCTAssertEqual(keyboard.filter(exists), [])
         XCTAssertEqual(others.filter(exists), others)
         try assertUserDataComplete()
