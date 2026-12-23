@@ -7670,7 +7670,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * Replaces the whole database with a restored file. The file is checked first and brought to the
      * present version. It must be in the folder of the database, and it is gone afterwards.
      *
-     * @throws LimeFileException if the file cannot be used. The present database is then untouched.
+     * @throws LimeFileException if the file cannot be used. The present database is then untouched. Only with
+     *                           {@code error_restore_not_opened}, the new file is in place already.
      * @throws IOException if the file cannot be put in place. The present database is then still complete.
      */
     public void restoreFrom(File copy) throws IOException {
@@ -7704,7 +7705,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 unHoldDBConnection();
             }
         }
-        if (!opened) throw new IOException("cannot open the new database");
+        if (!opened) throw new LimeFileException(R.string.error_restore_not_opened, "cannot open the new database");
         ensureCurrentDatabase();
     }
 
