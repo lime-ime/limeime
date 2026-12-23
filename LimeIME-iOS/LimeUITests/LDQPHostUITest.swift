@@ -444,7 +444,8 @@ final class LDQPHostUITest: XCTestCase {
                 XCTAssertTrue(waitUntil(8) { (try? self.query(codes))?.map(\.code) == [learned] }, "learned code of \(word)")
             }
             // A first tone builds its own phrase, and the next space picks it.
-            for (input, word) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年")] {
+            for (input, word) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年"),
+                                  ("ej/ d9 n94", "公開賽"), ("zo c;6mp6", "飛行員")] {
                 let before = text()
                 type(input)
                 XCTAssertEqual(candidates().first, word, input)

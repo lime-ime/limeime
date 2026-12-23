@@ -657,7 +657,10 @@ public class SearchServer {
 
                 // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
                 // Otherwise the order depends on how many searches fast typing skipped.
-                int highestScore = 0, highestRelatedScore = 0, i = 0, highestScoreIndex = -1;
+                int highestScore = 0, i = 0, highestScoreIndex = -1;
+                // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
+                int bestKnown = 0;
+                int[] highestRelatedScores = new int[3];
                 //iterate all previous exact match mapping and check for exact match on remaining code.
                 List<List<Pair<Mapping, String>>> suggestionLoLSnapShot = new LinkedList<>(suggestionLoL);
                 for (List<Pair<Mapping, String>> suggestionList : suggestionLoLSnapShot) {
@@ -715,23 +718,30 @@ public class SearchServer {
                                 //verify if the new phrase is in related table.
                                 // check up to four characters phrase 1-3, 1-2 , 1-1
                                 Mapping relatedMapping = null;
+                                int known = 0;
                                 for (int k = ((phraseLen < 4) ? phraseLen - 1 : 3); k > 0; k--) {
                                     String[] relatedWords = splitRelatedPhraseTail(phrase, k);
                                     String pword = relatedWords[0];
                                     String cword = relatedWords[1];
                                     relatedMapping = dbadapter.isRelatedPhraseExist(pword, cword);
-                                    if (relatedMapping != null) break;
+                                    if (relatedMapping != null) {
+                                        known = k == phraseLen - 1 ? 2 : 1;
+                                        break;
+                                    }
                                 }
+                                // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
+                                if (known == 1 && bestKnown == 2) continue;
                                 if (relatedMapping != null
-                                        && relatedMapping.getBasescore() >= highestRelatedScore
-                                        && isBetter(averageScore + SCORE_ADJUSTMENT_INCREMENT, highestScore, tieWins)
-                                        ) {
+                                        && (known == 2 && bestKnown == 1
+                                        || relatedMapping.getBasescore() >= highestRelatedScores[known]
+                                        && isBetter(averageScore + SCORE_ADJUSTMENT_INCREMENT, highestScore, tieWins))) {
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
                                     suggestMapping.setCode(phraseCode);
                                     suggestMapping.setWord(phrase);
-                                    highestRelatedScore = relatedMapping.getBasescore();
-                                    suggestMapping.setScore(highestRelatedScore);
+                                    bestKnown = known;
+                                    highestRelatedScores[known] = relatedMapping.getBasescore();
+                                    suggestMapping.setScore(relatedMapping.getBasescore());
                                     highestScore = (averageScore + SCORE_ADJUSTMENT_INCREMENT);
                                     suggestMapping.setBasescore(highestScore * phraseLen);
                                     List<Pair<Mapping, String>> newSuggestionList = new LinkedList<>(seedSuggestionList);
@@ -741,10 +751,10 @@ public class SearchServer {
                                     tieWins = false;
                                     if (DEBUG || dumpRunTimeSuggestion)
                                         Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase verified from related table ="
-                                                + phrase + ", basescore from related table = " + highestRelatedScore + " " +
+                                                + phrase + ", basescore from related table = " + relatedMapping.getBasescore() + " " +
                                                 ", new average score = " + highestScore + " , highestScoreIndex = " + highestScoreIndex+ ", time elapsed =" + (System.currentTimeMillis() - startTime));
-                                } else if (//highestRelatedScore == 0 &&// no mapping is verified from related table
-                                        isBetter(averageScore, highestScore, tieWins)) {
+                                } else if (isBetter(averageScore, highestScore, tieWins)) {
+                                    bestKnown = known;
                                     Mapping suggestMapping = new Mapping();
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
                                     suggestMapping.setCode(phraseCode);

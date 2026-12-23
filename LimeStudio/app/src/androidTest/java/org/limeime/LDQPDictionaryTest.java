@@ -318,6 +318,18 @@ public class LDQPDictionaryTest {
         });
     }
 
+    /** Owner decision: a phrase that the related table knows comes before a phrase of which it knows only the tail. */
+    @Test(timeout = 120000)
+    public void knownPhraseComesBeforeKnownTail() throws Exception {
+        withStandardTable(server -> {
+            for (String[] input : new String[][]{{"ej/ d9 n94", "公開賽"}, {"zo c;6mp6", "飛行員"}, {"ej/ ej/40 fm06", "公共安全"}}) {
+                List<Mapping> rows = typeKeys(server, input[0], "");
+                assertEquals(input[0], input[1], rows.get(0).getWord());
+                assertEquals(input[0] + " is highlighted", 1, highlighted(input[0], rows));
+            }
+        });
+    }
+
     private interface ServerTest { void run(SearchServer server) throws Exception; }
 
     /** Database/phonetic.zip has no phrases. */

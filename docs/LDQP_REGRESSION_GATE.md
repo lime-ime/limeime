@@ -74,9 +74,13 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | U2 | A first tone in the phrase that LIME builds: `wk4fm` and a space gave 特去, `w9 vu84` gave 大下. The released code has both right, a first fix of U1 broke them | Host `testSpaceKeepsRuntimePhrase`, `testDictionaryFirstToneBuildsTheRuntimePhrase` | Host `spaceKeepsRuntimePhrase`, `firstToneBuildsTheRuntimePhrase` |
 | U4 | After a space that is no first tone the phrase that LIME builds was first but not highlighted, so the second space committed the typed keys. The fix of U1 caused it | Same tests as U1 | Same tests as U1 |
 | U5 | After a forgotten first tone, Backspace and fast typing, the phrase was missing for one key: `tj g` after `tjg` | `testDictionaryFirstToneBuildsTheRuntimePhrase` | `firstToneBuildsTheRuntimePhrase` |
+| O5 | LIME built 工開賽 before 公開賽 and 非行員 before 飛行員: a phrase with a known tail came before a phrase that the related table knows | Host `testSpaceKeepsRuntimePhrase`, `testDictionaryKnownPhraseComesBeforeKnownTail` | Host `spaceKeepsRuntimePhrase`, `knownPhraseComesBeforeKnownTail` |
 | U3 | The phrases of the old input method could survive a change of the method | Not affected | `tableSwitchDropsRuntimePhrases` |
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch` | Not affected: the methods are synchronized |
+
+Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
+`s83`, `so3` and `u.3`, and the related table knows 那個人 but only the tail 個人 of the other two.
 
 ## Order of the candidates
 
