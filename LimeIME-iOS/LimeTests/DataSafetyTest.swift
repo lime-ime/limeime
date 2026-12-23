@@ -880,6 +880,19 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try tableRows(coldURL), ["xyz|別|4"] + userTable)
     }
 
+    /// The word or the pair was picked while the edit page was open. The user changes only the text.
+    func testOpenPageKeepsAScoreThatGrew() throws {
+        let word = LimeIME.LimeRecord(id: try strings("SELECT CAST(_id AS TEXT) FROM custom", in: coldURL)[0], code: "zzq", word: "測試", score: 7)
+        let id = try XCTUnwrap(Int64(strings("SELECT CAST(_id AS TEXT) FROM related WHERE cword = '姆'", in: coldURL)[0]))
+        let pair = LimeIME.Related(id: id, parentWord: "萊", childWord: "姆", score: 9, baseScore: 0)
+        try execute("UPDATE custom SET score = 12; UPDATE related SET score = 15 WHERE cword = '姆'", in: coldURL)
+
+        _ = try server.performEditorMutation(.updateMapping(table: "custom", id: word.id, old: word, code: "zzx", word: "測試", score: 7))
+        _ = try server.performEditorMutation(.updateRelated(id: id, old: pair, parentWord: "萊", childWord: "塢", score: 9))
+        XCTAssertEqual(try tableRows(coldURL), ["zzx|測試|12"])
+        XCTAssertEqual(try relatedRows(coldURL), ["萊加|0", "萊塢|15"])
+    }
+
     private func assertUnchanged(_ change: @autoclosure () throws -> Any, line: UInt = #line) {
         XCTAssertThrowsError(try change(), "the user must know that nothing was saved", line: line) {
             guard case LimeIME.DBServerError.recordNotFound = $0 else { return XCTFail("\($0)", line: line) }

@@ -239,6 +239,7 @@ struct RecordListView: View {
 
     private func deleteRecord(_ record: LimeRecord) {
         guard canEdit else { return }
+        statusMessage = ""
         Task {
             if case .failure(let error) = await manageImController.deleteRecord(table: tableName, id: record.id, old: record) {
                 statusMessage = error.localizedDescription

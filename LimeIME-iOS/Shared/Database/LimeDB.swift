@@ -816,13 +816,14 @@ final class LimeDB {
 
         let oldCount = try logicalMappingCount(table: table, code: oldCode, word: oldWord, db: db)
         let sameKey = oldCode == code && oldWord == word
+        // The word can have been picked while the page was open, so an unchanged score stays as it is now.
         let newKeyVacant = try logicalMappingCount(table: table, code: code, word: word, db: db) == 0
         if sameKey || newKeyVacant {
             try db.execute(sql: """
                 UPDATE \(table)
-                SET code = ?, word = ?, score = ?
+                SET code = ?, word = ?, score = coalesce(?, score)
                 WHERE code = ? AND word = ? AND word IS NOT NULL
-                """, arguments: [code, word, score, oldCode, oldWord])
+                """, arguments: [code, word, score == old?.score ? nil : score, oldCode, oldWord])
         } else {
             try db.execute(sql: "DELETE FROM \(table) WHERE code = ? AND word = ? AND word IS NOT NULL",
                            arguments: [oldCode, oldWord])
@@ -914,9 +915,9 @@ final class LimeDB {
         if sameKey || newKeyVacant {
             try db.execute(sql: """
                 UPDATE related
-                SET pword = ?, cword = ?, score = ?
+                SET pword = ?, cword = ?, score = coalesce(?, score)
                 WHERE pword = ? AND cword = ? AND cword IS NOT NULL
-                """, arguments: [parentWord, childWord, score, oldParent, oldChild])
+                """, arguments: [parentWord, childWord, score == old?.score ? nil : score, oldParent, oldChild])
         } else {
             try db.execute(sql: "DELETE FROM related WHERE pword = ? AND cword = ? AND cword IS NOT NULL",
                            arguments: [oldParent, oldChild])

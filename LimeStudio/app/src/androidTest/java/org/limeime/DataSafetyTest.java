@@ -1,9 +1,13 @@
 package org.limeime;
 
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
@@ -21,8 +25,13 @@ import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
 
+import android.widget.TextView;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 import androidx.core.content.ContextCompat;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -39,11 +48,18 @@ import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.LimeDB;
+import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
+import org.limeime.ui.dialog.ManageImAddSheet;
+import org.limeime.ui.dialog.ManageImEditSheet;
+import org.limeime.ui.dialog.ManageRelatedAddSheet;
+import org.limeime.ui.dialog.ManageRelatedEditSheet;
 import org.limeime.ui.view.LIMESettingsView;
+import org.limeime.ui.view.ManageImFragment;
 import org.limeime.ui.view.ManageImView;
+import org.limeime.ui.view.ManageRelatedFragment;
 import org.limeime.ui.view.ManageRelatedView;
 
 import java.io.ByteArrayInputStream;
@@ -1388,6 +1404,103 @@ public class DataSafetyTest {
         page.addRecord(TABLE, "new", "新", 1);
         assertFalse(unchanged[0]);
         assertEquals(Arrays.asList("new|新|1", "zzq|測試|7"), words());
+    }
+
+    /** The word is picked, or the pair is there twice, while the page is open. */
+    @Test
+    public void openPage_keepsANewScoreAndDeletesAPairThatIsThereTwice() {
+        SearchServer search = new SearchServer(context);
+        ManageImController page = new ManageImController(search);
+        Record word = search.getRecords(TABLE, "測試", false, 0, 0).get(0);
+        Related pair = new Related(), withoutFirst = new Related();
+        pair.setId(rows("select _id from related where pword='萊' and cword='姆'").get(0));
+        pair.setPword("萊");
+        pair.setCword("姆");
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("update custom set score=12 where code='zzq'");
+            db.execSQL("insert into related (pword, cword, score, basescore) values ('萊', '姆', 0, 5), (null, '甲乙', 1, 0)");
+        }
+
+        page.updateRecord(TABLE, word, "zzx", "測試", word.getScore());
+        assertEquals(Collections.singletonList("zzx|測試|12"), words());
+        page.deleteRelatedPhrase(pair);
+        assertEquals(Collections.singletonList("加|0|0"), pairsOfTheTest());
+
+        withoutFirst.setId(rows("select _id from related where pword is null and cword='甲乙'").get(0));
+        withoutFirst.setPword("");
+        withoutFirst.setCword("甲乙");
+        page.deleteRelatedPhrase(withoutFirst);
+        assertEquals(Collections.singletonList("0"), rows("select count(*) from related where cword='甲乙'"));
+    }
+
+    /** The dialog for a word of another app shows a success only for true. */
+    @Test
+    public void add_saysIfNothingWasSaved() {
+        ManageImController page = new ManageImController(new SearchServer(context));
+        datasource.holdDBConnection();
+        try {
+            assertFalse(page.addRecord(TABLE, "new", "新", 1));
+            assertFalse(page.addRelatedPhrase("萊", "丙丁", 1));
+        } finally {
+            datasource.unHoldDBConnection();
+        }
+        assertUserDataComplete();
+        assertTrue(page.addRecord(TABLE, "new", "新", 1));
+        assertTrue(page.addRelatedPhrase("萊", "丙丁", 1));
+        assertTrue("the pair is there already", page.addRelatedPhrase("萊", "丙丁", 1));
+    }
+
+    /** After a turn of the phone Android makes the page and the sheet again. The entry of the user must not be lost. */
+    @Test
+    public void openSheet_savesTheEntryAfterATurnOfThePhone() {
+        datasource.addOrUpdateMappingRecord(TABLE, "ABC", "大寫", 3);
+        SearchServer search = new SearchServer(context);
+        ManageImEditSheet editWord = ManageImEditSheet.newInstance();
+        ManageImFragment page = ManageImFragment.newInstance(1, TABLE);
+        editWord.setFragment(page, search.getRecords(TABLE, "大寫", false, 0, 0).get(0));
+        saveAfterATurn(page, editWord, true, R.id.edt_word, "轉");
+        assertEquals(Arrays.asList("ABC|轉|3", "zzq|測試|7"), words());
+
+        ManageImAddSheet addWord = ManageImAddSheet.newInstance();
+        page = ManageImFragment.newInstance(1, TABLE);
+        addWord.setFragment(page);
+        saveAfterATurn(page, addWord, false, R.id.edt_code, "new", R.id.edt_word, "新");
+        assertEquals(Arrays.asList("ABC|轉|3", "new|新|0", "zzq|測試|7"), words());
+
+        ManageRelatedEditSheet editPair = ManageRelatedEditSheet.newInstance();
+        ManageRelatedFragment pairs = ManageRelatedFragment.newInstance(1);
+        Related pair = null;
+        for (Related related : search.searchRelatedForManagement("萊", 100, 0)) if ("姆".equals(related.getCword())) pair = related;
+        editPair.setFragment(pairs, pair);
+        saveAfterATurn(pairs, editPair, true, R.id.edt_related, "甲乙");
+        ManageRelatedAddSheet addPair = ManageRelatedAddSheet.newInstance();
+        pairs = ManageRelatedFragment.newInstance(1);
+        addPair.setFragment(pairs);
+        saveAfterATurn(pairs, addPair, false, R.id.edt_word, "萊", R.id.edt_related, "丙丁");
+        assertEquals(Arrays.asList("丙丁|0|0", "加|0|0", "甲乙|9|0"), pairsOfTheTest());
+    }
+
+    private void saveAfterATurn(Fragment page, DialogFragment sheet, boolean asks, Object... fieldsAndTexts) {
+        try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+            scenario.onActivity(activity -> {
+                FragmentManager fragments = activity.getSupportFragmentManager();
+                fragments.beginTransaction().add(android.R.id.content, page).commitNow();
+                sheet.show(fragments, "sheet");
+                fragments.executePendingTransactions();
+                for (int i = 0; i < fieldsAndTexts.length; i += 2) {
+                    ((TextView) sheet.requireDialog().findViewById((int) fieldsAndTexts[i])).setText((String) fieldsAndTexts[i + 1]);
+                }
+            });
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                DialogFragment again = (DialogFragment) activity.getSupportFragmentManager().findFragmentByTag("sheet");
+                assertNotNull(again);
+                assertNotSame(sheet, again);
+                assertTrue(again.requireDialog().findViewById(R.id.btn_save).performClick());
+            });
+            if (asks) onView(withText(R.string.dialog_confirm)).perform(click());
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
     }
 
     private static <T> T viewThatNotes(Class<T> type, boolean[] unchanged) {
