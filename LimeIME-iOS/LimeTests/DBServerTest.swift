@@ -1782,7 +1782,7 @@ final class DBServerTest: XCTestCase {
         let manifestValues = expected.merging(androidOnlyPrefsTableFixture()) { current, _ in current }
         try writeCrossPlatformFixtureZip(
             to: fixtureURL,
-            databaseURL: URL(fileURLWithPath: db.dbPath()),
+            database: db,
             sourcePlatform: "android",
             preferences: manifestValues)
 
@@ -1831,7 +1831,7 @@ final class DBServerTest: XCTestCase {
         defaults.synchronize()
         try writeCrossPlatformFixtureZip(
             to: fixtureURL,
-            databaseURL: URL(fileURLWithPath: db.dbPath()),
+            database: db,
             sourcePlatform: "ios",
             preferences: [:])
 
@@ -1931,12 +1931,16 @@ final class DBServerTest: XCTestCase {
 
     private func writeCrossPlatformFixtureZip(
         to zipURL: URL,
-        databaseURL: URL,
+        database: LimeDB,
         sourcePlatform: String,
         preferences: [String: Any]
     ) throws {
         try? FileManager.default.removeItem(at: zipURL)
         let archive = try Archive(url: zipURL, accessMode: .create)
+        // The file of an open database is not complete, the rest is in its WAL.
+        let databaseURL = tempFile(".db")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        try database.exportDB(to: databaseURL.path)
         try archive.addEntry(with: "databases/lime.db", fileURL: databaseURL)
 
         let legacyURL = tempFile(".bak")
