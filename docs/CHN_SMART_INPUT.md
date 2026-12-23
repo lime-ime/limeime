@@ -69,6 +69,8 @@ Known limits of the default choice (issue #235):
 - In 注音 the first space can be a tone, so it belongs to the input. If Space picks the typed keys, they end with this space.
 - A weak phrase stands behind the rows of the table, up to 20 places later. The selection keys of a physical keyboard reach only the first ten candidates.
 - With 智慧組詞 off, the codes of three or more characters look like a number or a word, so LIME writes the typed keys. 注音 is the exception.
+- A word counts as English only if it has more keys than the longest code, 5 in 倉頡 and 4 in the other tables, and a comma or full stop at the end counts as a key. So `tame,` is asked as a word in 行列 and 大易, but `tame` is not. If the same keys are also two characters with an average score of 200 or less, the typed keys win. Without this count `hello,` in 倉頡 would be no word.
+- iOS: the check for an English word asks for `en_US`, but its guard accepts every English dictionary of the device. A device with another English dictionary only is not tested.
 - If Space comes before the search for the last key has ended, the choice belongs to the older input. Typed keys are then written completely. A character or a phrase of the older input is written, and the last key stays in the input.
 - iOS: Apple's word list knows some names only with a capital letter. `iphone`, `london` and `taiwan` are no words for it, so a built phrase or a character can stay first. Android has its own list and is not affected.
 
