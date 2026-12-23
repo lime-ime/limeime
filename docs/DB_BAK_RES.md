@@ -133,6 +133,12 @@ damaged.
 On iOS, the keyboard makes its database again from the one of the app if it is really damaged. It keeps the first damaged
 file as `lime.db.damaged` beside it. A busy database, or one that cannot be read at the moment, is never replaced.
 
+## One Task at a Time (Android)
+
+An import, restore, reset or backup is a `DataTask`. In the whole app only one runs, a second one is refused with a
+message. Restore, reset and all imports from the install page run in the background and belong to no screen: they go
+on when the user turns the phone or leaves the page, and the next screen shows the progress and the result.
+
 ## Alignment Plan
 
 1. Keep `.limedb` exports as bare `<tableName>.db` entries on both platforms.

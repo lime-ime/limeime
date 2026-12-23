@@ -6,6 +6,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.junit.Assert.assertTrue;
 
@@ -15,6 +16,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.FileObserver;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
@@ -36,6 +38,7 @@ import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.LimeDB;
 import org.limeime.ui.controller.ManageImController;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.view.LIMESettingsView;
 
@@ -54,6 +57,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -995,6 +1001,135 @@ public class DataSafetyTest {
             else if (value instanceof java.util.Set) editor.putStringSet(entry.getKey(), (java.util.Set<String>) value);
         }
         editor.commit();
+    }
+
+    // ---------------------------------------------------------------- in the background, one at a time
+
+    @Test
+    public void task_secondOneIsRefusedAndTheFirstOneGoesOn() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        File good = zip("good.limedb", "custom.db", goodMappingDatabase());
+        CountDownLatch goOn = new CountDownLatch(1);
+        AtomicBoolean onMainThread = new AtomicBoolean();
+        AtomicBoolean imported = new AtomicBoolean();
+        try {
+            onMain(() -> controller.startImport(Uri.fromFile(good), () -> {
+                onMainThread.set(Looper.myLooper() == Looper.getMainLooper());
+                await(goOn);
+                return "good.limedb";
+            }, TABLE, false, false, () -> imported.set(true)));
+
+            // A turned phone gives a new screen with a new controller.
+            RecordingView newView = new RecordingView();
+            SetupImController newScreen = new SetupImController(context, server, new SearchServer(context));
+            newScreen.setSettingsView(newView);
+            settle();
+            assertNotNull("the new screen shows the running import", DataTask.state().getValue().progress);
+            for (Runnable second : new Runnable[]{
+                    () -> newScreen.startRestore(Uri.fromFile(backup)),
+                    newScreen::startReset,
+                    () -> newScreen.startDefaultRelatedImport(() -> fail("must be refused")),
+                    () -> assertFalse(newScreen.importZippedDb(good, TABLE, false)),
+                    () -> assertFalse(newScreen.restoredToDefault()),
+                    () -> newScreen.importTxtTable(good, TABLE, false),
+                    () -> assertNull(newScreen.copyForImport(Uri.fromFile(good), "good.limedb")),
+                    () -> assertThrows(IOException.class, () -> newScreen.performRestore(Uri.fromFile(backup))),
+                    () -> assertThrows(IOException.class, () -> newScreen.performBackup(Uri.fromFile(backup)))}) {
+                newView.clear();
+                second.run();
+                settle();
+                assertEquals(Collections.singletonList(context.getString(R.string.error_data_task_running)), newView.errors);
+            }
+            assertUserDataComplete();
+        } finally {
+            goOn.countDown();
+            waitForTask();
+        }
+
+        assertFalse("the import must not block the screen", onMainThread.get());
+        assertTrue(imported.get());
+        assertTrue("the new table: " + words(), words().toString().contains("新"));
+        assertNull(DataTask.state().getValue().progress);
+        assertFalse("the next one can start", controller.refuseIfBusy());
+    }
+
+    @Test
+    public void task_restoreInTheBackgroundGivesItsResultToThePageThatOpensLater() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        datasource.clearTable(TABLE);
+
+        onMain(() -> controller.startRestore(Uri.fromFile(backup)));
+        waitForTask();
+
+        assertEquals(context.getString(R.string.db_status_restore_ok), DataTask.takeResult());
+        assertNull("only once", DataTask.takeResult());
+        assertUserDataComplete();
+        assertNoError();
+
+        File noZip = file("no.zip", noise(20_000));
+        onMain(() -> controller.startRestore(Uri.fromFile(noZip)));
+        waitForTask();
+
+        assertEquals(failed(R.string.error_restore_file), DataTask.takeResult());
+        assertUserDataComplete();
+    }
+
+    /** With the database on hold, an import on the main thread fails at once, and another thread waits. */
+    @Test
+    public void task_defaultRelatedWordsAreImportedInTheBackground() {
+        AtomicBoolean imported = new AtomicBoolean();
+        datasource.holdDBConnection();
+        try {
+            onMain(() -> controller.startDefaultRelatedImport(() -> imported.set(true)));
+            SystemClock.sleep(300);
+            assertTrue(DataTask.isRunning());
+        } finally {
+            datasource.unHoldDBConnection();
+            waitForTask();
+        }
+        assertNoError();
+        assertTrue(imported.get());
+        assertUserDataComplete();
+    }
+
+    @Test
+    public void task_failedResetSaysWhy() throws Exception {
+        File blocker = new File(liveFile().getPath() + ".default_tmp/x");
+        assertTrue(blocker.mkdirs());
+        try {
+            onMain(controller::startReset);
+            waitForTask();
+        } finally {
+            assertTrue(blocker.delete());
+            assertTrue(blocker.getParentFile().delete());
+        }
+        assertEquals(failed(R.string.error_restore_failed), DataTask.takeResult());
+        assertUserDataComplete();
+    }
+
+    private String failed(int reason) {
+        return context.getString(R.string.db_status_restore_fail, context.getString(reason));
+    }
+
+    private static void onMain(Runnable work) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(work);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(20, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void waitForTask() {
+        long end = SystemClock.elapsedRealtime() + 20_000;
+        while (DataTask.isRunning() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
+        assertFalse("the task must end", DataTask.isRunning());
+        settle();
     }
 
     // ---------------------------------------------------------------- what must be true after a refusal
