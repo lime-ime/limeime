@@ -773,8 +773,7 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertNoThrow(try keyboard.prepareKeyboardRuntimeDatabase())
         // Every write that is not needed would wait 1 second.
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.9)
-        XCTAssertEqual(try XCTUnwrap(keyboard._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
-            .map(\.word), ["測試"])
+        XCTAssertEqual(try wordsForKeys(keyboard), ["測試"])
     }
 
     /// Input without tones is searched in code3r. The keyboard may have learned the word without it.
@@ -920,6 +919,7 @@ final class DataSafetyTest: XCTestCase {
             for (step, table) in order.enumerated() {
                 let name = "\(order) \(step)"
                 if table == "import" {
+                    try execute("CREATE TABLE cj (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)", in: coldURL)
                     let source = try file("import.db", mappingDatabase())
                     datasource.importDb(sourceFile: source, tableNames: ["cj"], overwriteExisting: true, includeRelated: false)
                     XCTAssertEqual(try strings("SELECT word FROM cj", in: coldURL), ["新"], name)
@@ -1084,7 +1084,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     private func relatedRows(_ url: URL) throws -> [String] {
-        try strings("SELECT pword || cword || '|' || score FROM related ORDER BY pword, cword", in: url).sorted()
+        try strings("SELECT pword || coalesce(cword, '') || '|' || score FROM related", in: url).sorted()
     }
 
     private func file(_ name: String, _ content: Data) throws -> URL {
