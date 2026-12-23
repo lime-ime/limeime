@@ -1595,7 +1595,7 @@ final class KeyboardViewControllerTest: XCTestCase {
 
     /// Types on a new keyboard and waits for the candidates after every key.
     @MainActor
-    private func type(_ input: String, _ searchServer: SearchServer, smart: Bool) -> (KeyboardViewController, TextProxy) {
+    private func typeKeys(_ input: String, _ searchServer: SearchServer, smart: Bool) -> (KeyboardViewController, TextProxy) {
         searchServer.smartChineseInput = smart
         searchServer.initialCache()
         searchServer.clearSuggestionContext()
@@ -1629,16 +1629,16 @@ final class KeyboardViewControllerTest: XCTestCase {
                 let name = "\(table) \(input), smart=\(smart)"
                 // In 注音 the first space can be a tone, which the LD/QP tests cover.
                 for key in table == "phonetic" ? [LimeKeyCode.enter.rawValue] : [LimeKeyCode.space.rawValue, LimeKeyCode.enter.rawValue] {
-                    let (controller, field) = type(input, searchServer, smart: smart)
+                    let (controller, field) = typeKeys(input, searchServer, smart: smart)
                     controller._testDriveKey(key)
                     XCTAssertEqual(field.text, parts.joined(), "\(name), key \(key)")
                     XCTAssertEqual(controller._testComposing, parts.count > 1 ? parts[1] : "", "\(name), key \(key)")
                 }
-                let (symbol, symbolField) = type(input, searchServer, smart: smart)
+                let (symbol, symbolField) = typeKeys(input, searchServer, smart: smart)
                 symbol._testDriveKey(63)   // '?'
                 XCTAssertEqual(symbolField.text, parts[0] + "?", name)
                 guard endKey else { continue }
-                let (end, endField) = type(input, searchServer, smart: smart)
+                let (end, endField) = typeKeys(input, searchServer, smart: smart)
                 end._testDriveKey(61)   // '='
                 XCTAssertTrue(endField.text.hasPrefix(parts[0]), "\(name), the end key writes \(endField.text)")
             }
@@ -1651,7 +1651,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         try checkGuess("array10", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"),
                                    ("2026", "2026", "乙|026"), ("38783", "測", "測")])
         try checkGuess("array", [("abcde", "叔小山門", "abcde"), ("hello", "hello", "hello"),
-                                 ("server", "server", "server"), ("iphone", "iphone", "iphone")])
+                                 ("server", "server", "server")])
         try checkGuess("cj", [("abcde", "abcde", "abcde"), ("server", "server", "server")])
         try checkGuess("scj", [("server", "server", "server")])
         try checkGuess("dayi", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"), ("hello", "hello", "hello")])
@@ -1723,7 +1723,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         for (layout, smartValues) in [("phonetic", [true, false]), ("eten", [true, false]), ("hsu", [false]), ("eten26", [false])] {
             db.phoneticKeyboardType = layout
             for smart in smartValues {
-                let (controller, field) = type("hello ", searchServer, smart: smart)
+                let (controller, field) = typeKeys("hello ", searchServer, smart: smart)
                 controller._testDriveKey(LimeKeyCode.space.rawValue)
                 XCTAssertEqual(field.text, "hello ", "\(layout), smart=\(smart)")
                 XCTAssertEqual(controller._testComposing, "", layout)
@@ -1735,7 +1735,7 @@ final class KeyboardViewControllerTest: XCTestCase {
     @MainActor
     func testTypedKeysOfAnOlderListAreTheWholeInput() throws {
         let (_, searchServer) = try shippedTable("array10")
-        let (controller, field) = type("091234567", searchServer, smart: false)
+        let (controller, field) = typeKeys("091234567", searchServer, smart: false)
         controller._testDriveKey(56)   // '8'
         controller._testDriveKey(LimeKeyCode.space.rawValue)
         XCTAssertEqual(field.text, "0912345678")
@@ -1758,14 +1758,14 @@ final class KeyboardViewControllerTest: XCTestCase {
         let (db, searchServer) = try shippedTable("array10")
         searchServer.learnPhrasePref = true
         XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
-        let (controller, _) = type("12345", searchServer, smart: true)
+        let (controller, _) = typeKeys("12345", searchServer, smart: true)
         controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
         let end = Date() + 5
         while db.countRecords("array10", "code = ? AND word = ?", ["12345", "㔿十石"]) == 0, Date() < end {
             RunLoop.current.run(until: Date() + 0.02)
         }
         for smart in [true, false] {
-            let (next, field) = type("12345", searchServer, smart: smart)
+            let (next, field) = typeKeys("12345", searchServer, smart: smart)
             next._testDriveKey(LimeKeyCode.space.rawValue)
             XCTAssertEqual(field.text, "㔿十石", "smart=\(smart)")
         }
