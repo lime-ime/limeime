@@ -6717,7 +6717,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             fout.newLine();
                         } else {
                             // Export regular table format: code|word|score|basescore
-                            List<Record> records = getRecordList(table, null, false, 0, 0);
+                            List<Record> records = getRecordsInTableOrder(table);
                             if (records.isEmpty()) {
                                 Log.w(TAG, "exportTxtTable(): No records to export");
                                 if (progressListener != null) {
@@ -7150,6 +7150,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         cursor.close();
 
+        return result;
+    }
+
+    /** All records for the text export. The order of rows with equal scores is the order of the candidates. */
+    private List<Record> getRecordsInTableOrder(String table) {
+        List<Record> result = new ArrayList<>();
+        try (Cursor cursor = db.query(table, null, "ifnull(" + LIME.DB_COLUMN_WORD + ", '') <> ''",
+                null, null, null, LIME.DB_COLUMN_ID + " ASC")) {
+            while (cursor.moveToNext()) result.add(recordFromCursor(cursor));
+        }
         return result;
     }
 
