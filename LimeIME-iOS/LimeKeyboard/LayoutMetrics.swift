@@ -142,11 +142,9 @@ enum LayoutMetrics {
         // and #696969 on iOS 18.1. System gray (#8E8E93) can be seen on both.
         static let darkThemePill = KeyboardPalette.iosDark(.systemGray)
 
-        /// Text on the selection pill. The pills of the coloured themes stay light in the dark
-        /// appearance, where the text of the bar is white, so their text is always black.
-        static func pillText(theme: Int, barText: UIColor) -> UIColor {
-            theme <= 1 ? barText : KeyboardPalette.iosLight(.label)
-        }
+        /// Text on the selection pill, for every theme. The text of the bar is white in the dark
+        /// appearance, which is hard to read on every pill.
+        static let pillText = KeyboardPalette.iosLight(.label)
 
         // Subtle alphas applied on top of palette colours.
         static let composingCodeDimAlpha: CGFloat = 0.5
