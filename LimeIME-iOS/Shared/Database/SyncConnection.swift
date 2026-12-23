@@ -21,6 +21,7 @@
  *
  */
 
+import Darwin
 import Foundation
 import GRDB
 
@@ -259,6 +260,133 @@ struct SyncDatabaseLocator {
     }
 }
 
+/// Checks a database file and puts it in the place of `lime.db`.
+enum DatabaseFile {
+    /// The version that Android and iOS share.
+    static let currentVersion = 105
+
+    /// Tests replace this to let the last step fail.
+    static var rename: (_ from: String, _ to: String) -> Int32 = { Darwin.rename($0, $1) }
+
+    /// Accepts only a complete backup of LIME that is not from a newer LIME.
+    static func checkBackup(_ url: URL) throws {
+        do {
+            let connection = try SyncDatabaseConnection(databaseURL: url)
+            try connection.read { db in
+                try checkIntact(db)
+                try checkVersion(db)
+                // Only what every version of LIME had, so that no old backup is refused.
+                for (table, columns) in ["related": ["pword", "cword"],
+                                         "im": ["code", "title", "desc"],
+                                         "keyboard": ["code"]] {
+                    guard try hasColumns(columns, table: table, in: db) else {
+                        throw DBServerError.unusableBackup("no usable table \(table)")
+                    }
+                }
+                let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+                guard try tables.contains(where: { try hasColumns(["code", "word"], table: $0, in: db) }) else {
+                    throw DBServerError.unusableBackup("no table of an input method")
+                }
+            }
+            try connection.close()
+        } catch let error as DatabaseError {
+            throw backupError(error)
+        }
+    }
+
+    /// Tells a file that cannot be used from a phone that has no space left.
+    static func backupError(_ error: DatabaseError) -> DBServerError {
+        [.SQLITE_FULL, .SQLITE_IOERR, .SQLITE_CANTOPEN].contains(error.resultCode)
+            ? .restoreFailed : .unusableBackup("\(error)")
+    }
+
+    /// Writes the WAL into the database, so that it is complete in one file, and removes the files
+    /// beside it. Every other connection of this process must be closed.
+    static func foldIntoOneFile(_ url: URL) throws {
+        let sideFiles = ["-wal", "-shm", "-journal"].map { URL(fileURLWithPath: url.path + $0) }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path), sideFiles.contains(where: { size($0) > 0 }) {
+            let connection = try SyncDatabaseConnection(databaseURL: url)
+            let busy = try connection.writeWithoutTransaction { db in
+                try Int.fetchOne(db, sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+            }
+            try connection.close()
+            guard busy == 0, size(sideFiles[0]) == 0 else { throw DBServerError.databaseBusy }
+        }
+        for file in sideFiles where fm.fileExists(atPath: file.path) {
+            try fm.removeItem(at: file)
+        }
+    }
+
+    /// Puts a complete file in the place of the closed `live` database. A rename replaces a file in one
+    /// step, so at every moment either the old or the new file is there, also if the phone dies.
+    static func replace(_ live: URL, with newFile: URL) throws {
+        try foldIntoOneFile(newFile)
+        // Without this, the rename can survive a power cut and the content not.
+        try sync(newFile)
+        do {
+            try foldIntoOneFile(live)
+        } catch let error as DatabaseError where [.SQLITE_CORRUPT, .SQLITE_NOTADB].contains(error.resultCode) {
+            // The old file cannot be read any more, so its WAL has no use. It must not stay beside the new file.
+            for suffix in ["-wal", "-shm", "-journal"] {
+                try? FileManager.default.removeItem(atPath: live.path + suffix)
+            }
+        }
+        guard rename(newFile.path, live.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try? sync(live.deletingLastPathComponent()) // The new file is in place already.
+    }
+
+    static func discard(_ url: URL) {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: url.path + suffix)
+        }
+    }
+
+    static func checkIntact(_ url: URL) throws {
+        let connection = try SyncDatabaseConnection(databaseURL: url)
+        try connection.read { try checkIntact($0) }
+        try connection.close()
+    }
+
+    private static func checkIntact(_ db: Database) throws {
+        let results = try String.fetchAll(db, sql: "PRAGMA quick_check")
+        // LIME builds the search index of the emoji again. It is no data of the user.
+        guard !results.isEmpty,
+              results.allSatisfy({ $0 == "ok" || $0.contains("inverted index for FTS") }) else {
+            throw DBServerError.unusableBackup(results.first ?? "cannot check the database")
+        }
+    }
+
+    private static func checkVersion(_ db: Database) throws {
+        var version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
+        if try hasColumns(["key", "value"], table: "sync_meta", in: db),
+           let raw = try String.fetchOne(db, sql: "SELECT value FROM sync_meta WHERE key = 'schema_version'") {
+            version = max(version, Int(raw) ?? 0)
+        }
+        guard version <= currentVersion else { throw DBServerError.backupIsNewer }
+    }
+
+    private static func hasColumns(_ columns: [String], table: String, in db: Database) throws -> Bool {
+        let found = try String.fetchAll(db, sql: "SELECT lower(name) FROM pragma_table_info(?)", arguments: [table])
+        return Set(columns).isSubset(of: found)
+    }
+
+    private static func size(_ url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
+    }
+
+    private static func sync(_ url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        guard fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+}
+
 enum SyncDatabaseBootstrap {
     enum Result: Equatable {
         case alreadyPresent
@@ -275,14 +403,21 @@ enum SyncDatabaseBootstrap {
         if let legacyDatabaseURL,
            fm.fileExists(atPath: legacyDatabaseURL.path),
            quickCheckOK(legacyDatabaseURL) {
-            try copySQLiteFiles(from: legacyDatabaseURL, to: hotDatabaseURL)
-            try markBootstrappedHotDatabase(hotDatabaseURL)
+            try install(legacyDatabaseURL, at: hotDatabaseURL)
             return .adoptedLegacy
         }
 
-        try copySQLiteFiles(from: bundledDefaultURL, to: hotDatabaseURL)
-        try markBootstrappedHotDatabase(hotDatabaseURL)
+        try install(bundledDefaultURL, at: hotDatabaseURL)
         return .copiedBundledDefault
+    }
+
+    /// The keyboard finds either no database or a complete one, never a part of a copy.
+    private static func install(_ source: URL, at hotDatabaseURL: URL) throws {
+        let copy = URL(fileURLWithPath: hotDatabaseURL.path + ".default_tmp")
+        defer { DatabaseFile.discard(copy) }
+        try copySQLiteFiles(from: source, to: copy)
+        try markBootstrappedHotDatabase(copy)
+        try DatabaseFile.replace(hotDatabaseURL, with: copy)
     }
 
     private static func markBootstrappedHotDatabase(_ databaseURL: URL) throws {

@@ -350,7 +350,6 @@ final class SetupImController: BaseController {
 
 enum SetupImControllerError: Error {
     case backupTimedOut
-    case restoreSchemaTooNew(Int)
 }
 
 extension SetupImControllerError: LocalizedError {
@@ -358,16 +357,8 @@ extension SetupImControllerError: LocalizedError {
         switch self {
         case .backupTimedOut:
             return "備份逾時，請開啟完整取用權限並將鍵盤切換至萊姆輸入法後再試"
-        case .restoreSchemaTooNew:
-            return "請先更新 LIME"
         }
     }
-}
-
-private struct RestorePayload {
-    let databaseURL: URL
-    let sharedPrefsURL: URL
-    let preferenceManifestURL: URL
 }
 
 // ponytail: fixed backup request TTL; make configurable only if product copy gains multiple retry modes.
@@ -394,8 +385,7 @@ private func restoreBackupIntoCold(server: DBServer, from url: URL) throws {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let localURL = try coordinatedCopy(url, into: dir)
-    let payload = try restorePayload(from: localURL, in: dir)
-    try validateRestoreDatabase(payload.databaseURL)
+    try validateRestoreArchive(localURL)
     try server.restoreDatabase(srcFilePath: localURL.path)
     reregisterKnownIMs(server: server)
     try publishRestoredCold(server: server)
@@ -519,55 +509,10 @@ private func coordinatedCopy(_ url: URL, into dir: URL) throws -> URL {
     return destination
 }
 
-private func restorePayload(from url: URL, in dir: URL) throws -> RestorePayload {
-    let databaseURL = dir.appendingPathComponent(DBServer.databaseName)
-    let sharedPrefsURL = dir.appendingPathComponent(DBServer.sharedPrefsBackupName)
-    let preferenceManifestURL = dir.appendingPathComponent(DBServer.preferenceManifestPath)
-
-    guard isZipArchive(at: url) else {
-        return RestorePayload(databaseURL: url,
-                              sharedPrefsURL: sharedPrefsURL,
-                              preferenceManifestURL: preferenceManifestURL)
-    }
-
-    let archive: Archive
-    do {
-        archive = try Archive(url: url, accessMode: .read)
-    } catch {
+private func validateRestoreArchive(_ url: URL) throws {
+    guard isZipArchive(at: url), let archive = try? Archive(url: url, accessMode: .read) else {
         throw DBServerError.invalidRestoreArchive(url.path)
     }
-    try validateRestoreArchive(archive)
-
-    var dbExtracted = false
-    for entry in archive where entry.type == .file {
-        if entry.path == DBServer.preferenceManifestPath {
-            try FileManager.default.createDirectory(at: preferenceManifestURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: preferenceManifestURL)
-            _ = try archive.extract(entry, to: preferenceManifestURL, skipCRC32: false)
-            continue
-        }
-        if URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.sharedPrefsBackupName {
-            try? FileManager.default.removeItem(at: sharedPrefsURL)
-            _ = try archive.extract(entry, to: sharedPrefsURL, skipCRC32: false)
-            continue
-        }
-        guard !dbExtracted,
-              URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.databaseName else {
-            continue
-        }
-        try? FileManager.default.removeItem(at: databaseURL)
-        _ = try archive.extract(entry, to: databaseURL, skipCRC32: false)
-        dbExtracted = true
-    }
-
-    guard dbExtracted else { throw DBServerError.missingDatabaseInRestoreArchive }
-    return RestorePayload(databaseURL: databaseURL,
-                          sharedPrefsURL: sharedPrefsURL,
-                          preferenceManifestURL: preferenceManifestURL)
-}
-
-private func validateRestoreArchive(_ archive: Archive) throws {
     var totalBytes: UInt64 = 0
     var count = 0
     for entry in archive where entry.type != .directory {
@@ -584,40 +529,6 @@ private func validateRestoreArchive(_ archive: Archive) throws {
             throw DBServerError.unsafeZipEntry(entry.path)
         }
     }
-}
-
-private func validateRestoreDatabase(_ databaseURL: URL) throws {
-    // Open READ-WRITE (on the throwaway extracted copy): a WAL-mode backup DB cannot
-    // be opened read-only without its -wal/-shm sidecars, which are not carried in the
-    // backup zip — a read-only open throws SQLITE_CANTOPEN (error 14) and breaks
-    // restore for every WAL backup. Read-write lets SQLite recreate the sidecars.
-    let queue = try DatabaseQueue(path: databaseURL.path)
-    defer { try? queue.close() }
-    try queue.read { db in
-        let quickCheck = try String.fetchOne(db, sql: "PRAGMA quick_check")
-        guard quickCheck == "ok" else {
-            throw DBServerError.invalidRestoreSource(quickCheck ?? "quick_check failed")
-        }
-        if try tableExists("sync_meta", in: db),
-           let raw = try String.fetchOne(db,
-                                         sql: "SELECT value FROM sync_meta WHERE key = 'schema_version'"),
-           let version = Int(raw) {
-            if version > 105 /* LimeDB.CURRENT_DB_VERSION is private; 105 = portable schema, lock-step Android/iOS */ {
-                throw SetupImControllerError.restoreSchemaTooNew(version)
-            }
-            return
-        }
-        let userVersion = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-        if userVersion > 0 && userVersion > 105 /* LimeDB.CURRENT_DB_VERSION is private; 105 = portable schema, lock-step Android/iOS */ {
-            throw SetupImControllerError.restoreSchemaTooNew(userVersion)
-        }
-    }
-}
-
-private func tableExists(_ table: String, in db: Database) throws -> Bool {
-    try (Int.fetchOne(db,
-                      sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-                      arguments: [table]) ?? 0) > 0
 }
 
 private func reregisterKnownIMs(server: DBServer) {
