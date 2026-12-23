@@ -183,7 +183,14 @@ final class DataSafetyTest: XCTestCase {
     /// LIME is stopped after the database is in place and before it is published.
     func testRestoreThatWasStoppedIsPublishedAtTheNextStart() throws {
         let hotServer = try makeHotCopy()
-        try server.restoreDatabase(srcFilePath: zip("good.zip", [("lime.db", try otherLimeDatabase())]).path)
+        // As in a backup of this app: its changes are marked. The tables alone do not show that they are new.
+        let backup = try file("marked.db", otherLimeDatabase())
+        try execute("""
+            CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT);
+            DELETE FROM sync_meta;
+            INSERT INTO sync_meta (key, value) VALUES ('editor_fence_protocol', '1');
+            """, in: backup)
+        try server.restoreDatabase(srcFilePath: zip("good.zip", [("lime.db", Data(contentsOf: backup))]).path)
         try engine(hotServer).scanAndApply(hasFullAccess: false)
         XCTAssertEqual(try tableRows(hotURL), userTable, "not published yet")
 
