@@ -211,6 +211,15 @@ final class LimeDB {
     ]
 
     private func migrate() throws {
+        // Another connection may write for a long time. So look first, and ask for the write lock only if something is missing.
+        let isComplete = try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 >= LimeDB.CURRENT_DB_VERSION
+                && Int.fetchOne(db, sql: """
+                    SELECT COUNT(*) FROM sqlite_master WHERE name IN
+                        ('im', 'related', 'related_idx_pword', 'related_idx_cword', 'keyboard', 'custom')
+                    """) == 6
+        }
+        guard !isComplete else { return }
         try dbQueue.write { db in
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS im (
@@ -396,10 +405,12 @@ final class LimeDB {
     func repairKeyboardCatalogIfNeeded(from bundledDatabaseURL: URL) {
         guard !checkDBConnection() else { return }
         do {
+            let hasPhonetic = { (db: Database) in
+                (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM keyboard WHERE code = 'phonetic'") ?? 0) > 0
+            }
+            guard try !dbQueue.read(hasPhonetic) else { return }
             try dbQueue.write { db in
-                let hasPhonetic = (try Int.fetchOne(db,
-                    sql: "SELECT COUNT(*) FROM keyboard WHERE code = 'phonetic'") ?? 0) > 0
-                guard !hasPhonetic else { return }
+                guard try !hasPhonetic(db) else { return }
 
                 try db.execute(sql: "ATTACH DATABASE ? AS bundled_keyboard_seed",
                                arguments: [bundledDatabaseURL.path])
@@ -3489,8 +3500,10 @@ final class LimeDB {
 
     private func refreshEmojiDataIfNeeded() {
         do {
-            try dbQueue.write { db in
-                try LimeDB.createEmojiTables(db, forceRecreate: false)
+            if try !dbQueue.read(LimeDB.hasEmojiTables) {
+                try dbQueue.write { db in
+                    try LimeDB.createEmojiTables(db, forceRecreate: false)
+                }
             }
             let current = try dbQueue.read { db in
                 try String.fetchOne(db,
@@ -3633,6 +3646,15 @@ final class LimeDB {
                 use_count INTEGER NOT NULL DEFAULT 0
             )
         """)
+    }
+
+    /// True if `createEmojiTables` has nothing to do
+    private static func hasEmojiTables(_ db: Database) throws -> Bool {
+        let count = try Int.fetchOne(db, sql: """
+            SELECT COUNT(*) FROM sqlite_master WHERE name IN (?, ?, 'idx_emoji_group')
+                OR (name = ? AND sql LIKE '%virtual table%using fts%')
+            """, arguments: [EMOJI_TABLE_DATA, EMOJI_TABLE_USER, EMOJI_TABLE_FTS])
+        return count == 4 && (try? Int.fetchOne(db, sql: "SELECT 1 FROM \(EMOJI_TABLE_FTS) LIMIT 1")) != nil
     }
 
     private static func dropEmojiFTSIfUnusable(_ db: Database) throws {
