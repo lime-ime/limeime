@@ -309,6 +309,8 @@ public class IntegrationTestBackupRestore {
      */
     @Test
     public void test_5_6_6_ZippedDbBackupRestoreWorkflow() {
+        // An import also brings back words that an earlier test saved.
+        assertTrue(new org.limeime.limedb.LimeDB(context).dropBackupTable(testTableName));
         int originalCount = manageController.countRecords(testTableName);
         android.util.Log.w("Integrated Test", "Test table record counts: " + originalCount);
         java.io.File exportFile = new java.io.File(context.getFilesDir(), "test_workflow_" + System.currentTimeMillis() + ".limedb");
