@@ -1890,6 +1890,49 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(leftovers, [])
     }
 
+    /// The keyboard fills its empty related table while it copies an imported table. The copy
+    /// must wait for that write, not end with "database is locked".
+    func testScanAndApplyWaitsForAnotherWriterOfHot() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold,
+                         rows: [("a", "冷", 7)],
+                         epoch: "epoch-a",
+                         revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a")
+        try publish(cold, appGroup: appGroup)
+
+        let locked = expectation(description: "hot write lock acquired")
+        let unlocked = expectation(description: "hot write lock released")
+        let release = DispatchSemaphore(value: 0)
+        let writer = try DatabaseQueue(path: hot.path)
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? writer.writeWithoutTransaction { db in
+                try db.inTransaction(.immediate) {
+                    locked.fulfill()
+                    release.wait()
+                    return .commit
+                }
+            }
+            try? writer.close()
+            unlocked.fulfill()
+        }
+        wait(for: [locked], timeout: 5)
+
+        // Opening the metadata and reading it needs no write lock.
+        XCTAssertNoThrow(try SyncMetaStore(databaseURL: hot, busyTimeoutMilliseconds: 0).generation())
+
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { release.signal() }
+        XCTAssertNoThrow(try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply())
+        wait(for: [unlocked], timeout: 5)
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
+    }
+
     func testCloseReconcileAppliesColdAddEditAndDeleteToHot() throws {
         let root = try tempDir()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -80,6 +80,7 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
 | T3 | iOS kept the old candidates after a pick of the first character, if a word was committed before: `smc9` after 你好, pick 女, and 孩 never appeared | `testFrontPickAfterCommitSearchesTheRest`, Host `testDictionaryMainScenarios` | Not affected, Host `dictionaryMainScenarios` covers it |
 | T4 | iOS did not cancel a running search when the input ended. Its late list appeared with no keys, and Space or Enter would insert the first word | `testSlowSearchShowsNothingAfterTheInputEnds` | Not checked |
+| T5 | iOS: the copy of an imported table into the keyboard ended with "database is locked" when another part of the keyboard wrote at the same time, and the new table was missing until the keyboard opened again. The released code `1ec43469` has the fault too | `testScanAndApplyWaitsForAnotherWriterOfHot`, every host test that imports a table | Not checked |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
@@ -127,6 +128,11 @@ first tone:
 - iOS 27.2 draws a keyboard of its own while LIME starts. If LIME needs more than about five seconds, that keyboard can stay
   visible under the keys of LIME. The released code `1ec43469` shows it too. The iOS keyboard tests open the keyboard again before they
   type, and the log of the gate says so each time (`LDQP note`).
+- Limit of T5: the copy waits up to five seconds for the other write. If it still fails, the keyboard keeps its old table without a
+  message, and the start clears the saved error. The next time the keyboard opens, it copies again.
+- How a user can get T5: only if the related words of the keyboard are empty when it starts and a new table waits. Clearing them in the
+  app and importing a table did not cause it on an iOS 27.2 simulator, because the keyboard fills them again within a second. iOS would have to
+  end the keyboard in that second. The host tests empty them directly, so they meet the fault.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.
