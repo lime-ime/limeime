@@ -73,6 +73,8 @@ final class SearchServer {
 
     // MARK: - Caches
     private var mappingCache:   [String: [Mapping]] = [:]
+    /// Guarded by cacheLock. A query stores its rows only if nothing was learned or cleared since it started.
+    private var cacheGeneration = 0
     private var relatedCache:   [String: [Mapping]] = [:]  // related phrases as Mapping
     private var blacklistCache: Set<String> = []
     private let cacheLock    = NSLock()
@@ -165,7 +167,9 @@ final class SearchServer {
 
     /// Match the stored reading against typed keys before trimming the host buffer.
     func getRealCodeLength(mapping: Mapping, composing: String) -> Int {
-        let mappingCode = mapping.code
+        // A runtime phrase carries the typed keys, other rows carry standard keys.
+        let mappingCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
+            ? db.preProcessingRemappingCode(mapping.code) : mapping.code
         var realCodeLen = mappingCode.count
         if isPhoneticTable {
             let toneChars: Set<Character> = ["3", "4", "6", "7", " "]
@@ -191,6 +195,10 @@ final class SearchServer {
                     realCodeLen = composing.count
                 }
             }
+            // A tone belongs to the character before it, so it never stays alone.
+            let keys = Array(input)
+            if realCodeLen > 0, realCodeLen < keys.count, "3467".contains(keys[realCodeLen]),
+               !toneChars.contains(keys[realCodeLen - 1]) { realCodeLen += 1 }
         }
         // Dual-code layouts have no LD: one pick takes the whole buffer. Mirrors Android.
         if isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType) {
@@ -214,14 +222,12 @@ final class SearchServer {
                     guard seen.insert([code, pair.mapping.word]).inserted else { return nil }
                     return (code, pair.mapping.word)
                 }
-                let typedCodes = bestList.map { $0.code }
                 learningQueue.async { [weak self] in
                     guard let self = self else { return }
                     for (code, word) in entries where !code.isEmpty {
                         try? self.db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName)
-                        self.removeRemappedCodeCachedMappings(code, tableName: tableName)
+                        self.evictLearned(code, tableName: tableName)
                     }
-                    for typed in typedCodes { self.removeRemappedCodeCachedMappings(typed, tableName: tableName) }
                 }
             }
         }
@@ -247,6 +253,7 @@ final class SearchServer {
         let key = base + String(effectiveLimit)
         cacheLock.lock()
         let cached = mappingCache[key] ?? (getAllRecords ? nil : mappingCache[base + "210"])
+        let generation = cacheGeneration
         cacheLock.unlock()
         let rows = cached ?? db.getMappingByCode(code, softKeyboard: isSoftKeyboard,
                                                  getAllRecords: getAllRecords) ?? []
@@ -254,7 +261,7 @@ final class SearchServer {
         if cached == nil {
             cacheLock.lock()
             evictIfNeeded()
-            mappingCache[key] = rows
+            if generation == cacheGeneration { mappingCache[key] = rows }
             cacheLock.unlock()
         }
         let echo = composingEcho(for: code)
@@ -280,6 +287,8 @@ final class SearchServer {
             }
         }
 
+        suggestionLock.lock()
+        defer { suggestionLock.unlock() }
         let bestPair = bestSuggestionStack.last
         let bestSuggestion = bestPair?.mapping
         var averageScore = 0
@@ -361,10 +370,11 @@ final class SearchServer {
             var highestScoreIndex = suggestionLoL.count
             let initialSize = suggestionLoL.count
             var snapshot: [[(mapping: Mapping, code: String)]]? = nil
+            // Front characters can stand between the exact rows.
+            let exactRows = completeCodeResultList.filter(\.isExactMatchToCodeRecord)
 
-            while k < 5 && k < completeCodeResultList.count {
-                let em = completeCodeResultList[k]
-                guard em.isExactMatchToCodeRecord else { break }
+            while k < 5 && k < exactRows.count {
+                let em = exactRows[k]
                 // Learned rows have a user score but no dictionary frequency.
                 guard em.baseScore > 0 || em.score > 0 else { k += 1; continue }
 
@@ -588,8 +598,9 @@ final class SearchServer {
             guard let self = self else { return }
             // Score update
             if candidate.id > 0 {
-                let currentScore = candidate.score
-                let newScore = currentScore + 1
+                // The candidate can be older than its row, so a pick must not lower the saved score.
+                let saved = (try? self.db.score(id: candidate.id, tableName: tableName)) ?? 0
+                let newScore = max(saved, candidate.score) + 1
                 try? self.db.updateScore(id: candidate.id, score: newScore, tableName: tableName)
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
@@ -755,19 +766,16 @@ final class SearchServer {
                         let qpLower = qpCode.lowercased()
                         if ldCode.count > 1 {
                             try? db.addOrUpdateMappingRecord(code: ldCode, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(ldCode, tableName: tableName)
-                            updateSimilarCodeCache(ldCode, tableName: tableName)
+                            evictLearned(ldCode, tableName: tableName)
                         }
                         if qpLower.count > 1 && qpLower != ldCode {
                             try? db.addOrUpdateMappingRecord(code: qpLower, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(qpLower, tableName: tableName)
-                            updateSimilarCodeCache(qpLower, tableName: tableName)
+                            evictLearned(qpLower, tableName: tableName)
                         }
                     } else if baseCode.count > 1 {
                         let bc = baseCode.lowercased()
                         try? db.addOrUpdateMappingRecord(code: bc, word: baseWord, tableName: tableName)
-                        removeRemappedCodeCachedMappings(bc, tableName: tableName)
-                        updateSimilarCodeCache(bc, tableName: tableName)
+                        evictLearned(bc, tableName: tableName)
                     }
                 }
             }
@@ -983,6 +991,7 @@ final class SearchServer {
 
     func clearAllCaches() {
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
@@ -1151,13 +1160,35 @@ final class SearchServer {
         let key = "\(currentTableName):\(queryCode.lowercased()):\(effectiveLimit)"
         cacheLock.lock()
         if let cached = mappingCache[key] { cacheLock.unlock(); return cached }
+        let generation = cacheGeneration
         cacheLock.unlock()
         let results = db.getMappingByCode(queryCode, softKeyboard: true, getAllRecords: getAllRecords) ?? []
         cacheLock.lock()
         evictIfNeeded()
-        if !results.isEmpty { mappingCache[key] = results }
+        if !results.isEmpty, generation == cacheGeneration { mappingCache[key] = results }
         cacheLock.unlock()
         return results
+    }
+
+    /// A new row can belong to the list of any spelling: 你好 with sucl is found with su3cl3, sucl3 or nehz3.
+    /// So every list of its table goes, except single keys that start other codes.
+    private func evictLearned(_ code: String, tableName: String) {
+        let prefix = tableName + ":"
+        let canRemap = tableName == currentTableName
+            && !(isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType))
+        cacheLock.lock()
+        // A query that started before the write must not store its old rows afterwards.
+        cacheGeneration += 1
+        let keys = mappingCache.keys.filter { $0.hasPrefix(prefix) }
+        cacheLock.unlock()
+        let stale = keys.filter { key in
+            guard let end = key.lastIndex(of: ":") else { return true }
+            let typed = String(key[key.index(key.startIndex, offsetBy: prefix.count)..<max(end, key.index(key.startIndex, offsetBy: prefix.count))])
+            return typed.count != 1 || !canRemap || code.hasPrefix(db.preProcessingRemappingCode(typed).lowercased())
+        }
+        cacheLock.lock()
+        stale.forEach { mappingCache.removeValue(forKey: $0) }
+        cacheLock.unlock()
     }
 
     /// Invalidates all cache entries that may hold mappings for `code`,

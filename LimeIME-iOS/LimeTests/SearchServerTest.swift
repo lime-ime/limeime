@@ -3076,6 +3076,98 @@ final class SearchServerTest: XCTestCase {
     }
 
     /// Bug 20: the worker of the last input must not touch the phrase that the user picks now.
+    /// Review 1: a learned phrase appears under every spelling that was typed before, without a restart.
+    func testLDLearnedPhraseReplacesEveryTypedSpelling() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        let old = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 1,
+                          recordType: Mapping.RecordType.partialMatchToCode)
+        let new = Mapping(id: 2, code: "sucl", word: "你好", score: 1, baseScore: 0)
+        let spellings = ["su", "su3", "su3c", "su3cl", "su3cl3", "sucl3", "suc", "sucl", "sc"]
+        for typed in spellings {
+            spy.getMappingByCodeResponses[typed] = [old]
+            XCTAssertEqual(ss.getMappingByCode(typed).last?.word, "你")
+            _ = ss.getMappingByCode(typed, getAllRecords: true)
+            spy.getMappingByCodeResponses[typed] = [new]
+            XCTAssertEqual(ss.getMappingByCode(typed).last?.word, "你", "cached \(typed)")
+        }
+        ss.addLDPhrase(old, ending: false)
+        ss.addLDPhrase(Mapping(id: 3, code: "cl3", word: "好", score: 0, baseScore: 1), ending: true)
+        ss.learnLDPhrase()
+        for typed in spellings { XCTAssertEqual(ss.getMappingByCode(typed).last?.word, "你好", typed) }
+    }
+
+    /// Review 1: a search that read its rows before the write must not cache them after it.
+    func testLDSlowSearchDoesNotRestoreOldRows() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 1)
+        spy.getMappingByCodeResponses["su3cl3"] = [ni]
+        ss.addLDPhrase(ni, ending: false)
+        ss.addLDPhrase(Mapping(id: 3, code: "cl3", word: "好", score: 0, baseScore: 1), ending: true)
+        spy.onGetMappingByCode = { [weak spy] in
+            spy?.onGetMappingByCode = nil
+            ss.learnLDPhrase()
+        }
+        XCTAssertEqual(ss.getMappingByCode("su3cl3").last?.word, "你")
+        spy.getMappingByCodeResponses["su3cl3"] = [Mapping(id: 2, code: "sucl", word: "你好", score: 1, baseScore: 0)]
+        XCTAssertEqual(ss.getMappingByCode("su3cl3").last?.word, "你好")
+    }
+
+    /// Review 9: a search for the old input that ends after the pick must not bring the old front back.
+    func testLDLateSearchDoesNotBringOldFrontBack() {
+        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 43541)
+        let partial = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 43541,
+                              recordType: Mapping.RecordType.partialMatchToCode)
+        for learned in [false, true] {
+            let spy = SpyLimeDB()
+            spy.getMappingByCodeResponses = [
+                "su": [ni], "cl": [Mapping(id: 2, code: "cl3", word: "好", score: 0, baseScore: 41078)],
+                "sucl": learned ? [Mapping(id: 3, code: "sucl", word: "你好", score: 1, baseScore: 0), partial] : [partial],
+            ]
+            let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+            ss.smartChineseInput = true
+            for typed in ["su", "sucl"] { _ = ss.getMappingByCode(typed) }
+            XCTAssertEqual(ss.getRealCodeLength(mapping: ni, composing: "sucl"), 2)
+            _ = ss.getMappingByCode("sucl")
+            for rest in ["cl", "clw"] {
+                let words = ss.getMappingByCode(rest).map(\.word)
+                XCTAssertFalse(words.contains { $0.hasPrefix("你") }, "\(rest) \(words)")
+            }
+        }
+    }
+
+    /// Review 3: a runtime phrase carries the typed ETEN keys. The keys after it stay.
+    func testLDRuntimePhraseKeepsLaterKeysOnETEN() throws {
+        let db = try LimeDB(path: NSTemporaryDirectory() + UUID().uuidString + ".db")
+        db.setTableName("phonetic")
+        for type in ["phoneticet41", "standard"] {
+            db.phoneticKeyboardType = type
+            let ss = SearchServer(db: db)
+            ss.setTableName("phonetic")
+            let typed = type == "standard" ? "su3cl3" : "ne3hz3"
+            let phrase = Mapping(id: 0, code: typed, word: "你好", score: 0, baseScore: 1,
+                                 recordType: Mapping.RecordType.runtimeBuiltPhrase)
+            for next in ["", "t", "wu"] {
+                XCTAssertEqual(ss.getRealCodeLength(mapping: phrase, composing: typed + next), 6, type + next)
+            }
+        }
+    }
+
+    /// Review 6: a pick of an old candidate must not lower the score that is saved now.
+    func testLDPickNeverLowersSavedScore() {
+        for (saved, candidate, expected) in [(30, 2, 31), (2, 2, 3), (0, 5, 6)] {
+            let spy = SpyLimeDB()
+            spy.savedScore = saved
+            let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+            let written = expectation(description: "score")
+            spy.onUpdateScore = { written.fulfill() }
+            ss.learnRelatedPhraseAndUpdateScore(Mapping(id: 7, code: "su3", word: "你", score: candidate, baseScore: 1))
+            wait(for: [written], timeout: 5)
+            XCTAssertEqual(spy.updatedScores, [expected])
+        }
+    }
+
     func testLDWorkerLeavesNextPhraseAlone() {
         let spy = SpyLimeDB()
         spy.relatedPhraseScoreResult = 21
@@ -3246,8 +3338,12 @@ final class SpyLimeDB: LimeDBProtocol {
     func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping] { [] }
 
     // MARK: LimeDBProtocol — score / learning
+    var savedScore: Int? = nil
+    private(set) var updatedScores: [Int] = []
+    func score(id: Int64, tableName: String) throws -> Int? { savedScore }
     func updateScore(id: Int64, score: Int, tableName: String) throws {
         spyLock.lock()
+        updatedScores.append(score)
         updateScoreCalled = true
         updateScoreCallCount += 1
         spyLock.unlock()

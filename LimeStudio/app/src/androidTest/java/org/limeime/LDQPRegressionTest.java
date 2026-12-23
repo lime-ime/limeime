@@ -73,17 +73,36 @@ public class LDQPRegressionTest {
         volatile CountDownLatch expectedWrites = new CountDownLatch(0);
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
+        /** Runs once, after the next lookup has read its rows and before it returns them. */
+        volatile Runnable afterRead;
+        /** Runs once, between the table switch of the database and the one of the search server. */
+        volatile Runnable afterTableSwitch;
+        final List<String> scored = Collections.synchronizedList(new ArrayList<>());
 
         TestDB(Context context) { super(context); }
 
         @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
             List<Mapping> found = rows.get(getTableName() + ":" + code);
+            Runnable hook = afterRead;
+            afterRead = null;
+            if (hook != null) hook.run();
             return found == null ? new ArrayList<>() : new ArrayList<>(found);
         }
 
         @Override public List<Mapping> getMappingByWord(String word, String table) {
             List<Mapping> found = rows.get(table + "=" + word);
             return found == null ? new ArrayList<>() : found;
+        }
+
+        @Override public void setTableName(String table) {
+            super.setTableName(table);
+            Runnable hook = afterTableSwitch;
+            afterTableSwitch = null;
+            if (hook != null) hook.run();
+        }
+
+        @Override public void addScore(Mapping mapping, String table) {
+            scored.add(table + " " + mapping.getWord());
         }
 
         @Override public Mapping isRelatedPhraseExist(String pword, String cword) { return null; }
@@ -312,6 +331,92 @@ public class LDQPRegressionTest {
         assertTrue(db.expectedWrites.await(5, TimeUnit.SECONDS));
         awaitWorkers();
         assertEquals(Arrays.asList("phonetic sucl 你好", "phonetic sc 你好"), new ArrayList<>(db.writes));
+    }
+
+    /** Review 1: a learned phrase appears under every spelling that was typed before, without a restart. */
+    @Test(timeout = 10000)
+    public void learnedPhraseReplacesEveryTypedSpelling() throws Exception {
+        String[] spellings = {"su", "su3", "su3c", "su3cl", "su3cl3", "sucl3", "suc", "sucl", "sc"};
+        for (String typed : spellings) {
+            Mapping front = row("你", "su3", 100);
+            front.setPartialMatchToCodeRecord();
+            db.rows.put("phonetic:" + typed, Collections.singletonList(front));
+            assertEquals("你", last(typed));
+            db.rows.put("phonetic:" + typed, Collections.singletonList(row("你好", "sucl", 0)));
+            assertEquals("cached " + typed, "你", last(typed));
+        }
+        phrase(row("你", "su3", 100), row("好", "cl3", 100));
+        finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+        for (String typed : spellings) assertEquals(typed, "你好", last(typed));
+    }
+
+    /** Review 1: a search that read its rows before the write must not cache them after it. */
+    @Test(timeout = 10000)
+    public void slowSearchDoesNotRestoreOldRows() throws Exception {
+        db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你", "su3", 100)));
+        phrase(row("你", "su3", 100), row("好", "cl3", 100));
+        db.afterRead = () -> {
+            try {
+                finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        };
+        assertEquals("你", last("su3cl3"));
+        db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你好", "sucl", 0)));
+        assertEquals("你好", last("su3cl3"));
+    }
+
+    /** Review 11: a search during a table switch must not keep rows of one table for the other one. */
+    @Test(timeout = 10000)
+    public void tableSwitchDoesNotMixCachedRows() throws Exception {
+        db.rows.put("phonetic:ab", Collections.singletonList(row("注", "ab", 100)));
+        db.rows.put("cj:ab", Collections.singletonList(row("倉", "ab", 100)));
+        db.afterTableSwitch = () -> {
+            try {
+                search("ab");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        };
+        server.setTableName("cj", false, false);
+        assertEquals("倉", last("ab"));
+        server.setTableName("phonetic", false, false);
+        assertEquals("注", last("ab"));
+    }
+
+    /** Review 9: a search for the old input that ends after the pick must not bring the old front back. */
+    @Test(timeout = 10000)
+    public void lateSearchDoesNotBringOldFrontBack() throws Exception {
+        db.rows.put("phonetic:su", Collections.singletonList(row("你", "su3", 43541)));
+        db.rows.put("phonetic:cl", Collections.singletonList(row("好", "cl3", 41078)));
+        Mapping partial = row("你", "su3", 43541);
+        partial.setPartialMatchToCodeRecord();
+        for (boolean learned : new boolean[]{false, true}) {
+            db.rows.put("phonetic:sucl", Arrays.asList(learned ? row("你好", "sucl", 0) : partial, partial));
+            server.initialCache();
+            search("su", "sucl");
+            assertEquals(2, server.getRealCodeLength(row("你", "su3", 43541), "sucl"));
+            search("sucl");
+            for (String rest : new String[]{"cl", "clw"}) {
+                List<String> found = words(search(rest));
+                for (String word : found) assertFalse(rest + " " + found, word.startsWith("你"));
+            }
+        }
+    }
+
+    /** Review 6: a picked runtime phrase has no row, so its pick must not write a score. */
+    @Test(timeout = 10000)
+    public void runtimePhrasePickWritesNoScore() throws Exception {
+        Mapping runtime = row("你好", "su3cl3", 100);
+        runtime.setRuntimeBuiltPhraseRecord();
+        server.learnRelatedPhraseAndUpdateScore(runtime);
+        server.learnRelatedPhraseAndUpdateScore(row("天", "wu0", 100));
+        server.setTableName("cj", false, false);
+        // A worker without a first frame is not found by awaitWorkers.
+        for (int i = 0; i < 100 && db.scored.isEmpty(); i++) Thread.sleep(20);
+        awaitWorkers();
+        assertEquals("the score belongs to the table of the pick", Collections.singletonList("phonetic 天"), db.scored);
     }
 
     // Helpers

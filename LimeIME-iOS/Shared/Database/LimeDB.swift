@@ -1674,6 +1674,13 @@ final class LimeDB {
         }
     }
 
+    func score(id: Int64, tableName: String) throws -> Int? {
+        guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
+        return try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT score FROM \(tableName) WHERE _id = ?", arguments: [id])
+        }
+    }
+
     /// Direct score update by record ID (for SearchServer).
     func updateScore(id: Int64, score: Int, tableName: String) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }

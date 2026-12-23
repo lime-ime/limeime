@@ -669,10 +669,7 @@ public class LIMEService extends InputMethodService
         //     mInputView.closing();
         // }
         try {
-            if (!LDComposingBuffer.isEmpty()) { // Force interrupt the LD process
-                LDComposingBuffer = "";
-                SearchSrv.addLDPhrase(null, true);
-            }
+            endInterruptedLD();
             // Jeremy '11,8,1 do postfinishinput in searchSrv (learn userdic and LDPhrase).
             SearchSrv.postFinishInput();
         } catch (RemoteException e) {
@@ -692,6 +689,15 @@ public class LIMEService extends InputMethodService
 
     }
 
+    /** An input that ends without its last pick closes the open phrase. Mirrors iOS. */
+    private void endInterruptedLD() {
+        if (LDComposingBuffer.isEmpty()) return;
+        LDComposingBuffer = "";
+        if (SearchSrv == null) return;
+        SearchSrv.addLDPhrase(null, true);
+        SearchSrv.clearRunTimeSuggestion(false);
+    }
+
     /**
      * add by Jeremy '12,4,21
      * Send ic.finishComposingText upon composing is about to end
@@ -699,6 +705,7 @@ public class LIMEService extends InputMethodService
     private void finishComposing() {
         if (DEBUG)
             Log.i(TAG, "finishComposing()");
+        endInterruptedLD();
         //Jeremy '11,8,14
         if (mComposing != null && mComposing.length() > 0)
             mComposing.setLength(0);
@@ -725,6 +732,7 @@ public class LIMEService extends InputMethodService
             Log.i(TAG, "clearComposing()");
 
         //Log.i(TAG, "===========> clear composing");
+        endInterruptedLD();
 
         try {
             //Jeremy '11,8,14
@@ -5211,11 +5219,6 @@ public class LIMEService extends InputMethodService
             if (ic != null && mPredictionOn) ic.setComposingText(mComposing, 1);
             updateCandidates();
         } else if (length == 1) {
-            if (!LDComposingBuffer.isEmpty()) {
-                LDComposingBuffer = "";
-                SearchSrv.addLDPhrase(null, true);
-                SearchSrv.clearRunTimeSuggestion(false);
-            }
             //Jeremy '12,4, 21 force clear the last characacter in composing
             clearComposing(true);
             //Jeremy '12,4,29 use mEnglishOnly instead of onIM

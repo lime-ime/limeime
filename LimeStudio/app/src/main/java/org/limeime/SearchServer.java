@@ -238,8 +238,19 @@ public class SearchServer {
             throw new IllegalArgumentException("Invalid table name: " + table);
         }
         if (!table.equals(tablename)) endPhrasesOfTable(tablename);
-        dbadapter.setTableName(table);
-        tablename = table;
+        // A query that sees the new database table under the old name must not keep its result.
+        synchronized (CACHE_LOCK) {
+            tableSwitches++;
+        }
+        try {
+            dbadapter.setTableName(table);
+            tablename = table;
+        } finally {
+            synchronized (CACHE_LOCK) {
+                tableSwitches--;
+                cacheGeneration++;
+            }
+        }
         hasNumberMapping = numberMapping;
         hasSymbolMapping = symbolMapping;
 
@@ -379,22 +390,50 @@ public class SearchServer {
             Log.e(TAG, "cacheKey() mLIMEPref or dbadapter is null");
             return "";
         }
-        String key;
         //Jeremy '11,6,17 Separate physical keyboard cache with keyboardtype
-        if (isPhysicalKeyboardPressed) {
-            if (table.equals(LIME.DB_TABLE_PHONETIC)) {
-                key = pref.getPhysicalKeyboardType() + table
-                        + pref.getPhoneticKeyboardType() + code;
-            } else {
-                key = pref.getPhysicalKeyboardType() + table + code;
-            }
-        } else {
-            if (table.equals(LIME.DB_TABLE_PHONETIC))
-                key = table + pref.getPhoneticKeyboardType() + code;
-            else
-                key = table + code;
+        // table|physical keyboard|phonetic layout|typed code, so that evictLearned can read the parts.
+        return table + "|" + (isPhysicalKeyboardPressed ? pref.getPhysicalKeyboardType() : "") + "|"
+                + (table.equals(LIME.DB_TABLE_PHONETIC) ? pref.getPhoneticKeyboardType() : "") + "|" + code;
+    }
+
+    /** Guards the check and the write of a query result against an eviction or a table switch in between. */
+    private static final Object CACHE_LOCK = new Object();
+    private static int cacheGeneration;
+    private static int tableSwitches;
+
+    private static int cacheGeneration() {
+        synchronized (CACHE_LOCK) {
+            return cacheGeneration;
         }
-        return key;
+    }
+
+    /** Keeps a result only if nothing was learned and no table was switched since its query started. */
+    private static void cacheIfCurrent(String key, List<Mapping> rows, int generation) {
+        synchronized (CACHE_LOCK) {
+            if (generation == cacheGeneration && tableSwitches == 0) cache.put(key, rows);
+        }
+    }
+
+    /**
+     * A new row can belong to the list of any spelling: 你好 with sucl is found with su3cl3, sucl3 or nehz3.
+     * So every list of its table goes, except single keys that start other codes.
+     */
+    private void evictLearned(String code, String table) {
+        LimeDB db = dbadapter;
+        LIMEPreferenceManager pref = mLIMEPref;
+        if (db == null || pref == null) return;
+        boolean canRemap = table.equals(tablename) && !LimeDB.isCodeDualMapped();
+        String layout = table.equals(LIME.DB_TABLE_PHONETIC) ? pref.getPhoneticKeyboardType() : "";
+        synchronized (CACHE_LOCK) {
+            cacheGeneration++;
+            for (String key : cache.keySet()) {
+                String[] parts = key.split("\\|", 4);
+                if (parts.length < 4 || !parts[0].equals(table)) continue;
+                if (parts[3].length() == 1 && canRemap && parts[2].equals(layout)
+                        && !code.startsWith(db.preProcessingRemappingCode(parts[3]).toLowerCase(Locale.US))) continue;
+                cache.remove(key);
+            }
+        }
     }
 
 
@@ -440,6 +479,13 @@ public class SearchServer {
      * @param completeCodeResultList A list of mappings that exactly match the current code (or parts of it).
      */
     protected synchronized void makeRunTimeSuggestion(String code, List<Mapping> completeCodeResultList) {
+        // Front characters can stand between the exact rows.
+        if (completeCodeResultList != null && !completeCodeResultList.isEmpty()
+                && completeCodeResultList.get(0).isExactMatchToCodeRecord()) {
+            List<Mapping> exact = new ArrayList<>();
+            for (Mapping mapping : completeCodeResultList) if (mapping.isExactMatchToCodeRecord()) exact.add(mapping);
+            completeCodeResultList = exact;
+        }
 
         long startTime=0;
         if (DEBUG || dumpRunTimeSuggestion) {
@@ -1029,6 +1075,7 @@ public class SearchServer {
         //for (int i = 0; i < ((LimeDB.getBetweenSearch()) ? 1 : size); i++) {
         String cacheKey = cacheKey(code);
         List<Mapping> cacheTemp = cache.get(cacheKey);
+        if (cacheTemp == null) cacheTemp = resultList;
 
 
         if (cacheTemp != null) {
@@ -1039,9 +1086,10 @@ public class SearchServer {
             if (getAllRecords &&
                     resultlist.size() > 1 && resultlist.get(resultlist.size() - 1).isHasMoreRecordsMarkRecord()) {
                 try {
+                    int generation = cacheGeneration();
+                    cacheKey = cacheKey(code);
                     cacheTemp = dbadapter.getMappingByCode(code, !isPhysicalKeyboardPressed, true);
-                    cache.remove(cacheKey);
-                    cache.put(cacheKey, cacheTemp);
+                    cacheIfCurrent(cacheKey, cacheTemp, generation);
                 } catch (Exception e) {
                     Log.e(TAG, "Error in search operation", e);
                 }
@@ -1192,6 +1240,7 @@ public class SearchServer {
             return new LinkedList<>();
         }
 
+        int generation = cacheGeneration();
         String cachedKey = cacheKey(queryCode);
         assert cachedKey != null;
         if (cachedKey.isEmpty()) {
@@ -1207,7 +1256,7 @@ public class SearchServer {
             // Just ignore error when something wrong with the result set
             try {
                 cacheTemp = db.getMappingByCode(queryCode, !isPhysicalKeyboardPressed, getAllRecords);
-                if (cacheTemp != null) cache.put(cachedKey, cacheTemp);
+                if (cacheTemp != null) cacheIfCurrent(cachedKey, cacheTemp, generation);
                 //Jeremy '12,6,5 check if need to update code remap cache
                 if (cacheTemp != null
                         && !cacheTemp.isEmpty() && cacheTemp.get(0) != null
@@ -1253,7 +1302,10 @@ public class SearchServer {
 
         String code = selectedMapping.getCode();
         int realCodeLen = code == null || code.isEmpty() ? currentCode.length() : code.length();
-        if (LimeDB.isCodeDualMapped()) { //abandon LD support for dual mapped codes. Jeremy '15,6,5
+        // EZ has one alias key, not two readings per key, so its codes keep their length.
+        boolean dualMapped = LimeDB.isCodeDualMapped()
+                && !(tablename.equals(LIME.IM_EZ) && !isPhysicalKeyboardPressed);
+        if (dualMapped) { //abandon LD support for dual mapped codes. Jeremy '15,6,5
             realCodeLen = currentCode.length();
         } else {
             if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
@@ -1262,6 +1314,10 @@ public class SearchServer {
                 String lcode = currentCode;
                 if (selectedPhoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
                     lcode = dbadapter.preProcessingRemappingCode(currentCode);
+                }
+                // A runtime phrase carries the typed keys, other rows carry standard keys.
+                if (selectedMapping.isRuntimeBuiltPhraseRecord() && code != null && currentCode.startsWith(code)) {
+                    code = lcode.substring(0, code.length());
                 }
                 realCodeLen = PhraseLearning.consumed(code, lcode);
             }
@@ -1274,13 +1330,11 @@ public class SearchServer {
 
             List<Pair<Mapping, String>> entries = new ArrayList<>();
             HashSet<List<String>> seen = new HashSet<>();
-            HashSet<String> typedCodes = new HashSet<>();
             for (Pair<Mapping, String> pair : suggestionLoL.get(suggestionLoL.size() - 1)) {
                 if (!selectedMapping.getWord().startsWith(pair.first.getWord())) continue;
                 if (pair.first.getWord().length() > 8) break;
                 String learned = pair.second;
                 if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                    typedCodes.add(learned);
                     learned = dbadapter.preProcessingRemappingCode(learned);
                     if (codePointLength(pair.first.getWord()) > 1) learned = PhraseLearning.withoutTones(learned);
                 }
@@ -1292,9 +1346,8 @@ public class SearchServer {
             new Thread(() -> {
                 for (Pair<Mapping, String> entry : entries) {
                     dbadapter.addOrUpdateMappingRecord(table, entry.second, entry.first.getWord(), -1);
-                    removeRemappedCodeCachedMappings(entry.second, table);
+                    evictLearned(entry.second, table);
                 }
-                for (String typed : typedCodes) removeRemappedCodeCachedMappings(typed, table);
             }).start();
         }
 
@@ -1342,9 +1395,19 @@ public class SearchServer {
      * @param cachedMapping The mapping with the updated score.
      */
     private void updateScoreCache(Mapping cachedMapping) {
+        updateScoreCache(cachedMapping, tablename);
+    }
+
+    private void updateScoreCache(Mapping cachedMapping, String table) {
         if (DEBUG) Log.i(TAG, "updateScoreCache(): code=" + cachedMapping.getCode());
 
-        dbadapter.addScore(cachedMapping);
+        // Learning scores a runtime phrase itself. Its candidate has no row, so its score means nothing here.
+        if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
+        dbadapter.addScore(cachedMapping, table);
+        if (!table.equals(tablename)) {
+            if (!cachedMapping.isRelatedPhraseRecord()) evictLearned(cachedMapping.getCode().toLowerCase(Locale.US), table);
+            return;
+        }
         // Jeremy '11,7,29 update cached here
         if (!cachedMapping.isRelatedPhraseRecord()) {
             String code = cachedMapping.getCode().toLowerCase(Locale.US);
@@ -1365,9 +1428,6 @@ public class SearchServer {
             // addScore() writes back the same stale score + 1, so the DB appears
             // "stuck" at the first bump. Issue #49 follow-up.
             List<String> evictedPrefixes = updateSimilarCodeCache(code);
-            // A runtime phrase is being inserted independently. Rewarming here can
-            // race its insert and repopulate the typed alias with pre-insert rows.
-            if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
             try {
                 getMappingByCode(code, !isPhysicalKeyboardPressed, false, true);
                 for (String prefix : evictedPrefixes) {
@@ -1501,8 +1561,7 @@ public class SearchServer {
                     word -> dbadapter.getMappingByWord(word, table),
                     (code, word) -> {
                         dbadapter.addOrUpdateMappingRecord(table, code, word, -1);
-                        removeRemappedCodeCachedMappings(code, table);
-                        updateSimilarCodeCache(code, table);
+                        evictLearned(code, table);
                     });
         }
     }
@@ -1627,9 +1686,10 @@ public class SearchServer {
             synchronized (scorelist) {
                 scorelist.add(updateMappingTemp);
             }
+            final String table = tablename;
             Thread UpdatingThread = new Thread() {
                 public void run() {
-                    updateScoreCache(updateMappingTemp);
+                    updateScoreCache(updateMappingTemp, table);
                 }
             };
             UpdatingThread.start();

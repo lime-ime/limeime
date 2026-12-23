@@ -54,6 +54,7 @@ protocol LimeDBProtocol: AnyObject {
     func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping]
 
     // MARK: Score / learning
+    func score(id: Int64, tableName: String) throws -> Int?
     func updateScore(id: Int64, score: Int, tableName: String) throws
     func addOrUpdateRelatedPhraseRecord(_ pword: String, _ cword: String?) -> Int
     func addOrUpdateMappingRecord(code: String, word: String, tableName: String) throws
