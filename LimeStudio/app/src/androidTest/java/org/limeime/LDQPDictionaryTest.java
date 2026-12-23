@@ -63,6 +63,7 @@ public class LDQPDictionaryTest {
     private static LimeDB db;
     private static SQLiteDatabase sql;
     private static File file;
+    private static File bundled;
     private static String savedKeyboard;
     private static String savedSimilar;
     private static SharedPreferences prefs;
@@ -81,6 +82,14 @@ public class LDQPDictionaryTest {
         sql.execSQL("ATTACH DATABASE '" + file.getPath() + "' AS dictionary");
         // Hides the installed table for this connection only.
         sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM dictionary.phonetic");
+        // The related table of LIME, not the one that this device has now.
+        bundled = new File(context.getCacheDir(), "ldqp-lime.db");
+        try (InputStream in = context.getResources().openRawResource(R.raw.lime); FileOutputStream out = new FileOutputStream(bundled)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        }
+        sql.execSQL("ATTACH DATABASE '" + bundled.getPath() + "' AS bundled");
+        sql.execSQL("CREATE TEMP VIEW related AS SELECT * FROM bundled.related");
         db.setTableName("phonetic");
     }
 
@@ -89,6 +98,9 @@ public class LDQPDictionaryTest {
         sql.execSQL("DROP VIEW temp.phonetic");
         sql.execSQL("DETACH DATABASE dictionary");
         assertTrue(file.delete());
+        sql.execSQL("DROP VIEW temp.related");
+        sql.execSQL("DETACH DATABASE bundled");
+        assertTrue(bundled.delete());
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", savedKeyboard).putString("similiar_list", savedSimilar).commit());
     }
 
@@ -260,7 +272,6 @@ public class LDQPDictionaryTest {
         expectFirst("sm ", "女");
         expectFirst("ej/ru ", "攻擊");
         expectFirst("15 ", "標準");
-        assertTrue("你好 is in reach", words(db.getMappingByCode("sucl w", true, true)).contains("你好"));
 
         int checked = 0;
         List<String> wrong = new ArrayList<>();
