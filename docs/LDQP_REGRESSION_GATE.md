@@ -121,7 +121,7 @@ as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is 
 - If the table has no such character, all typed tones stay and the list is the one of the released order: `su37` and `su372k`
   keep 你, because ㄋㄧ˙ has no character. This is also the case for somebody who types the dot of ㄉㄜ˙ before its syllable.
 - The search, the phrase that LIME builds and the pick ask the same method, `LimeDB.lastTones`. A pick of 好 takes all of
-  `cl63`. No saved code has two tones in a row. Backspace gives the list of `cl6` again.
+  `cl63`. A built phrase is saved without tones. Backspace gives the list of `cl6` again.
 - It looks into the table only after two tones in a row: two short lookups in the index of the codes for such a key. All other
   input has the same number of lookups as before.
 - Standard keys and ETEN 41: the rule applies. ETEN 41 has its own tone keys 1 2 3 4, so `hz23` is searched as `hz3`.
@@ -135,6 +135,8 @@ as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is 
 - LD and this order need a suggestion count (建議字顯示數量 in the settings) that is not 0. With 0 only exact rows are searched, so `56j4` offers neither 植物 nor 植.
 - A first tone that is typed without its key can join two syllables into one. `5ul4` does not offer 只要. With a space for the first tone it does. This limit is older than the fixes here.
 - The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
+- If the syllable has no character with the last tone, all typed tones stay, also in the learned code of a single character: a pick of
+  the phrase that LIME builds for `su37cl3` can save 你 with `su37`. The released code does this for every double tone.
 - The last tone also counts if it was the slip: `cl36` gives 號, and 好 comes back with Backspace.
 - With smart input the parts of an input are searched on their own. If the last syllable has no character with its last tone, but
   its last keys have one, the phrase that LIME builds can use that one: `-4yj036` gives 二資完, before it was 二資灣.

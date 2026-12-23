@@ -1238,7 +1238,7 @@ public class SearchServer {
                     && ( (englishSuggestion==null && averageScore  > MIN_SCORE_THRESHOLD) || (englishSuggestion!=null && averageScore > MAX_SCORE_THRESHOLD ))  ) {
                 result.add(self);
                 String phraseCode = bestSuggestion.getCode();
-                if (keys.equals(bestSuggestionStack.lastElement().second)
+                if (keys.equals(bestPair.second)
                         || phraseCode != null && code.startsWith(phraseCode) && code.substring(phraseCode.length()).trim().isEmpty()) {
                     // The listed phrase takes every typed space and tone, so it is highlighted and the next space picks it.
                     bestSuggestion = new Mapping(bestSuggestion);
