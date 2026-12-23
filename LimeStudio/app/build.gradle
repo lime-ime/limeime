@@ -132,7 +132,8 @@ android {
 // Small fixtures hid real faults.
 def testDictionary = tasks.register('copyTestDictionary', Copy) {
     from "$rootDir/../Database/phoneticcomplete.zip", "$rootDir/../Database/phonetic.zip", "$rootDir/../Database/cj.zip",
-            "$rootDir/../Database/array10.zip", "$rootDir/../Database/array.zip", "$rootDir/../Database/dayi.zip"
+            "$rootDir/../Database/array10.zip", "$rootDir/../Database/array.zip", "$rootDir/../Database/dayi.zip",
+            "$rootDir/../Database/ez.zip", "$rootDir/../Database/scj.zip"
     into "$buildDir/test-dictionary"
 }
 tasks.configureEach { task ->

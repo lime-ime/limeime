@@ -7,6 +7,8 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
 - Required tests: `scripts/ldqp_required_tests.txt`. A missing, skipped, failed or empty result fails the gate.
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
+- The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
+  `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
 - Pre-fix code is `1ec43469`. "Fails" means that the test ran there and failed with the wrong value of the bug.
 
 `Host` tests touch visible keys and candidates in another app, then read the saved rows. iOS: `LDQPHostUITest`.

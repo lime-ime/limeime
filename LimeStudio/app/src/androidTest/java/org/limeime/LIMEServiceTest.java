@@ -220,6 +220,34 @@ public class LIMEServiceTest {
         assertSame(typed, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
     }
 
+    /** Space comes before the search for the last key has ended. The typed keys are then the whole input. */
+    @Test
+    public void typedKeysOfAnOlderListAreTheWholeInput() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any()))
+                .thenAnswer(call -> PhraseLearning.consumed(((Mapping) call.getArgument(0)).getCode(), call.getArgument(1)));
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "0912345678", true);
+        Mapping typed = createPlainCandidate("091234567", "091234567");
+        typed.setComposingCodeRecord();
+        typed.setDefaultChoice(true);
+        setPrivateField(service, "selectedCandidate", typed);
+
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("0912345678", 1);
+        assertEquals("", getPrivateField(service, "mComposing").toString());
+    }
+
     // The exact-match rule is code-equality driven, not record-type driven: a candidate whose
     // code differs from the composing echo's code is NOT an exact match and the composing
     // echo stays highlighted.

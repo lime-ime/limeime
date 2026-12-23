@@ -44,6 +44,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -52,8 +53,9 @@ import java.util.List;
  */
 @RunWith(AndroidJUnit4.class)
 public class DefaultChoiceTest {
-    private static final String[] TABLES = {"array10", "array", "cj", "dayi", "phonetic"};
+    private static final String[] TABLES = {"array10", "array", "cj", "scj", "dayi", "ez", "phonetic"};
     private static final List<File> files = new ArrayList<>();
+    private static final List<String> lookups = new ArrayList<>();
     private static LimeDB db;
     private static SQLiteDatabase sql;
     private static SearchServer server;
@@ -74,7 +76,13 @@ public class DefaultChoiceTest {
         savedLearn = prefs.getBoolean("learn_phrase", true);
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20")
                 .putBoolean("learn_phrase", false).commit());
-        db = new LimeDB(context);
+        db = new LimeDB(context) {
+            @Override
+            public List<Mapping> getMappingByCode(String code, boolean softKeyboard, boolean getAllRecords) {
+                lookups.add(code);
+                return super.getMappingByCode(code, softKeyboard, getAllRecords);
+            }
+        };
         sql = db.getWritableDatabase();
         for (String table : TABLES) {
             File file = new File(context.getCacheDir(), "choice-" + table + ".db");
@@ -121,7 +129,7 @@ public class DefaultChoiceTest {
     /** Table, keys, and what is written with 智慧組詞 on and off. The keys after | stay in the input. */
     @Test(timeout = 120000)
     public void typedKeysAreWrittenWhereTheGuessWasWrong() throws Exception {
-        check(new String[][]{
+        check(true, new String[][]{
                 {"array10", "12345", "12345", "12345"},
                 {"array10", "0912345678", "0912345678", "0912345678"},
                 {"array10", "2026", "2026", "乙|026"},
@@ -134,8 +142,11 @@ public class DefaultChoiceTest {
                 {"cj", "abcde", "abcde", "abcde"},
                 {"cj", "server", "server", "server"},
                 {"cj", "iphone", "iphone", "iphone"},
+                {"scj", "server", "server", "server"},
                 {"dayi", "12345", "12345", "12345"},
+                {"dayi", "0912345678", "0912345678", "0912345678"},
                 {"dayi", "hello", "hello", "hello"},
+                {"ez", "0912345678", "0912345678", "0912345678"},
                 {"phonetic", "hello", "hello", "hello"},
                 {"phonetic", "server", "server", "server"},
         });
@@ -143,20 +154,110 @@ public class DefaultChoiceTest {
         assertTrue("a weak phrase stays on offer", words(type("array10", "12345", true)).contains("㔿十石"));
     }
 
-    /** These were right before and stay: issues 50 and 96, whole codes, and characters typed in a row. */
+    /** The typed case is written. */
+    @Test(timeout = 60000)
+    public void capitalLettersAreWrittenAsTyped() throws Exception {
+        check(true, new String[][]{
+                {"cj", "Server", "Server", "Server"},
+                {"cj", "SERVER", "SERVER", "SERVER"},
+                {"array", "Hello", "Hello", "Hello"},
+        });
+    }
+
+    /** A number or a word stays whole if a comma or a full stop follows. */
+    @Test(timeout = 60000)
+    public void commaAfterNumberOrWordKeepsTheTypedKeys() throws Exception {
+        check(true, new String[][]{
+                {"array10", "12345,", "12345,", "12345,"},
+                {"array", "hello,", "hello,", "hello,"},
+                {"array", "server.", "server.", "server."},
+                {"cj", "hello,", "hello,", "hello,"},
+                {"cj", "server,", "server,", "server,"},
+                {"dayi", "hello,", "hello,", "hello,"},
+                {"ez", "12345,", "12345,", "12345,"},
+        });
+    }
+
+    /** In 注音 the first space can be a tone, so it is part of the input and is written after the word. */
+    @Test(timeout = 60000)
+    public void englishInPhoneticKeepsTheTypedSpace() throws Exception {
+        check(true, new String[][]{
+                {"phonetic", "hello ", "hello ", "hello "},
+                {"phonetic", "server ", "server ", "server "},
+                {"phonetic:eten", "hello", "hello", "hello"},
+                {"phonetic:eten", "hello ", "hello ", "hello "},
+                {"phonetic:hsu", "hello", null, "hello"},
+                {"phonetic:hsu", "hello ", null, "hello "},
+                {"phonetic:eten26", "hello", null, "hello"},
+                {"phonetic:eten26", "hello ", null, "hello "},
+        });
+    }
+
+    /** Whole codes, issues 50 and 96, and characters in a row. Space and Enter wrote the same before issue 235. */
+    private static final String[][] CHINESE = {
+            {"array10", "387833", "測", "測"},
+            {"array10", ",", "，", "，"},
+            {"array10", ".", "。", "。"},
+            {"array10", "21548", "好人", "好|8"},
+            {"array10", "0361986754", "中文字", null},
+            {"cj", "onfvnd", "你好", null},
+            {"cj", "ONFVND", "你好", null},
+            {"cj", "amyoo", "是人", "是|o"},
+            {"cj", "irevfno", "台灣人", null}, // Its average is exactly 200, and the related table does not know it.
+            {"scj", "vdo", "好人", null},
+            {"scj", "jjnohegi", "輸入法", null},
+            {"array", "lokjc", "我你", "我|kjc"},
+            {"array", "kq.jfup", "使用者", null},
+            {"dayi", "lga", "好人", "好|a"},
+            {"dayi", "o1kxmg", "中文字", null},
+            {"ez", "vbo", "好人", "好|o"},
+            {"ez", "9d..7/", "陳承宏", null}, // Also exactly 200.
+            {"phonetic", "su3cl3", "你好", "你|cl3"},
+            {"phonetic", "w96j0bp6", "臺灣人", "台|j0bp6"},
+            {"phonetic", "56j4", null, "直|j4"},
+            {"phonetic:eten", "ne3hz3", "你好", "你|hz3"},
+    };
+
     @Test(timeout = 120000)
     public void chineseStaysWhereTheGuessWasRight() throws Exception {
-        check(new String[][]{
-                {"array10", "387833", "測", "測"},
-                {"array10", ",", "，", "，"},
-                {"array10", ".", "。", "。"},
-                {"array10", "21548", "好人", "好|8"},
-                {"cj", "onfvnd", "你好", null},
-                {"cj", "amyoo", "是人", "是|o"},
-                {"array", "lokjc", "我你", "我|kjc"},
-                {"phonetic", "su3cl3", "你好", "你|cl3"},
-                {"phonetic", "56j4", null, "直|j4"},
+        check(false, CHINESE);
+    }
+
+    @Test(timeout = 120000)
+    public void endKeyWritesWhatSpaceWrites() throws Exception {
+        check(true, CHINESE);
+    }
+
+    /** With 智慧組詞 off, a comma or a full stop does not change the guess for two characters. */
+    @Test(timeout = 60000)
+    public void commaAfterTwoCharactersKeepsTheFirst() throws Exception {
+        check(false, new String[][]{
+                {"cj", "amyoo,", null, "是|o,"},
+                {"cj", "amyoo.", null, "是|o."},
+                {"dayi", "kxa2,", null, "文|a2,"},
         });
+    }
+
+    /** With 智慧組詞 off, three characters look like a number or a word. LIME writes the keys there, except in 注音. */
+    @Test(timeout = 60000)
+    public void threeCharactersWithoutPhrasesStayTyped() throws Exception {
+        check(true, new String[][]{
+                {"cj", "ojlkbqjka", null, "ojlkbqjka"},
+                {"array", "kq.jfup", null, "kq.jfup"},
+                {"dayi", "o1kxmg", null, "o1kxmg"},
+                {"ez", "9d..7/", null, "9d..7/"},
+                {"array10", "0361986754", null, "0361986754"},
+        });
+    }
+
+    /** The guess asks for the rest of the input once, and the reading line does not search the input again. */
+    @Test(timeout = 60000)
+    public void guessCostsAtMostOneLookupPerKey() throws Exception {
+        type("array10", "1234", false);
+        lookups.clear();
+        assertTrue(server.getMappingByCode("12345", true, false).get(0).isDefaultChoice());
+        server.keyToKeyname("12345");
+        assertEquals(Arrays.asList("12345", "2345"), lookups);
     }
 
     /** A phrase that the user picked before is a row of the table. The related table does not know this one. */
@@ -165,13 +266,13 @@ public class DefaultChoiceTest {
         assertNull(db.isRelatedPhraseExist("㔿", "十石"));
         sql.execSQL("INSERT INTO choice_array10.array10(code,word,score) VALUES('12345','㔿十石',1)");
         try {
-            check(new String[][]{{"array10", "12345", "㔿十石", "㔿十石"}});
+            check(true, new String[][]{{"array10", "12345", "㔿十石", "㔿十石"}});
         } finally {
             sql.execSQL("DELETE FROM choice_array10.array10 WHERE word='㔿十石'");
         }
     }
 
-    private static void check(String[][] cases) throws Exception {
+    private static void check(boolean endKey, String[][] cases) throws Exception {
         List<String> wrong = new ArrayList<>();
         for (String[] row : cases) {
             for (boolean smart : new boolean[]{true, false}) {
@@ -185,7 +286,7 @@ public class DefaultChoiceTest {
                 Mapping end = LIMEService.endkeyCommitCandidateForSuggestions(list);
                 String name = row[0] + " " + input + (smart ? " on" : " off");
                 if (!expected.equals(written)) wrong.add(name + ": " + written + ", not " + expected);
-                if (end == null || !end.getWord().equals(highlighted.getWord())) {
+                if (endKey && (end == null || !end.getWord().equals(highlighted.getWord()))) {
                     wrong.add(name + ": the end key writes " + (end == null ? "nothing" : end.getWord()));
                 }
             }
@@ -193,10 +294,12 @@ public class DefaultChoiceTest {
         assertTrue(wrong.toString(), wrong.isEmpty());
     }
 
-    /** Searches after every key, as the keyboard does. */
+    /** Searches after every key, as the keyboard does. The 注音 layout can follow the table: phonetic:hsu. */
     private static List<Mapping> type(String table, String input, boolean smart) throws Exception {
-        assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
-        server.setTableName(table, false, false);
+        String[] parts = table.split(":");
+        assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart)
+                .putString("phonetic_keyboard_type", parts.length > 1 ? parts[1] : "phonetic").commit());
+        server.setTableName(parts[0], false, false);
         server.initialCache();
         List<Mapping> list = null;
         for (int end = 1; end <= input.length(); end++) list = server.getMappingByCode(input.substring(0, end), true, false);
