@@ -169,13 +169,14 @@ final class SearchServer {
     /// Match the stored reading against typed keys before trimming the host buffer.
     func getRealCodeLength(mapping: Mapping, composing: String) -> Int {
         // A runtime phrase carries the typed keys, other rows carry standard keys.
-        let mappingCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
+        let pickedCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
             ? db.preProcessingRemappingCode(mapping.code) : mapping.code
+        let mappingCode = mapping.isRuntimeBuiltPhraseRecord ? db.lastTones(pickedCode) : pickedCode
         var realCodeLen = mappingCode.count
         if isPhoneticTable {
             let toneChars: Set<Character> = ["3", "4", "6", "7", " "]
             let noToneCode = mappingCode.filter { !toneChars.contains($0) }
-            let input = db.preProcessingRemappingCode(composing)
+            let typed = db.preProcessingRemappingCode(composing), input = db.lastTones(typed)
             if mappingCode == noToneCode && !mappingCode.isEmpty {
                 // Learned rows omit tones. Count the corresponding physical keys. If all of them match, the phrase
                 // takes them all, even if it has more characters than were typed.
@@ -206,6 +207,16 @@ final class SearchServer {
             let keys = Array(input)
             if realCodeLen > 0, realCodeLen < keys.count, "3467".contains(keys[realCodeLen]),
                !toneChars.contains(keys[realCodeLen - 1]) { realCodeLen += 1 }
+            // The tones that were replaced stand before their last tone, so the keys are compared from the end.
+            if input.count < typed.count {
+                let typedKeys = Array(typed)
+                var kept = keys.count, taken = typedKeys.count
+                while kept > realCodeLen {
+                    if typedKeys[taken - 1] == keys[kept - 1] { kept -= 1 }
+                    taken -= 1
+                }
+                realCodeLen = taken
+            }
         }
         // Dual-code layouts have no LD: one pick takes the whole buffer. Mirrors Android.
         if isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType) {
@@ -317,8 +328,9 @@ final class SearchServer {
            bestLen > 1,
            (englishSuggestion == nil && averageScore > minScoreThreshold)
              || (englishSuggestion != nil && averageScore > maxScoreThreshold) {
-            // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
-            let takesAll = echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
+            // The listed phrase takes every typed space and tone, so it is highlighted and the next space picks it.
+            let takesAll = bestPair?.code == keys
+                || echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
             result.append(Mapping(id: bs.id, code: takesAll ? echo.code : bs.code, word: bs.word, score: bs.score,
                                   baseScore: bs.baseScore, recordType: bs.recordType))
         } else if let es = englishSuggestion, averageScore <= maxScoreThreshold {
@@ -350,7 +362,7 @@ final class SearchServer {
     /// Full port of Android SearchServer.makeRunTimeSuggestion(code, completeCodeResultList).
     /// Called internally from getMappingByCode. Updates suggestionLoL and bestSuggestionStack.
     /// Must be called with suggestionLock NOT held — acquires it internally.
-    /// The chains use `code`, the keys without the spaces that are no first tone. A phrase carries the typed keys.
+    /// The chains use `code`, the keys of `searchKeys`. A phrase carries the typed keys.
     private func makeRunTimeSuggestion(typed: String, code: String, completeCodeResultList: [Mapping]) {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
@@ -373,7 +385,7 @@ final class SearchServer {
             extendChains(typed: typedStart, code: String(start),
                          completeCodeResultList: getMappingByCodeFromCacheOrDB(String(start), getAllRecords: false))
         }
-        // Only such a space came or went, so the phrases stay.
+        // Only a space that is no tone, or the same tone again, came or went, so the phrases stay.
         let sameKeys = code == lastCode && typed != lastTyped && !suggestionLoL.isEmpty
         lastTyped = typed
         if sameKeys { return }
