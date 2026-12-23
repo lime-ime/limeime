@@ -297,7 +297,7 @@ enum DatabaseFile {
     /// Tells a file that cannot be used from a phone that has no space left.
     static func backupError(_ error: DatabaseError) -> DBServerError {
         [.SQLITE_FULL, .SQLITE_IOERR, .SQLITE_CANTOPEN].contains(error.resultCode)
-            ? .restoreFailed : .unusableBackup("\(error)")
+            ? .writeFailed : .unusableBackup("\(error)")
     }
 
     /// Writes the WAL into the database, so that it is complete in one file, and removes the files
@@ -338,6 +338,17 @@ enum DatabaseFile {
         try? sync(live.deletingLastPathComponent()) // The new file is in place already.
     }
 
+    /// Before 2015 the scores had other names: score or base_score for the supplied number, and user_score
+    /// for the learned one. Returns the SQL for both.
+    static func relatedScores(_ columns: Set<String>) -> (learned: String, supplied: String) {
+        let score = columns.contains("score"), userScore = columns.contains("user_score")
+        if columns.contains("basescore") {
+            return (score ? "score" : userScore ? "user_score" : "0", "basescore")
+        }
+        return (userScore ? "user_score" : score ? "score" : "0",
+                columns.contains("base_score") ? "base_score" : userScore && score ? "score" : "0")
+    }
+
     static func discard(_ url: URL) {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             try? FileManager.default.removeItem(atPath: url.path + suffix)
@@ -350,7 +361,7 @@ enum DatabaseFile {
         try connection.close()
     }
 
-    private static func checkIntact(_ db: Database) throws {
+    static func checkIntact(_ db: Database) throws {
         let results = try String.fetchAll(db, sql: "PRAGMA quick_check")
         // LIME builds the search index of the emoji again. It is no data of the user.
         guard !results.isEmpty,

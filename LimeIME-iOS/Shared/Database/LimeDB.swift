@@ -4269,8 +4269,118 @@ final class LimeDB {
         }
     }
 
-    func importDbRelated(_ sourceFile: URL) {
-        importDb(sourceFile: sourceFile, tableNames: [], overwriteExisting: true, includeRelated: true)
+    /// Imports related words. Pairs that the user learned or added stay: those with a learned score, and
+    /// those that are not in the list that comes with LIME. If this throws, nothing has changed.
+    /// - Parameter sourceFile: A copy that LIME may open for writing
+    func importDbRelated(_ sourceFile: URL) throws {
+        guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
+        guard FileManager.default.fileExists(atPath: sourceFile.path) else {
+            throw DBServerError.fileNotFound(sourceFile.path)
+        }
+        do {
+            let source = try SyncDatabaseConnection(databaseURL: sourceFile)
+            try source.read { sourceDB in
+                let columns = Set(try Row.fetchAll(sourceDB, sql: "PRAGMA table_info(related)")
+                    .map { ($0["name"] as String? ?? "").lowercased() })
+                guard columns.isSuperset(of: ["pword", "cword"]),
+                      try Bool.fetchOne(sourceDB, sql: """
+                        SELECT EXISTS (SELECT 1 FROM related WHERE pword IS NOT NULL AND cword IS NOT NULL)
+                        """) == true else {
+                    throw DBServerError.invalidRelatedFile
+                }
+                do {
+                    try DatabaseFile.checkIntact(sourceDB)
+                } catch is DBServerError {
+                    throw DBServerError.invalidRelatedFile
+                }
+                try dbQueue.write { try replaceRelated(from: sourceDB, columns: columns, db: $0) }
+            }
+        } catch let error as DatabaseError {
+            if case .writeFailed = DatabaseFile.backupError(error) { throw DBServerError.writeFailed }
+            throw DBServerError.invalidRelatedFile
+        }
+        relatedScore.removeAll()
+        resetCache()
+    }
+
+    private struct PresentPair {
+        let first: String?
+        let second: String?
+        var learned: Int
+        /// Usually one. A few released pairs are in the table two times.
+        var numbers: [Int]
+        /// Those of the numbers that LIME did not supply
+        var ownNumbers: [Int]
+        var isInFile = false
+    }
+
+    private func replaceRelated(from sourceDB: Database, columns: Set<String>, db: Database) throws {
+        // GRDB stops the app if a value has an unexpected type, so everything from a file is cast.
+        let key = { (first: String?, second: String?) in "\(first ?? "")\t\(second ?? "")" }
+        var present: [String: PresentPair] = [:]
+        var order: [String] = []
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT CAST(pword AS TEXT), CAST(cword AS TEXT), CAST(score AS INTEGER), CAST(basescore AS INTEGER)
+            FROM related ORDER BY _id
+            """)
+        while let row = try rows.next() {
+            let first = row[0] as String?, second = row[1] as String?
+            let learned = row[2] as Int? ?? 0, number = row[3] as Int? ?? 0
+            let name = key(first, second)
+            if present[name] == nil {
+                present[name] = PresentPair(first: first, second: second, learned: learned,
+                                            numbers: [], ownNumbers: [])
+                order.append(name)
+            }
+            present[name]!.learned = max(present[name]!.learned, learned)
+            present[name]!.numbers.append(number)
+            present[name]!.ownNumbers.append(number)
+        }
+
+        // The words that come with LIME. The keyboard imports only into an empty table and needs no list.
+        if !present.isEmpty, let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
+            var config = Configuration()
+            config.readonly = true
+            let bundled = try DatabaseQueue(path: bundledURL.path, configuration: config)
+            try bundled.read { bundledDB in
+                let rows = try Row.fetchCursor(bundledDB, sql: "SELECT pword, cword, base_score FROM related")
+                while let row = try rows.next() {
+                    let number = row[2] as Int? ?? 0
+                    present[key(row[0], row[1])]?.ownNumbers.removeAll { $0 == number }
+                }
+            }
+            try bundled.close()
+        }
+
+        try db.execute(sql: "DELETE FROM related")
+        let insert = try db.makeStatement(sql: "INSERT INTO related (pword, cword, score, basescore) VALUES (?, ?, ?, ?)")
+        let scores = DatabaseFile.relatedScores(columns)
+        let source = try Row.fetchCursor(sourceDB, sql: """
+            SELECT CAST(pword AS TEXT), CAST(cword AS TEXT),
+                   CAST(\(scores.learned) AS INTEGER), CAST(\(scores.supplied) AS INTEGER)
+            FROM related WHERE pword IS NOT NULL ORDER BY rowid
+            """)
+        while let row = try source.next() {
+            let first = row[0] as String?, second = row[1] as String?
+            let name = key(first, second)
+            let learned = max(row[2] as Int? ?? 0, present[name]?.learned ?? 0)
+            present[name]?.isInFile = true
+            try insert.execute(arguments: [first, second, learned, row[3] as Int? ?? 0])
+        }
+        for name in order {
+            guard let pair = present[name], !pair.isInFile,
+                  pair.learned > 0 || (!pair.ownNumbers.isEmpty && pair.second?.isEmpty == false) else { continue }
+            for number in pair.numbers {
+                try insert.execute(arguments: [pair.first, pair.second, pair.learned, number])
+            }
+        }
+
+        // The keyboard has its own copy of the default words and publishes nothing.
+        guard !tracksHotLearning else { return }
+        try ensureColdIntentTables(db)
+        let revision = try bumpTableRevision("related", db: db)
+        try writeTableFence(table: "related", action: .replace, revision: revision, db: db)
+        try deleteSupersededRowFences(table: "related", revision: revision, db: db)
     }
 
     // MARK: - Ensure mapping table exists

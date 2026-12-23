@@ -840,30 +840,36 @@ final class DBServer {
     }
 
     // MARK: - 5. importDbRelated
-    func importDbRelated(sourcedb: URL) {
-        guard let ds = datasource else { return }
-        ds.importDbRelated(sourcedb)
-    }
-
-    // MARK: - 6. importZippedDbRelated
-    func importZippedDbRelated(compressedSourceDB: URL) {
+    /// Imports related words from a database or from a ZIP with exactly one database. See
+    /// `LimeDB.importDbRelated`. The app also hands them to the keyboard.
+    func importDbRelated(sourcedb: URL) throws {
+        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
+        guard FileManager.default.fileExists(atPath: sourcedb.path) else {
+            throw DBServerError.fileNotFound(sourcedb.path)
+        }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("limehd_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        do {
-            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-            let unzippedURLs = try unzipReturningFiles(source: compressedSourceDB, targetDir: tempDir)
-            guard unzippedURLs.count == 1 else {
-                print("[DBServer] importZippedDbRelated: expected 1 file in zip, found \(unzippedURLs.count)")
-                return
-            }
-            importDbRelated(sourcedb: unzippedURLs[0])
-            // Mirror Android SearchServer.resetCache(true) — iOS has no static SearchServer,
-            // so invalidate the LimeDB-level caches directly.
-            datasource?.resetCache()
-        } catch {
-            print("[DBServer] importZippedDbRelated: error — \(error)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        var databaseURL = tempDir.appendingPathComponent("related.db")
+        let handle = try FileHandle(forReadingFrom: sourcedb)
+        let isZip = try handle.read(upToCount: 4)?.starts(with: [0x50, 0x4B]) == true
+        try handle.close()
+        if isZip {
+            let files = try unzipReturningFiles(source: sourcedb, targetDir: tempDir)
+            guard files.count == 1 else { throw DBServerError.invalidRelatedFile }
+            databaseURL = files[0]
+        } else {
+            try FileManager.default.copyItem(at: sourcedb, to: databaseURL)
         }
+        try ds.importDbRelated(databaseURL)
+        if !database.tracksHotLearning { try publishPendingEditorChanges() }
+    }
+
+    // MARK: - 6. importZippedDbRelated
+    func importZippedDbRelated(compressedSourceDB: URL) throws {
+        try importDbRelated(sourcedb: compressedSourceDB)
     }
 
     // MARK: - 7. importDb
@@ -1683,8 +1689,11 @@ final class DBServer {
     private func importRelatedIfNeeded() {
         guard !tableHasData("related") else { return }
         guard let sourceURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
-        importDbRelated(sourcedb: sourceURL)
-        datasource?.resetCache()
+        do {
+            try importDbRelated(sourcedb: sourceURL)
+        } catch {
+            NSLog("DBServer default related words failed: \(error)")
+        }
     }
 
     // MARK: - Related Proxies
@@ -1829,7 +1838,8 @@ enum DBServerError: Error {
     case missingDatabaseInRestoreArchive
     case unusableBackup(String)
     case backupIsNewer
-    case restoreFailed
+    case writeFailed
+    case invalidRelatedFile
     case databaseBusy
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
@@ -1864,7 +1874,9 @@ extension DBServerError: LocalizedError {
             return "檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。"
         case .backupIsNewer:
             return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
-        case .restoreFailed:
+        case .invalidRelatedFile:
+            return "檔案毀損，或不是關聯字庫。原有資料沒有變更。"
+        case .writeFailed:
             return "請確認儲存空間足夠後再試一次。原有資料沒有變更。"
         case .databaseBusy:
             return "資料庫使用中，請稍後再試。原有資料沒有變更。"

@@ -422,10 +422,14 @@ struct IMInstallView: View {
             }
             if pickerType == .relatedDb {
                 let server = DBServer.shared
-                await Task.detached(priority: .userInitiated) {
-                    server.importDbRelated(sourcedb: importURL)
-                }.value
-                statusMessage = "關聯字庫匯入完成"
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try server.importDbRelated(sourcedb: importURL)
+                    }.value
+                    statusMessage = "關聯字庫匯入完成"
+                } catch {
+                    statusMessage = "匯入失敗：\(error.localizedDescription)"
+                }
                 manageRelatedController.invalidate()
             } else if ext == "limedb" || ext == "zip" {
                 let restoreLearning = LIMEPreferenceManager.shared.restoreOnImport(for: tableName)

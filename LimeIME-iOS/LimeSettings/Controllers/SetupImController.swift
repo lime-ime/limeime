@@ -189,7 +189,11 @@ final class SetupImController: BaseController {
         await MainActor.run { progress.show(status: "載入關聯字資料庫…") }
         await Task.detached(priority: .userInitiated) {
             guard let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
-            server.importDbRelated(sourcedb: bundledURL)
+            do {
+                try server.importDbRelated(sourcedb: bundledURL)
+            } catch {
+                NSLog("SetupImController default related words failed: \(error)")
+            }
         }.value
         await MainActor.run { progress.dismiss() }
     }
