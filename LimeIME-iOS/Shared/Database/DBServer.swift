@@ -373,6 +373,12 @@ final class DBServer {
         try replaceLiveDatabase(dbURL, with: tempURL)
     }
 
+    /// The first damaged file stays beside it, because it may have words that are nowhere else.
+    func replaceDamagedDatabase(_ dbURL: URL, with newFile: URL) throws {
+        try DatabaseFile.keepDamaged(dbURL)
+        try replaceLiveDatabase(dbURL, with: newFile)
+    }
+
     /// Replaces the live database and opens the new one. If it fails, the old one is open again.
     private func replaceLiveDatabase(_ dbURL: URL, with newFile: URL) throws {
         let oldDatasource = datasource

@@ -300,6 +300,23 @@ enum DatabaseFile {
         }
     }
 
+    /// The file itself is damaged. All other errors, for example a busy database, can go away.
+    static func isDamage(_ error: DatabaseError) -> Bool {
+        [.SQLITE_CORRUPT, .SQLITE_NOTADB].contains(error.resultCode)
+    }
+
+    /// Copies a damaged database to `lime.db.damaged`, with its WAL. A later one never replaces the first.
+    static func keepDamaged(_ url: URL) throws {
+        let fm = FileManager.default
+        let kept = url.path + ".damaged"
+        guard fm.fileExists(atPath: url.path), !fm.fileExists(atPath: kept) else { return }
+        // The database comes last: without it, the next try starts again.
+        for suffix in ["-wal", "-journal", ""] where fm.fileExists(atPath: url.path + suffix) {
+            try? fm.removeItem(atPath: kept + suffix)
+            try fm.copyItem(atPath: url.path + suffix, toPath: kept + suffix)
+        }
+    }
+
     /// Tells a file that cannot be used from a phone that has no space left.
     static func backupError(_ error: DatabaseError) -> DBServerError {
         [.SQLITE_FULL, .SQLITE_IOERR, .SQLITE_CANTOPEN].contains(error.resultCode)
@@ -332,7 +349,7 @@ enum DatabaseFile {
         try sync(newFile)
         do {
             try foldIntoOneFile(live)
-        } catch let error as DatabaseError where [.SQLITE_CORRUPT, .SQLITE_NOTADB].contains(error.resultCode) {
+        } catch let error as DatabaseError where isDamage(error) {
             // The old file cannot be read any more, so its WAL has no use. It must not stay beside the new file.
             for suffix in ["-wal", "-shm", "-journal"] {
                 try? FileManager.default.removeItem(atPath: live.path + suffix)

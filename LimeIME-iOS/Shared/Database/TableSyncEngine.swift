@@ -124,10 +124,7 @@ final class TableSyncEngine {
 
     private func applyColdChanges(hasFullAccess: Bool) throws -> Bool {
         let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
-        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path),
-              Self.quickCheckOK(hotDatabaseURL) else {
-            return false
-        }
+        guard try hotDatabaseState() == .usable else { return false }
 
         let coldSnapshotURL = SyncPaths.coldDB(appGroupBaseURL)
         guard FileManager.default.fileExists(atPath: coldSnapshotURL.path) else {
@@ -208,12 +205,26 @@ final class TableSyncEngine {
     }
 
     private func ensureHotDatabaseUsable(hasFullAccess: Bool) throws -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: hotDatabaseURL.path), Self.quickCheckOK(hotDatabaseURL) {
-            return false
-        }
-        guard hasFullAccess else { return false }
+        guard try hotDatabaseState() != .usable, hasFullAccess else { return false }
         return try rebuildHotFromLiveCold()
+    }
+
+    private enum HotDatabaseState {
+        case usable, missing, damaged
+    }
+
+    /// Only a damaged database may be replaced. If it is busy or cannot be read just now, this throws, because
+    /// it may have learned words that the app does not have yet.
+    private func hotDatabaseState() throws -> HotDatabaseState {
+        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path) else { return .missing }
+        do {
+            try DatabaseFile.checkIntact(hotDatabaseURL)
+            return .usable
+        } catch let error as DatabaseError where DatabaseFile.isDamage(error) {
+            return .damaged
+        } catch DBServerError.unusableBackup {
+            return .damaged
+        }
     }
 
     private func rebuildHotFromLiveCold() throws -> Bool {
@@ -248,8 +259,7 @@ final class TableSyncEngine {
             let liveEpoch = try SyncMetaStore(databaseURL: liveColdURL).epochUUID()
             guard liveEpoch == capturedEpoch else { continue }
 
-            try installRebuiltHot(tempURL)
-            dbServer.reopenDatabaseFromDisk()
+            try dbServer.replaceDamagedDatabase(hotDatabaseURL, with: tempURL)
             return true
         }
         throw TableSyncEngineError.hotRebuildEpochChanged
@@ -277,39 +287,11 @@ final class TableSyncEngine {
         }
     }
 
-    private func installRebuiltHot(_ tempURL: URL) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: hotDatabaseURL.deletingLastPathComponent(),
-                               withIntermediateDirectories: true)
-        try Self.removeSQLiteFileSet(hotDatabaseURL)
-        try fm.moveItem(at: tempURL, to: hotDatabaseURL)
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = URL(fileURLWithPath: tempURL.path + suffix)
-            do {
-                try fm.moveItem(at: sidecar, to: URL(fileURLWithPath: hotDatabaseURL.path + suffix))
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
-            }
-        }
-    }
-
     private static func discardSQLiteFileSet(_ databaseURL: URL) {
         for url in sqliteFileSet(for: databaseURL) {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-            }
-        }
-    }
-
-    private static func removeSQLiteFileSet(_ databaseURL: URL) throws {
-        for url in sqliteFileSet(for: databaseURL) {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
             }
         }
     }
@@ -320,17 +302,6 @@ final class TableSyncEngine {
             URL(fileURLWithPath: databaseURL.path + "-wal"),
             URL(fileURLWithPath: databaseURL.path + "-shm")
         ]
-    }
-
-    private static func quickCheckOK(_ databaseURL: URL) -> Bool {
-        do {
-            let connection = try SyncDatabaseConnection(databaseURL: databaseURL)
-            return try connection.read { db in
-                try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok"
-            }
-        } catch {
-            return false
-        }
     }
 
     private func processBackupExportRequestIfNeeded() throws {
