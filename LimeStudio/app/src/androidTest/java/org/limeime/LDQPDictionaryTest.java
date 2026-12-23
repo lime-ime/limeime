@@ -1,0 +1,271 @@
+/*
+ *
+ *  *
+ *  **    Copyright 2026, The LimeIME Open Source Project
+ *  **
+ *  **    Project Url: http://github.com/lime-ime/limeime/
+ *  **
+ *  **    This program is free software: you can redistribute it and/or modify
+ *  **    it under the terms of the GNU General Public License as published by
+ *  **    the Free Software Foundation, either version 3 of the License, or
+ *  **    (at your option) any later version.
+ *  *
+ *  **    This program is distributed in the hope that it will be useful,
+ *  **    but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  **    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  **    GNU General Public License for more details.
+ *  *
+ *  **    You should have received a copy of the GNU General Public License
+ *  **    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *  *
+ *
+ */
+
+package org.limeime;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+
+import androidx.preference.PreferenceManager;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.limeime.data.Mapping;
+import org.limeime.limedb.LimeDB;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipInputStream;
+
+/**
+ * LD searches with the real 注音連打 dictionary (Database/phoneticcomplete.zip), which has thousands of
+ * rows for one input. The small fixtures of the other tests cannot show what such a list pushes out.
+ */
+@RunWith(AndroidJUnit4.class)
+public class LDQPDictionaryTest {
+    private static LimeDB db;
+    private static SQLiteDatabase sql;
+    private static File file;
+    private static String savedKeyboard;
+    private static String savedSimilar;
+    private static SharedPreferences prefs;
+
+    @BeforeClass
+    public static void openDictionary() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        file = new File(context.getCacheDir(), "ldqp-dictionary.db");
+        unzipDictionary(file);
+        prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        savedKeyboard = prefs.getString("phonetic_keyboard_type", null);
+        savedSimilar = prefs.getString("similiar_list", null);
+        assertTrue(prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20").commit());
+        db = new LimeDB(context);
+        sql = db.getWritableDatabase();
+        sql.execSQL("ATTACH DATABASE '" + file.getPath() + "' AS dictionary");
+        // Hides the installed table for this connection only.
+        sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM dictionary.phonetic");
+        db.setTableName("phonetic");
+    }
+
+    @AfterClass
+    public static void closeDictionary() {
+        sql.execSQL("DROP VIEW temp.phonetic");
+        sql.execSQL("DETACH DATABASE dictionary");
+        assertTrue(file.delete());
+        assertTrue(prefs.edit().putString("phonetic_keyboard_type", savedKeyboard).putString("similiar_list", savedSimilar).commit());
+    }
+
+    static void unzipDictionary(File target) throws Exception {
+        try (InputStream asset = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("phoneticcomplete.zip");
+             ZipInputStream zip = new ZipInputStream(asset); FileOutputStream out = new FileOutputStream(target)) {
+            assertNotNull(zip.getNextEntry());
+            byte[] buffer = new byte[65536];
+            for (int n; (n = zip.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        }
+    }
+
+    /** One, two and three keys, with each tone and with none. */
+    private static final String[][] SYLLABLES = {
+            {"56", "植"}, {"53", "只"}, {"54", "至"}, {"y7", "子"}, {"5", "之"},
+            {"su3", "你"}, {"j4", "物"}, {"cl3", "好"}, {"a86", "麻"}, {"2k7", "的"}, {"wu0", "天"}, {"5j", "豬"},
+            {"su;6", "娘"}, {"vu;3", "想"}, {"5j;4", "狀"}, {"5j/", "中"}, {"xu.6", "流"},
+    };
+
+    /** Owner report 2: a complete first syllable keeps its character within reach, whatever follows. */
+    @Test(timeout = 60000)
+    public void frontCharacterStaysForEverySyllableShape() {
+        List<String> missing = new ArrayList<>();
+        for (String[] front : SYLLABLES) {
+            for (String[] second : SYLLABLES) {
+                // Without a tone key between them, some pairs are one syllable, such as 5 and j4.
+                boolean toned = "3467".indexOf(front[0].charAt(front[0].length() - 1)) >= 0;
+                String separator = toned ? "" : " ";
+                for (int typed = 1; typed <= second[0].length(); typed++) {
+                    String input = front[0] + separator + second[0].substring(0, typed);
+                    check(front[1], input, front[0].length(), missing);
+                }
+            }
+        }
+        // The first syllable has no tone, the second one can have one.
+        for (String input : new String[]{"suc", "sucl", "sucl3", "suc3", "sucl3a83", "suclwu0", "sua86"}) {
+            check("你", input, 2, missing);
+        }
+        assertTrue(missing.size() + " inputs lost their front character: " + missing, missing.isEmpty());
+    }
+
+    private static void check(String word, String input, int keys, List<String> missing) {
+        List<Mapping> rows = db.getMappingByCode(input, true, false);
+        int place = 0;
+        for (Mapping row : rows) {
+            place++;
+            if (!word.equals(row.getWord())) continue;
+            int consumed = PhraseLearning.consumed(row.getCode(), input);
+            if (consumed != keys) missing.add(input + " takes " + consumed + " keys for " + word);
+            // Phrases keep their places, so the front can follow them, but it stays in the first list.
+            if (place > 35) missing.add(input + " has " + word + " at " + place);
+            return;
+        }
+        missing.add(input + " has no " + word);
+    }
+
+    /** Owner report 1: a phrase takes all keys of its characters with their tones, and no key of the next one. */
+    @Test(timeout = 60000)
+    public void phraseTakesExactlyItsTypedKeys() {
+        Mapping phrase = null;
+        List<Mapping> rows = db.getMappingByCode("56j4", true, true);
+        for (Mapping row : rows) if ("植物".equals(row.getWord())) phrase = row;
+        assertNotNull("植物 is not offered for 56j4", phrase);
+        assertEquals("5j", phrase.getCode());
+        Map<String, Set<String>> readings = new HashMap<>();
+        try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) = 1", null)) {
+            while (c.moveToNext()) readings.computeIfAbsent(c.getString(0), key -> new HashSet<>()).add(c.getString(1));
+        }
+        int checked = 0;
+        List<String> wrong = new ArrayList<>();
+        try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) = 2 AND _id % 7 = 0"
+                + " UNION SELECT '植物', '5j'", null)) {
+            while (c.moveToNext()) {
+                String word = c.getString(0), code = c.getString(1);
+                int middle = word.offsetByCodePoints(0, 1);
+                for (String first : readings.getOrDefault(word.substring(0, middle), new HashSet<>())) {
+                    for (String second : readings.getOrDefault(word.substring(middle), new HashSet<>())) {
+                        if (!PhraseLearning.withoutTones(first + second).equals(code)) continue;
+                        checked++;
+                        for (String next : new String[]{"", "w", "wu0"}) {
+                            String input = first + second + next;
+                            int consumed = PhraseLearning.consumed(code, input);
+                            if (consumed != input.length() - next.length()) wrong.add(word + " " + input + " takes " + consumed);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("only " + checked + " phrases", checked > 2000);
+        assertTrue(wrong.size() + " of " + checked + ": " + wrong.subList(0, Math.min(10, wrong.size())), wrong.isEmpty());
+    }
+
+    /** Owner decision: typed tones put matching phrases first, then the characters of the first syllable. */
+    @Test(timeout = 60000)
+    public void typedTonesDecideTheOrder() {
+        expectFirst("56j4", "植物", "職務", "植", "職", "直");
+        expectFirst("56j", "植物", "職務", "職位", "植", "職");
+        expectFirst("56j4w", "植物", "職務", "植", "職", "直");
+        // A phrase that matches every key comes first, then the shorter one.
+        expectFirst("56j4m06", "植物園", "植物", "職務", "植", "職");
+        expectFirst("su3cl3", "你好", "妳好", "你", "妳", "擬");
+        // A tone on the second syllable only.
+        expectFirst("sucl3", "你好", "妳好", "你", "妳");
+        // A neutral tone is a way to speak, and the first tone can have a key.
+        expectFirst("a8a87", "媽媽", "媽");
+        expectFirst("rup wu0", "今天", "今");
+        // 女 has two readings.
+        expectFirst("sm3c96", "女孩");
+        for (boolean all : new boolean[]{false, true}) {
+            for (String input : new String[]{"56j", "56j4", "56j4w", "56j4m06"}) {
+                List<Mapping> rows = db.getMappingByCode(input, true, all);
+                List<String> words = words(rows);
+                for (Mapping row : rows) {
+                    if ("諸豬列主題主體".contains(row.getWord())) assertFalse(input + " " + row.getWord(), row.isExactMatchToCodeRecord());
+                }
+                for (String wrong : new String[]{"諸", "豬", "列", "主題", "主體"}) {
+                    int place = words.indexOf(wrong);
+                    if (place >= 0) assertTrue(input + ": " + wrong + " at " + place, place > words.indexOf("拓"));
+                }
+            }
+        }
+        // They stay reachable, and a pick takes the whole input.
+        assertTrue(words(db.getMappingByCode("56j4", true, true)).contains("豬"));
+        assertEquals(4, PhraseLearning.consumed("5j", "56j4"));
+    }
+
+    /** Without a tone, no phrase moves. A learned phrase comes forward with its score. */
+    @Test(timeout = 60000)
+    public void tonelessInputAndScoresKeepTheirOrder() {
+        List<String> plain = words(db.getMappingByCode("5j", true, true));
+        assertEquals("主", plain.get(0));
+        assertTrue("植物 at " + plain.indexOf("植物"), plain.indexOf("植物") > 0);
+        expectFirst("sucl", "你好", "妳好", "你", "妳", "呢");
+        // Quick codes with many phrases: three phrases, then characters of the first key.
+        for (String input : new String[]{"5c", "5v", "gx", "yx"}) {
+            List<Mapping> rows = db.getMappingByCode(input, true, false);
+            int place = 0;
+            while (place < rows.size() && rows.get(place).getWord().length() > 1) place++;
+            assertTrue(input + " " + words(rows), place <= 3);
+        }
+        sql.execSQL("UPDATE dictionary.phonetic SET score = 5 WHERE word = '職務' AND code = '5j'");
+        try {
+            expectFirst("56j4", "職務", "植物", "職", "植");
+        } finally {
+            sql.execSQL("UPDATE dictionary.phonetic SET score = 0 WHERE word = '職務' AND code = '5j'");
+        }
+    }
+
+    private static void expectFirst(String input, String... expected) {
+        for (boolean all : new boolean[]{false, true}) {
+            List<String> words = words(db.getMappingByCode(input, true, all));
+            assertEquals(input, Arrays.asList(expected), words.subList(0, Math.min(expected.length, words.size())));
+        }
+    }
+
+    private static List<String> words(List<Mapping> rows) {
+        List<String> words = new ArrayList<>();
+        for (Mapping row : rows) words.add(row.getWord());
+        return words;
+    }
+
+    /** The separate search for the front must not slow down typing. The limit is generous for slow machines. */
+    @Test(timeout = 60000)
+    public void lookupsStayFast() {
+        String[] inputs = {"5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j"};
+        long slowest = 0;
+        String slow = "";
+        for (String input : inputs) {
+            db.getMappingByCode(input, true, false);
+            long start = System.nanoTime();
+            for (int i = 0; i < 5; i++) db.getMappingByCode(input, true, false);
+            long time = (System.nanoTime() - start) / 5000;
+            android.util.Log.i("LDQPDictionaryTest", input + " " + time + " us");
+            if (time > slowest) {
+                slowest = time;
+                slow = input;
+            }
+        }
+        assertTrue(slow + " takes " + slowest + " us", slowest < 100000);
+    }
+}

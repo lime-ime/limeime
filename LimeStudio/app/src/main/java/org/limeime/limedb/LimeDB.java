@@ -61,6 +61,8 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -2066,25 +2068,21 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                     String codeCol = FIELD_CODE;
 
-                    String tonedFront = "";
+                    String front = "";
+                    final String typed = code;
                     boolean tonesRemoved = false;
                     final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
                     final boolean toneNotLast = code.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
 
                     if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
+                        // Layouts with dual codes have no LD, so they need no front.
+                        if (!isCodeDualMapped()) {
+                            front = firstSyllable(code);
+                            if (front.trim().length() >= code.trim().length()) front = "";
+                        }
                         if (tonePresent) {
                             //LD phrase if tone symbols present but not in last character or in last character but the length > 4
                             // (phonetic combinations never has length >4)
-                            // Keep the first toned reading available as a partial candidate
-                            // while looking up the entire phrase without tones.
-                            if (toneNotLast && !isCodeDualMapped()) {
-                                for (int i = 1; i < code.length() - 1; i++) {
-                                    if ("3467 ".indexOf(code.charAt(i)) >= 0) {
-                                        tonedFront = code.substring(0, i + 1).trim();
-                                        break;
-                                    }
-                                }
-                            }
                             if (toneNotLast || (code.length() > 4)) {
                                 code = code.replaceAll("[3467 ]", "");
                                 tonesRemoved = true;
@@ -2112,9 +2110,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         selectClause = exactMatchCondition;
                     } else {
                         selectClause = expandBetweenSearchClause(codeCol, code) + extraSelectClause;
-                        if (!tonedFront.isEmpty()) {
-                            selectClause += " OR code = '" + tonedFront.replace("'", "''") + "'";
-                        }
                     }
                     // Sort key order (issue #49 follow-up):
                     //   1. exactmatch DESC                      -- exact hits always above partial hits
@@ -2153,6 +2148,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     if (cursor != null) {
                         result = buildQueryResult(code, codeOrig, cursor, getAllRecords, !tonesRemoved);
                         cursor.close();
+                        if (!front.isEmpty() && similarCodeCandidates > 0) {
+                            result = withFrontCharacters(result, typed, front, codeLen, sort, getAllRecords);
+                        }
                     }
 
                 } catch (SQLiteException e) {
@@ -2168,6 +2166,195 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
 
         return result;
+    }
+
+    private static final String TONES = "3467 ";
+
+    /** The first syllable of standard phonetic keys, with its tone: su3cl3 gives su3, sucl3 gives su. */
+    static String firstSyllable(String code) {
+        int end = 0;
+        for (String part : new String[]{"1qaz2wsxedcrfv5tgbyhn", "ujm", "8ik,9ol.0p;/-"}) {
+            if (end < code.length() && part.indexOf(code.charAt(end)) >= 0) end++;
+        }
+        if (end > 0 && end < code.length() && TONES.indexOf(code.charAt(end)) >= 0) end++;
+        return code.substring(0, end);
+    }
+
+    /**
+     * Keeps the characters of the first syllable within reach, however many rows match the whole input.
+     *
+     * <p>With a typed tone, the phrases that match it come first: up to three, then five characters of the first
+     * syllable, then the other phrases and characters. Rows that contradict a tone, such as 諸 for 56j4, are last.
+     *
+     * <p>Without a tone the phrases keep their order, because a code such as 5c can also be the first keys of 正好.
+     * The places of single characters are filled again: first the characters among the first three rows that match
+     * the whole input, then the front characters, then the others. If more than three rows would still stand before
+     * the first front character, five of them follow the third row.
+     */
+    private List<Mapping> withFrontCharacters(List<Mapping> rows, String typed, String front, int codeLength,
+                                              boolean sort, boolean getAllRecords) {
+        final int limit = Integer.parseInt(INITIAL_RESULT_LIMIT);
+        final String order = sort ? "score desc, basescore desc, _id" : "_id";
+        boolean toned = TONES.indexOf(front.charAt(front.length() - 1)) >= 0;
+        List<Mapping> fronts = lookUp("where " + (toned ? FIELD_CODE : FIELD_NO_TONE_CODE)
+                + " = ? and length(word) = 1 order by " + order, front.trim());
+        List<String> syllables = new ArrayList<>();
+        List<Mapping> phrases = tonedPhrases(typed, syllables, order, getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
+        if (fronts.isEmpty() && phrases == null) return rows;
+
+        HashSet<String> known = new HashSet<>();
+        for (Mapping m : fronts) known.add(m.getWord());
+        Mapping more = null;
+        if (phrases != null) {
+            for (Mapping m : phrases) known.add(m.getWord());
+            int leading = 0;
+            List<Mapping> likely = new ArrayList<>();
+            while (leading < Math.min(3, phrases.size()) && length(phrases.get(leading)) <= syllables.size()) {
+                likely.add(phrases.get(leading++));
+            }
+            List<Mapping> ordered = likelyFirst(fronts, likely);
+            if (!getAllRecords && (ordered.size() > limit || phrases.size() == limit)) more = hasMoreRecordsMark();
+            if (more != null && ordered.size() > limit) ordered = ordered.subList(0, limit);
+            int visible = Math.min(5, ordered.size());
+            List<Mapping> result = new ArrayList<>(phrases.subList(0, leading));
+            result.addAll(ordered.subList(0, visible));
+            result.addAll(phrases.subList(leading, phrases.size()));
+            result.addAll(ordered.subList(visible, ordered.size()));
+            for (Mapping m : rows) {
+                if (m.isHasMoreRecordsMarkRecord()) more = m;
+                else if (!known.contains(m.getWord())) {
+                    if (m.isExactMatchToCodeRecord()) m.setPartialMatchToCodeRecord();
+                    result.add(m);
+                }
+            }
+            if (more != null) result.add(more);
+            return result;
+        }
+
+        boolean cut = !getAllRecords && fronts.size() > limit;
+        if (cut) more = hasMoreRecordsMark();
+        List<Mapping> characters = new ArrayList<>();
+        List<Mapping> others = new ArrayList<>();
+        List<Mapping> likely = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            Mapping m = rows.get(i);
+            if (i < 3 && length(m) > 1) likely.add(m);
+            if (m.isHasMoreRecordsMarkRecord()) more = m;
+            else if (length(m) == 1 && !known.contains(m.getWord())) {
+                (i < 3 && m.getCode() != null && m.getCode().length() >= codeLength ? characters : others).add(m);
+            }
+        }
+        fronts = likelyFirst(fronts, likely);
+        characters.addAll(cut ? fronts.subList(0, limit) : fronts);
+        characters.addAll(others);
+        List<Mapping> result = new ArrayList<>();
+        Iterator<Mapping> next = characters.iterator();
+        for (Mapping m : rows) {
+            if (m.isHasMoreRecordsMarkRecord()) continue;
+            if (length(m) != 1) result.add(m);
+            else if (next.hasNext()) result.add(next.next());
+        }
+        while (next.hasNext()) result.add(next.next());
+        // A lone initial has only its symbol, such as ㄋ. It needs no better place.
+        if (result.indexOf(fronts.get(0)) > 3 && fronts.get(0).getWord().charAt(0) > '\u312f') {
+            List<Mapping> visible = new ArrayList<>(fronts.subList(0, Math.min(5, fronts.size())));
+            result.removeAll(visible);
+            result.addAll(3, visible);
+        }
+        if (more != null) result.add(more);
+        return result;
+    }
+
+    /** The user most likely picks the characters that start the first phrases. */
+    private static List<Mapping> likelyFirst(List<Mapping> fronts, List<Mapping> phrases) {
+        LinkedHashSet<String> starts = new LinkedHashSet<>();
+        for (Mapping m : phrases) starts.add(m.getWord().substring(0, m.getWord().offsetByCodePoints(0, 1)));
+        List<Mapping> ordered = new ArrayList<>();
+        for (String word : starts) for (Mapping m : fronts) if (word.equals(m.getWord())) ordered.add(m);
+        for (Mapping m : fronts) if (!starts.contains(m.getWord())) ordered.add(m);
+        return ordered;
+    }
+
+    /**
+     * The phrases that match every typed tone, or null if there is no tone to match. Phrase rows have no tones, so
+     * each character needs a row of its own with the typed reading. A neutral tone after the first syllable is often
+     * only a way to speak, so it fits every tone. A phrase must have the characters of all complete syllables that it
+     * covers: 56j4w first finds phrases of three characters, then 植物.
+     */
+    private List<Mapping> tonedPhrases(String typed, List<String> syllables, String order, String limit) {
+        StringBuilder tones = new StringBuilder();
+        List<String> readings = new ArrayList<>();
+        List<String> codes = new ArrayList<>();
+        StringBuilder plain = new StringBuilder();
+        for (String rest = typed; !rest.isEmpty(); ) {
+            String syllable = firstSyllable(rest);
+            if (syllable.isEmpty()) return null;
+            syllables.add(syllable);
+            rest = rest.substring(syllable.length());
+            char tone = syllable.charAt(syllable.length() - 1);
+            boolean toned = syllable.length() > 1 && TONES.indexOf(tone) >= 0;
+            String keys = toned ? syllable.substring(0, syllable.length() - 1) : syllable;
+            codes.add(plain.append(keys).toString());
+            if (!toned) continue;
+            boolean anyTone = tone == '7' && syllables.size() > 1;
+            tones.append(" and (length(word) < ").append(syllables.size()).append(" or substr(word,").append(syllables.size())
+                    .append(",1) in (select word from ").append(tableName).append(" where ")
+                    .append(anyTone ? FIELD_NO_TONE_CODE : FIELD_CODE).append(" = ?))");
+            readings.add(anyTone ? keys : syllable.trim());
+        }
+        int count = syllables.size();
+        if (count < 2 || readings.isEmpty()) return null;
+
+        String all = plain.toString();
+        StringBuilder where = new StringBuilder("where ((code3r >= ? and code3r < ? and length(word) >= " + count + ")");
+        List<String> arguments = new ArrayList<>();
+        arguments.add(all);
+        arguments.add(all.substring(0, all.length() - 1) + (char) (all.charAt(all.length() - 1) + 1));
+        for (int i = 2; i < count; i++) {
+            where.append(" or (code3r = ? and length(word) = ").append(i).append(")");
+            arguments.add(codes.get(i - 1));
+        }
+        arguments.addAll(readings);
+        arguments.add(all);
+        List<Mapping> phrases = lookUp(where + ")" + tones + " order by length(word) > " + count
+                + ", min(length(code3r), " + all.length() + ") desc, code3r = ? desc, " + order + " limit " + limit,
+                arguments.toArray(new String[0]));
+        for (Mapping m : phrases) {
+            if (length(m) == count && all.equalsIgnoreCase(m.getCode().replaceAll("(?<=.)[3467 ]", ""))) m.setExactMatchToCodeRecord();
+        }
+        return phrases;
+    }
+
+    /** Rows of the current table as partial matches, each word once. */
+    private List<Mapping> lookUp(String clause, String... arguments) {
+        List<Mapping> found = new ArrayList<>();
+        HashSet<String> words = new HashSet<>();
+        try (Cursor cursor = db.rawQuery("select _id, code, code3r, word, score, basescore from " + tableName + " " + clause, arguments)) {
+            while (cursor.moveToNext()) {
+                Mapping m = new Mapping();
+                m.setId(getCursorString(cursor, FIELD_ID));
+                m.setCode(getCursorString(cursor, FIELD_CODE));
+                m.setCodeorig(lastCode);
+                m.setWord(getCursorString(cursor, FIELD_WORD));
+                m.setScore(getCursorInt(cursor, FIELD_SCORE));
+                m.setBasescore(getCursorInt(cursor, FIELD_BASESCORE));
+                m.setPartialMatchToCodeRecord();
+                if (words.add(m.getWord())) found.add(m);
+            }
+        }
+        return found;
+    }
+
+    private static int length(Mapping m) {
+        return m.getWord().codePointCount(0, m.getWord().length());
+    }
+
+    private static Mapping hasMoreRecordsMark() {
+        Mapping mark = new Mapping();
+        mark.setCode("has_more_records");
+        mark.setWord("...");
+        mark.setHasMoreRecordsMarkRecord();
+        return mark;
     }
 
     /**
@@ -3138,13 +3325,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
 
 
-        Mapping hasMore = new Mapping();
-        hasMore.setCode("has_more_records");
-        hasMore.setWord("...");
-        hasMore.setHasMoreRecordsMarkRecord();
-
         if (!getAllRecords && rsize == Integer.parseInt(INITIAL_RESULT_LIMIT))
-            result.add(hasMore);
+            result.add(hasMoreRecordsMark());
 
         if (DEBUG||probePerformance)
             Log.i(TAG, "buildQueryResult():query_code:" + query_code + " query_code.length:" + query_code.length()

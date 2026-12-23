@@ -244,6 +244,153 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// Review 1: the phrase replaces the lists of the same input that this keyboard process already has.
+    func testLearnedPhraseAppearsWithoutRestart() throws {
+        for (layout, toned, plain) in [("standard", "su3cl3", "sucl"), ("phoneticet41", "ne3hz3", "nehz")] {
+            try configure(type: layout, smart: false)
+            try reset()
+            startSession()
+            type(plain)
+            XCTAssertFalse(candidates().contains("你好"), "\(candidates())")
+            backspace(plain.count)
+            type(toned)
+            XCTAssertFalse(candidates().contains("你好"), "\(candidates())")
+            pick("你")
+            pick("好")
+            endInput()
+            try expectLearned([Row("sc", "你好", 1), Row("sucl", "你好", 1)])
+            openField()
+            for input in [toned, plain] {
+                type(input)
+                XCTAssertEqual(candidates().first, "你好", input)
+                backspace(input.count)
+            }
+            endInput()
+        }
+    }
+
+    /// Review 2: every way to cancel the rest of an input closes the open phrase, like Backspace does.
+    func testCancelledInputClosesPhrase() throws {
+        try configure()
+        for exit in ["dismiss", "close", "english"] {
+            try reset()
+            startSession()
+            type("suclwu0")
+            pick("你")
+            switch exit {
+            case "dismiss": host.buttons["lime_candidate_bar_dismiss_button"].firstMatch.tap()
+            case "close": host.keys["dismiss keyboard"].firstMatch.tap()
+            default: key("123").tap()
+            }
+            Thread.sleep(forTimeInterval: 1)
+            record("cancelled by \(exit)")
+            if exit == "close" {
+                XCTAssertTrue(waitUntil(5) { !self.isKeyboardVisible() }, "the keyboard is still visible")
+                openField()
+            } else if exit == "english" {
+                let back = key("中")
+                XCTAssertTrue(back.waitForExistence(timeout: 5), "no way back:\n\(host.debugDescription)")
+                back.tap()
+                XCTAssertTrue(key("123").waitForExistence(timeout: 5))
+            }
+            let before = text()
+            type("wu0")
+            pick("天")
+            XCTAssertEqual(text(), before + "天", exit)
+            endInput()
+            try waitForScore("wu0", "天", 1)
+            try expectLearned([])
+        }
+    }
+
+    /// Review 3: the runtime phrase of ETEN takes its own keys only.
+    func testEtenRuntimePhraseKeepsLaterKeys() throws {
+        try configure(type: "phoneticet41")
+        try reset(only: ["你", "好", "天"])
+        startSession()
+        type("ne3hz3t")
+        pick("你好")
+        XCTAssertEqual(text(), "你好t")
+    }
+
+    /// Review 4: the first character stays if only a later one has a tone.
+    func testFrontStaysWhenOnlyLaterToneIsTyped() throws {
+        try configure()
+        try reset()
+        for (input, rest) in [("suc3", "c3"), ("sucl3", "cl3"), ("sucl3wu0", "cl3wu0")] {
+            startSession()
+            type(input)
+            pick("你")
+            XCTAssertEqual(text(), "你" + rest)
+        }
+    }
+
+    /// Review 6: picking a runtime phrase never lowers a saved score.
+    func testRuntimePickKeepsHigherScore() throws {
+        try configure()
+        try reset(learned: [Row("sc", "你好", 30), Row("sucl", "你好", 30)])
+        startSession()
+        type("su3cl3")
+        pick("你好")
+        endInput()
+        _ = waitUntil(4) { (try? self.score("sucl", "你好")) != 30 }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(score("sucl", "你好")), 30)
+        XCTAssertEqual(try score("sc", "你好"), 30)
+    }
+
+    /// Owner reports 1 and 2, with the real 注音連打 dictionary: LD of 植物, then the whole phrase in one pick.
+    func testDictionaryPhraseTakesItsKeysAndFrontStays() throws {
+        try importDictionary()
+        startSession()
+        type("56j4")
+        reveal("植")
+        pick("植")
+        XCTAssertEqual(text(), "植j4")
+        pick("物")
+        XCTAssertEqual(text(), "植物")
+        endInput()
+        try expectScored([Row("5j", "植物", 1)])
+        openField()
+        for (input, rest) in [("56j4", ""), ("56j", ""), ("56j4w", "w")] {
+            let before = text()
+            type(input)
+            reveal("植物")
+            pick("植物")
+            XCTAssertEqual(text(), before + "植物" + rest, input)
+            backspace(rest.count)
+        }
+    }
+
+    /// The main scenarios once more, with thousands of competing rows.
+    func testDictionaryMainScenarios() throws {
+        try importDictionary()
+        startSession()
+        type("su3cl3")
+        XCTAssertEqual(candidates().first, "你好")
+        pick("你")
+        XCTAssertEqual(text(), "你cl3")
+        pick("好")
+        XCTAssertEqual(text(), "你好")
+        type("smc9")
+        pick("女")
+        XCTAssertEqual(text(), "你好女c9")
+        backspace(2)
+        type("sm3c96")
+        pick("女")
+        XCTAssertEqual(text(), "你好女女c96")
+        pick("孩")
+        endInput()
+        // The erased rest closed its phrase, so 女孩 is learned once.
+        try expectScored([Row("sc", "你好", 1), Row("sc", "女孩", 1), Row("smc9", "女孩", 1), Row("sucl", "你好", 1)])
+        openField()
+        for spelling in ["su3cl3", "sucl", "su3cl", "sucl3"] {
+            let before = text()
+            type(spelling)
+            pick("你好")
+            XCTAssertEqual(text(), before + "你好", spelling)
+        }
+    }
+
     // MARK: Keyboard
 
     /// Switches LIME and Full Access on in Settings, like a user.
@@ -285,12 +432,12 @@ final class LDQPHostUITest: XCTestCase {
         settings.terminate()
     }
 
-    private func configure(type: String = "standard", smart: Bool = true) throws {
+    private func configure(type: String = "standard", smart: Bool = true, dictionary: String? = nil) throws {
         let app = XCUIApplication(bundleIdentifier: "org.limeime")
         app.launchArguments = ["-LimeUITestKeyboardTheme", "0", "-LimeUITestKeyboardList", "phonetic",
                                "-LimeUITestPhoneticType", type, "-LimeUITestSmartChinese", smart ? "1" : "0"]
-        if try !hasImportedTable() {
-            app.launchArguments += ["-LimeUITestImportPhonetic", repository + "/Database/phonetic.zip"]
+        if try dictionary != nil || !hasImportedTable() {
+            app.launchArguments += ["-LimeUITestImportPhonetic", repository + "/Database/" + (dictionary ?? "phonetic.zip")]
         }
         app.launch()
         // The keyboard reads this file through cfprefsd. Require the stored values.
@@ -301,7 +448,8 @@ final class LDQPHostUITest: XCTestCase {
             return stored?["phonetic_keyboard_type"] as? String == type
                 && stored?["smart_chinese_input"] as? Bool == smart
         }, "preferences were not stored: \(String(describing: NSDictionary(contentsOfFile: plist)))")
-        app.terminate()
+        // XCUITest gave up ending a busy app after its first import on a new device.
+        end("/LimeIME.app/LimeIME")
     }
 
     /// Starts a new client and a new keyboard process, so no memory cache can supply a result.
@@ -345,14 +493,44 @@ final class LDQPHostUITest: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
+    /// The next input in the same keyboard process, with every cache as the last input left it.
+    private func openField() {
+        host.textFields["ldqp_field"].tap()
+        XCTAssertTrue(waitUntil(8, isKeyboardVisible), "no keyboard:\n\(host.debugDescription)")
+        Thread.sleep(forTimeInterval: 1)
+        keys = [:]
+    }
+
+    /// Scrolls the strip like a user until the word is visible. The first scroll loads the full list.
+    private func reveal(_ word: String) {
+        for _ in 0..<40 {
+            let shown = candidateItems()
+            if shown.contains(where: { $0.label == word && $0.frame.minX > 45 && $0.frame.maxX < host.frame.maxX - 45 }) { return }
+            guard let y = shown.first?.frame.midY else { break }
+            let origin = host.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: host.frame.maxX - 70, dy: y))
+                .press(forDuration: 0.02, thenDragTo: origin.withOffset(CGVector(dx: host.frame.midX, dy: y)))
+            // The strip runs on after the finger is gone.
+            var last = candidateItems().map(\.frame)
+            _ = waitUntil(4) {
+                Thread.sleep(forTimeInterval: 0.2)
+                let now = self.candidateItems().map(\.frame)
+                defer { last = now }
+                return now == last
+            }
+        }
+        record("missing \(word)")
+        XCTFail("\(word) cannot be reached: \(candidates())")
+    }
+
     private func isKeyboardVisible() -> Bool {
         // The first key of the system keyboard or of LIME.
         let first = host.keys.firstMatch
         return first.exists && first.frame.minY < host.frame.maxY
     }
 
-    private func key(_ character: Character) -> XCUIElement {
-        let name = String(character)
+    /// A label can continue with a second one, such as "123 EN".
+    private func key(_ name: String) -> XCUIElement {
         return host.keys.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@",
                                               name, name + " ")).firstMatch
     }
@@ -428,13 +606,16 @@ final class LDQPHostUITest: XCTestCase {
     }
 
     private func pick(_ word: String) {
+        let typed = text()
         let shown = candidateItems()
         guard let item = shown.first(where: { $0.label == word }) else {
             return XCTFail("\(word) is not offered: \(shown.map(\.label))")
         }
         record("before \(word)")
         tap(item.frame)
-        XCTAssertTrue(waitUntil(5) { self.text().contains(word) }, "pick \(word) gave \(text())")
+        XCTAssertTrue(waitUntil(5) {
+            self.text() != typed && self.text().contains(word)
+        }, "pick \(word) gave \(text())")
         Thread.sleep(forTimeInterval: 0.6)
         record("picked \(word)")
     }
@@ -559,6 +740,30 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertEqual(try query("SELECT code, word, score FROM phonetic").count, dictionary.count + learned.count)
     }
 
+    /// The import of the app and the sync of the keyboard, like the download in Settings.
+    private func importDictionary() throws {
+        func count() -> Int { (try? query("SELECT '', '', count(*) FROM phonetic"))?.first?.score ?? 0 }
+        host.terminate()
+        killKeyboard()
+        if try hasImportedTable() { try execute("DELETE FROM phonetic; DELETE FROM related;") }
+        try configure(smart: false, dictionary: "phoneticcomplete.zip")
+        startSession()
+        XCTAssertTrue(waitUntil(90) { count() > 90000 }, "the keyboard has \(count()) rows")
+        host.terminate()
+        killKeyboard()
+        try execute("UPDATE phonetic SET score = 0 WHERE score <> 0; DELETE FROM related;")
+    }
+
+    /// The dictionary has these phrases already, so only a score shows what was learned.
+    private func expectScored(_ expected: [Row], line: UInt = #line) throws {
+        func rows() throws -> [Row] {
+            try query("SELECT code, word, score FROM phonetic WHERE score > 0 AND length(word) > 1 ORDER BY code, word")
+        }
+        _ = waitUntil(8) { (try? rows()) == expected }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(try rows(), expected, line: line)
+    }
+
     /// Every row that is not in the dictionary. Waits for the writer, then requires stability.
     private func expectLearned(_ expected: [Row], line: UInt = #line) throws {
         let known = Self.dictionary.map { "(code='\($0.code)' AND word='\($0.word)')" }.joined(separator: " OR ")
@@ -584,7 +789,9 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertTrue(reached, "\(code)/\(word) has score \(String(describing: found))")
     }
 
-    private func killKeyboard() {
+    private func killKeyboard() { end("/LimeKeyboard.appex/LimeKeyboard") }
+
+    private func end(_ program: String) {
         typealias ListPids = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
         typealias PidPath = @convention(c) (Int32, UnsafeMutableRawPointer?, UInt32) -> Int32
         guard let list = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_listallpids"),
@@ -601,10 +808,10 @@ final class LDQPHostUITest: XCTestCase {
                 var buffer = [CChar](repeating: 0, count: 4096)
                 guard pidPath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
                 let executable = String(cString: buffer)
-                return executable.contains(device) && executable.hasSuffix("/LimeKeyboard.appex/LimeKeyboard")
+                return executable.contains(device) && executable.hasSuffix(program)
             }
         }
         running().forEach { kill($0, SIGKILL) }
-        XCTAssertTrue(waitUntil(5) { running().isEmpty }, "keyboard process is still running")
+        XCTAssertTrue(waitUntil(30) { running().isEmpty }, "\(program) is still running")
     }
 }

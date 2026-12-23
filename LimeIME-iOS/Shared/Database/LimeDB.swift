@@ -1226,15 +1226,22 @@ final class LimeDB {
         // Jeremy '15,6,6 always search no tone code for phonetic
         var codeCol = "code"
         let tonePresent = queryCode.range(of: ".+[3467 ].*", options: .regularExpression) != nil
-        var tonedFront = ""
+        var front = "", dualFront = ""
+        let typed = queryCode
         let toneNotLast = queryCode.range(of: ".+[3467 ].+", options: .regularExpression) != nil
         if table == "phonetic" {
+            // Layouts with dual codes have no LD, so their rows keep the old order, with the first toned reading.
+            if LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
+                if toneNotLast, let end = queryCode.dropFirst().firstIndex(where: { LimeDB.tones.contains($0) }) {
+                    dualFront = String(queryCode[...end]).trimmingCharacters(in: .whitespaces)
+                }
+            } else {
+                front = LimeDB.firstSyllable(queryCode)
+                if front.trimmingCharacters(in: .whitespaces).count
+                    >= queryCode.trimmingCharacters(in: .whitespaces).count { front = "" }
+            }
             if tonePresent {
                 // LD phrase if tone symbols present but not in last character or length > 4
-                // Keep the first toned reading alongside toneless phrase matches.
-                if toneNotLast, let end = queryCode.dropFirst().firstIndex(where: { "3467 ".contains($0) }) {
-                    tonedFront = String(queryCode[...end]).trimmingCharacters(in: .whitespaces)
-                }
                 if toneNotLast || queryCode.count > 4 {
                     queryCode = queryCode.replacingOccurrences(of: "[3467 ]", with: "", options: .regularExpression)
                 }
@@ -1258,10 +1265,7 @@ final class LimeDB {
             selectClause = exactMatchCondition
         } else {
             selectClause = expandBetweenSearchClause(column: codeCol, code: queryCode) + extraSelectClause
-            if !tonedFront.isEmpty {
-                let escaped = tonedFront.replacingOccurrences(of: "'", with: "''")
-                selectClause += " OR code = '\(escaped)'"
-            }
+            if !dualFront.isEmpty { selectClause += " OR code = '\(dualFront.replacingOccurrences(of: "'", with: "''"))'" }
         }
 
         // Jeremy '15, 6, 1 between search clause without using related column for better sorting order.
@@ -1364,12 +1368,156 @@ final class LimeDB {
 
         // hasMore marker (mirrors Java lines 2861–2867)
         if !getAllRecords && rsize == LimeDB.INITIAL_RESULT_LIMIT {
-            var more = Mapping(id: 0, code: "has_more_records", word: "...", score: 0, baseScore: 0)
-            more.recordType = Mapping.RecordType.hasMoreMark
-            result.append(more)
+            result.append(LimeDB.hasMoreMark())
         }
 
-        return result
+        guard !front.isEmpty, sLimit > 0 else { return result }
+        return withFrontCharacters(result, typed: typed, front: front, codeLength: codeLen, input: codeOrig,
+                                   table: table, getAllRecords: getAllRecords)
+    }
+
+    private static let tones: Set<Character> = ["3", "4", "6", "7", " "]
+
+    /// The first syllable of standard phonetic keys, with its tone: su3cl3 gives su3, sucl3 gives su.
+    static func firstSyllable(_ code: String) -> String {
+        var rest = Substring(code)
+        for part in ["1qaz2wsxedcrfv5tgbyhn", "ujm", "8ik,9ol.0p;/-"] {
+            if let key = rest.first, part.contains(key) { rest = rest.dropFirst() }
+        }
+        if rest.startIndex > code.startIndex, let key = rest.first, tones.contains(key) { rest = rest.dropFirst() }
+        return String(code[..<rest.startIndex])
+    }
+
+    /// Keeps the characters of the first syllable within reach, however many rows match the whole input.
+    ///
+    /// With a typed tone, the phrases that match it come first: up to three, then five characters of the first
+    /// syllable, then the other phrases and characters. Rows that contradict a tone, such as 諸 for 56j4, are last.
+    ///
+    /// Without a tone the phrases keep their order, because a code such as 5c can also be the first keys of 正好.
+    /// The places of single characters are filled again: first the characters among the first three rows that match
+    /// the whole input, then the front characters, then the others. If more than three rows would still stand before
+    /// the first front character, five of them follow the third row.
+    private func withFrontCharacters(_ rows: [Mapping], typed: String, front: String, codeLength: Int, input: String,
+                                     table: String, getAllRecords: Bool) -> [Mapping] {
+        let limit = LimeDB.INITIAL_RESULT_LIMIT
+        let order = sortSuggestions ? "score desc, basescore desc, _id" : "_id"
+        let column = LimeDB.tones.contains(front.last!) ? "code" : "code3r"
+        var fronts = lookUp("where \(column) = ? and length(word) = 1 order by \(order)",
+                            [front.trimmingCharacters(in: .whitespaces)], table: table, input: input)
+        let toned = tonedPhrases(typed, order: order, limit: getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : limit,
+                                 table: table, input: input)
+        if fronts.isEmpty, toned == nil { return rows }
+        var known = Set(fronts.map(\.word))
+        var more: Mapping?
+
+        if let (phrases, count) = toned {
+            known.formUnion(phrases.map(\.word))
+            let leading = phrases.prefix(3).prefix { $0.word.count <= count }
+            var ordered = LimeDB.likelyFirst(fronts, Array(leading))
+            if !getAllRecords, ordered.count > limit || phrases.count == limit { more = LimeDB.hasMoreMark() }
+            if !getAllRecords { ordered = Array(ordered.prefix(limit)) }
+            var result = leading + ordered.prefix(5) + phrases.dropFirst(leading.count) + ordered.dropFirst(5)
+            for var m in rows {
+                if m.isHasMoreMarkRecord {
+                    more = m
+                } else if !known.contains(m.word) {
+                    if m.isExactMatchToCodeRecord { m.setPartialMatchToCodeRecord() }
+                    result.append(m)
+                }
+            }
+            return result + (more.map { [$0] } ?? [])
+        }
+
+        let cut = !getAllRecords && fronts.count > limit
+        if cut { more = LimeDB.hasMoreMark() }
+        var characters: [Mapping] = [], others: [Mapping] = []
+        for (index, m) in rows.enumerated() {
+            if m.isHasMoreMarkRecord {
+                more = m
+            } else if m.word.count == 1, !known.contains(m.word) {
+                if index < 3, m.code.count >= codeLength { characters.append(m) } else { others.append(m) }
+            }
+        }
+        fronts = LimeDB.likelyFirst(fronts, rows.prefix(3).filter { $0.word.count > 1 && !$0.isHasMoreMarkRecord })
+        characters += (cut ? Array(fronts.prefix(limit)) : fronts) + others
+        var next = characters.makeIterator()
+        var result = rows.filter { !$0.isHasMoreMarkRecord }.compactMap { $0.word.count == 1 ? next.next() : $0 }
+        while let character = next.next() { result.append(character) }
+        // A lone initial has only its symbol, such as ㄋ. It needs no better place.
+        if let first = fronts.first, first.word > "\u{312f}", let place = result.firstIndex(where: { $0.word == first.word }), place > 3 {
+            let visible = fronts.prefix(5), words = Set(visible.map(\.word))
+            result.removeAll { words.contains($0.word) }
+            result.insert(contentsOf: visible, at: 3)
+        }
+        return result + (more.map { [$0] } ?? [])
+    }
+
+    /// The user most likely picks the characters that start the first phrases.
+    private static func likelyFirst(_ fronts: [Mapping], _ phrases: [Mapping]) -> [Mapping] {
+        var starts: [String] = []
+        for phrase in phrases where !starts.contains(String(phrase.word.prefix(1))) { starts.append(String(phrase.word.prefix(1))) }
+        return starts.flatMap { word in fronts.filter { $0.word == word } } + fronts.filter { !starts.contains($0.word) }
+    }
+
+    /// The phrases that match every typed tone and the number of typed syllables, or nil if there is no tone to match.
+    /// Phrase rows have no tones, so each character needs a row of its own with the typed reading. A neutral tone after
+    /// the first syllable is often only a way to speak, so it fits every tone. A phrase must have the characters of all
+    /// complete syllables that it covers: 56j4w first finds phrases of three characters, then 植物.
+    private func tonedPhrases(_ typed: String, order: String, limit: Int, table: String,
+                              input: String) -> (phrases: [Mapping], syllables: Int)? {
+        var conditions = "", readings: [String] = [], codes: [String] = [], all = "", rest = Substring(typed)
+        while !rest.isEmpty {
+            let syllable = LimeDB.firstSyllable(String(rest))
+            guard let tone = syllable.last else { return nil }
+            rest = rest.dropFirst(syllable.count)
+            let toned = syllable.count > 1 && LimeDB.tones.contains(tone)
+            let keys = toned ? String(syllable.dropLast()) : syllable
+            all += keys
+            codes.append(all)
+            guard toned else { continue }
+            let anyTone = tone == "7" && codes.count > 1
+            conditions += " and (length(word) < \(codes.count) or substr(word,\(codes.count),1) in"
+                + " (select word from \(table) where \(anyTone ? "code3r" : "code") = ?))"
+            readings.append(anyTone ? keys : syllable.trimmingCharacters(in: .whitespaces))
+        }
+        let count = codes.count
+        guard count > 1, !readings.isEmpty, let last = all.unicodeScalars.last,
+              let following = Unicode.Scalar(last.value + 1) else { return nil }
+
+        var codeClause = "(code3r >= ? and code3r < ? and length(word) >= \(count))"
+        var arguments = [all, String(all.dropLast()) + String(Character(following))]
+        for length in 2..<max(2, count) {
+            codeClause += " or (code3r = ? and length(word) = \(length))"
+            arguments.append(codes[length - 1])
+        }
+        var phrases = lookUp("where (\(codeClause))\(conditions) order by length(word) > \(count),"
+            + " min(length(code3r), \(all.count)) desc, code3r = ? desc, \(order) limit \(limit)",
+            arguments + readings + [all], table: table, input: input)
+        for index in phrases.indices where phrases[index].word.count == count && phrases[index].code3r == all {
+            phrases[index].setExactMatchToCodeRecord()
+        }
+        return (phrases, count)
+    }
+
+    /// Rows of the table as partial matches, each word once.
+    private func lookUp(_ clause: String, _ arguments: [String], table: String, input: String) -> [Mapping] {
+        let sql = "select _id, code, code3r, word, score, basescore from \(table) \(clause)"
+        let rows = (try? dbQueue.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(arguments)) }) ?? []
+        var words = Set<String>()
+        return rows.compactMap { row in
+            guard let word = row.optString("word"), words.insert(word).inserted else { return nil }
+            var m = Mapping(id: row.optInt64("_id") ?? 0, code: row.optString("code") ?? "", word: word,
+                            score: row.optInt("score") ?? 0, baseScore: row.optInt("basescore") ?? 0,
+                            code3r: row["code3r"], codeorig: input)
+            m.setPartialMatchToCodeRecord()
+            return m
+        }
+    }
+
+    private static func hasMoreMark() -> Mapping {
+        var more = Mapping(id: 0, code: "has_more_records", word: "...", score: 0, baseScore: 0)
+        more.recordType = Mapping.RecordType.hasMoreMark
+        return more
     }
 
     /// GRDB-throws version used internally (keeps SearchServer.swift working).
