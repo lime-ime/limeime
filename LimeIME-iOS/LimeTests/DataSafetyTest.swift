@@ -12,6 +12,15 @@ import ZIPFoundation
 @testable import LimeIME
 
 final class DataSafetyTest: XCTestCase {
+    // The test target compiles Shared as well. Without these names the tests would mix two copies.
+    private typealias DBServer = LimeIME.DBServer
+    private typealias LimeDB = LimeIME.LimeDB
+    private typealias TableSyncEngine = LimeIME.TableSyncEngine
+    private typealias SyncMetaStore = LimeIME.SyncMetaStore
+    private typealias SyncPaths = LimeIME.SyncPaths
+    private typealias ExportRequest = LimeIME.ExportRequest
+    private typealias ExportReceipt = LimeIME.ExportReceipt
+
     private var root: URL!
     private var coldDir: URL!
     private var hotDir: URL!
@@ -34,7 +43,7 @@ final class DataSafetyTest: XCTestCase {
         for dir in [coldDir!, hotDir!] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        server = DBServer(_testDatasource: try LimeIME.LimeDB(path: coldURL.path))
+        server = DBServer(_testDatasource: try LimeDB(path: coldURL.path))
         try addUserData(to: coldURL)
         try assertUserDataComplete()
     }
@@ -517,7 +526,7 @@ final class DataSafetyTest: XCTestCase {
     private func otherLimeDatabase(version: Int? = nil) throws -> Data {
         let live = root.appendingPathComponent("\(UUID().uuidString).db")
         let copy = root.appendingPathComponent("\(UUID().uuidString).db")
-        let datasource = try LimeIME.LimeDB(path: live.path)
+        let datasource = try LimeDB(path: live.path)
         datasource.addOrUpdateMappingRecord("custom", "other", "別", 1)
         try datasource.exportDB(to: copy.path)
         try datasource.closeForReplacement()
