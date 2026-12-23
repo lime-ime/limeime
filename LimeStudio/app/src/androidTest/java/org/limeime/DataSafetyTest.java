@@ -1112,6 +1112,53 @@ public class DataSafetyTest {
         assertTrue("the new table: " + words(), words().toString().contains("新"));
     }
 
+    /** The user turns the phone during an import: the new screen makes a new SearchServer on the main thread. */
+    @Test
+    public void task_newScreenDoesNotWaitForTheImport() throws Exception {
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        datasource.holdDBConnection();
+        Thread writer = new Thread(() -> {
+            SQLiteDatabase db = datasource.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                writing.countDown();
+                goOn.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            } finally {
+                db.endTransaction();
+            }
+        });
+        writer.start();
+        try {
+            await(writing);
+            long start = SystemClock.elapsedRealtime();
+            onMain(() -> new SearchServer(context));
+            assertTrue("the screen is frozen", SystemClock.elapsedRealtime() - start < 2_000);
+            assertTrue("the database must stay on hold", datasource.isDatabaseOnHold());
+        } finally {
+            goOn.countDown();
+            writer.join();
+            datasource.unHoldDBConnection();
+        }
+        assertUserDataComplete();
+    }
+
+    /** During a restore the file is closed. A new screen must not open it before the new one is in place. */
+    @Test
+    public void task_newScreenDoesNotOpenTheFileDuringARestore() {
+        datasource.holdDBConnection();
+        try {
+            datasource.close();
+            onMain(() -> new SearchServer(context));
+            assertTrue(datasource.isDatabaseOnHold());
+        } finally {
+            datasource.openDBConnection(true);
+            datasource.unHoldDBConnection();
+        }
+        assertUserDataComplete();
+    }
+
     @Test
     public void task_failedResetSaysWhy() throws Exception {
         File blocker = new File(liveFile().getPath() + ".default_tmp/x");

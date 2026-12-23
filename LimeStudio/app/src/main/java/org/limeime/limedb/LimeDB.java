@@ -979,6 +979,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 Log.i(TAG, "db.isOpen()" + db.isOpen());
         }
 
+        // During an import the query below would wait until its end, also on the main thread. During a restore it would
+        // open the file that is being replaced. The one who holds the database opens it again.
+        if (!force_reload && databaseOnHold && Thread.currentThread() != importThread) return false;
+
         if (!force_reload && db != null && db.isOpen()) {
             try (Cursor cursor = db.rawQuery("SELECT 1", null)) {
                 return true;
