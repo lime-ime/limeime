@@ -777,6 +777,22 @@ final class DataSafetyTest: XCTestCase {
             .map(\.word), ["測試"])
     }
 
+    /// Input without tones is searched in code3r. The keyboard may have learned the word without it.
+    func testLearnedWordOfPhoneticKeepsItsTonelessCode() throws {
+        let hotServer = try makeHotCopy()
+        let table = try zip("phonetic.limedb", [("custom.db", try mappingDatabase())])
+        try importDatabaseFile(server: server, url: table, tableName: "phonetic", restoreLearning: false)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateMappingRecord("phonetic", "cl3", "好", 8)
+        try execute("UPDATE phonetic SET code3r = NULL", in: hotURL)
+
+        try importDatabaseFile(server: server, url: table, tableName: "phonetic", restoreLearning: true)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try strings("SELECT word || '|' || score || '|' || IFNULL(code3r, '-') FROM phonetic WHERE word = '好'",
+                                   in: hotURL), ["好|8|cl"])
+    }
+
     /// Import over an installed table with "keep learning", for words only the keyboard knows.
     func testFault14bImportOverInstalledTableKeepsWordsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()

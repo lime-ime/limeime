@@ -676,14 +676,12 @@ final class TableSyncEngine {
         try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
     }
 
-    /// The rows that this keyboard has learned and the app does not have yet
+    /// The related words that this keyboard has learned and the app does not have yet
     private static func pendingLearning(table: String, in db: Database) throws -> [Row] {
         guard try tableExists("learn_outbox", in: db), try tableExists(table, in: db) else { return [] }
         let key = keyColumns(for: table)
-        let existing = try columns(in: table, schema: nil, db: db)
-        let code3r = existing.contains("code3r") ? "t.code3r" : "NULL"
         return try Row.fetchAll(db, sql: """
-            SELECT o.k1, o.k2, MAX(t.score) AS score, t.basescore, \(code3r) AS code3r
+            SELECT o.k1, o.k2, MAX(t.score) AS score, t.basescore
             FROM learn_outbox o JOIN \(quotedIdentifier(table)) t
               ON t.\(quotedIdentifier(key.k1)) = o.k1 AND t.\(quotedIdentifier(key.k2)) = o.k2
             WHERE o.tbl = ?
@@ -701,16 +699,11 @@ final class TableSyncEngine {
             WHERE \(quotedIdentifier(key.k1)) = ? AND \(quotedIdentifier(key.k2)) = ?
             """, arguments: [score, k1, k2])
         if db.changesCount == 0 {
-            var names = [key.k1, key.k2, "score", "basescore"]
-            var values: [DatabaseValueConvertible?] = [k1, k2, score, row["basescore"] as Int? ?? 0]
-            if try columns(in: table, schema: nil, db: db).contains("code3r") {
-                names.append("code3r")
-                values.append(row["code3r"] as String?)
-            }
             try db.execute(sql: """
-                INSERT INTO \(quotedIdentifier(table)) (\(names.map(quotedIdentifier).joined(separator: ", ")))
-                VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))
-                """, arguments: StatementArguments(values))
+                INSERT INTO \(quotedIdentifier(table))
+                    (\(quotedIdentifier(key.k1)), \(quotedIdentifier(key.k2)), score, basescore)
+                VALUES (?, ?, ?, ?)
+                """, arguments: [k1, k2, score, row["basescore"] as Int? ?? 0])
         }
         try upsertOutbox(table: table, k1: k1, k2: k2, observedRevision: observedRevision, in: db)
     }
