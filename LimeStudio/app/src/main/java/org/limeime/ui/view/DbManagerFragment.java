@@ -293,8 +293,8 @@ public class DbManagerFragment extends Fragment {
                 .setCancelable(false)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (setupImController != null) {
-                        setupImController.restoredToDefault();
-                        setStatus(getString(R.string.db_status_default_ok));
+                        boolean done = setupImController.restoredToDefault();
+                        setStatus(getString(done ? R.string.db_status_default_ok : R.string.db_status_default_fail));
                     }
                 })
                 .setNegativeButton(R.string.dialog_cancel, (d, w) -> {})
