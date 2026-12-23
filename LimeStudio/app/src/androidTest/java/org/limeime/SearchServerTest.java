@@ -253,7 +253,7 @@ public class SearchServerTest {
         }
 
         @Override
-        public void addScore(Mapping mapping) {
+        public void addScore(Mapping mapping, String table) {
             addScoreCalled = true;
         }
     }

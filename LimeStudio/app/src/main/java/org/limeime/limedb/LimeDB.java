@@ -1462,6 +1462,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param srcUnit The Mapping object containing the record to update
      */
     public synchronized void addScore(Mapping srcUnit) {
+        addScore(srcUnit, tableName);
+    }
+
+    /** The user can switch the table before this runs, so the caller names the table of the pick. */
+    public synchronized void addScore(Mapping srcUnit, String table) {
 
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
         if (checkDBConnection()) return;
@@ -1495,10 +1500,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     //Log.i("TAG RELATED B", srcUnit.getId() + " : Related ADD Score :" + score);
 
                 } else {
-                    ContentValues cv = new ContentValues();
-                    cv.put(FIELD_SCORE, srcUnit.getScore() + 1);
+                    if (!isValidTableName(table)) return;
                     // Jeremy 11',7,29  update according to word instead of ID, may have multiple records matching word but with diff code/id
-                    db.update(tableName, cv, FIELD_WORD + " = '" + srcUnit.getWord() + "'", null);
+                    // The candidate can be older than its row, so a pick must not lower the saved score.
+                    db.execSQL("UPDATE " + table + " SET " + FIELD_SCORE + " = MAX(IFNULL(" + FIELD_SCORE + ",0), ?) + 1"
+                            + " WHERE " + FIELD_WORD + " = ?", new Object[]{srcUnit.getScore(), srcUnit.getWord()});
                 }
             }
         } catch (Exception e) {

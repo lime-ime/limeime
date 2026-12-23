@@ -35,7 +35,16 @@ import java.util.function.Function;
 final class PhraseLearning {
     private PhraseLearning() {}
 
+    /** The number of typed keys that belong to a picked code, with their tones. */
     static int consumed(String code, String input) {
+        int end = matched(code, input);
+        // A tone belongs to the character before it, so it never stays alone.
+        boolean tone = end > 0 && end < input.length() && "3467".indexOf(input.charAt(end)) >= 0
+                && "3467 ".indexOf(input.charAt(end - 1)) < 0;
+        return tone ? end + 1 : end;
+    }
+
+    private static int matched(String code, String input) {
         if (code == null || code.isEmpty()) return input.length();
         String plain = withoutTones(code);
         if (code.equals(plain)) {

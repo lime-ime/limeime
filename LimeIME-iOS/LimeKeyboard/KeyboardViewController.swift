@@ -2636,6 +2636,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Cancel composing without touching the document (cursor moved externally).
     private func cancelComposing() {
+        endInterruptedLD()
         hideLimeToast()
         mComposing       = ""
         composingLength  = 0
@@ -2664,6 +2665,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Reset composing tracking after text has been committed or cleared.
     private func finishComposing() {
+        endInterruptedLD()
         mComposing       = ""
         composingLength  = 0
         selectedCandidate = nil
@@ -3362,12 +3364,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         if forceClearAfterCommit {
             clearComposing(force: true)
         } else {
-            finishComposing()
-            // Signal LD learning end if buffer had accumulated
+            // Signal LD learning end if buffer had accumulated. finishComposing would drop the phrase.
             if !LDComposingBuffer.isEmpty {
                 if learnPhrase { searchServer?.addLDPhrase(candidate, ending: true) }
                 LDComposingBuffer = ""
             }
+            finishComposing()
         }
         searchServer?.learnRelatedPhraseAndUpdateScore(candidate)
         // Record committed candidate + its code for runtime phrase suggestion cross-check (spec §6)
