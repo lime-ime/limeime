@@ -3643,14 +3643,15 @@ public class DBServerTest {
             limeDB.setTableName("custom");
             limeDB.clearTable("custom");
             limeDB.addOrUpdateMappingRecord("custom", "base1", "åºç¤1", 0); // score = 0, not user-learned
+            limeDB.dropBackupTable("custom"); // a backup that was not restored stays
             limeDB.backupUserRecords("custom");
 
-            // With no score>0 rows, backupUserRecords drops the custom_user
-            // table entirely (see LimeDB.backupUserRecords). Verify via the
+            // With no score>0 rows, backupUserRecords makes no custom_user
+            // table (see LimeDB.backupUserRecords). Verify via the
             // public existence-check; do NOT call getBackupTableRecords here â
             // its lazy Cursor throws SQLITE_ERROR on getCount() when the table
             // doesn't exist, which is the legitimate state we want to assert.
-            assertFalse("Backup table should be dropped when no user records exist",
+            assertFalse("There should be no backup table when no user records exist",
                     limeDB.checkBackupTable("custom"));
             
         } catch (Exception e) {

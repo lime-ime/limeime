@@ -57,6 +57,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3716,11 +3717,22 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDb(File sourceFile, List<String> tableNames, boolean includeRelated, boolean overwriteExisting) {
-        importDb(sourceFile, tableNames, includeRelated, overwriteExisting, !overwriteExisting);
+        importDb(sourceFile, tableNames, includeRelated, overwriteExisting, !overwriteExisting, false);
+    }
+
+    /**
+     * Replaces one mapping table by the table of a database file.
+     *
+     * @param keepLearned If true, the words that the user learned are in the new table too, also those that
+     *                    were saved when the table was removed. If they cannot be kept, nothing is imported.
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
+     */
+    public void importTable(File sourceFile, String tableName, boolean keepLearned) {
+        importDb(sourceFile, Collections.singletonList(tableName), false, true, false, keepLearned);
     }
 
     private void importDb(File sourceFile, List<String> tableNames, boolean includeRelated,
-                          boolean overwriteExisting, boolean keepUnusedRelated) {
+                          boolean overwriteExisting, boolean keepUnusedRelated, boolean keepLearned) {
         // Validate table names and filter out invalid ones
         List<String> validTableNames = new ArrayList<>();
         if (tableNames != null) {
@@ -3753,12 +3765,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             db.beginTransaction();
             try {
                 for (String tableName : validTableNames) {
+                    if (keepLearned) LearnedWords.save(db, tableName);
                     if (overwriteExisting) {
                         db.delete(tableName, null, null);
                         db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{tableName});
                     }
                     boolean hasCustom = !LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_CUSTOM).isEmpty();
                     importMappingRowsFromAttachedSource(db, tableName, hasCustom ? LIME.DB_TABLE_CUSTOM : tableName);
+                    if (keepLearned) LearnedWords.putBack(db, tableName);
                 }
                 if (!validTableNames.isEmpty()) {
                     importImRowsFromAttachedSource(validTableNames);
@@ -3912,7 +3926,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDbRelated(File sourcedbfile) {
-        importDb(sourcedbfile, null, true, true, true);
+        importDb(sourcedbfile, null, true, true, true, false);
     }
 
 
@@ -3922,63 +3936,28 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * <p>This method creates a backup table (table + "_user") containing all
      * records from the specified table that have a score > 0. The backup table
      * can be used to restore user data after reloading a mapping file.
-     * 
-     * <p>The backup table is created as a copy of the query results, sorted
-     * by score descending.
-     * 
+     *
+     * <p>If an older backup was not restored yet, its records stay in the backup.
+     *
      * @param table The table name to backup user records from
+     * @throws RuntimeException if the records were not saved. The table must then not be cleared.
      */
     public void backupUserRecords(final String table) {
-        if(DEBUG)
-            Log.i(TAG, "backupUserRecords");
-        if (checkDBConnection()) return;
-        String backupTableName = table + "_user";
-
-        String selectString = "select * from " + table +
-                " where " + FIELD_WORD + " is not null and " +
-                FIELD_SCORE + " >0 order by " + FIELD_SCORE + " desc";
-        Cursor cursor = db.rawQuery(selectString, null);
-        boolean hasUserData = cursor != null && cursor.getCount() > 0;
-        if (cursor != null) {
-            cursor.close();
+        if (checkDBConnection()) {
+            throw new SQLiteException("the database is not available");
         }
-
-        // Always drop existing backup table so stale data does not leak between backups
-        Cursor tableCheck = db.rawQuery(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            new String[]{backupTableName});
-        boolean tableExists = tableCheck != null && tableCheck.getCount() > 0;
-        if (tableCheck != null) {
-            tableCheck.close();
+        if (!isValidTableName(table)) {
+            Log.e(TAG, "backupUserRecords(): Invalid table name: " + table);
+            return;
         }
-        if (tableExists) {
-            try {
-                db.execSQL("drop table " + backupTableName);
-            } catch (Exception e) {
-                Log.e(TAG, "Error removing table " + backupTableName, e);
-            }
-        }
-
-        if (hasUserData) {
-            db.execSQL("create table " + backupTableName + " as " + selectString);
-        }
-
-        // Only count if backup table exists (created above or pre-existing)
-        Cursor backupCheck = db.rawQuery(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            new String[]{backupTableName});
-        boolean backupExists = backupCheck != null && backupCheck.getCount() > 0;
-        if (backupCheck != null) {
-            backupCheck.close();
-        }
-        if (backupExists) {
-            countRecords(backupTableName, null, null);
-        } else {
-            Log.w(TAG, "backupUserRecords(): Backup table not created (no records) for " + table);
+        db.beginTransaction();
+        try {
+            LearnedWords.save(db, table);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
         }
     }
-
-
 
     /**
      * Checks if a backup table exists and has records.
@@ -4113,7 +4092,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      *                        Can be null if progress reporting is not needed.
      * @throws IllegalStateException if filename is not set via setFilename()
      */
-    public synchronized void importTxtTable(final String table, final LIMEProgressListener progressListener) {
+    public void importTxtTable(final String table, final LIMEProgressListener progressListener) {
+        importTxtTable(table, false, progressListener);
+    }
+
+    /**
+     * Like {@link #importTxtTable(String, LIMEProgressListener)}.
+     *
+     * @param keepLearned See {@link #importTable(File, String, boolean)}
+     */
+    public synchronized void importTxtTable(final String table, final boolean keepLearned,
+                                            final LIMEProgressListener progressListener) {
 
         if (DEBUG)
             Log.i(TAG, "importTxtTable()");
@@ -4226,6 +4215,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 db.beginTransaction();
 
                 try {
+                    boolean keep = keepLearned && !isRelatedTable;
+                    if (keep) LearnedWords.save(db, table);
                     // The old words go in the same transaction as the new ones come.
                     db.delete(table, null, null);
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
@@ -4677,6 +4668,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         keyboard.put(LIME.DB_IM_COLUMN_KEYBOARD, kConfig.getCode());
                         db.insertOrThrow(LIME.DB_TABLE_IM, null, keyboard);
                     }
+                    if (keep) {
+                        progressStatus = mContext.getString(R.string.setup_im_restore_learning_data);
+                        LearnedWords.putBack(db, table);
+                    }
                     db.setTransactionSuccessful();
                 } catch (Exception e) {
                     failure = e;
@@ -4693,6 +4688,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 // Only now the transaction is really written or taken back.
                 if (failure == null) {
+                    if (blackListCache != null) blackListCache.clear();
                     importSucceeded = true;
                     mLIMEPref.resetStartupConfigVersion();
                 } else {
@@ -7501,108 +7497,31 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /**
      * Restores user-learned records from a backup table to the main table.
      * 
-     * <p>This method retrieves all records from a backup table (typically named
-     * "{tableName}_user") and restores them to the main mapping table by calling
-     * {@link #addOrUpdateMappingRecord(String, String, String, int)} for each record.
-     * 
-     * <p>This method is used when restoring user preferences from backup tables
-     * during database import operations. The backup table must exist and contain
-     * records for the restoration to proceed.
-     * 
-     * <p>The method performs the following operations:
-     * <ul>
-     *   <li>Validates the table name</li>
-     *   <li>Constructs the backup table name (table + "_user")</li>
-     *   <li>Counts records in the backup table</li>
-     *   <li>If records exist, retrieves all records from the backup table</li>
-     *   <li>Restores each record to the main table using addOrUpdateMappingRecord</li>
-     * </ul>
-     * 
+     * <p>All records of the backup table ("{tableName}_user") come back in one transaction, and then the
+     * backup table is deleted. If that fails, the table and the backup are unchanged.
+     *
      * @param table The base table name to restore records to (e.g., "cj", "phonetic")
      * @return The number of records restored, or 0 if no records to restore or error
      */
     public int restoreUserRecords(String table) {
-        if(DEBUG)
-            Log.i(TAG, "restoreUserRecords");
         if (checkDBConnection()) return 0;
-        
-        if (table == null || table.isEmpty()) {
-            Log.e(TAG, "restoreUserRecords(): Table name cannot be null or empty");
-            return 0;
-        }
-        
-        if (!isValidTableName(table)) {
+        if (table == null || table.isEmpty() || !isValidTableName(table)) {
             Log.e(TAG, "restoreUserRecords(): Invalid table name: " + table);
             return 0;
         }
-        
-        String backupTableName = table + "_user";
-        
+        db.beginTransaction();
         try {
-            // Check if backup table exists before counting records
-            Cursor tableCheck = db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                new String[]{backupTableName});
-            boolean tableExists = tableCheck != null && tableCheck.getCount() > 0;
-            if (tableCheck != null) {
-                tableCheck.close();
-            }
-            
-            if (!tableExists) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): Backup table does not exist: " + backupTableName);
-                }
-                return 0;
-            }
-            
-            // Count records in backup table
-            int userRecordsCount = countRecords(backupTableName, null, null);
-            if (userRecordsCount == 0) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): No records to restore from " + backupTableName);
-                }
-                return 0;
-            }
-            
-            // Get all records from backup table
-            Cursor cursorbackup = getBackupTableRecords(backupTableName);
-            if (cursorbackup == null) {
-                Log.e(TAG, "restoreUserRecords(): Failed to get backup table records from " + backupTableName);
-                return 0;
-            }
-            
-            // Convert cursor to list of records (cursor closed by recordListFromCursor)
-            List<Record> backuplist = recordListFromCursor(cursorbackup);
-
-            
-            if (backuplist.isEmpty()) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): Backup list is empty");
-                }
-                return 0;
-            }
-            
-            // Restore each record
-            int restoredCount = 0;
-            for (Record w : backuplist) {
-                if (w != null && w.getCode() != null && w.getWord() != null) {
-                    addOrUpdateMappingRecord(table, w.getCode(), w.getWord(), w.getScore());
-                    restoredCount++;
-                }
-            }
-            
-            if (DEBUG) {
-                Log.i(TAG, "restoreUserRecords(): Restored " + restoredCount + " records from " + backupTableName + " to " + table);
-            }
-            
-            return restoredCount;
-        } catch (Exception e) {
-            Log.e(TAG, "restoreUserRecords(): Error restoring user records from " + backupTableName, e);
+            int count = LearnedWords.putBack(db, table);
+            db.setTransactionSuccessful();
+            if (blackListCache != null) blackListCache.clear();
+            return count;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "restoreUserRecords(): Error restoring user records of " + table, e);
             return 0;
+        } finally {
+            db.endTransaction();
         }
     }
-
-
 
 //    /**
 //     * Builds a parameterized WHERE clause from a map of conditions.

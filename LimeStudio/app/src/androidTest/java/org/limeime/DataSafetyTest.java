@@ -234,6 +234,84 @@ public class DataSafetyTest {
     }
 
     @Test
+    public void learned_importWithoutThemPutsNothingBack() throws Exception {
+        importText(goodText());
+
+        assertEquals(Arrays.asList("abc|新|0", "abd|舊|0"), words());
+        assertNoError();
+    }
+
+    @Test
+    public void learned_importThatCannotPutThemBackIsRefused() throws Exception {
+        // Only a word that comes back has this code, so the import itself works.
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("create trigger broken before insert on custom when new.code='zzq'"
+                    + " begin select raise(abort, 'test'); end");
+        }
+
+        view.clear();
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, true);
+        assertRefused("table");
+
+        importText(goodText(), true);
+        assertRefused("text");
+    }
+
+    @Test
+    public void learned_savedWordsStayUntilTheyAreBack() throws Exception {
+        controller.clearTable(TABLE, true);
+        // Without the learned words. They stay saved.
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, false);
+        datasource.addOrUpdateMappingRecord(TABLE, "abc", "新", 4);
+        controller.clearTable(TABLE, true);
+        // Nothing learned in the table now.
+        controller.clearTable(TABLE, true);
+
+        importText(goodText(), true);
+
+        assertEquals(Arrays.asList("abc|新|4", "abd|舊|0", "zzq|測試|7"), words());
+        assertEquals("the copy goes after the words are back", Collections.emptyList(),
+                rows("select name from sqlite_master where name like 'custom_user%'"));
+        assertNoError();
+    }
+
+    @Test
+    public void learned_higherScoreWinsBetweenTwoSavedCopies() throws Exception {
+        controller.clearTable(TABLE, true);
+        datasource.addOrUpdateMappingRecord(TABLE, "zzq", "測試", 2);
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, true);
+
+        assertEquals(Arrays.asList("abc|新|0", "zzq|測試|7"), words());
+    }
+
+    @Test
+    public void learned_phoneticWordComesBackWithItsCodeWithoutTones() throws Exception {
+        datasource.addOrUpdateMappingRecord("phonetic", "zzq3", "測試", 7);
+        byte[] table = readQuietly(database("phonetic.db", 105, "create table custom " + MAPPING_COLUMNS,
+                "create table im " + IM_COLUMNS,
+                "insert into custom (code, code3r, word, score, basescore) values ('su3', 'su', '你', 0, 1)"));
+        controller.importZippedDb(zip("phonetic.limedb", "phonetic.db", table), "phonetic", true);
+
+        assertEquals(Arrays.asList("su|你|0", "zzq|測試|7"),
+                rows("select code3r || '|' || word || '|' || score from phonetic order by code"));
+    }
+
+    private void assertRefused(String name) {
+        settle();
+        assertUserDataComplete();
+        assertFalse(name + ": the user must see an error", view.errors.isEmpty());
+        assertNoSuccessMessage();
+    }
+
+    private List<String> words() {
+        return rows("select code || '|' || word || '|' || score from custom order by code");
+    }
+
+    private File goodText() throws IOException {
+        return file("good.cin", text("%gen_inp\n%ename good\n%cname 好\n%chardef begin\nabc 新\nabd 舊\n%chardef end\n"));
+    }
+
+    @Test
     public void fault5_importWithoutTheTableKeepsTheOldTable() throws Exception {
         File foreign = database("foreign.db", 1, "create table notes (_id integer primary key, body text)");
         assertImportRefused(zip("foreign.limedb", "custom.db", readFile(foreign)), TABLE);
@@ -289,7 +367,7 @@ public class DataSafetyTest {
 
     @Test
     public void importOfGoodTextReplacesTheTable() throws Exception {
-        importText(file("good.cin", text("%gen_inp\n%ename good\n%cname 好\n%chardef begin\nabc 新\nabd 舊\n%chardef end\n")));
+        importText(goodText());
 
         assertEquals(Arrays.asList("abc|新", "abd|舊"),
                 rows("select code || '|' || word from custom order by code"));
@@ -738,8 +816,12 @@ public class DataSafetyTest {
 
     /** The text import works in its own thread, and the end shows as hidden progress. */
     private void importText(File source) {
+        importText(source, false);
+    }
+
+    private void importText(File source, boolean keepLearned) {
         view.clear();
-        controller.importTxtTable(source, TABLE, false);
+        controller.importTxtTable(source, TABLE, keepLearned);
         long end = SystemClock.elapsedRealtime() + 20_000;
         while (view.hidden == 0 && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
         assertTrue("the text import must end", view.hidden > 0);
