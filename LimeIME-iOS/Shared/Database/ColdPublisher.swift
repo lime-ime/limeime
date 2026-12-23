@@ -48,6 +48,9 @@ final class ColdPublisher {
         let tempURL = appGroupBaseURL
             .appendingPathComponent(".cold.\(UUID().uuidString).limedb.tmp")
 
+        // It is gone after the rename. After a failure, for example a full disk, it must not stay.
+        defer { DatabaseFile.discard(tempURL) }
+
         let connection = try SyncDatabaseConnection(databaseURL: liveColdDatabaseURL)
         try connection.writeWithoutTransaction { db in
             try db.execute(sql: "VACUUM INTO ?", arguments: [tempURL.path])

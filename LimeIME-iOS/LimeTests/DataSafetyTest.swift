@@ -377,6 +377,53 @@ final class DataSafetyTest: XCTestCase {
                        ["我的輸入法"], "the list of input methods comes from the app")
     }
 
+    // MARK: - Temporary copies
+
+    func testNoCopyStaysAfterAFailedPublish() throws {
+        let files = { try FileManager.default.contentsOfDirectory(atPath: self.coldDir.path).filter { $0.hasPrefix(".cold.") } }
+        try server.publishColdSnapshot()
+        try execute("INSERT INTO custom (code, word) SELECT 'x', hex(randomblob(500000))", in: coldURL)
+        var failed = false
+        try withFileSizeLimit(512 * 1024) {
+            do { try server.publishColdSnapshot() } catch { failed = true }
+        }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(try files(), [])
+    }
+
+    func testCopiesOfAStoppedLimeAreDeletedAtTheNextStart() throws {
+        let temporary = root.appendingPathComponent("tmp", isDirectory: true)
+        let outbox = SyncPaths.outboxDir(coldDir)
+        for dir in [temporary, outbox, coldDir.appendingPathComponent("preferences")] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let app = [".cold.1.limedb.tmp", ".cold.1.limedb.tmp-journal", "lime.db.restore_tmp", "lime.db.restore_tmp-wal",
+                   "lime.db.default_tmp", "shared_prefs.bak", "preferences/lime_prefs.json"]
+            .map { coldDir.appendingPathComponent($0) }
+            + ["lime_restore_1", "lime-import-1", "backup.zip_restore_1.zip"].map { temporary.appendingPathComponent($0) }
+        let keyboard = [".hot-rebuild.1.limedb.tmp", "lime.db.sync_tmp", "lime.db.default_tmp-wal"]
+            .map { hotDir.appendingPathComponent($0) } + [outbox.appendingPathComponent(".backup.1.limedb.tmp")]
+        let others = [coldDir.appendingPathComponent("lime.db.damaged"), hotDir.appendingPathComponent("lime.db.damaged"),
+                      temporary.appendingPathComponent("mine.zip"), outbox.appendingPathComponent("backup.limedb")]
+        for url in app + keyboard + others { try Data("x".utf8).write(to: url) }
+        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
+
+        LimeIME.DatabaseFile.deleteOldCopiesOfApp(appGroup: coldDir, temporary: temporary)
+        XCTAssertEqual(app.filter(exists), [])
+        XCTAssertEqual(keyboard.filter(exists), keyboard)
+
+        // The other keyboard may be working on a new one.
+        LimeIME.DatabaseFile.deleteOldCopiesOfKeyboard(hot: hotDir, appGroup: coldDir)
+        XCTAssertEqual(keyboard.filter(exists), keyboard)
+        for url in keyboard {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: url.path)
+        }
+        LimeIME.DatabaseFile.deleteOldCopiesOfKeyboard(hot: hotDir, appGroup: coldDir)
+        XCTAssertEqual(keyboard.filter(exists), [])
+        XCTAssertEqual(others.filter(exists), others)
+        try assertUserDataComplete()
+    }
+
     // MARK: - The database of the keyboard is damaged or busy
 
     func testBusyKeyboardDatabaseIsNotReplaced() throws {
