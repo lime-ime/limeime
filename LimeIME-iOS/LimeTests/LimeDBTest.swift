@@ -2338,7 +2338,7 @@ final class LimeDBTest: XCTestCase {
         let backupURL = FileManager.default.temporaryDirectory.appendingPathComponent("rel_import_backup.db")
         defer { try? FileManager.default.removeItem(at: backupURL) }
         db.prepareBackupRelatedDb(backupURL.path)
-        db.importDbRelated(backupURL)
+        try db.importDbRelated(backupURL)
         XCTAssertTrue(true)
     }
 
@@ -2358,7 +2358,7 @@ final class LimeDBTest: XCTestCase {
         let backupURL = FileManager.default.temporaryDirectory.appendingPathComponent("rel_delegate_backup.db")
         defer { try? FileManager.default.removeItem(at: backupURL) }
         db.prepareBackupRelatedDb(backupURL.path)
-        db.importDbRelated(backupURL)
+        try db.importDbRelated(backupURL)
         XCTAssertTrue(true)
     }
 

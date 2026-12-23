@@ -623,7 +623,8 @@ final class TableSyncEngine {
 
             var tableFloor = hotRevision
             if let tableFence {
-                try apply(tableFence, in: db)
+                // An import of related words always keeps what the user learned.
+                try apply(tableFence, keepsPendingLearning: table == "related", in: db)
                 tableFloor = tableFence.revision
             }
 
@@ -643,7 +644,7 @@ final class TableSyncEngine {
         }
     }
 
-    private func apply(_ fence: TableFence, in db: Database) throws {
+    private func apply(_ fence: TableFence, keepsPendingLearning: Bool, in db: Database) throws {
         switch fence.action {
         case .clear:
             if try Self.tableExists(fence.table, in: db) {
@@ -651,12 +652,58 @@ final class TableSyncEngine {
             }
         case .replace:
             if try Self.tableExists(fence.table, schema: "cold_snapshot", in: db) {
+                let pending = keepsPendingLearning
+                    ? try Self.pendingLearning(table: fence.table, in: db) : []
                 try Self.copy(fence.table, fromSchema: "cold_snapshot", in: db)
+                try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+                for row in pending {
+                    try Self.restorePendingLearning(row, table: fence.table,
+                                                    observedRevision: fence.revision, in: db)
+                }
             } else {
                 try Self.drop(fence.table, in: db)
             }
         }
         try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+    }
+
+    /// The rows that this keyboard has learned and the app does not have yet
+    private static func pendingLearning(table: String, in db: Database) throws -> [Row] {
+        guard try tableExists("learn_outbox", in: db), try tableExists(table, in: db) else { return [] }
+        let key = keyColumns(for: table)
+        let existing = try columns(in: table, schema: nil, db: db)
+        let code3r = existing.contains("code3r") ? "t.code3r" : "NULL"
+        return try Row.fetchAll(db, sql: """
+            SELECT o.k1, o.k2, MAX(t.score) AS score, t.basescore, \(code3r) AS code3r
+            FROM learn_outbox o JOIN \(quotedIdentifier(table)) t
+              ON t.\(quotedIdentifier(key.k1)) = o.k1 AND t.\(quotedIdentifier(key.k2)) = o.k2
+            WHERE o.tbl = ?
+            GROUP BY o.k1, o.k2
+            """, arguments: [table])
+    }
+
+    /// The higher learned score wins. The row goes to the app with the next flush.
+    private static func restorePendingLearning(_ row: Row, table: String,
+                                               observedRevision: Int, in db: Database) throws {
+        let k1: String = row["k1"], k2: String = row["k2"], score = row["score"] as Int? ?? 0
+        let key = keyColumns(for: table)
+        try db.execute(sql: """
+            UPDATE \(quotedIdentifier(table)) SET score = MAX(IFNULL(score, 0), ?)
+            WHERE \(quotedIdentifier(key.k1)) = ? AND \(quotedIdentifier(key.k2)) = ?
+            """, arguments: [score, k1, k2])
+        if db.changesCount == 0 {
+            var names = [key.k1, key.k2, "score", "basescore"]
+            var values: [DatabaseValueConvertible?] = [k1, k2, score, row["basescore"] as Int? ?? 0]
+            if try columns(in: table, schema: nil, db: db).contains("code3r") {
+                names.append("code3r")
+                values.append(row["code3r"] as String?)
+            }
+            try db.execute(sql: """
+                INSERT INTO \(quotedIdentifier(table)) (\(names.map(quotedIdentifier).joined(separator: ", ")))
+                VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))
+                """, arguments: StatementArguments(values))
+        }
+        try upsertOutbox(table: table, k1: k1, k2: k2, observedRevision: observedRevision, in: db)
     }
 
     private func apply(_ fence: RowFence, in db: Database) throws {

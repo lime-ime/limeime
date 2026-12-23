@@ -896,12 +896,13 @@ final class DBServerTest: XCTestCase {
 
         let db = try makeLimeDB()
         // Create a valid related-table backup via prepareBackup
+        db.addOrUpdateRelatedPhraseRecord("測試", "詞彙")
         db.prepareBackup(targetFile: backupURL, tableNames: [], includeRelated: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path), "Backup file should be created")
 
         // importDbRelated should not crash
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated should handle file operations")
     }
 
@@ -1324,9 +1325,7 @@ final class DBServerTest: XCTestCase {
     func testDBServerImportBackupRelatedDbEdgeCases() {
         let server = DBServer()
 
-        // non-existent file
-        server.importDbRelated(sourcedb: URL(fileURLWithPath: "/nonexistent_\(UUID()).db"))
-        XCTAssertTrue(true, "importDbRelated with non-existent file should handle gracefully")
+        XCTAssertThrowsError(try server.importDbRelated(sourcedb: URL(fileURLWithPath: "/nonexistent_\(UUID()).db")))
     }
 
     func testDBServerResetMappingEdgeCases() {
@@ -1489,7 +1488,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated with uncompressed database should complete")
     }
 
@@ -1641,7 +1640,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
         let server = DBServer()
-        server.importZippedDbRelated(compressedSourceDB: zipURL)
+        try server.importZippedDbRelated(compressedSourceDB: zipURL)
         XCTAssertTrue(true, "importZippedDbRelated should complete without crashing")
     }
 
@@ -2312,7 +2311,7 @@ final class DBServerTest: XCTestCase {
 
         // importDbRelated via a DBServer that shares the same underlying db path
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated delegation should complete without crashing")
     }
 
