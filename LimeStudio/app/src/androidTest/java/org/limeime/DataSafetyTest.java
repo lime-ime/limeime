@@ -31,6 +31,7 @@ import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.LimeDB;
+import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.view.LIMESettingsView;
 
@@ -273,6 +274,16 @@ public class DataSafetyTest {
         assertEquals("the copy goes after the words are back", Collections.emptyList(),
                 rows("select name from sqlite_master where name like 'custom_user%'"));
         assertNoError();
+    }
+
+    @Test
+    public void learned_removedTableComesBackWithTheLearnedWords() throws Exception {
+        assertTrue(new ManageImController(new SearchServer(context)).removeTable(TABLE, true));
+        assertEquals(Collections.emptyList(), words());
+
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, true);
+
+        assertEquals(Arrays.asList("abc|新|0", "zzq|測試|7"), words());
     }
 
     @Test

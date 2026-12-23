@@ -639,13 +639,18 @@ public class ImDetailFragment extends Fragment {
                         final android.content.Context ctx = requireContext().getApplicationContext();
                         final org.limeime.ui.controller.ManageImController ctrl = manageImController;
                         final String tbl = tableCode;
+                        final boolean keepLearned = backupLearning;
                         if (ss != null) {
                             android.util.Log.i("ImDetailFragment", "Remove confirm: tbl=" + tbl);
                             final Fragment parent = getParentFragment();
                             // Run DB ops on background, THEN pop on main thread so IM List sees fresh data
                             new Thread(() -> {
-                                ss.clearTable(tbl);
-                                ss.resetImConfig(tbl);
+                                if (!ctrl.removeTable(tbl, keepLearned)) {
+                                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                                            android.widget.Toast.makeText(ctx, R.string.error_backup_user_records,
+                                                    android.widget.Toast.LENGTH_LONG).show());
+                                    return;
+                                }
                                 java.util.List<org.limeime.data.ImConfig> imList =
                                         ctrl.getImConfigFullNameList();
                                 android.util.Log.i("ImDetailFragment", "After resetImConfig, list size=" + (imList==null?0:imList.size()));
