@@ -3,6 +3,7 @@ package org.limeime;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -229,6 +230,31 @@ public class DataSafetyTest {
         }
         assertTrue(controller.restoredToDefault());
         assertEquals(Collections.emptyList(), words());
+    }
+
+    // ---------------------------------------------------------------- files that cannot be read
+
+    @Test
+    public void unreadableFile_importShowsAnError() throws Exception {
+        assertNull(controller.copyForImport(Uri.fromFile(new File(dir, "gone.limedb")), "gone.limedb"));
+        settle();
+        assertEquals(Collections.singletonList(context.getString(R.string.error_file_copy)), view.errors);
+        assertUserDataComplete();
+    }
+
+    @Test
+    public void unreadableFile_noPartOfTheFileStays() throws Exception {
+        // This file opens, but reading it fails.
+        assertNull(controller.copyForImport(Uri.parse("file:///proc/self/mem"), "half.limedb"));
+        assertFalse(new File(context.getCacheDir(), "imports/half.limedb").exists());
+        settle();
+        assertFalse("the user must see an error", view.errors.isEmpty());
+    }
+
+    @Test
+    public void unreadableFile_restoreShowsAnError() throws Exception {
+        assertRestoreRefused(new File(dir, "gone.zip"));
+        assertTrue(view.errors.contains(context.getString(R.string.error_file_copy)));
     }
 
     // ---------------------------------------------------------------- import: faults 5 and 6

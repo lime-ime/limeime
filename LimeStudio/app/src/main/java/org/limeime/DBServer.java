@@ -508,50 +508,29 @@ public class  DBServer {
             Log.i(TAG, "restoreDatabase(Uri) Starting....");
 
         File tempZip = new File(appContext.getCacheDir(), LIME.DATABASE_BACKUP_NAME);
-        if(tempZip.exists() && tempZip.delete()) Log.w(TAG, "Failed to delete shared preferences backup file after restore");
-
-        InputStream inputStream = null;
-        FileOutputStream outputStream = null;
         try {
-            inputStream = appContext.getContentResolver().openInputStream(uri);
-            if (inputStream == null) {
+            copyBackup(uri, tempZip);
+            restoreDatabase(tempZip.getAbsolutePath());
+        } finally {
+            if (tempZip.exists() && !tempZip.delete()) Log.w(TAG, "Failed to delete the copy of the backup");
+        }
+    }
+
+    private void copyBackup(Uri uri, File target) throws IOException {
+        try (InputStream input = appContext.getContentResolver().openInputStream(uri)) {
+            if (input == null) {
                 throw new FileNotFoundException("Could not open input stream for URI: " + uri);
             }
-            outputStream = new FileOutputStream(tempZip);
-
-            byte[] buffer = new byte[LIME.BUFFER_SIZE_4KB];
-            int bytesRead;
-            while ((bytesRead = inputStream.read(buffer)) != -1) {
-                outputStream.write(buffer, 0, bytesRead);
-            }
-            outputStream.flush();
-            outputStream.close();
-            outputStream = null;
-
+            copyToFile(input, target);
             // Reject zero-byte copies — Android Uri import can silently produce empty files
-            if (tempZip.length() == 0) {
-                throw new IOException("Restore failed: copied backup archive is empty (0 bytes)");
+            if (target.length() == 0) {
+                throw new IOException("copied backup archive is empty (0 bytes)");
             }
-
-            Log.i(TAG, "restoreDatabase(Uri) temp file created: " + tempZip.getAbsolutePath());
-            restoreDatabase(tempZip.getAbsolutePath());
-
-        } catch (IOException e) {
-            Log.e(TAG, "Error restoring database", e);
-            showNotificationMessage(e.getMessage() != null ? e.getMessage() : appContext.getString(R.string.l3_initial_restore_error));
-            throw e;
-        } catch (Exception e) {
-            Log.e(TAG, "Error restoring database", e);
-            showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-            throw new IOException("Restore failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
-        } finally {
-            try {
-                if (inputStream != null) inputStream.close();
-                if (outputStream != null) outputStream.close();
-            } catch (IOException e) {
-                Log.e(TAG, "Error closing streams during restore", e);
-            }
-            if (tempZip.exists() && tempZip.delete())Log.w(TAG, "Failed to delete shared preferences backup file after restore");
+        } catch (IOException | RuntimeException e) {
+            Log.e(TAG, "Error copying the backup", e);
+            String message = appContext.getString(R.string.error_file_copy);
+            showNotificationMessage(message);
+            throw new IOException(message, e);
         }
     }
 
@@ -638,7 +617,7 @@ public class  DBServer {
 					continue;
 				}
 				try (InputStream input = zip4jFile.getInputStream(fileHeader)) {
-					copyZipEntryToFile(input, target);
+					copyToFile(input, target);
 				}
 			}
 		}
@@ -663,7 +642,7 @@ public class  DBServer {
 		return slash >= 0 ? path.substring(slash + 1) : path;
 	}
 
-	private void copyZipEntryToFile(InputStream input, File target) throws IOException {
+	private void copyToFile(InputStream input, File target) throws IOException {
 		File parent = target.getParentFile();
 		if (parent != null && !parent.exists() && !parent.mkdirs()) {
 			throw new IOException("Failed to create restore target directory: " + parent.getAbsolutePath());

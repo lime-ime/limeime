@@ -24,6 +24,10 @@ import org.limeime.R;
 import org.limeime.ui.dialog.ImportDialog;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +76,37 @@ public class SetupImController extends BaseController implements ImportDialog.On
         this.fileToImport = file;
     }
 
+
+    /** For the files that the user chose, or another app sent. */
+    private File importFolder() {
+        return new File(context.getCacheDir(), "imports");
+    }
+
+    /**
+     * Copies a chosen file into the cache, so that it can be imported.
+     *
+     * @param name The name for the copy.
+     * @return the copy, or null if the file cannot be read or copied. The user has then seen an error.
+     */
+    public File copyForImport(Uri uri, String name) {
+        String plainName = name == null ? "" : new File(name).getName();
+        File copy = new File(importFolder(), plainName.isEmpty() ? "tmpfile" : plainName);
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("no content");
+            File folder = importFolder();
+            if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("no folder for imports");
+            try (OutputStream output = new FileOutputStream(copy)) {
+                byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
+                int length;
+                while ((length = input.read(buffer)) != -1) output.write(buffer, 0, length);
+            }
+            return copy;
+        } catch (IOException | RuntimeException e) { // Other apps throw all kinds, for example SecurityException.
+            if (copy.exists() && !copy.delete()) Log.w(TAG, "Cannot delete " + copy);
+            handleError(settingsView, context.getString(R.string.error_file_copy), e);
+            return null;
+        }
+    }
 
     /**
      * Callback method called when user selects a IM table for import in ImportDialog.
