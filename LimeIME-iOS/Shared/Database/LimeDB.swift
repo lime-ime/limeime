@@ -1062,7 +1062,8 @@ final class LimeDB {
                     StagedIMRow(title: $0["title"] as String?,
                                 desc: $0["desc"] as String?,
                                 keyboard: $0["keyboard"] as String?,
-                                disable: $0["disable"] as Int? ?? 0,
+                                // Tables from an older Android LIME hold TEXT here, see parseBoolFlag.
+                                disable: Self.parseBoolFlag($0["disable"]) ? 1 : 0,
                                 selkey: $0["selkey"] as String? ?? "",
                                 endkey: $0["endkey"] as String? ?? "",
                                 spacestyle: $0["spacestyle"] as String? ?? "")

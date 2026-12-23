@@ -456,6 +456,31 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.getImConfig("dayi", "keyboard"), "limenumsym2")
     }
 
+    // An older Android LIME wrote "false" or "" into im.disable. Reading such a value as Int
+    // stops the app, so the import has to accept text as well as numbers.
+    func testDatabaseImportReadsDisableStoredAsText() throws {
+        let values: [(stored: String, expected: Int)] = [
+            ("'false'", 0), ("''", 0), ("'0'", 0), ("NULL", 0), ("'true'", 1), ("1", 1)
+        ]
+        for value in values {
+            let db = try makeLimeDB()
+            let server = DBServer(_testDatasource: db)
+            let stagingURL = try makeStagingDB(rows: [("text", "文字", 3)])
+            defer { try? FileManager.default.removeItem(at: stagingURL) }
+            let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+            try stagingQueue.write { try $0.execute(sql: "UPDATE im SET disable = \(value.stored)") }
+            try stagingQueue.close()
+
+            try server.importFromAttachedDB(sourcePath: stagingURL.path,
+                                            tableName: LIME.DB_TABLE_CUSTOM,
+                                            publish: false)
+
+            XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'text'", in: db), 1, value.stored)
+            XCTAssertEqual(try intValue("SELECT disable FROM im WHERE code = 'custom' AND title = 'name'", in: db),
+                           value.expected, value.stored)
+        }
+    }
+
     func testDatabaseBackupImportFallsBackToRequestedSourceTableWhenCustomIsAbsent() throws {
         let db = try makeLimeDB()
         let server = DBServer(_testDatasource: db)
