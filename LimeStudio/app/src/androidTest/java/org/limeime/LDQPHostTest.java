@@ -433,21 +433,30 @@ public class LDQPHostTest {
         }
     }
 
-    /** Review 2: a key that is no root of the table commits the first candidate and closes the phrase. */
-    @Test(timeout = 60000)
+    /**
+     * Review 2: a key that is no root of the table ends the input. A highlighted candidate is the last pick
+     * of the phrase. Without one the open phrase is dropped, and the next pick does not join it.
+     */
+    @Test(timeout = 90000)
     public void otherKeyClosesPhrase() throws Exception {
         otherTable("cj", "cjnum", "ab", "明", "a", "日", "b", "月", "c", "金");
-        startSession();
-        type("abc");
-        pick("明");
-        assertEquals("明c", text());
-        tapKey('1');
-        waitFor("key 1", () -> text().endsWith("1"));
-        settle();
-        type("a");
-        pick("日");
-        endInput();
-        assertEquals(Collections.emptyList(), learned("cj"));
+        for (String[] input : new String[][]{{"abz", "明z"}, {"abc", "明金"}}) {
+            startSession();
+            type(input[0]);
+            pick("明");
+            assertEquals("明" + input[0].charAt(2), text());
+            tapKey('1');
+            waitFor("key 1", () -> text().endsWith("1"));
+            assertEquals(input[1] + "1", text());
+            settle();
+            type("a");
+            pick("日");
+            endInput();
+            if (input[0].equals("abc")) waitFor("saved phrase", () -> !learned("cj").isEmpty());
+            else SystemClock.sleep(800);
+            assertEquals(input[0].equals("abc") ? Collections.singletonList("abc/明金/1") : Collections.emptyList(),
+                    learned("cj"));
+        }
     }
 
     /** Review 5: EZ has one alias key, not two readings per key. A front pick keeps the rest, like on iOS. */

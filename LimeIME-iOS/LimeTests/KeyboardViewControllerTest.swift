@@ -1714,6 +1714,36 @@ final class KeyboardViewControllerTest: XCTestCase {
             "hasCandidatesShown gates soft Space/Enter/arrow selection; it must be false synchronously")
     }
 
+    /// Review 2: a key that is no root of the table ends the input. A highlighted candidate is the last
+    /// pick of the phrase. Without one the open phrase is dropped, and the next pick does not join it.
+    @MainActor
+    func testKeyThatIsNoRootEndsPhrase() {
+        func row(_ code: String, _ word: String) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.exactMatchToCode)
+        }
+        for (highlighted, expected) in [(nil, []), (row("c", "金"), ["明金"])] as [(Mapping?, [String])] {
+            let controller = KeyboardViewController()
+            let searchServer = SearchServer(db: SpyLimeDB())
+            searchServer.setTableName("cj")
+            controller._testConfigureDeclaredEndkeyPath(
+                imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: "abc",
+                candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+                searchServer: searchServer)
+            controller._testPick(row("ab", "明"))
+            XCTAssertEqual(controller._testComposing, "c")
+            if let highlighted { controller._testHighlight(highlighted) }
+
+            controller._testDriveKey(49)   // '1'
+
+            XCTAssertEqual(controller._testComposing, "")
+            controller._testDriveKey(97)   // 'a'
+            XCTAssertEqual(controller._testComposing, "a")
+            controller._testPick(row("a", "日"))
+            XCTAssertEqual(searchServer._testLdPhraseListArray.map { $0.map(\.word).joined() }, expected)
+        }
+    }
+
     func testSettingsGroupedSurfacesMatchSetupTabColors() throws {
         let settingsSource = try String(
             contentsOf: projectFileURL("LimeSettings/LimeSettingsView.swift"),

@@ -56,7 +56,7 @@ the other tests cannot show what thousands of rows push out of a list.
 | O3 | Rows that contradict a typed tone came first | `testDictionaryTypedTonesDecideTheOrder`, `testDictionaryTonelessInputAndScoresKeepTheirOrder` | `typedTonesDecideTheOrder`, `tonelessInputAndScoresKeepTheirOrder` |
 | O4 | After a pick from the scrolled strip, Enter took a wrong candidate | Not affected | Host `enterTakesFirstCandidateAfterScrolledPick` |
 | R1 | A learned phrase stayed hidden until the keyboard restarted | Host `testLearnedPhraseAppearsWithoutRestart`, `testLDLearnedPhraseReplacesEveryTypedSpelling`, `testLDSlowSearchDoesNotRestoreOldRows` | Host `learnedPhraseAppearsWithoutRestart`, `learnedPhraseReplacesEveryTypedSpelling`, `slowSearchDoesNotRestoreOldRows` |
-| R2 | A cancelled input left the phrase open | Host `testCancelledInputClosesPhrase` | Host `cancelledInputClosesPhrase`, `otherKeyClosesPhrase` |
+| R2 | A cancelled input left the phrase open | Host `testCancelledInputClosesPhrase`, `testKeyThatIsNoRootEndsPhrase` | Host `cancelledInputClosesPhrase`, `otherKeyClosesPhrase` |
 | R3 | On ETEN 41 a runtime phrase deleted the keys after it | Host `testEtenRuntimePhraseKeepsLaterKeys`, `testLDRuntimePhraseKeepsLaterKeysOnETEN` | Host `etenRuntimePhraseKeepsLaterKeys` |
 | R4 | A tone on the second syllable only removed the front character | Host `testFrontStaysWhenOnlyLaterToneIsTyped` | Host `frontStaysWhenOnlyLaterToneIsTyped` |
 | R5 | On EZ a front pick deleted the rest | Not affected | Host `ezFrontPickKeepsRest` |
