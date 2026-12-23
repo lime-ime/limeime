@@ -480,6 +480,18 @@ public class SearchServer {
         bestSuggestionStack.removeIf(p -> !code.startsWith(p.second));
     }
 
+    /**
+     * The best built phrase with its keys, or null. The search in the background after a pick reads it without the
+     * lock of this class, while the keyboard can clear the stack. A Stack locks itself, so the two steps are one here.
+     */
+    private static Pair<Mapping, String> bestPair() {
+        Stack<Pair<Mapping, String>> stack = bestSuggestionStack;
+        if (stack == null) return null;
+        synchronized (stack) {
+            return stack.isEmpty() ? null : stack.lastElement();
+        }
+    }
+
     private static final boolean dumpRunTimeSuggestion = false;
 
     /**
@@ -1204,10 +1216,8 @@ public class SearchServer {
             }
 
 
-            Mapping bestSuggestion = null;
-            if (bestSuggestionStack != null && !bestSuggestionStack.isEmpty()) {
-                bestSuggestion = bestSuggestionStack.lastElement().first;
-            }
+            Pair<Mapping, String> bestPair = bestPair();
+            Mapping bestSuggestion = bestPair == null ? null : bestPair.first;
             int averageScore = 0;
             int bestSuggestionLength = 0;
             if (bestSuggestion != null) {
