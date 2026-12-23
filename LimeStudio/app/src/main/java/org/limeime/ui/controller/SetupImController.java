@@ -79,7 +79,11 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
     /** For the files that the user chose, or another app sent. */
     private File importFolder() {
-        return new File(context.getCacheDir(), "imports");
+        return new File(context.getCacheDir(), DBServer.IMPORT_FOLDER);
+    }
+
+    private void deleteImportedCopy(File file) {
+        if (dbServer != null) dbServer.deleteImportedCopy(file);
     }
 
     /**
@@ -275,15 +279,14 @@ public class SetupImController extends BaseController implements ImportDialog.On
      * @return true if the words were imported. If not, the user has seen an error.
      */
     public boolean importDbDefaultRelated() {
+        File limeDbPath = new File(context.getCacheDir(), LIME.DATABASE_NAME);
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related_default));
             
-            File limeDbPath = new File(context.getCacheDir(), LIME.DATABASE_NAME);
             // Copy zipped database file from raw resources
             LIMEUtilities.copyRAWFile(context.getResources().openRawResource(R.raw.lime), limeDbPath);
             if(limeDbPath.exists()){
                 dbServer.importDbRelated(limeDbPath);
-                limeDbPath.deleteOnExit();
             }else {
                 hideProgress(settingsView);
                 handleError(settingsView, context.getString(R.string.error_import_db), null);
@@ -297,6 +300,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
             return false;
+        } finally {
+            if (limeDbPath.exists() && !limeDbPath.delete()) Log.w(TAG, "Cannot delete " + limeDbPath);
         }
     }
 
@@ -326,12 +331,22 @@ public class SetupImController extends BaseController implements ImportDialog.On
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
             return false;
+        } finally {
+            deleteImportedCopy(unit);
         }
     }
 
 
     /** @return true if the table was imported. If not, the user has seen an error. */
     public boolean importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
+        try {
+            return importZippedTable(fileToImport, tableName, restoreUserRecords);
+        } finally {
+            deleteImportedCopy(fileToImport);
+        }
+    }
+
+    private boolean importZippedTable(File fileToImport, String tableName, boolean restoreUserRecords) {
         if ("related".equals(tableName)) {
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_import_related));
@@ -406,13 +421,17 @@ public class SetupImController extends BaseController implements ImportDialog.On
                     );
 
                     final int minFileSizeBytes = 100000;
-                    if (tempfile == null || tempfile.length() < minFileSizeBytes) {
-                        hideProgress(settingsView);
-                        handleError(settingsView, context.getString(R.string.error_import_db), null);
-                        return;
+                    boolean imported;
+                    try {
+                        if (tempfile == null || tempfile.length() < minFileSizeBytes) {
+                            hideProgress(settingsView);
+                            handleError(settingsView, context.getString(R.string.error_import_db), null);
+                            return;
+                        }
+                        imported = importZippedDb(tempfile, tableName, restoreLearning);
+                    } finally {
+                        if (tempfile != null && !tempfile.delete()) Log.w(TAG, "Cannot delete " + tempfile);
                     }
-
-                    boolean imported = importZippedDb(tempfile, tableName, restoreLearning);
                     if (imported && onSuccess != null) mainHandler.post(onSuccess);
 
                 } catch (Exception e) {
@@ -639,6 +658,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
+                    deleteImportedCopy(file); // LIME does not read it any more.
                     hideProgress(settingsView);
                     if (source != null && !source.isEmpty()) {
                         handleError(settingsView, source, null);
@@ -647,6 +667,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onPostExecute(boolean success, String status, int code) {
+                    deleteImportedCopy(file);
                     if (success) searchServer.resetCache();
 
                     if (success) updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));

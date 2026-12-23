@@ -3,6 +3,7 @@ package org.limeime;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -17,6 +18,7 @@ import android.system.Os;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
+import androidx.core.content.ContextCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -255,6 +257,74 @@ public class DataSafetyTest {
     public void unreadableFile_restoreShowsAnError() throws Exception {
         assertRestoreRefused(new File(dir, "gone.zip"));
         assertTrue(view.errors.contains(context.getString(R.string.error_file_copy)));
+    }
+
+    // ---------------------------------------------------------------- temporary copies
+
+    @Test
+    public void temporaryCopies_areGoneAfterAnImport() throws Exception {
+        byte[] good = readFile(zip("good.limedb", "custom.db", goodMappingDatabase()));
+        byte[] bad = readFile(zip("bad.limedb", "custom.db", noise(20_000)));
+        for (byte[] content : new byte[][]{good, bad}) {
+            File copy = controller.copyForImport(Uri.fromFile(file("chosen", content)), "table.limedb");
+            controller.importZippedDb(copy, TABLE, true);
+            assertNoTemporaryCopies();
+        }
+        for (String content : new String[]{"%chardef begin\nabc 新\n%chardef end\n", "%chardef begin\n"}) {
+            File copy = controller.copyForImport(Uri.fromFile(file("chosen", text(content))), "table.cin");
+            importText(copy);
+            assertNoTemporaryCopies();
+        }
+        controller.importDbDefaultRelated();
+        assertNoTemporaryCopies();
+
+        File source = zip("mine.limedb", "custom.db", goodMappingDatabase());
+        controller.importZippedDb(source, TABLE, true);
+        assertTrue("only the own copy is deleted", source.exists());
+    }
+
+    @Test
+    public void temporaryCopies_ofAStoppedLimeAreDeletedAtTheNextStart() throws Exception {
+        File data = ContextCompat.getDataDir(context);
+        File cache = context.getCacheDir();
+        String[] databaseCopies = {".restore_tmp", ".restore_tmp-journal", ".default_tmp"};
+        List<File> left = new ArrayList<>();
+        for (String suffix : databaseCopies) left.add(new File(liveFile().getPath() + suffix));
+        left.add(new File(data, "shared_prefs.bak"));
+        left.add(new File(data, "preferences/lime_prefs.json"));
+        for (String name : new String[]{"backup.zip", "lime.db", "limehd/custom.db", "imports/array.cin",
+                "temp123zip", "default-45.db"}) {
+            left.add(new File(cache, name));
+        }
+        List<File> others = Arrays.asList(new File(cache, "default.db"), new File(cache, "temp.zip"),
+                new File(liveFile().getPath() + ".mine"));
+        try {
+            for (List<File> files : Arrays.asList(left, others)) {
+                for (File file : files) {
+                    file.getParentFile().mkdirs();
+                    write(file, text("x"));
+                }
+            }
+
+            DBServer.deleteOldTemporaryFiles(context);
+
+            for (File file : left) assertFalse(file.getPath(), file.exists());
+            for (File file : others) assertTrue(file.getPath(), file.exists());
+            assertUserDataComplete();
+        } finally {
+            for (File file : others) file.delete();
+        }
+    }
+
+    private void assertNoTemporaryCopies() {
+        File cache = context.getCacheDir();
+        for (String folder : new String[]{"limehd", "imports"}) {
+            String[] names = new File(cache, folder).list();
+            assertEquals(folder, Collections.emptyList(), names == null ? Collections.emptyList() : Arrays.asList(names));
+        }
+        String[] names = cache.list();
+        assertNotNull(names);
+        for (String name : names) assertFalse(name, name.equals("lime.db") || name.matches("default-?\\d+\\.db.*"));
     }
 
     // ---------------------------------------------------------------- import: faults 5 and 6
