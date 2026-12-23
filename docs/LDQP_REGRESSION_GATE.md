@@ -1,7 +1,7 @@
 # LD/QP regression gate
 
 LD saves phrases from continuous typing with front picks. QP finds them by the first key of each
-character. This gate keeps the 23 fixed LD/QP bugs fixed.
+character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that a review and daily use found later.
 
 - Run: `python3 scripts/ldqp_gate.py ios` (creates and deletes its own simulator, or `--device UDID`)
   and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
@@ -22,7 +22,7 @@ Android: `LDQPHostTest`. Other tests are iOS `SearchServerTest` and `LimeDBTest`
 | 5, 6 | An incomplete lookup saved a fragment | `testLDRejectsMissingOrEmptyLookupAndContinues` | Fails: `sucl/你好天` | `bugs5to7_incompleteLookupSkipsOnlyItsPhrase`. Fails: later phrase is lost |
 | 7 | A bad phrase stopped later ones | Same test | Control, Android only | Same test. Fails |
 | 8 | Typed layout keys were saved | Host `testEtenKeepsSuffixAndSavesStandardKeys`, `testLDLayouts` | Fails: `ne3hz3` | Host `etenKeepsSuffixAndSavesStandardKeys`, `testRuntimePhraseUsesOneStandardCodeAcrossToneVariants`. Fails: `ne3hz` |
-| 9 | Toned rows were saved and not found again | Host `testRuntimePhraseIsFoundByBothSpellings`, `testLDRuntimeToneVariantsWriteOnce` | Fails: `su3cl`, `su3cl3`; `ㄋ` with smart input off | Host `runtimePhraseIsFoundByBothSpellings`. Fails: `su3cl`, `su3cl3` |
+| 9 | Toned rows were saved and not found again. See also R1: in the same process they stayed hidden | Host `testRuntimePhraseIsFoundByBothSpellings`, `testLDRuntimeToneVariantsWriteOnce` | Fails: `su3cl`, `su3cl3`; `ㄋ` with smart input off | Host `runtimePhraseIsFoundByBothSpellings`. Fails: `su3cl`, `su3cl3` |
 | 10 | The old front stayed in the list | Host `testFrontPickDropsRuntimeHistory`, `testLDHistoryAndOrder` | Fails: `你好` is first | Host `frontPickDropsRuntimeHistory`, `testLDFrontPickClearsHistory`. Fails: `你好` is first |
 | 11 | Backspace to empty left the phrase open | Host `testBackspaceToEmptyClosesPhrase` | Fails: `你天` is saved | Host `backspaceToEmptyClosesPhrase`. Fails: `你天` is saved |
 | 12 | The next word joined the open phrase | Host `testEndInputDiscardsOpenPhrase`, `testLDTableSwitchAndInterruptedSequence` | Control for the host test | Host `hsuReadsTonesAndHasNoLD`, `endInputDiscardsOpenPhrase`. The Hsu test fails: `你你好` is saved. The other is a control |
@@ -35,13 +35,44 @@ Android: `LDQPHostTest`. Other tests are iOS `SearchServerTest` and `LimeDBTest`
 | 19 | Cache keys lacked the table | `testLDCacheIsIsolatedByTable` | Control, Android only | `bug19_aliasesAreEvictedInTheirOwnTableOnly`. Fails: old list stays |
 | 20 | The worker shared the open phrase | `testLDWorkerLeavesNextPhraseAlone` | Fails: `天你好` is saved | `bug20_workerLeavesNextPhraseAlone`. Fails: `女你好` is saved |
 | 21 | The second word was not checked | None | Intentional exception | `bug21_typedCodeIsNoSecondWord`. Fails: `你cl` is saved |
-| 22 | A toned buffer lost its front character | Host `testTonedFrontPickKeepsSuffixAndSavesPhrase`, `testTonedFrontPickKeepsRest` | Fails: `你` is not offered | Host `tonedFrontPickKeepsSuffixAndSavesPhrase`, `tonedPrefixSurvivesPhraseLookupAndKeepsExactPhraseFirst`. Fails: `你` is not offered |
+| 22 | A toned buffer lost its front character. This fix was too narrow, see R4 and O2 | Host `testTonedFrontPickKeepsSuffixAndSavesPhrase`, `testTonedFrontPickKeepsRest` | Fails: `你` is not offered | Host `tonedFrontPickKeepsSuffixAndSavesPhrase`, `tonedPrefixSurvivesPhraseLookupAndKeepsExactPhraseFirst`. Fails: `你` is not offered |
 | 23 | A learned phrase did not extend | Host `testLearnedPhraseExtends`, `testLearnedPhraseExtendsHistory` | Fails: `你好天` is missing | Host `learnedPhraseExtends`. Control, iOS only |
 | A | Dual layouts kept a suffix | Host Hsu and ETEN26 tests, `testLDLayouts` | Fails at `e8073a1e`: `你hwf`, `你hzj` | Host Hsu and ETEN26 tests. Control, iOS only |
 | B | A table switch saved a phrase in the new table | `testLDPhraseStaysInItsTable` | Fails: saved in `cj` | `phraseStaysInItsTable`. Fails: saved in `cj` |
 | C | A ranking tie depended on typing speed | `testLDTiedPhrasesKeepBestFrontAtAnyTypingSpeed` | Fails: `尼好` is first | `tiedPhrasesKeepBestFrontAtAnyTypingSpeed`. Fails: `尼好` is first |
 
 A, B and C are defects that were found while this gate was built.
+
+## Found later
+
+The first fixes of bugs 9 and 22 did not cover these cases. R numbers come from the review, O numbers from daily use.
+"Dictionary" tests use the complete 注音連打 dictionary (`Database/phoneticcomplete.zip`). The small tables of
+the other tests cannot show what thousands of rows push out of a list.
+
+| | Problem | iOS test | Android test |
+|---|---|---|---|
+| O1 | Picking 植物 for `56j4` left `j4` in the field | Host `testDictionaryPhraseTakesItsKeysAndFrontStays`, `testDictionaryPhraseTakesExactlyItsTypedKeys` | Host `dictionaryPhraseTakesItsKeysAndFrontStays`, `phraseTakesExactlyItsTypedKeys` |
+| O2 | 植 was not offered for `56j4` | Same host test, `testDictionaryFrontCharacterStaysForEverySyllableShape` | Same host test, `frontCharacterStaysForEverySyllableShape` |
+| O3 | Rows that contradict a typed tone came first | `testDictionaryTypedTonesDecideTheOrder`, `testDictionaryTonelessInputAndScoresKeepTheirOrder` | `typedTonesDecideTheOrder`, `tonelessInputAndScoresKeepTheirOrder` |
+| O4 | After a pick from the scrolled strip, Enter took a wrong candidate | Not affected | Host `enterTakesFirstCandidateAfterScrolledPick` |
+| R1 | A learned phrase stayed hidden until the keyboard restarted | Host `testLearnedPhraseAppearsWithoutRestart`, `testLDLearnedPhraseReplacesEveryTypedSpelling`, `testLDSlowSearchDoesNotRestoreOldRows` | Host `learnedPhraseAppearsWithoutRestart`, `learnedPhraseReplacesEveryTypedSpelling`, `slowSearchDoesNotRestoreOldRows` |
+| R2 | A cancelled input left the phrase open | Host `testCancelledInputClosesPhrase` | Host `cancelledInputClosesPhrase`, `otherKeyClosesPhrase` |
+| R3 | On ETEN 41 a runtime phrase deleted the keys after it | Host `testEtenRuntimePhraseKeepsLaterKeys`, `testLDRuntimePhraseKeepsLaterKeysOnETEN` | Host `etenRuntimePhraseKeepsLaterKeys` |
+| R4 | A tone on the second syllable only removed the front character | Host `testFrontStaysWhenOnlyLaterToneIsTyped` | Host `frontStaysWhenOnlyLaterToneIsTyped` |
+| R5 | On EZ a front pick deleted the rest | Not affected | Host `ezFrontPickKeepsRest` |
+| R6 | A pick could lower a saved score, or change it in another table | Host `testRuntimePickKeepsHigherScore`, `testLDPickNeverLowersSavedScore` | Host `runtimePickKeepsHigherScore`, `runtimePhrasePickWritesNoScore` |
+| R9 | A late search could bring the old front back | `testLDLateSearchDoesNotBringOldFrontBack` | `lateSearchDoesNotBringOldFrontBack` |
+| R11 | Rows of a new table could be cached for the old one | Not affected | `tableSwitchDoesNotMixCachedRows` |
+
+## Order of the candidates
+
+With a typed tone, such as `56j4`: up to three phrases that match every typed tone, five characters of the first
+syllable, the other matching phrases, the other characters, and last the rows that contradict a tone. A phrase matches
+if each of its characters has the typed reading in the table. A neutral tone after the first syllable fits every tone.
+A phrase for all typed keys comes before one for the complete syllables only. Equal phrases are sorted by their score.
+
+Without a tone, such as `sucl`, the phrases keep their order. Characters of the first syllable take the places of the
+other single characters, and at most three rows stand before them. A single syllable such as `5j` keeps its list.
 
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.
 
@@ -50,6 +81,7 @@ A, B and C are defects that were found while this gate was built.
 - Bug 21 on iOS: the second word keeps the check of the first word on purpose.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
+- Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.
 - Android tests of `PhraseLearning` cannot run on pre-fix code, because the class did not exist. They are extra to the tests in the table.
 - iOS pre-fix unit tests needed two test-only shims: access to `maxCodeLength`, and `runtimeLearningCode` returning the typed keys, as the old code did.

@@ -238,6 +238,10 @@ def android(args):
         suite(name, build / "outputs/androidTest-results/connected",
               gradle + [":app:connectedDebugAndroidTest",
                         f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
+    # Pictures of the keyboard are evidence only, so their absence is no failure.
+    adb = shutil.which("adb") or Path(os.environ.get("ANDROID_HOME", "")) / "platform-tools/adb"
+    if Path(adb).exists():
+        subprocess.run([adb, "pull", "/data/local/tmp/ldqp-captures", out], check=False)
     return problems
 
 
