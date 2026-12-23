@@ -254,6 +254,11 @@ public class DefaultChoiceTest {
     @Test(timeout = 60000)
     public void guessCostsAtMostOneLookupPerKey() throws Exception {
         type("array10", "1234", false);
+        // A new table loads the lists of a to z beside the input. That is no lookup for a key.
+        Field prefetch = SearchServer.class.getDeclaredField("prefetchThread");
+        prefetch.setAccessible(true);
+        ((Thread) prefetch.get(null)).join();
+        type("array10", "1234", false);
         lookups.clear();
         assertTrue(server.getMappingByCode("12345", true, false).get(0).isDefaultChoice());
         server.keyToKeyname("12345");
