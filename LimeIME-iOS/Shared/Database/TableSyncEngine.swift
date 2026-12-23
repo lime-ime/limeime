@@ -652,6 +652,12 @@ final class TableSyncEngine {
             for intent in lifecycleIntents where intent.action == .delete && intent.preserveLearning {
                 try Self.backupUserRecords(table, in: db)
             }
+            // An import over an installed table comes without a delete. The app's table has no learned
+            // scores any more, so they are only here.
+            if !lifecycleIntents.contains(where: { $0.action == .delete }),
+               lifecycleIntents.contains(where: { $0.action == .install && $0.preserveLearning }) {
+                try Self.addUserRecordsToBackup(table, in: db)
+            }
 
             var tableFloor = hotRevision
             if let tableFence {
@@ -911,6 +917,18 @@ final class TableSyncEngine {
             """)
     }
 
+    /// Like `backupUserRecords`, but keeps an older backup that was not restored yet.
+    private static func addUserRecordsToBackup(_ table: String, in db: Database) throws {
+        guard try tableExists(table + "_user", in: db) else { return try backupUserRecords(table, in: db) }
+        guard try tableExists(table, in: db) else { return }
+        // The restore takes them in this order, so the present score wins.
+        try db.execute(sql: """
+            INSERT INTO \(quotedIdentifier(table + "_user")) (code, word, score)
+            SELECT code, word, score FROM \(quotedIdentifier(table))
+            WHERE word IS NOT NULL AND score > 0
+            """)
+    }
+
     private static func restoreUserRecords(_ table: String,
                                            observedRevision: Int,
                                            in db: Database) throws {
@@ -920,6 +938,7 @@ final class TableSyncEngine {
             SELECT code, word, score FROM \(quotedIdentifier(backup))
             WHERE code IS NOT NULL AND code <> ''
               AND word IS NOT NULL AND word <> ''
+            ORDER BY rowid
             """)
         for row in records {
             guard let code = row["code"] as String?,
