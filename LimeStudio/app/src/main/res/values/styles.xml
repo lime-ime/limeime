@@ -349,7 +349,7 @@
         <item name="candidateNormalTextColor">@color/foreground_light</item>
         <item name="candidateNormalTextHighlightColor">@color/foreground_light</item>
         <item name="composingCodeColor">@color/color_common_green_hl</item>
-        <item name="composingCodeHighlightColor">@color/third_background_light</item>
+        <item name="composingCodeHighlightColor">@color/foreground_light</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/candidate_spacer</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -372,9 +372,9 @@
         <item name="candidateBackground">@color/third_background_light</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/foreground_light</item>
-        <item name="candidateNormalTextHighlightColor">@color/third_background_light</item>
+        <item name="candidateNormalTextHighlightColor">@color/foreground_light</item>
         <item name="composingCodeColor">@color/color_common_green_hl</item>
-        <item name="composingCodeHighlightColor">@color/third_background_light</item>
+        <item name="composingCodeHighlightColor">@color/foreground_light</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/candidate_spacer</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -395,9 +395,9 @@
         <item name="keyboardShowIcon">@drawable/sym_keyboard_show_dark</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/candidate_foreground_dark</item>
-        <item name="candidateNormalTextHighlightColor">@color/candidate_foreground_dark</item>
+        <item name="candidateNormalTextHighlightColor">@color/foreground_light</item>
         <item name="composingCodeColor">@color/third_background_light</item>
-        <item name="composingCodeHighlightColor">@color/third_background_light</item>
+        <item name="composingCodeHighlightColor">@color/foreground_light</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/third_background_light</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -418,9 +418,9 @@
         <item name="keyboardShowIcon">@drawable/sym_keyboard_show_pink</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/color_black</item>
-        <item name="candidateNormalTextHighlightColor">@color/color_white</item>
+        <item name="candidateNormalTextHighlightColor">@color/color_black</item>
         <item name="composingCodeColor">@color/pink_hl</item>
-        <item name="composingCodeHighlightColor">@color/color_white</item>
+        <item name="composingCodeHighlightColor">@color/color_black</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/pink_hl</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -442,9 +442,9 @@
         <item name="keyboardShowIcon">@drawable/sym_keyboard_show_tech_blue</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/color_black</item>
-        <item name="candidateNormalTextHighlightColor">@color/color_white</item>
+        <item name="candidateNormalTextHighlightColor">@color/color_black</item>
         <item name="composingCodeColor">@color/second_foreground_tech_blue</item>
-        <item name="composingCodeHighlightColor">@color/color_white</item>
+        <item name="composingCodeHighlightColor">@color/color_black</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/foreground_tech_blue</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -466,9 +466,9 @@
         <item name="keyboardShowIcon">@drawable/sym_keyboard_show_relax_green</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/color_black</item>
-        <item name="candidateNormalTextHighlightColor">@color/color_white</item>
+        <item name="candidateNormalTextHighlightColor">@color/color_black</item>
         <item name="composingCodeColor">@color/second_background_relax_green_hl</item>
-        <item name="composingCodeHighlightColor">@color/color_white</item>
+        <item name="composingCodeHighlightColor">@color/color_black</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/foreground_relax_green</item>
         <!-- color of  selection key display for physical keyboard   -->
@@ -490,9 +490,9 @@
         <item name="keyboardShowIcon">@drawable/sym_keyboard_show_fashion_purple</item>
         <!-- color of  different types of candidates   -->
         <item name="candidateNormalTextColor">@color/color_black</item>
-        <item name="candidateNormalTextHighlightColor">@color/color_white</item>
+        <item name="candidateNormalTextHighlightColor">@color/color_black</item>
         <item name="composingCodeColor">@color/second_background_fashion_purple</item>
-        <item name="composingCodeHighlightColor">@color/color_white</item>
+        <item name="composingCodeHighlightColor">@color/color_black</item>
         <!-- color of  spacer between candidate   -->
         <item name="spacerColor">@color/second_background_fashion_purple</item>
         <!-- color of  selection key display for physical keyboard   -->
