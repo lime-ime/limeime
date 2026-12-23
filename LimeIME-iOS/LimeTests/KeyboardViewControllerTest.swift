@@ -1752,6 +1752,49 @@ final class KeyboardViewControllerTest: XCTestCase {
         }
     }
 
+    /// After a committed word, a pick of the first character must show the candidates of the keys that it leaves.
+    func testFrontPickAfterCommitSearchesTheRest() {
+        func row(_ code: String, _ word: String, exact: Bool = true) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1,
+                    recordType: exact ? Mapping.RecordType.exactMatchToCode : Mapping.RecordType.partialMatchToCode)
+        }
+        let spy = SpyLimeDB()
+        spy.getMappingByCodeResponses = ["a": [row("a", "日")], "ab": [row("ab", "明")],
+                                         "abc": [row("ab", "明", exact: false)], "c": [row("c", "金")]]
+        spy.relatedMappings = [Mapping(id: 2, code: "", word: "天", score: 1, baseScore: 1,
+                                       recordType: Mapping.RecordType.relatedPhrase)]
+        let searchServer = SearchServer(db: spy)
+        searchServer.setTableName("cj")
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(
+            imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: "ab",
+            candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+            predictionOn: true, searchServer: searchServer)
+        TextProxy("ab").attach(to: controller)
+        func expectSelected(_ word: String, _ message: String) {
+            let end = Date() + 5
+            while controller._testSelectedCandidateWord != word, Date() < end { RunLoop.current.run(until: Date() + 0.02) }
+            XCTAssertEqual(controller._testSelectedCandidateWord, word, message)
+        }
+
+        controller._testPick(row("ab", "明"))
+        expectSelected("天", "a complete commit shows the related words")
+        for key in "abc".utf8 { controller._testDriveKey(Int(key)) }
+        expectSelected("明", "the new keys replace the related words")
+        controller._testPick(row("ab", "明", exact: false))
+        XCTAssertEqual(controller._testComposing, "c")
+        expectSelected("金", "the rest has its own candidates")
+
+        // A slow search for related words ends after the next key and must not replace its candidates.
+        searchServer.initialCache()
+        spy.relatedDelay = 0.3
+        controller._testPick(row("c", "金"))
+        controller._testDriveKey(97)   // 'a'
+        expectSelected("日", "the new key has its candidates")
+        RunLoop.current.run(until: Date() + 0.6)
+        XCTAssertEqual(controller._testSelectedCandidateWord, "日", "the related words came too late")
+    }
+
     func testSettingsGroupedSurfacesMatchSetupTabColors() throws {
         let settingsSource = try String(
             contentsOf: projectFileURL("LimeSettings/LimeSettingsView.swift"),
