@@ -79,6 +79,7 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | U3 | The phrases of the old input method could survive a change of the method | Not affected | `tableSwitchDropsRuntimePhrases` |
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
 | T3 | iOS kept the old candidates after a pick of the first character, if a word was committed before: `smc9` after 你好, pick 女, and 孩 never appeared | `testFrontPickAfterCommitSearchesTheRest`, Host `testDictionaryMainScenarios` | Not affected, Host `dictionaryMainScenarios` covers it |
+| T4 | iOS did not cancel a running search when the input ended. Its late list appeared with no keys, and Space or Enter would insert the first word | `testSlowSearchShowsNothingAfterTheInputEnds` | Not checked |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
@@ -86,7 +87,8 @@ Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 giv
 With the same table and every tone typed, 台灣大學 gives 臺灣大學 and 台中港 gives 臺中港.
 
 Among the phrases that LIME builds, input without tones follows the same order: a phrase that the related table knows as
-a whole comes before one with only a known tail. LIME does not build every phrase: `ej/d9n9` gives 公開思.
+a whole comes before one with only a known tail. LIME does not build every phrase: with
+`Database/phonetic.zip` `ej/d9n9` gives 公開思, not 公開賽.
 
 ## Order of the candidates
 
@@ -120,6 +122,8 @@ first tone:
 - The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
 - The space rule does not apply to Hsu and ETEN26, which keep their own order.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
+- A key that is no root, such as `?`, commits the word, and on iOS its related words do not appear after that key. The
+  fix of T4 cancels their search, because they would not fit after the `?`. Android does not cancel it, so they can still appear there.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.
