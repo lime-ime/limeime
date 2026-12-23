@@ -317,6 +317,77 @@ enum DatabaseFile {
         }
     }
 
+    /// LIME until 6.1.38 accepted the database of another app in a restore and then made its own empty tables in
+    /// it. It could not publish that, so the last snapshot and the keyboard still have the words of the user.
+    /// This puts the snapshot back in its place, before LIME publishes the empty tables and the keyboard loses
+    /// the words too. The other file stays beside it. The live database must be closed.
+    static func undoForeignRestore(_ live: URL) throws {
+        let base = live.deletingLastPathComponent()
+        let snapshot = SyncPaths.coldDB(base)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: live.path), fm.fileExists(atPath: snapshot.path), try isForeign(live) else { return }
+
+        // The keyboard may be writing learned words, or another start may do the same just now.
+        let lock = try KeyboardFlushLock.shared(baseURL: base)
+        guard try lock.lock(timeout: 5) else { throw DBServerError.databaseBusy }
+        defer { try? lock.unlock() }
+        guard try isForeign(live) else { return }
+
+        let copy = URL(fileURLWithPath: live.path + ".restore_tmp")
+        discard(copy)
+        defer { discard(copy) }
+        try fm.copyItem(at: snapshot, to: copy)
+        do {
+            try checkBackup(copy)
+        } catch DBServerError.unusableBackup {
+            return // There is nothing to put back.
+        }
+        guard try !isForeign(copy) else { return }
+
+        try foldIntoOneFile(live)
+        var kept = live.path + ".foreign", number = 2
+        while fm.fileExists(atPath: kept) {
+            kept = live.path + ".foreign\(number)"
+            number += 1
+        }
+        // A second name for the same file, so that the place of the live database is never empty.
+        try fm.linkItem(atPath: live.path, toPath: kept)
+        try replace(live, with: copy)
+    }
+
+    /// True only if LIME itself had to make the tables that each of its databases has, in a file that began with
+    /// a table of another app, and if this was never published. A busy database throws.
+    private static func isForeign(_ url: URL) throws -> Bool {
+        let connection = try SyncDatabaseConnection(databaseURL: url)
+        let result = try connection.read { db -> Bool in
+            if try hasColumns(["key", "value"], table: "sync_meta", in: db),
+               try String.fetchOne(db, sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1" {
+                return false
+            }
+            for (table, columns, statement) in [("im", ["code", "title", "desc"], LimeDB.createIm),
+                                                ("keyboard", ["code"], LimeDB.createKeyboard)] {
+                let sql = try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                                              arguments: [table])
+                let isMadeHere = sql.map(plain) == plain(statement)
+                guard try isMadeHere || !hasColumns(columns, table: table, in: db) else { return false }
+            }
+            guard let first = try String.fetchOne(db, sql: """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name NOT IN ('android_metadata', 'sync_meta')
+                ORDER BY rowid LIMIT 1
+                """) else { return false }
+            return try !["im", "keyboard", "related"].contains(first)
+                && !hasColumns(["code", "word"], table: first, in: db)
+        }
+        try connection.close()
+        return result
+    }
+
+    /// SQLite keeps the statement as it was written, without IF NOT EXISTS.
+    private static func plain(_ statement: String) -> String {
+        statement.replacingOccurrences(of: "IF NOT EXISTS ", with: "").filter { !$0.isWhitespace }
+    }
+
     /// Tells a file that cannot be used from a phone that has no space left.
     static func backupError(_ error: DatabaseError) -> DBServerError {
         [.SQLITE_FULL, .SQLITE_IOERR, .SQLITE_CANTOPEN].contains(error.resultCode)

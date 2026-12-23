@@ -287,6 +287,108 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
     }
 
+    // MARK: - After LIME 6.1.38 restored the database of another app
+
+    /// 6.1.38 marked the database as restored and then could not publish it. The keyboard still has everything.
+    func testDatabaseOfAnotherAppFromAnOldRestoreIsSetAsideAndTheWordsComeBack() throws {
+        for (number, isMarked) in [(1, true), (2, false)] {
+            let hotServer = try makeHotCopy()
+            try execute("INSERT INTO custom (code, word, score) VALUES ('hot', '熱', 3)", in: hotURL)
+            let epoch = try SyncMetaStore(databaseURL: coldURL).epochUUID()
+            try restoreForeignDatabaseAsOldLime(marked: isMarked)
+            XCTAssertEqual(try tableRows(coldURL), [], "as in 6.1.38: an empty list")
+
+            // As at the start of the app after the update.
+            server = DBServer(_testDatabaseDirectory: coldDir)
+            try server.publishPendingEditorChanges()
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+            try assertUserDataComplete()
+            XCTAssertEqual(try tableRows(hotURL), ["hot|熱|3"] + userTable, "the keyboard must keep its words")
+            XCTAssertEqual(try relatedRows(hotURL), userRelated)
+            XCTAssertEqual(try SyncMetaStore(databaseURL: coldURL).epochUUID(), epoch)
+            let kept = URL(fileURLWithPath: coldURL.path + ".foreign" + (number == 1 ? "" : "\(number)"))
+            XCTAssertEqual(try strings("SELECT body FROM notes", in: kept), ["我的筆記"], "the other file stays")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: coldURL.path + ".foreign\(number + 1)"))
+
+            // A change in the app reaches the keyboard again.
+            _ = try server.performEditorMutation(.addMapping(table: "custom", code: "new", word: "新", score: 1))
+            try server.publishPendingEditorChanges()
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            XCTAssertTrue(try tableRows(hotURL).contains("new|新|1"))
+            try execute("DELETE FROM custom WHERE code IN ('new', 'hot')", in: hotURL)
+            try execute("DELETE FROM custom WHERE code = 'new'", in: coldURL)
+        }
+    }
+
+    /// The snapshot has other data here, so a database that is wrongly taken for a foreign one is seen at once.
+    func testOldDatabaseOfLimeIsNeverSetAside() throws {
+        let android = """
+            CREATE TABLE android_metadata (locale TEXT);
+            CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER);
+            CREATE TABLE related (_id INTEGER PRIMARY KEY, pword TEXT, cword TEXT, score INTEGER, user_score INTEGER);
+            CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT, disable BOOLEAN,
+                             selkey TEXT, endkey TEXT, spacestyle TEXT);
+            CREATE TABLE keyboard (_id INTEGER PRIMARY KEY, code TEXT, name TEXT, desc TEXT, type TEXT, image TEXT,
+                imkb TEXT, imshiftkb TEXT, engkb TEXT, engshiftkb TEXT, symbolkb TEXT, symbolshiftkb TEXT,
+                defaultkb TEXT, defaultshiftkb TEXT, extendedkb TEXT, extendedshiftkb TEXT, disable BOOLEAN);
+            """
+        // The first LIME for iOS had only this table in its file, and LimeDB made all others.
+        let firstIOS = "CREATE TABLE related (_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT,"
+            + " base_score INTEGER DEFAULT 0, user_score INTEGER DEFAULT 0);"
+        _ = try makeHotCopy()
+        for (name, sql) in [("android", android), ("first iOS", firstIOS), ("made by LimeDB", "")] {
+            for version in [0, 77, 101, 102, 103, 104] {
+                try server._datasourceForTesting?.closeForReplacement()
+                discardLive()
+                try database("lime-\(UUID().uuidString).db", sql + "PRAGMA user_version = \(version)").write(to: coldURL)
+                try LimeDB(path: coldURL.path).closeForReplacement()
+                try execute("INSERT INTO custom (code, word, score) VALUES ('old', '舊', 1)", in: coldURL)
+                _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+
+                server = DBServer(_testDatabaseDirectory: coldDir)
+                XCTAssertNotNil(server._datasourceForTesting)
+
+                XCTAssertEqual(try tableRows(coldURL), ["old|舊|1"], "\(name) \(version)")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: coldURL.path + ".foreign"), "\(name) \(version)")
+            }
+        }
+    }
+
+    /// While the keyboard writes, LIME must neither replace the file nor publish the empty tables.
+    func testDatabaseOfAnotherAppWaitsForTheKeyboard() throws {
+        let hotServer = try makeHotCopy()
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        let lock = try LimeIME.KeyboardFlushLock.shared(baseURL: coldDir)
+        XCTAssertTrue(try lock.lock(timeout: 1))
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        XCTAssertThrowsError(try server.publishPendingEditorChanges())
+        try lock.unlock()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+
+        try server.publishPendingEditorChanges()
+        try assertUserDataComplete()
+    }
+
+    /// What 6.1.38 did: it put the file in place, LimeDB made the missing tables, and only publishing failed.
+    private func restoreForeignDatabaseAsOldLime(marked: Bool) throws {
+        try server._datasourceForTesting?.closeForReplacement()
+        discardLive()
+        try database("foreign-\(UUID().uuidString).db", """
+            CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT);
+            INSERT INTO notes (body) VALUES ('我的筆記');
+            """).write(to: coldURL)
+        try LimeDB(path: coldURL.path).closeForReplacement()
+        if marked { _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID() }
+    }
+
+    private func discardLive() {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: coldURL.path + suffix)
+        }
+    }
+
     // MARK: - Import: faults 5 and 6
 
     func testImportOfGoodTableReplacesTheTable() throws {

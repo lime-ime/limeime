@@ -210,6 +210,42 @@ final class LimeDB {
         "Flags",
     ]
 
+    // DatabaseFile compares these with the tables in a file. Every version for iOS has the same ones.
+    static let createIm = """
+        CREATE TABLE IF NOT EXISTS im (
+            _id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            code       TEXT,
+            title      TEXT,
+            desc       TEXT,
+            keyboard   TEXT,
+            disable    BOOLEAN,
+            selkey     TEXT,
+            endkey     TEXT,
+            spacestyle TEXT
+        )
+        """
+    static let createKeyboard = """
+        CREATE TABLE IF NOT EXISTS keyboard (
+            _id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            code           TEXT,
+            name           TEXT,
+            desc           TEXT,
+            type           TEXT,
+            image          TEXT,
+            imkb           TEXT,
+            imshiftkb      TEXT,
+            engkb          TEXT,
+            engshiftkb     TEXT,
+            symbolkb       TEXT,
+            symbolshiftkb  TEXT,
+            defaultkb      TEXT,
+            defaultshiftkb TEXT,
+            extendedkb     TEXT,
+            extendedshiftkb TEXT,
+            disable        BOOLEAN DEFAULT 0
+        )
+        """
+
     private func migrate() throws {
         // Another connection may write for a long time. So look first, and ask for the write lock only if something is missing.
         let isComplete = try dbQueue.read { db in
@@ -221,19 +257,7 @@ final class LimeDB {
         }
         guard !isComplete else { return }
         try dbQueue.write { db in
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS im (
-                    _id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                    code       TEXT,
-                    title      TEXT,
-                    desc       TEXT,
-                    keyboard   TEXT,
-                    disable    BOOLEAN,
-                    selkey     TEXT,
-                    endkey     TEXT,
-                    spacestyle TEXT
-                )
-            """)
+            try db.execute(sql: LimeDB.createIm)
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS related (
                     _id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -245,27 +269,7 @@ final class LimeDB {
             """)
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS related_idx_pword ON related (pword)")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS related_idx_cword ON related (cword)")
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS keyboard (
-                    _id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                    code           TEXT,
-                    name           TEXT,
-                    desc           TEXT,
-                    type           TEXT,
-                    image          TEXT,
-                    imkb           TEXT,
-                    imshiftkb      TEXT,
-                    engkb          TEXT,
-                    engshiftkb     TEXT,
-                    symbolkb       TEXT,
-                    symbolshiftkb  TEXT,
-                    defaultkb      TEXT,
-                    defaultshiftkb TEXT,
-                    extendedkb     TEXT,
-                    extendedshiftkb TEXT,
-                    disable        BOOLEAN DEFAULT 0
-                )
-            """)
+            try db.execute(sql: LimeDB.createKeyboard)
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS custom (
                     _id       INTEGER PRIMARY KEY AUTOINCREMENT,
