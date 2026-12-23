@@ -129,10 +129,11 @@ public class SetupImControllerFlowsTest {
         }
 
         @Override
-        public void importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
+        public boolean importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
             lastMode = "db";
             lastTableName = tableName;
             lastRestoreUserRecords = restoreUserRecords;
+            return true;
         }
 
         @Override

@@ -41,6 +41,7 @@ import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.global.LIMEProgressListener;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.LimeFileException;
 import org.limeime.ui.LIMESettings;
 import net.lingala.zip4j.model.FileHeader;
 
@@ -317,27 +318,15 @@ public class  DBServer {
 	 * <p>This method:
 	 * <ul>
 	 *   <li>Unzips the compressed file to a temporary directory</li>
-	 *   <li>Imports the first database file found from the zip</li>
+	 *   <li>Imports the only file in the zip</li>
 	 *   <li>Resets the SearchServer cache after import</li>
 	 * </ul>
 	 * 
 	 * @param compressedSourceDB The compressed database file (.limedb) to import
+	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDbRelated(File compressedSourceDB) {
-		List<String> unzipFilePaths;
-		try {
-			File unzipTargetDir = new File(appContext.getCacheDir(), "limehd");
-			unzipFilePaths = LIMEUtilities.unzip(compressedSourceDB.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
-		} catch (Exception e) {
-			Log.e(TAG, "Error unzipping compressed related database", e);
-			return;
-		}
-		if (unzipFilePaths.size() == 1) {
-			importDbRelated(new File(unzipFilePaths.get(0)));
-			org.limeime.SearchServer.resetCache(true);
-		} else {
-			Log.e(TAG, "importZippedDbRelated(): Expected 1 file in zip, found " + unzipFilePaths.size());
-		}
+		importDbRelated(unzipSingleFile(compressedSourceDB));
 	}
 
 	/**
@@ -372,30 +361,30 @@ public class  DBServer {
 	 * <p>This method:
 	 * <ul>
 	 *   <li>Unzips the compressed file to a temporary directory</li>
-	 *   <li>Imports the first database file found from the zip into the specified table</li>
+	 *   <li>Imports the only file in the zip into the specified table</li>
 	 *   <li>Resets the SearchServer cache after import</li>
 	 * </ul>
 	 * 
 	 * @param sourceDbFile The compressed database file (.limedb) to import
 	 * @param tableName The IM type (table name) to import data into
+	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDb(File sourceDbFile, String tableName) {
-		List<String> unzipFilePaths;
+		importDb(unzipSingleFile(sourceDbFile), tableName);
+	}
+
+	private File unzipSingleFile(File zip) {
+		List<String> files;
 		try {
 			File unzipTargetDir = new File(appContext.getCacheDir(), "limehd");
-			unzipFilePaths = LIMEUtilities.unzip(sourceDbFile.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
+			files = LIMEUtilities.unzip(zip.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
 		} catch (Exception e) {
-			Log.e(TAG, "Error unzipping compressed database", e);
-			return;
+			throw new LimeFileException(R.string.error_import_db, "the ZIP is damaged", e);
 		}
-		if (unzipFilePaths.size() == 1) {
-			List<String> tableNames = new ArrayList<>();
-			tableNames.add(tableName);
-			datasource.importDb(new File(unzipFilePaths.get(0)), tableNames, false, true);
-			org.limeime.SearchServer.resetCache(true);
-		} else {
-			Log.e(TAG, "importZippedDb(): Expected 1 file in zip, found " + unzipFilePaths.size());
+		if (files.size() != 1) {
+			throw new LimeFileException(R.string.error_import_db, "expected 1 file in the ZIP, found " + files.size());
 		}
+		return new File(files.get(0));
 	}
 
 
