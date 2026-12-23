@@ -4120,7 +4120,7 @@ final class LimeDB {
                         row["title"]      as String?,
                         row["desc"]       as String?,
                         row["keyboard"]   as String?,
-                        row["disable"]    as Int? ?? 0,
+                        Self.parseBoolFlag(row["disable"]) ? 1 : 0,
                         row["selkey"]     as String? ?? "",
                         row["endkey"]     as String? ?? "",
                         row["spacestyle"] as String? ?? "",

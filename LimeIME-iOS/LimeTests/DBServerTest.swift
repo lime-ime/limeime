@@ -478,6 +478,12 @@ final class DBServerTest: XCTestCase {
             XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'text'", in: db), 1, value.stored)
             XCTAssertEqual(try intValue("SELECT disable FROM im WHERE code = 'custom' AND title = 'name'", in: db),
                            value.expected, value.stored)
+
+            // The older function of LimeDB reads the same column.
+            let old = try makeLimeDB()
+            try old.importFromAttachedDB(sourcePath: stagingURL.path, tableName: LIME.DB_TABLE_CUSTOM)
+            XCTAssertEqual(try intValue("SELECT disable FROM im WHERE code = 'custom' AND title = 'name'", in: old),
+                           value.expected, "LimeDB, " + value.stored)
         }
     }
 
