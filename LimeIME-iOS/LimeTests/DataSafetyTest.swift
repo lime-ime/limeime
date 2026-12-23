@@ -697,7 +697,7 @@ final class DataSafetyTest: XCTestCase {
             """, in: url)
     }
 
-    // MARK: - Fault 11 (only to report) and 14b
+    // MARK: - Faults 11 and 14b
 
     func testFault11PickIsLearnedWhileAnotherConnectionWritesForAMoment() throws {
         let datasource = try XCTUnwrap(server._datasourceForTesting)
@@ -718,9 +718,7 @@ final class DataSafetyTest: XCTestCase {
         let score = datasource.addOrUpdateRelatedPhraseRecord("丙", "丁")
         wait(for: [done], timeout: 5)
 
-        XCTExpectFailure("Fault 11: not in this work, only reported") {
-            XCTAssertGreaterThan(score, 0, "the pick is lost")
-        }
+        XCTAssertGreaterThan(score, 0, "the pick is lost")
     }
 
     /// Import over an installed table with "keep learning", for words only the keyboard knows.

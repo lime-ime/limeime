@@ -176,6 +176,10 @@ final class LimeDB {
         databasePath = path
         self.tracksHotLearning = tracksHotLearning
         var config = Configuration()
+        // Another connection may write at this moment. Without both, a word that the user picks then is lost:
+        // SQLite does not wait when a transaction that began with reading wants to write.
+        config.busyMode = .timeout(1)
+        config.defaultTransactionKind = .immediate
         config.prepareDatabase { db in
             try db.execute(sql: "PRAGMA journal_mode = WAL")
             try db.execute(sql: "PRAGMA cache_size = -4096")   // 4 MB page cache
