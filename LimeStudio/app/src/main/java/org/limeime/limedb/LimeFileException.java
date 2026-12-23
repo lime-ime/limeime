@@ -1,6 +1,6 @@
 package org.limeime.limedb;
 
-/** LIME refused a file, and the data of the user is unchanged. */
+/** LIME could not use a file. {@link #messageId} says if the data of the user is unchanged. */
 public class LimeFileException extends RuntimeException {
 
     /** The text for the user */
