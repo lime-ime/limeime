@@ -59,9 +59,6 @@ import org.limeime.ui.controller.SetupImController;
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -108,8 +105,8 @@ public class ImInstallFragment extends Fragment {
                             boolean rel = pendingIsRelated;
                             boolean restore = getRestorePref(tbl);
                             new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
+                                File file = saveUriToFile(uri, act, ctrl);
+                                if (file != null) {
                                     boolean imported = rel ? ctrl.importZippedDbRelated(file)
                                             : ctrl.importZippedDb(file, tbl, restore);
                                     if (imported && act != null) act.runOnUiThread(() -> onInstallComplete(tbl));
@@ -130,8 +127,8 @@ public class ImInstallFragment extends Fragment {
                             String tbl = pendingTableName;
                             boolean restore = getRestorePref(tbl);
                             new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
+                                File file = saveUriToFile(uri, act, ctrl);
+                                if (file != null) {
                                     ctrl.importTxtTable(file, tbl, restore,
                                             () -> onInstallComplete(tbl));
                                 }
@@ -261,24 +258,8 @@ public class ImInstallFragment extends Fragment {
 
     // -------- URI → File helper --------
 
-    private File saveUriToFile(Uri uri, Activity act) {
-        if (act == null) return null;
-        try (InputStream inputStream = act.getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) return null;
-            String fileName = getFileName(uri, act);
-            File file = new File(act.getCacheDir(), fileName);
-            try (OutputStream outputStream = new FileOutputStream(file)) {
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_1KB];
-                int length;
-                while ((length = inputStream.read(buffer)) > 0) {
-                    outputStream.write(buffer, 0, length);
-                }
-            }
-            return file;
-        } catch (Exception e) {
-            Log.e(TAG, "Error saving file from URI", e);
-            return null;
-        }
+    private File saveUriToFile(Uri uri, Activity act, SetupImController controller) {
+        return controller == null ? null : controller.copyForImport(uri, getFileName(uri, act));
     }
 
     private String getFileName(Uri uri, Activity act) {
@@ -292,6 +273,8 @@ public class ImInstallFragment extends Fragment {
                         result = cursor.getString(nameIndex);
                     }
                 }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "The other app gives no name", e);
             }
         }
         if (result == null) {

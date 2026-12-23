@@ -282,6 +282,7 @@
     <string name="error_restore_failed">還原失敗，請確認儲存空間足夠後再試一次。原有資料沒有變更。</string>
     <string name="error_import_db">匯入失敗，可能是檔案毀損或格式錯誤，請再試一次</string>
     <string name="error_table_name">檔名對應輸入法錯誤</string>
+    <string name="error_file_copy">無法讀取或複製選擇的檔案，請確認檔案可以開啟，而且儲存空間足夠。原有資料沒有變更。</string>
     <string name="error_file_opening_error">無法開啓檔案</string>
     <string name="error_no_file_name">匯入失敗，無法取得檔名</string>
     <string name="error_file_format">匯入失敗，檔案格式不支援</string>
