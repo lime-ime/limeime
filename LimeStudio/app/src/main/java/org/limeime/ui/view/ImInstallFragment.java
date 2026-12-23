@@ -110,9 +110,9 @@ public class ImInstallFragment extends Fragment {
                             new Thread(() -> {
                                 File file = saveUriToFile(uri, act);
                                 if (file != null && ctrl != null) {
-                                    if (rel) ctrl.importZippedDbRelated(file);
-                                    else ctrl.importZippedDb(file, tbl, restore);
-                                    if (act != null) act.runOnUiThread(() -> onInstallComplete(tbl));
+                                    boolean imported = rel ? ctrl.importZippedDbRelated(file)
+                                            : ctrl.importZippedDb(file, tbl, restore);
+                                    if (imported && act != null) act.runOnUiThread(() -> onInstallComplete(tbl));
                                 }
                             }).start();
                         }
@@ -703,8 +703,8 @@ public class ImInstallFragment extends Fragment {
                 .setMessage(R.string.setup_im_import_related_default_confirm)
                 .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
                     if (setupImController != null) {
-                        setupImController.importDbDefaultRelated();
-                        if (onSuccess != null) onSuccess.run();
+                        boolean imported = setupImController.importDbDefaultRelated();
+                        if (imported && onSuccess != null) onSuccess.run();
                     }
                 })
                 .setNegativeButton(R.string.dialog_cancel, (dialog, which) -> dialog.dismiss())

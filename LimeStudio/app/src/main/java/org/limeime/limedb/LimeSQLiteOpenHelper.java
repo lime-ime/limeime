@@ -160,8 +160,8 @@ public abstract class LimeSQLiteOpenHelper {
         //if (mDatabase != null) mDatabase. .lock();
         try {
 
-        	db = SQLiteDatabase.openDatabase(dbPath.getAbsolutePath(), null, SQLiteDatabase.OPEN_READWRITE
-        			| SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+        	// Not Android's default handler: it deletes lime.db, also if only an attached file is damaged.
+        	db = LimeDatabaseFile.open(dbPath);
         }catch(Exception e){
 
             File ch = new File(dbPath.getAbsolutePath());

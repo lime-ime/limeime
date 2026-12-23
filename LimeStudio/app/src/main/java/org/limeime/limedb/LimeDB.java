@@ -420,7 +420,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private Thread importThread = null;
     private Thread exportThread = null;
-    private boolean threadAborted = false;
+    private volatile boolean threadAborted = false;
+
+    /** The last text import replaced its table. */
+    private volatile boolean importSucceeded = false;
 
     // Cache for Related Score
     private final HashMap<String, Integer> relatedScore = new HashMap<>();
@@ -1041,7 +1044,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "checkDBConnection()");
 
-        if (databaseOnHold) {   //mapping loading in progress, database is not available for query
+        // The text import holds the database itself and must still reach it inside its transaction.
+        if (databaseOnHold && Thread.currentThread() != importThread) {   //mapping loading in progress, database is not available for query
             if (DEBUG)
                 Log.i(TAG, "checkDBConnection() : mapping loading ");
             
@@ -1108,13 +1112,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         if (DEBUG)
             Log.i(TAG, "clearTable()");
-        if (importThread != null) {
-            threadAborted = true;
-            while (importThread.isAlive()) {
-                Log.d(TAG, "clearTable():waiting for loadingMappingThread stopped...");
-                SystemClock.sleep(SLEEP_DELAY_100_MS);
-            }
-        }
+        waitForTextImport();
 
         if (countRecords(tableName, null, null) > 0)
             db.delete(tableName, null, null);
@@ -3701,15 +3699,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param sourceFile The backup database file to import from
      * @param tableNames List of table names to import (null or empty for none)
      * @param includeRelated If true, also import the related phrase table
-     * @param overwriteExisting If true, delete existing data before importing
+     * @param overwriteExisting If true, the new data replaces the existing data
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDb(File sourceFile, List<String> tableNames, boolean includeRelated, boolean overwriteExisting) {
-        if (checkDBConnection()) return;
-        if (sourceFile == null || !sourceFile.exists()) {
-            Log.e(TAG, "importDb(): sourceFile is null or doesn't exist");
-            return;
-        }
-
         // Validate table names and filter out invalid ones
         List<String> validTableNames = new ArrayList<>();
         if (tableNames != null) {
@@ -3721,116 +3714,110 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
             }
         }
-
-        // If no valid table names and not including related, nothing to import
-        if ((validTableNames.isEmpty()) && !includeRelated) {
-            Log.w(TAG, "importDb(): No valid tables to import");
-            return;
+        if (validTableNames.isEmpty() && !includeRelated) {
+            throw new LimeFileException(R.string.error_import_db, "no valid table to import");
         }
 
-        // Delete existing data if overwrite requested
-        if (overwriteExisting) {
-            if (!validTableNames.isEmpty()) {
-                for (String tableName : validTableNames) {
-                    clearTable(tableName);
-                }
-                // Delete IM info for these tables
-                if (validTableNames.size() == 1) {
-                    String tableName = validTableNames.get(0);
-                    db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
-                } else if (validTableNames.size() > 1) {
-                    StringBuilder whereClause = new StringBuilder(LIME.DB_IM_COLUMN_CODE + " IN (");
-                    for (int i = 0; i < validTableNames.size(); i++) {
-                        if (i > 0) whereClause.append(",");
-                        whereClause.append("'").append(validTableNames.get(i)).append("'");
-                    }
-                    whereClause.append(")");
-                    db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + whereClause);
-                }
-            }
-            if (includeRelated) {
-                clearTable(LIME.DB_TABLE_RELATED);
-            }
+        // Nothing is deleted before the file is known to be good. See LimeDatabaseFile for the reason
+        // why this must happen before ATTACH.
+        LimeDatabaseFile.checkImport(sourceFile, validTableNames, includeRelated);
+        if (checkDBConnection()) {
+            throw new LimeFileException(R.string.error_import_db, "the database is not available");
         }
+        waitForTextImport();
 
         holdDBConnection();
+        boolean attached = false;
         try {
-            db.execSQL("attach database '" + sourceFile.getAbsolutePath() + "' as sourceDB");
-
-            // Import mapping tables
-            if (!validTableNames.isEmpty()) {
-               for (String tableName : validTableNames) {
-                   // Check if backup-format table exists in the attached source DB
-                   Cursor customCheck = null;
-                   boolean hasCustom = false;
-                   try {
-                       customCheck = db.rawQuery(
-                           "SELECT name FROM sourceDB.sqlite_master WHERE type='table' AND name=?",
-                           new String[]{LIME.DB_TABLE_CUSTOM}
-                       );
-                       hasCustom = customCheck != null && customCheck.getCount() > 0;
-                   } catch (Exception ignored) {
-                       // Safe to ignore; we'll fallback to direct format below
-                   } finally {
-                       if (customCheck != null) customCheck.close();
-                   }
-
-                   if (hasCustom) {
-                       importMappingRowsFromAttachedSource(db, tableName, LIME.DB_TABLE_CUSTOM);
-                   } else {
-                       Log.d(TAG, "importDb(): sourceDB.custom not found, using sourceDB." + tableName);
-                       importMappingRowsFromAttachedSource(db, tableName, tableName);
-                   }
-               }
-
-                // Import and update IM information
-                // For single table, update all IM records to use that table's code
-                // For multiple tables, we can't update all to one code, so just import as-is
-                assert tableNames != null;
-                if (tableNames.size() == 1) {
-                    String tableName = tableNames.get(0);
-                    db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
-                }
-                // Remove existing IM rows for incoming codes to avoid PK conflicts
-                db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + " in (select " + LIME.DB_IM_COLUMN_CODE + " from sourceDB." + LIME.DB_TABLE_IM + ")");
-                // Enumerate columns explicitly and omit `_id` so SQLite assigns fresh
-                // AUTOINCREMENT ids; copying source `_id` values risks PK collisions on
-                // a heavily-used lime.db (caught silently by the outer try/catch).
-                // Mirrors the iOS importFromAttachedDB im-merge column list.
-                db.execSQL("insert into " + LIME.DB_TABLE_IM
-                    + " (code, title, desc, keyboard, disable, selkey, endkey, spacestyle) "
-                    + "select code, title, desc, keyboard, disable, selkey, endkey, spacestyle "
-                    + "from sourceDB." + LIME.DB_TABLE_IM);
-                for (String tableName : validTableNames) {
-                    db.execSQL("insert into " + LIME.DB_TABLE_IM
-                        + " (code, title, desc) "
-                        + "select ?, ?, ? where not exists (select 1 from " + LIME.DB_TABLE_IM
-                        + " where code=? and title=?)",
-                        new Object[]{
-                            tableName,
-                            LIME.IM_FULL_NAME,
-                            defaultImFullName(tableName, tableName),
-                            tableName,
-                            LIME.IM_FULL_NAME
-                        });
-                }
-            }
-
-            // Import related table if requested
-            if (includeRelated) {
-                db.execSQL("insert into " + LIME.DB_TABLE_RELATED + " select * from sourceDB." + LIME.DB_TABLE_RELATED);
-            }
-
-            db.execSQL("detach database sourceDB");
-        } catch (Exception e) {
-            Log.e(TAG, "importDb(): Error during import", e);
+            db.execSQL("attach database ? as sourceDB", new Object[]{sourceFile.getAbsolutePath()});
+            attached = true;
+            // The old rows go and the new rows come together, or nothing changes.
+            db.beginTransaction();
             try {
-                db.execSQL("detach database sourceDB");
-            } catch (Exception e2) {
-                // Ignore detach errors
+                for (String tableName : validTableNames) {
+                    if (overwriteExisting) {
+                        db.delete(tableName, null, null);
+                        db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{tableName});
+                    }
+                    boolean hasCustom = !LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_CUSTOM).isEmpty();
+                    importMappingRowsFromAttachedSource(db, tableName, hasCustom ? LIME.DB_TABLE_CUSTOM : tableName);
+                }
+                if (!validTableNames.isEmpty()) {
+                    importImRowsFromAttachedSource(validTableNames);
+                }
+                if (includeRelated) {
+                    if (overwriteExisting) {
+                        db.delete(LIME.DB_TABLE_RELATED, null, null);
+                    }
+                    db.execSQL("insert into " + LIME.DB_TABLE_RELATED + " select * from sourceDB." + LIME.DB_TABLE_RELATED);
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
             }
+        } catch (RuntimeException e) {
+            throw new LimeFileException(R.string.error_import_db, "the import failed", e);
         } finally {
+            if (attached) {
+                try {
+                    db.execSQL("detach database sourceDB");
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "importDb(): Error detaching the source", e);
+                }
+            }
             unHoldDBConnection();
+        }
+
+        relatedScore.clear();
+        if (blackListCache != null) blackListCache.clear();
+        org.limeime.SearchServer.resetCache(true);
+    }
+
+    private void importImRowsFromAttachedSource(List<String> tableNames) {
+        Set<String> sourceColumns = LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_IM);
+        if (sourceColumns.contains(LIME.DB_IM_COLUMN_CODE)) {
+            // For a single table, all IM records of the file are about it. For multiple tables, import them as-is.
+            if (tableNames.size() == 1) {
+                db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "=?",
+                        new Object[]{tableNames.get(0)});
+            }
+            // Remove existing IM rows for incoming codes to avoid PK conflicts
+            db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + " in (select "
+                    + LIME.DB_IM_COLUMN_CODE + " from sourceDB." + LIME.DB_TABLE_IM + ")");
+            // Enumerate columns explicitly and omit `_id` so SQLite assigns fresh
+            // AUTOINCREMENT ids; copying source `_id` values risks PK collisions on
+            // a heavily-used lime.db.
+            // Mirrors the iOS importFromAttachedDB im-merge column list.
+            List<String> columns = new ArrayList<>();
+            for (String column : new String[]{"code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"}) {
+                if (sourceColumns.contains(column)) columns.add(column);
+            }
+            String list = joinSqlList(columns);
+            db.execSQL("insert into " + LIME.DB_TABLE_IM + " (" + list + ") select " + list
+                    + " from sourceDB." + LIME.DB_TABLE_IM);
+        }
+        for (String tableName : tableNames) {
+            db.execSQL("insert into " + LIME.DB_TABLE_IM
+                + " (code, title, desc) "
+                + "select ?, ?, ? where not exists (select 1 from " + LIME.DB_TABLE_IM
+                + " where code=? and title=?)",
+                new Object[]{
+                    tableName,
+                    LIME.IM_FULL_NAME,
+                    defaultImFullName(tableName, tableName),
+                    tableName,
+                    LIME.IM_FULL_NAME
+                });
+        }
+    }
+
+    /** Stops a running text import. Its transaction is then rolled back. */
+    private void waitForTextImport() {
+        if (importThread == null) return;
+        threadAborted = true;
+        while (importThread.isAlive()) {
+            Log.d(TAG, "waiting for loadingMappingThread stopped...");
+            SystemClock.sleep(SLEEP_DELAY_100_MS);
         }
     }
 
@@ -4166,37 +4153,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     Log.i(TAG, "importTxtTable loadingMappingThread starting...");
 
 
-                try {
-                    if (countRecords(table, null, null) > 0) db.delete(table, null, null);
-
-                    if (table.equals(LIME.DB_TABLE_PHONETIC)) {
-                        if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
-                        // Drop existing index before creating to avoid "index already exists" error
-                        try {
-                            db.execSQL("DROP INDEX IF EXISTS phonetic_idx_code3r");
-                        } catch (Exception e) {
-                            Log.d(TAG, "Index might not exist, continuing...");
-                        }
-                        mLIMEPref.setParameter("checkLDPhonetic", "doneV2");
-                        db.execSQL("CREATE INDEX phonetic_idx_code3r ON phonetic(code3r)");
-
-                    }
-                } catch (Exception e1) {
-                    Log.e(TAG, "Error in database operation", e1);
-
-                }
-
-
-                resetImConfig(table);
                 boolean isCinFormat = false;
                 boolean isRelatedTable = table.equals(LIME.DB_TABLE_RELATED);
 
-                // Check if filename is null
-                if (filename == null) {
-                    Log.e(TAG, "importTxtTable: filename is null");
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file is not specified.");
-                    }
+                if (filename == null || !filename.isFile()) {
+                    failTextImport(progressListener, "no source file", null);
                     return;
                 }
 
@@ -4244,19 +4205,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     buf.close();
                     fr.close();
                 } catch (Exception e) {
-                    Log.e(TAG, "Source file reading error", e);
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file reading error.");
-                    }
-                }
-
-                // Check if file exists before proceeding
-                if (filename == null || !filename.exists()) {
-                    Log.e(TAG, "importTxtTable(): File does not exist: " + (filename != null ? filename.getAbsolutePath() : "null"));
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file does not exist.");
-                    }
-                    // Don't hold database connection if file doesn't exist
+                    failTextImport(progressListener, "source file reading error", e);
                     return;
                 }
 
@@ -4267,10 +4216,23 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //Jeremy '12,4,10 db will locked after beginTransaction();
 
                 //Jeremy '15,5,23 new database on hold mechanism.
+                Exception failure = null;
                 holdDBConnection();
                 db.beginTransaction();
 
                 try {
+                    // The old words go in the same transaction as the new ones come.
+                    db.delete(table, null, null);
+                    if (table.equals(LIME.DB_TABLE_PHONETIC)) {
+                        if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
+                        db.execSQL("DROP INDEX IF EXISTS phonetic_idx_code3r");
+                        mLIMEPref.setParameter("checkLDPhonetic", "doneV2");
+                        db.execSQL("CREATE INDEX phonetic_idx_code3r ON phonetic(code3r)");
+                    }
+                    // No synchronized method of this class from here on: another thread can hold the lock
+                    // of this object while it waits for this transaction.
+                    db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{table});
+
                     // Prepare Source File
                     progressStatus = mContext.getString(R.string.l3_database_loading);
                     long fileLength = filename.length();
@@ -4448,7 +4410,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
                                             cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, basescore);
                                             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, userscore);
-                                            long insertResult = db.insert(table, null, cv);
+                                            long insertResult = db.insertOrThrow(table, null, cv);
                                             if (insertResult != -1) {
                                                 count++;
                                             } else {
@@ -4497,7 +4459,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
                                             cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, basescore);
                                             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, userscore);
-                                            long insertResult = db.insert(table, null, cv);
+                                            long insertResult = db.insertOrThrow(table, null, cv);
                                             if (insertResult != -1) {
                                                 count++;
                                             } else {
@@ -4506,6 +4468,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                         }
                                         continue; // Skip regular parsing for related table
                                     }
+                                } catch (SQLiteException e) {
+                                    throw e; // for example a full disk, not a wrong line
                                 } catch (Exception e) {
                                     if (DEBUG) Log.e(TAG, "Error parsing related table line: " + line, e);
                                     continue;
@@ -4626,7 +4590,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                     source_basescore = getBaseScore(word);
                                 }
                                 cv.put(FIELD_BASESCORE, source_basescore);
-                                db.insert(table, null, cv);
+                                db.insertOrThrow(table, null, cv);
                             }
 
                         } catch (StringIndexOutOfBoundsException e) {
@@ -4637,41 +4601,27 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     buf.close();
                     fr.close();
 
-                    db.setTransactionSuccessful();
-                } catch (Exception e) {
-                    setImConfig(table, "amount", "0");
-                    setImConfig(table, "source", "Failed!!!");
-                    Log.e(TAG, "Error in database operation", e);
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Table file import failed!");
-                    }
-                } finally {
-                    if (DEBUG) Log.i(TAG, "loadfile(): main import loop final section");
-                    db.endTransaction();
-                    //mLIMEPref.holdDatabaseCoonection(false); // Jeremy '12,4,10 reset mapping_loading status
-                    unHoldDBConnection();
+                    if (threadAborted) throw new IllegalStateException("the import was stopped");
+                    if (count == 0) throw new IllegalStateException("no words in the file");
 
-                }
-
-                // Fill IM information into the IM Table
-                if (!threadAborted && filename != null) {
+                    // Fill IM information into the IM Table
                     progressPercentageDone = LIME.PROGRESS_COMPLETE_PERCENT;
                     finish = true;
 
                     mLIMEPref.setParameter("_table", "");
 
-                    setImConfig(table, "source", filename.getName());
+                    writeStandardIMKeyRow(db, table, "source", filename.getName());
                     if (version.isEmpty()) {
                         version = filename.getName();
                     }
-                    setImConfig(table, "version", version);
+                    writeStandardIMKeyRow(db, table, "version", version);
                     if (imname.isEmpty()) {
-                        setImConfig(table, "name", defaultImFullName(table, filename.getName()));
+                        writeStandardIMKeyRow(db, table, "name", defaultImFullName(table, filename.getName()));
                     } else {
-                        setImConfig(table, "name", imname);
+                        writeStandardIMKeyRow(db, table, "name", imname);
                     }
-                    setImConfig(table, "amount", String.valueOf(count));
-                    setImConfig(table, "import", new Date().toString()); //Jeremy '12,4,21 toLocaleString() is deprecated
+                    writeStandardIMKeyRow(db, table, "amount", String.valueOf(count));
+                    writeStandardIMKeyRow(db, table, "import", new Date().toString()); //Jeremy '12,4,21 toLocaleString() is deprecated
 
                     if (DEBUG)
                         Log.i("limedb:loadfile()", "Fianlly section: source:"
@@ -4679,24 +4629,24 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                     // Fill standard IM defaults by destination table, not by source filename.
                     // Imported metadata/keyname blocks always win. Defaults only fill missing fields.
-                    if (!selkey.isEmpty()) setImConfig(table, "selkey", selkey);
-                    if (!endkey.isEmpty()) setImConfig(table, "endkey", endkey);
-                    if (!limeendkey.isEmpty()) setImConfig(table, LIME.IM_LIME_ENDKEY, limeendkey);
-                    if (!spacestyle.isEmpty()) setImConfig(table, "spacestyle", spacestyle);
+                    if (!selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", selkey);
+                    if (!endkey.isEmpty()) writeStandardIMKeyRow(db, table, "endkey", endkey);
+                    if (!limeendkey.isEmpty()) writeStandardIMKeyRow(db, table, LIME.IM_LIME_ENDKEY, limeendkey);
+                    if (!spacestyle.isEmpty()) writeStandardIMKeyRow(db, table, "spacestyle", spacestyle);
 
                     boolean hasImportedImkeys = !imkeysHeader.isEmpty() || !imkeys.toString().isEmpty();
                     boolean hasImportedImkeynames = !imkeynamesHeader.isEmpty() || !imkeynames.toString().isEmpty();
 
-                    if (!imkeysHeader.isEmpty()) setImConfig(table, "imkeys", imkeysHeader);
-                    else if (!imkeys.toString().isEmpty()) setImConfig(table, "imkeys", imkeys.toString());
-                    if (!imkeynamesHeader.isEmpty()) setImConfig(table, "imkeynames", imkeynamesHeader);
-                    else if (!imkeynames.toString().isEmpty()) setImConfig(table, "imkeynames", imkeynames.toString());
+                    if (!imkeysHeader.isEmpty()) writeStandardIMKeyRow(db, table, "imkeys", imkeysHeader);
+                    else if (!imkeys.toString().isEmpty()) writeStandardIMKeyRow(db, table, "imkeys", imkeys.toString());
+                    if (!imkeynamesHeader.isEmpty()) writeStandardIMKeyRow(db, table, "imkeynames", imkeynamesHeader);
+                    else if (!imkeynames.toString().isEmpty()) writeStandardIMKeyRow(db, table, "imkeynames", imkeynames.toString());
 
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
-                        if (selkey.isEmpty()) setImConfig(table, "selkey", "123456789");
-                        if (endkey.isEmpty()) setImConfig(table, "endkey", "3467'[]\\=<>?:\"{}|~!@#$%^&*()_+");
+                        if (selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", "123456789");
+                        if (endkey.isEmpty()) writeStandardIMKeyRow(db, table, "endkey", "3467'[]\\=<>?:\"{}|~!@#$%^&*()_+");
                     } else if (table.equals(LIME.DB_TABLE_ARRAY)) {
-                        if (selkey.isEmpty()) setImConfig(table, "selkey", "1234567890");
+                        if (selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", "1234567890");
                     }
                     // LIME DB 105 goal 1: imkeys/imkeynames defaults extracted into
                     // applyStandardIMKeyDefaults so the restore-backfill ensure path
@@ -4715,8 +4665,34 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         kConfig = getKeyboardConfig("lime");
                     }
                     if (kConfig != null) {
-                        setIMConfigKeyboard(table, kConfig.getDescription(), kConfig.getCode());
+                        ContentValues keyboard = new ContentValues();
+                        keyboard.put(LIME.DB_IM_COLUMN_CODE, table);
+                        keyboard.put(LIME.DB_IM_COLUMN_TITLE, LIME.DB_KEYBOARD);
+                        keyboard.put(LIME.DB_IM_COLUMN_DESC, kConfig.getDescription());
+                        keyboard.put(LIME.DB_IM_COLUMN_KEYBOARD, kConfig.getCode());
+                        db.insertOrThrow(LIME.DB_TABLE_IM, null, keyboard);
                     }
+                    db.setTransactionSuccessful();
+                } catch (Exception e) {
+                    failure = e;
+                } finally {
+                    if (DEBUG) Log.i(TAG, "loadfile(): main import loop final section");
+                    try {
+                        db.endTransaction();
+                    } catch (RuntimeException e) {
+                        failure = e; // for example a full disk
+                    }
+                    //mLIMEPref.holdDatabaseCoonection(false); // Jeremy '12,4,10 reset mapping_loading status
+                    unHoldDBConnection();
+                }
+
+                // Only now the transaction is really written or taken back.
+                if (failure == null) {
+                    importSucceeded = true;
+                    mLIMEPref.resetStartupConfigVersion();
+                } else {
+                    count = 0;
+                    failTextImport(progressListener, "the old table stays", failure);
                 }
 
                 //finishing
@@ -4741,7 +4717,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     progressListener.onProgress(progressPercentageDone, 0, progressStatus);
                 }
                 progressPercentageDone = 100;
-                progressListener.onPostExecute(true, null, 0);
+                progressListener.onPostExecute(importSucceeded, null, 0);
 
             }
 
@@ -4749,8 +4725,15 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
 
         threadAborted = false;
+        importSucceeded = false;
         importThread.start();
         reportProgressThread.start();
+    }
+
+
+    private void failTextImport(LIMEProgressListener listener, String detail, Exception cause) {
+        Log.e(TAG, "importTxtTable(): " + detail, cause);
+        if (listener != null) listener.onError(-1, mContext.getString(R.string.error_import_db));
     }
 
 

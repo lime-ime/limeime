@@ -235,8 +235,10 @@ public class SetupImController extends BaseController implements ImportDialog.On
      *   <li>Copies the zipped database file from raw resources to a temporary location</li>
      *   <li>Delegates to DBServer.importDbRelated() </li>
      * </ul>
+     *
+     * @return true if the words were imported. If not, the user has seen an error.
      */
-    public void importDbDefaultRelated() {
+    public boolean importDbDefaultRelated() {
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related_default));
             
@@ -247,14 +249,18 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 dbServer.importDbRelated(limeDbPath);
                 limeDbPath.deleteOnExit();
             }else {
+                hideProgress(settingsView);
                 handleError(settingsView, context.getString(R.string.error_import_db), null);
+                return false;
             }
             refreshNavigationMenu();
             hideProgress(settingsView);
+            return true;
 
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
+            return false;
         }
     }
 
@@ -266,8 +272,9 @@ public class SetupImController extends BaseController implements ImportDialog.On
      * in DBServer to maintain architecture compliance.
      * 
      * @param unit The compressed related database file (.limedb) to import
+     * @return true if the words were imported. If not, the user has seen an error.
      */
-    public void importZippedDbRelated(File unit) {
+    public boolean importZippedDbRelated(File unit) {
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related));
             
@@ -277,23 +284,28 @@ public class SetupImController extends BaseController implements ImportDialog.On
             
             hideProgress(settingsView);
             showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_LONG);
+            return true;
 
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
+            return false;
         }
     }
 
 
-    public void importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
+    /** @return true if the table was imported. If not, the user has seen an error. */
+    public boolean importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
         if ("related".equals(tableName)) {
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_import_related));
                 dbServer.importZippedDbRelated(fileToImport);
                 searchServer.resetCache();
                 showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
+                return true;
             } catch (Exception e) {
                 handleError(settingsView, context.getString(R.string.error_import_db), e);
+                return false;
             } finally {
                 hideProgress(settingsView);
             }
@@ -301,7 +313,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             if (!isValidTableName(tableName)) {
                 hideProgress(settingsView);
                 handleError(settingsView, context.getString(R.string.error_table_name)+": " + tableName, null);
-                return;
+                return false;
             }
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_dialog_import_confirm_title));
@@ -324,12 +336,13 @@ public class SetupImController extends BaseController implements ImportDialog.On
                     }
                 }
 
-
+                showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
+                return true;
             } catch (Exception e) {
-                handleError(settingsView, context.getString(R.string.error_import_db) + e.getMessage(), e);
+                handleError(settingsView, context.getString(R.string.error_import_db), e);
+                return false;
             } finally {
                 hideProgress(settingsView);
-                showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
                 searchServer.resetCache();
                 refreshNavigationMenu();
                 refreshSetupImButtonStates();
@@ -381,8 +394,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
                         return;
                     }
 
-                    importZippedDb(tempfile, tableName, restoreLearning);
-                    if (onSuccess != null) mainHandler.post(onSuccess);
+                    boolean imported = importZippedDb(tempfile, tableName, restoreLearning);
+                    if (imported && onSuccess != null) mainHandler.post(onSuccess);
 
                 } catch (Exception e) {
                     hideProgress(settingsView);
@@ -615,7 +628,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 public void onPostExecute(boolean success, String status, int code) {
                     if (success) searchServer.resetCache();
 
-                    updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));
+                    if (success) updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));
                     hideProgress(settingsView);
 
                     if (restoreUserRecords && success) {
