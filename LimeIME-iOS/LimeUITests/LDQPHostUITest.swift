@@ -730,7 +730,11 @@ final class LDQPHostUITest: XCTestCase {
 
     private func pick(_ word: String) {
         let typed = text()
-        let shown = candidateItems()
+        // A slow machine can need longer for the search after the last pick. A list that stays old still fails.
+        var shown = candidateItems()
+        if !shown.contains(where: { $0.label == word }) {
+            _ = waitUntil(5) { shown = candidateItems(); return shown.contains { $0.label == word } }
+        }
         guard let item = shown.first(where: { $0.label == word }) else {
             return XCTFail("\(word) is not offered: \(shown.map(\.label))")
         }
@@ -868,7 +872,12 @@ final class LDQPHostUITest: XCTestCase {
         func count() -> Int { (try? query("SELECT '', '', count(*) FROM phonetic"))?.first?.score ?? 0 }
         host.terminate()
         killKeyboard()
-        if try hasImportedTable() { try execute("DELETE FROM phonetic; DELETE FROM related;") }
+        // Without its revision too, or the keyboard can skip the import: the unit tests make a new database for the app,
+        // and that one counts from the start again.
+        if let meta = try? query("SELECT name, name, 0 FROM sqlite_master WHERE name = 'sync_meta'"), !meta.isEmpty {
+            try execute("DELETE FROM phonetic; DELETE FROM related;"
+                + "DELETE FROM sync_meta WHERE key IN ('rev:phonetic', 'applied_generation');")
+        }
         try configure(smart: smart, dictionary: name)
         startSession()
         XCTAssertTrue(waitUntil(90) { count() > rows }, "the keyboard has \(count()) rows")
