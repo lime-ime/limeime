@@ -174,8 +174,7 @@ final class DataSafetyTest: XCTestCase {
 
         XCTAssertTrue(failed)
         XCTAssertEqual(try tableRows(hotURL), ["hot|熱|3"] + userTable)
-        let words = try XCTUnwrap(hotServer._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
-        XCTAssertEqual(words.map(\.word), ["測試"], "the keyboard must still find the word")
+        XCTAssertEqual(try wordsForKeys(hotServer), ["測試"], "the keyboard must still find the word")
     }
 
     // MARK: - A stop or a full disk between the restore and the keyboard
@@ -528,8 +527,7 @@ final class DataSafetyTest: XCTestCase {
 
             XCTAssertEqual(try tableRows(hotURL), userTable, "the keyboard gets the words of the app")
             XCTAssertEqual(try Data(contentsOf: kept), first, "the first damaged file stays")
-            let words = try XCTUnwrap(hotServer._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
-            XCTAssertEqual(words.map(\.word), ["測試"], "the keyboard uses the new file")
+            XCTAssertEqual(try wordsForKeys(hotServer), ["測試"], "the keyboard uses the new file")
         }
     }
 
@@ -758,12 +756,19 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try relatedRows(coldURL), userRelated, "the related words of the user", line: line)
         XCTAssertEqual(try strings("SELECT desc FROM im WHERE code = 'custom' AND title = 'name'", in: coldURL),
                        ["我的輸入法"], line: line)
-        let datasource = try XCTUnwrap(server._datasourceForTesting, line: line)
-        XCTAssertEqual(try datasource.getMappingByCode("zzq", tableName: "custom").map(\.word), ["測試"],
+        XCTAssertEqual(try wordsForKeys(server), ["測試"],
                        "the open connection must still find the word", line: line)
     }
 
     // MARK: - Helpers
+
+    /// The same search as in the keyboard, with the connection that is open.
+    private func wordsForKeys(_ server: DBServer) throws -> [String] {
+        let datasource = try XCTUnwrap(server._datasourceForTesting)
+        datasource.setTableName("custom")
+        return (datasource.getMappingByCode("zzq", softKeyboard: true, getAllRecords: false) ?? [])
+            .filter { $0.code == "zzq" }.map(\.word)
+    }
 
     private func makeController() async -> LimeIME.SetupImController {
         let defaults = UserDefaults(suiteName: "test.data.safety.\(UUID().uuidString)")!
@@ -780,6 +785,9 @@ final class DataSafetyTest: XCTestCase {
     private func makeHotCopy(related: [String]? = nil) throws -> DBServer {
         _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
         try server.publishColdSnapshot()
+        // The keyboard starts with the default database.
+        _ = try SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
+            hotDatabaseURL: hotURL, legacyDatabaseURL: nil, bundledDefaultURL: file("default.db", otherLimeDatabase()))
         let hotServer = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
         try engine(hotServer).scanAndApply(hasFullAccess: false)
         XCTAssertEqual(try tableRows(hotURL), userTable)
