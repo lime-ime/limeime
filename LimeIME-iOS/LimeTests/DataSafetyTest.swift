@@ -633,6 +633,29 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try strings("SELECT basescore FROM related WHERE cword = '姆'", in: coldURL), ["50"])
     }
 
+    /// The usual case in the app: the table has the words that LIME supplies, and the start does not bring them back.
+    func testImportOfRelatedOverTheSuppliedWordsKeepsThoseOfTheUser() async throws {
+        try execute("DELETE FROM related", in: coldURL)
+        let controller = await makeController()
+        await controller.seedRelatedIfNeeded()
+        let supplied = try relatedRows(coldURL).count
+        XCTAssertGreaterThan(supplied, 10_000)
+        try execute("""
+            UPDATE related SET score = 3 WHERE _id = (SELECT MIN(_id) FROM related);
+            INSERT INTO related (pword, cword, score, basescore) VALUES ('萊', '加', 0, 0), ('萊', '姆', 9, 0);
+            """, in: coldURL)
+        let learned = try strings("SELECT pword || cword || '|3' FROM related WHERE score = 3", in: coldURL)
+        XCTAssertEqual(learned.count, 1)
+        let source = try zip("related.limedb", [("related.db", try relatedDatabase(
+            columns: "score INTEGER, basescore INTEGER",
+            "INSERT INTO related (pword, cword, score, basescore) VALUES ('甲', '乙', 0, 100)"))])
+
+        try server.importDbRelated(sourcedb: source)
+        await controller.seedRelatedIfNeeded()
+
+        XCTAssertEqual(try relatedRows(coldURL).sorted(), (["甲乙|0"] + userRelated + learned).sorted())
+    }
+
     /// Pairs that the keyboard has learned but not yet handed to the app are also of the user.
     func testFault14ImportKeepsPairsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()
