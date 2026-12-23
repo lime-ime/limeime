@@ -940,12 +940,14 @@ final class CandidateBarView: UIView {
         // frame now spans the full bar height for a comfortable tap target.
         button.pillView.backgroundColor = isSelected ? highlightColor : .clear
 
-        if isComposingCode {
-            // Selected composing-code gets full opacity (mirrors mColorComposingCodeHighlight).
-            let color = isSelected
-                ? effectiveCandiText
-                : effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
-            button.setTitleColor(color, for: .normal)
+        if isSelected {
+            // Full opacity also for the composing code (mirrors mColorComposingCodeHighlight).
+            button.setTitleColor(LayoutMetrics.CandidateBar.pillText(theme: theme, barText: effectiveCandiText),
+                                 for: .normal)
+        } else if isComposingCode {
+            button.setTitleColor(
+                effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha),
+                for: .normal)
         } else {
             button.setTitleColor(effectiveCandiText, for: .normal)
         }
