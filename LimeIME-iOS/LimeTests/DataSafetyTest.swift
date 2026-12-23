@@ -245,6 +245,22 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try tableRows(hotURL), ["other|別|1"])
     }
 
+    /// The keyboard writes learned words into the database of the app while it holds this lock.
+    func testRestoreDoesNotReplaceTheDatabaseWhileTheKeyboardWrites() async throws {
+        let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
+        let lock = try LimeIME.KeyboardFlushLock.shared(baseURL: coldDir)
+        XCTAssertTrue(try lock.lock(timeout: 1))
+        let refused = await makeController().restoreDB(from: backup)
+        try lock.unlock()
+
+        guard case .failure(LimeIME.DBServerError.databaseBusy) = refused else {
+            return XCTFail("the restore must say that the database is busy: \(refused)")
+        }
+        try assertUserDataComplete()
+        if case .failure(let error) = await makeController().restoreDB(from: backup) { XCTFail("\(error)") }
+        XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
+    }
+
     // MARK: - Import: faults 5 and 6
 
     func testImportOfGoodTableReplacesTheTable() throws {
@@ -265,6 +281,27 @@ final class DataSafetyTest: XCTestCase {
                                  source.lastPathComponent)
             try assertUserDataComplete()
         }
+    }
+
+    /// Such a table loses a few words without any error. Only the check of the whole file sees it.
+    func testFault5DamagedTableThatStillHasWordsIsRefused() throws {
+        var data = try database("cells.db", """
+            CREATE TABLE custom (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, word TEXT, score INTEGER, basescore INTEGER);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+            INSERT INTO custom (code, word) SELECT 'a' || i, '字' || i FROM n;
+            """)
+        let pageSize = Int(data[16]) << 8 | Int(data[17])
+        let count = { (page: Int) in Int(data[page + 3]) << 8 | Int(data[page + 4]) }
+        let page = try XCTUnwrap(Array(stride(from: pageSize, to: data.count, by: pageSize))
+            .last { data[$0] == 13 && count($0) > 50 })
+        let fewer = count(page) - 5
+        data[page + 3] = UInt8(fewer >> 8)
+        data[page + 4] = UInt8(fewer & 255)
+        XCTAssertEqual(try strings("SELECT count(*) FROM custom", in: file("read.db", data)), ["2995"])
+
+        XCTAssertThrowsError(try importDatabaseFile(server: server, url: zip("cells.limedb", [("custom.db", data)]),
+                                                    tableName: "custom"))
+        try assertUserDataComplete()
     }
 
     func testFault5TextWithoutWordsKeepsTheOldTable() throws {
@@ -336,6 +373,22 @@ final class DataSafetyTest: XCTestCase {
         try await keyboard.value
         guard case .failure(let error) = result else { return XCTFail("there must be no backup") }
         XCTAssertEqual(error.localizedDescription, "鍵盤無法套用最新資料，請稍後再試")
+    }
+
+    /// Otherwise the keyboard makes a backup without the last changes in the editor.
+    func testFault7TheAppPublishesItsChangesBeforeABackup() async throws {
+        _ = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+        XCTAssertEqual(try tableRows(SyncPaths.coldDB(coldDir)), userTable, "not published yet")
+        let base = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: LIMEPreferenceManager.suiteName)
+            ?? FileManager.default.temporaryDirectory
+        let keyboard = Task.detached { try await Self.answerBackupRequest(in: base, with: nil) }
+
+        _ = await makeController().backupDBAsync()
+
+        try await keyboard.value
+        XCTAssertEqual(try tableRows(SyncPaths.coldDB(coldDir)), ["edit|改|3"] + userTable)
     }
 
     func testKeyboardWithoutFullAccessMakesNoBackup() throws {
@@ -652,6 +705,24 @@ final class DataSafetyTest: XCTestCase {
 
         let rows = try tableRows(hotURL)
         XCTAssertEqual(rows, ["abc|新|0", "hot|熱|8", "zzq|測試|7"], "a learned word is lost")
+
+        // With full access, the app gets them as well. Otherwise the next restore of the keyboard loses them.
+        try engine(hotServer).scanAndApply(hasFullAccess: true)
+        XCTAssertEqual(try tableRows(coldURL), rows)
+    }
+
+    /// The second delete finds an empty table. The words that were saved first must stay.
+    func testLearnedWordsStaySavedUntilTheyAreBack() throws {
+        let hotServer = try makeHotCopy()
+        let good = try zip("good.limedb", [("custom.db", try mappingDatabase())])
+        for wanted in [false, true] {
+            try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            try importDatabaseFile(server: server, url: good, tableName: "custom", restoreLearning: wanted)
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            if !wanted { XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"], "the user did not want them now") }
+        }
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "zzq|測試|7"])
     }
 
     // MARK: - What must be true after a refusal
