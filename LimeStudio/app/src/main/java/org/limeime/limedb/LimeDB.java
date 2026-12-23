@@ -2061,6 +2061,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String codeCol = FIELD_CODE;
 
                     String tonedFront = "";
+                    boolean tonesRemoved = false;
                     final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
                     final boolean toneNotLast = code.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
 
@@ -2078,8 +2079,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                     }
                                 }
                             }
-                            if (toneNotLast || (code.length() > 4))
+                            if (toneNotLast || (code.length() > 4)) {
                                 code = code.replaceAll("[3467 ]", "");
+                                tonesRemoved = true;
+                            }
 
                         } else { // no tone symbols present, check NoToneCode column
                             codeCol = FIELD_NO_TONE_CODE;
@@ -2142,7 +2145,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     // Jeremy '11,6,15 Using getMappingByCode with preprocessed code and extra getMappingByCode conditions.
 
                     if (cursor != null) {
-                        result = buildQueryResult(code, codeOrig, cursor, getAllRecords);
+                        result = buildQueryResult(code, codeOrig, cursor, getAllRecords, !tonesRemoved);
                         cursor.close();
                     }
 
@@ -2988,7 +2991,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /**
      * Process search results
      */
-    private synchronized List<Mapping> buildQueryResult(String query_code, String codeorig, Cursor cursor, Boolean getAllRecords) {
+    private synchronized List<Mapping> buildQueryResult(String query_code, String codeorig, Cursor cursor, Boolean getAllRecords,
+                                                        boolean codesMatchInput) {
 
         long startTime =0;
         if (DEBUG||probePerformance) {
@@ -3004,7 +3008,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         HashSet<String> validCodeMap = new HashSet<>();  //Jeremy '11,8,26
         int rsize = 0;
         //jeremy '11,8,30 reset lastValidDualCodeList first.
-        final boolean buildValidCodeList = lastValidDualCodeList == null;
+        // The reading line shows these codes instead of the typed keys. After the tones were
+        // removed for the lookup they are not what the user typed.
+        final boolean buildValidCodeList = codesMatchInput && lastValidDualCodeList == null;
 
         boolean searchNoToneColumn = tableName.equals(LIME.DB_TABLE_PHONETIC)
                 && !query_code.matches(".+[3467 ].*");

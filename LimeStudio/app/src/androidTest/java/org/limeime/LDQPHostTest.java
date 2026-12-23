@@ -41,6 +41,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.TextView;
 
 import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -64,6 +65,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,6 +87,10 @@ public class LDQPHostTest {
             {"j3", "五", 5727}, {"s", "ㄋ", 0}, {"sm3", "女", 11623}, {"su3", "你", 43541},
             {"su6", "尼", 863}, {"u", "一", 120245}, {"wu0", "天", 27164},
     };
+
+    private static final String CAPTURES = "/data/local/tmp/ldqp-captures";
+    private static int captures;
+    private static String mode;
 
     private static Instrumentation instrumentation;
     private static UiAutomation automation;
@@ -117,6 +123,8 @@ public class LDQPHostTest {
         db.execSQL("INSERT INTO im(code,title,desc) VALUES('phonetic','name','注音')");
         db.execSQL("INSERT INTO im(code,title,desc,keyboard) VALUES('phonetic','keyboard','注音','phonetic')");
         savedIme = shell("settings get secure default_input_method").trim();
+        shell("rm -rf " + CAPTURES);
+        shell("mkdir -p " + CAPTURES);
         shell("input keyevent KEYCODE_WAKEUP");
         shell("wm dismiss-keyguard");
         shell("ime enable " + IME);
@@ -169,6 +177,7 @@ public class LDQPHostTest {
     public void tonedFrontPickKeepsSuffixAndSavesPhrase() throws Exception {
         startSession();
         type("su3cl3");
+        assertEquals("ㄋㄧˇㄏㄠˇ", readingLine());
         assertTrue(candidates().toString(), candidates().contains("你"));
         pick("你");
         assertEquals("你cl3", text());
@@ -265,6 +274,9 @@ public class LDQPHostTest {
                 startSession();
                 type(spelling);
                 assertEquals(spelling + " smart=" + smart, "你好", candidates().get(0));
+                // The learned row has no tones. The line still shows what was typed.
+                assertEquals(spelling + " smart=" + smart,
+                        spelling.equals("sucl") ? "ㄋㄧㄏㄠ" : "ㄋㄧˇㄏㄠˇ", readingLine());
             }
         }
         expectCodes("sucl");
@@ -337,6 +349,9 @@ public class LDQPHostTest {
         pick("你好");
         endInput();
         expectCodes("sucl");
+        startSession();
+        type("ne3hz3");
+        assertEquals("ㄋㄧˇㄏㄠˇ", readingLine());
     }
 
     /** Bugs 8 and 14, with the agreed exception: dual layouts have no LD, so a pick takes the buffer. */
@@ -363,6 +378,7 @@ public class LDQPHostTest {
     // Keyboard
 
     private static void configure(String layout, boolean smart) {
+        mode = layout + (smart ? "-smart" : "-plain");
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", layout).putString("keyboard_list", "phonetic")
                 .putBoolean("smart_chinese_input", smart).putBoolean("learn_phrase", true)
@@ -474,6 +490,7 @@ public class LDQPHostTest {
             waitFor("key " + key + " after " + before, () -> (before + key).equals(text()));
         }
         settle();
+        record("type-" + input);
     }
 
     private static void backspace(int count) throws Exception {
@@ -483,6 +500,7 @@ public class LDQPHostTest {
             waitFor("Backspace after " + before, () -> before.substring(0, before.length() - 1).equals(text()));
         }
         settle();
+        record("backspace-" + count);
     }
 
     private static void tapKey(int code) throws Exception {
@@ -516,6 +534,19 @@ public class LDQPHostTest {
             List<Mapping> list = get(view, CandidateView.class, "mSuggestions", List.class);
             return list == null ? new ArrayList<>() : new ArrayList<>(list);
         });
+    }
+
+    /** The line above the candidates that shows the typed keys as symbols. */
+    private static String readingLine() throws Exception {
+        return onMain(() -> {
+            TextView line = get(candidateView(), CandidateView.class, "mComposingTextView", TextView.class);
+            return line == null || line.getVisibility() != View.VISIBLE ? "" : line.getText().toString();
+        });
+    }
+
+    /** Keeps the screen for a visual check. The gate copies the files. */
+    private static void record(String action) throws Exception {
+        shell(String.format(Locale.US, "screencap -p %s/%03d-%s-%s.png", CAPTURES, ++captures, mode, action));
     }
 
     /** Visible candidates in order, without the typed code. */
@@ -553,6 +584,7 @@ public class LDQPHostTest {
             return now != null && !now.equals(before) && now.contains(word);
         });
         settle();
+        record("pick-" + word);
     }
 
     private static void touch(int[] point) {
