@@ -3404,7 +3404,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Related Phrase Display (spec §8 updateRelatedPhrase)
 
     private func updateRelatedPhrase() {
-        guard let committed = committedCandidate,
+        // The keys that a pick left have their own search, and this one would cancel it.
+        guard mComposing.isEmpty, let committed = committedCandidate,
               !committed.word.isEmpty,
               !committed.isEmojiRecord,
               !committed.isChinesePunctuationRecord,

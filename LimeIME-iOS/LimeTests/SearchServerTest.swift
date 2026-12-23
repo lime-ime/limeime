@@ -3387,7 +3387,12 @@ final class SpyLimeDB: LimeDBProtocol {
 
     // MARK: LimeDBProtocol — related phrases
     func isRelatedPhraseExist(_ pword: String?, _ cword: String?) -> Mapping? { nil }
-    func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping] { [] }
+    var relatedMappings: [Mapping] = []
+    var relatedDelay: TimeInterval = 0
+    func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping] {
+        Thread.sleep(forTimeInterval: relatedDelay)
+        return relatedMappings
+    }
 
     // MARK: LimeDBProtocol — score / learning
     var savedScore: Int? = nil
