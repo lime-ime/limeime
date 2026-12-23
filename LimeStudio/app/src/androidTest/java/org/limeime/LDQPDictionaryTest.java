@@ -238,6 +238,52 @@ public class LDQPDictionaryTest {
         assertFalse(PhraseLearning.hasRemainder("56j4 ", PhraseLearning.consumed("5j", "56j4 ")));
     }
 
+    /** Third review: a space that is no first tone never changes the list, also when more keys follow. */
+    @Test(timeout = 300000)
+    public void spaceThatIsNoToneKeepsTheList() {
+        for (String input : new String[]{
+                // A: after a typed tone.
+                "56 j4", "56 j4 ", "su3 cl3", "su3 cl3 ", "56j4 w", "56 j4 w", "sm3 c96",
+                // B: one syllable that has no character with the first tone.
+                "su ", "sm ", "gjo ", "bj ", "aj ",
+                // C and D: an earlier syllable has no tone.
+                "ej/ru ", "15 ", "2g ", "5g ", "1jwj/ ", "sucl ", "sucl w", "sucl wu0", "sucl wu0 "}) {
+            for (boolean all : new boolean[]{false, true}) {
+                assertEquals(input, words(db.getMappingByCode(input.replace(" ", ""), true, all)),
+                        words(db.getMappingByCode(input, true, all)));
+            }
+        }
+        expectFirst("56 j4", "植物", "職務", "植", "職", "直");
+        expectFirst("su3 cl3", "你好", "妳好", "你", "妳", "擬");
+        expectFirst("su ", "你");
+        expectFirst("sm ", "女");
+        expectFirst("ej/ru ", "攻擊");
+        expectFirst("15 ", "標準");
+        assertTrue("你好 is in reach", words(db.getMappingByCode("sucl w", true, true)).contains("你好"));
+
+        int checked = 0;
+        List<String> wrong = new ArrayList<>();
+        try (Cursor c = sql.rawQuery("SELECT DISTINCT code3r FROM phonetic WHERE length(word) = 2 AND _id % 10 = 0", null)) {
+            while (c.moveToNext()) {
+                String input = c.getString(0);
+                if (input == null || input.matches("[1qaz2wsxedcrfv5tgbyhn]?[ujm]?[8ik,9ol.0p;/-]?")) continue;
+                checked++;
+                if (!words(db.getMappingByCode(input, true, false)).equals(words(db.getMappingByCode(input + " ", true, false)))) {
+                    wrong.add(input);
+                }
+            }
+        }
+        assertTrue("only " + checked + " inputs", checked > 1000);
+        assertTrue(wrong.size() + " of " + checked + ": " + wrong.subList(0, Math.min(10, wrong.size())), wrong.isEmpty());
+
+        // The first tone still counts where every earlier syllable has its tone, and between two syllables.
+        expectFirst("5 ", "之");
+        expectFirst("wu0 ", "天");
+        expectFirst("rup wu0 ", "今天", "今");
+        expectFirst("5 ul4", "只要");
+        assertNotEquals(words(db.getMappingByCode("rupwu0", true, false)), words(db.getMappingByCode("rup wu0 ", true, false)));
+    }
+
     /** Second review H2: a phrase takes every typed key, however many of its keys are still missing. */
     @Test(timeout = 120000)
     public void phraseTakesEveryPrefixOfItsKeys() {

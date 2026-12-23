@@ -2069,9 +2069,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String codeCol = FIELD_CODE;
 
                     String front = "";
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) code = withoutPickingSpace(code);
-                    final String typed = code;
                     boolean tonesRemoved = false;
+                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
+                        String keys = code.trim();
+                        code = withoutPickingSpace(code);
+                        tonesRemoved = !code.trim().equals(keys);
+                    }
+                    final String typed = code;
                     final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
                     final boolean toneNotLast = code.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
 
@@ -2182,17 +2186,44 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
-     * The first of the two spaces that pick a candidate becomes a part of the input. It says something only as the
-     * first tone. After a tone, or if no phrase has the first tone there, the list stays the one without the space.
+     * The typed keys without the spaces that say nothing, for the lookup. A space after a tone says nothing. After
+     * other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
+     * space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
+     * A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
      */
     private String withoutPickingSpace(String code) {
-        String rest = code.replaceAll(" +$", "");
-        if (rest.isEmpty() || rest.length() == code.length()) return code;
-        if (rest.length() > 1 && TONES.indexOf(rest.charAt(rest.length() - 1)) >= 0) return rest;
-        if (firstSyllable(rest).length() == rest.length()) return code;
-        List<String> syllables = new ArrayList<>();
-        List<Mapping> phrases = tonedPhrases(code, syllables, "_id", "1");
-        return phrases != null && (phrases.isEmpty() || length(phrases.get(0)) != syllables.size()) ? rest : code;
+        if (code.indexOf(' ') < 0) return code;
+        StringBuilder kept = new StringBuilder();
+        boolean tonesTyped = true;
+        for (String rest = code; !rest.isEmpty(); ) {
+            String syllable = firstSyllable(rest);
+            if (syllable.isEmpty()) {
+                if (rest.charAt(0) != ' ' || kept.length() == 0) kept.append(rest.charAt(0));
+                rest = rest.substring(1);
+                continue;
+            }
+            rest = rest.substring(syllable.length());
+            if (!syllable.endsWith(" ")) {
+                tonesTyped &= syllable.length() > 1 && TONES.indexOf(syllable.charAt(syllable.length() - 1)) >= 0;
+                kept.append(syllable);
+                continue;
+            }
+            String keys = syllable.substring(0, syllable.length() - 1), next = rest.replaceAll("^ +", "");
+            boolean firstTone = firstSyllable(keys + next).replaceAll("[3467 ]+$", "").length() > keys.length();
+            if (!firstTone && tonesTyped) {
+                if (kept.length() == 0) {
+                    firstTone = !lookUp("where " + FIELD_CODE + " = ? and length(word) = 1 limit 1", keys).isEmpty();
+                } else {
+                    List<String> syllables = new ArrayList<>();
+                    List<Mapping> phrases = tonedPhrases(kept + syllable, syllables, "_id", "1");
+                    // At the end, only a phrase of this length can use the tone.
+                    firstTone = phrases != null && !phrases.isEmpty()
+                            && (!next.isEmpty() || length(phrases.get(0)) == syllables.size());
+                }
+            }
+            kept.append(firstTone ? syllable : keys);
+        }
+        return kept.toString();
     }
 
     /**

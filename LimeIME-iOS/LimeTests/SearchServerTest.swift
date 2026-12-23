@@ -3162,6 +3162,29 @@ final class SearchServerTest: XCTestCase {
         XCTAssertEqual(ss.getMappingByCode("ab").last?.word, "新")
     }
 
+    /// Finding 10: a clear waits for a search that is building a phrase, and never changes its lists meanwhile.
+    func testLDClearWaitsForRunningSearch() {
+        let spy = SpyLimeDB()
+        for (code, word) in [("su", "你"), ("cl", "好")] {
+            spy.getMappingByCodeResponses[code] = [Mapping(id: 1, code: code, word: word, score: 0, baseScore: 40000,
+                                                           recordType: Mapping.RecordType.exactMatchToCode)]
+        }
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        ss.smartChineseInput = true
+        _ = ss.getMappingByCode("su")
+        let cleared = DispatchSemaphore(value: 0)
+        var duringSearch: DispatchTimeoutResult?
+        spy.onGetMappingByCode = { [weak spy] in
+            // The search asks for the rest of the keys while it goes through its lists.
+            guard duringSearch == nil, spy?.getMappingByCodeCallArgs.last == "cl" else { return }
+            DispatchQueue.global().async { ss.clearSuggestionContext(); cleared.signal() }
+            duringSearch = cleared.wait(timeout: .now() + 0.5)
+        }
+        _ = ss.getMappingByCode("sucl")
+        XCTAssertEqual(duringSearch, .timedOut, "nil: the search did not ask for the rest")
+        XCTAssertEqual(cleared.wait(timeout: .now() + 5), .success)
+    }
+
     /// Review 3: a runtime phrase carries the typed ETEN keys. The keys after it stay.
     func testLDRuntimePhraseKeepsLaterKeysOnETEN() throws {
         let db = try LimeDB(path: NSTemporaryDirectory() + UUID().uuidString + ".db")

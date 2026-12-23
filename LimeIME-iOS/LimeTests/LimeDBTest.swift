@@ -2931,6 +2931,46 @@ final class LimeDBTest: XCTestCase {
         XCTAssertGreaterThanOrEqual(ss.getRealCodeLength(mapping: Mapping(id: 1, code: "5j", word: "植物", score: 0, baseScore: 0), composing: "56j4 "), 4)
     }
 
+    /// Third review: a space that is no first tone never changes the list, also when more keys follow.
+    func testDictionarySpaceThatIsNoToneKeepsTheList() throws {
+        let (db, _) = try dictionaryServer()
+        func words(_ input: String, _ all: Bool) -> [String] {
+            (db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []).map(\.word)
+        }
+        for input in [
+            // A: after a typed tone.
+            "56 j4", "56 j4 ", "su3 cl3", "su3 cl3 ", "56j4 w", "56 j4 w", "sm3 c96",
+            // B: one syllable that has no character with the first tone.
+            "su ", "sm ", "gjo ", "bj ", "aj ",
+            // C and D: an earlier syllable has no tone.
+            "ej/ru ", "15 ", "2g ", "5g ", "1jwj/ ", "sucl ", "sucl w", "sucl wu0", "sucl wu0 ",
+        ] {
+            for all in [false, true] {
+                XCTAssertEqual(words(input.filter { $0 != " " }, all), words(input, all), input)
+            }
+        }
+        for (input, expected) in [
+            ("56 j4", ["植物", "職務", "植", "職", "直"]), ("su3 cl3", ["你好", "妳好", "你", "妳", "擬"]),
+            ("su ", ["你"]), ("sm ", ["女"]), ("ej/ru ", ["攻擊"]), ("15 ", ["標準"]),
+            // The first tone still counts where every earlier syllable has its tone, and between two syllables.
+            ("5 ", ["之"]), ("wu0 ", ["天"]), ("rup wu0 ", ["今天", "今"]), ("5 ul4", ["只要"]),
+        ] {
+            for all in [false, true] { XCTAssertEqual(Array(words(input, all).prefix(expected.count)), expected, input) }
+        }
+        XCTAssertNotEqual(words("rupwu0", false), words("rup wu0 ", false))
+        XCTAssertTrue(words("sucl w", true).contains("你好"), "你好 is in reach")
+
+        var inputs: [String] = []
+        try withRawDB { raw in
+            inputs = try String.fetchAll(raw, sql: "SELECT DISTINCT code3r FROM phonetic WHERE length(word) = 2"
+                                         + " AND _id % 10 = 0 AND code3r IS NOT NULL")
+        }
+        inputs = inputs.filter { LimeDB.firstSyllable($0) != $0 }
+        XCTAssertGreaterThan(inputs.count, 1000)
+        let wrong = inputs.filter { words($0, false) != words($0 + " ", false) }
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(inputs.count): \(wrong.prefix(10))")
+    }
+
     /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
     func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
         let (db, ss) = try dictionaryServer()

@@ -1733,13 +1733,18 @@ final class KeyboardViewControllerTest: XCTestCase {
                 imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: composing,
                 candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
                 searchServer: searchServer)
+            let field = TextProxy(composing)
+            field.attach(to: controller)
             controller._testPick(row("ab", "明"))
             XCTAssertEqual(controller._testComposing, String(composing.dropFirst(2)))
+            XCTAssertEqual(field.text, "明" + composing.dropFirst(2))
             if let highlighted { controller._testHighlight(highlighted) }
 
             controller._testDriveKey(49)   // '1'
 
             XCTAssertEqual(controller._testComposing, "")
+            // Third review E: the key d that the pick left does not stay in the text.
+            if highlighted != nil { XCTAssertEqual(field.text, "明金1", composing) }
             controller._testDriveKey(97)   // 'a'
             XCTAssertEqual(controller._testComposing, "a")
             controller._testPick(row("a", "日"))
@@ -2587,4 +2592,36 @@ final class KeyboardViewControllerTest: XCTestCase {
         return LimeKeyLayout(id: layoutID, rows: rows)
     }
 
+}
+
+/// A text field for a keyboard controller that has no host app.
+private final class TextProxy: NSObject, UITextDocumentProxy {
+    var text: String
+    init(_ text: String) { self.text = text }
+
+    /// Gives this one controller a subclass whose proxy is this object, as key-value observing does.
+    func attach(to controller: KeyboardViewController) {
+        let name = "KeyboardViewController_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let selector = #selector(getter: UIInputViewController.textDocumentProxy)
+        guard let subclass = objc_allocateClassPair(object_getClass(controller)!, name, 0),
+              let getter = class_getInstanceMethod(UIInputViewController.self, selector) else {
+            return XCTFail("no subclass")
+        }
+        let proxy: @convention(block) (AnyObject) -> AnyObject = { _ in self }
+        class_addMethod(subclass, selector, imp_implementationWithBlock(proxy), method_getTypeEncoding(getter))
+        objc_registerClassPair(subclass)
+        object_setClass(controller, subclass)
+    }
+
+    var documentContextBeforeInput: String? { text }
+    var documentContextAfterInput: String? { "" }
+    var selectedText: String? { nil }
+    var documentInputMode: UITextInputMode? { nil }
+    let documentIdentifier = UUID()
+    var hasText: Bool { !text.isEmpty }
+    func adjustTextPosition(byCharacterOffset offset: Int) {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+    func unmarkText() {}
+    func insertText(_ text: String) { self.text += text }
+    func deleteBackward() { text = String(text.dropLast()) }
 }

@@ -387,6 +387,35 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// Third review: two spaces commit the word that was highlighted before them, however fast they are typed.
+    func testFastSpacesPickHighlightedCandidate() throws {
+        try importDictionary()
+        for smart in [false, true] {
+            try configure(smart: smart)
+            startSession()
+            for (input, word) in [("ej/ru", "攻擊"), ("15", "標準"), ("su", "你"), ("sucl", "你好"), ("56j4", "植物")] {
+                for fast in [true, false] {
+                    let before = text()
+                    type(input)
+                    XCTAssertEqual(candidates().first, word, input)
+                    let space = try XCTUnwrap(keys[" "])
+                    if fast {
+                        host.coordinate(withNormalizedOffset: .zero)
+                            .withOffset(CGVector(dx: space.midX, dy: space.midY)).doubleTap()
+                    } else {
+                        tap(space)
+                        Thread.sleep(forTimeInterval: 0.6)
+                        XCTAssertEqual(candidates().first, word, "\(input) and a space")
+                        tap(space)
+                    }
+                    XCTAssertTrue(waitUntil(5) { self.text() == before + word }, "\(input), fast \(fast), gave \(text())")
+                    Thread.sleep(forTimeInterval: 0.6)
+                }
+            }
+            endInput()
+        }
+    }
+
     /// Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick.
     func testPickedPhraseMovesUp() throws {
         try importDictionary()
