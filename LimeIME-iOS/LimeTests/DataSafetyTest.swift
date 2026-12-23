@@ -1,0 +1,656 @@
+// DataSafetyTest.swift
+// LimeTests
+//
+// Restore, backup and import must not lose the data of the user, also when the file is
+// damaged, incomplete or of the wrong kind. The number in a test name groups
+// the tests of one fault. Every test works in its own temporary directories.
+
+import XCTest
+import GRDB
+import ObjectiveC
+import ZIPFoundation
+@testable import LimeIME
+
+final class DataSafetyTest: XCTestCase {
+    private var root: URL!
+    private var coldDir: URL!
+    private var hotDir: URL!
+    private var server: DBServer!
+
+    private var coldURL: URL { coldDir.appendingPathComponent("lime.db") }
+    private var hotURL: URL { hotDir.appendingPathComponent("lime.db") }
+
+    private let userTable = ["zzq|測試|7"]
+    private let userRelated = ["萊加|0", "萊姆|9"]
+
+    // MARK: - Set up
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-safety-\(UUID().uuidString)", isDirectory: true)
+        coldDir = root.appendingPathComponent("app-group", isDirectory: true)
+        hotDir = root.appendingPathComponent("hot", isDirectory: true)
+        for dir in [coldDir!, hotDir!] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        server = DBServer(_testDatasource: try LimeIME.LimeDB(path: coldURL.path))
+        try addUserData(to: coldURL)
+        try assertUserDataComplete()
+    }
+
+    override func tearDownWithError() throws {
+        server = nil
+        try FileManager.default.removeItem(at: root)
+        try super.tearDownWithError()
+    }
+
+    // MARK: - Restore: faults 1, 2 and 4
+
+    func testRestoreOfGoodBackupBringsTheDataBack() async throws {
+        let backup = root.appendingPathComponent("backup.zip")
+        try server.backupDatabase(uri: backup)
+        try execute("DELETE FROM custom; DELETE FROM related", in: coldURL)
+
+        let result = await makeController().restoreDB(from: backup)
+
+        if case .failure(let error) = result { XCTFail("restore must work: \(error)") }
+        try assertUserDataComplete()
+    }
+
+    func testFault1RestoreWithWrongChecksumKeepsTheOldData() async throws {
+        let backup = try zip("damaged.zip", [("lime.db", try otherLimeDatabase())])
+        try flipByteInFirstEntry(of: backup, entry: "lime.db", offset: 20_000)
+        try await assertRestoreRefused(backup)
+    }
+
+    func testFault1RestoreOfCutOffZipKeepsTheOldData() async throws {
+        let whole = try Data(contentsOf: zip("whole.zip", [("lime.db", try otherLimeDatabase())]))
+        try await assertRestoreRefused(file("cut.zip", whole.prefix(whole.count / 2)))
+    }
+
+    func testFault2RestoreOfZipWithoutDatabaseKeepsTheOldData() async throws {
+        try await assertRestoreRefused(zip("other.zip", [("readme.txt", Data("hello".utf8))]))
+        try await assertRestoreRefused(zip("similar.zip", [("notlime.db", try otherLimeDatabase())]))
+    }
+
+    func testFault2RestoreOfDatabaseOfAnotherAppKeepsTheOldData() async throws {
+        let foreign = try database("foreign.db", """
+            CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT);
+            INSERT INTO notes (body) VALUES (hex(randomblob(20000)));
+            """)
+        try await assertRestoreRefused(zip("foreign.zip", [("lime.db", foreign)]))
+    }
+
+    func testFault2RestoreOfEmptyDatabaseKeepsTheOldData() async throws {
+        try await assertRestoreRefused(zip("empty.zip", [("lime.db", Data())]))
+        try await assertRestoreRefused(zip("no-tables.zip", [("lime.db", try database("none.db", "PRAGMA user_version = 105"))]))
+    }
+
+    func testFault2RestoreOfFileThatIsNoDatabaseKeepsTheOldData() async throws {
+        try await assertRestoreRefused(zip("noise.zip", [("lime.db", noise(20_000))]))
+    }
+
+    /// The controller checks this already. The server is the last gate before the file is replaced.
+    func testFault2ServerItselfRefusesFileThatIsNoDatabase() throws {
+        let backup = try zip("noise.zip", [("lime.db", noise(20_000))])
+        XCTAssertThrowsError(try server.restoreDatabase(srcFilePath: backup.path))
+        try assertUserDataComplete()
+    }
+
+    func testFault4RestoreOfNewerDatabaseVersionIsRefused() async throws {
+        let newer = try zip("newer.zip", [("lime.db", try otherLimeDatabase(version: 106))])
+        try await assertRestoreRefused(newer)
+        XCTAssertThrowsError(try server.restoreDatabase(srcFilePath: newer.path))
+        try assertUserDataComplete()
+    }
+
+    // MARK: - Failed move: fault 3
+
+    func testFault3RestoreWithFailedMoveKeepsTheOldData() async throws {
+        let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
+        let epoch = try SyncMetaStore(databaseURL: coldURL).epochUUID()
+
+        let result = await FailingMove.whileMoving(to: coldURL) {
+            await self.makeController().restoreDB(from: backup)
+        }
+
+        assertFailure(result)
+        try assertUserDataComplete()
+        // A new epoch makes the keyboard replace its own data as well.
+        XCTAssertEqual(try SyncMetaStore(databaseURL: coldURL).epochUUID(), epoch)
+    }
+
+    func testFault3ResetToDefaultWithFailedMoveKeepsTheOldData() async throws {
+        let result = await FailingMove.whileMoving(to: coldURL) {
+            await self.makeController().restoreBundledDatabase()
+        }
+        assertFailure(result)
+        try assertUserDataComplete()
+    }
+
+    func testFault3KeyboardWithFailedMoveKeepsItsOldData() async throws {
+        let hotServer = try makeHotCopy()
+        try execute("INSERT INTO custom (code, word, score) VALUES ('hot', '熱', 3)", in: hotURL)
+        let snapshot = try file("snapshot.db", otherLimeDatabase())
+
+        let failed = await FailingMove.whileMoving(to: hotURL) { () -> Bool in
+            do { try hotServer.replaceDatabaseFromSnapshot(snapshot); return false } catch { return true }
+        }
+
+        XCTAssertTrue(failed)
+        XCTAssertEqual(try tableRows(hotURL), ["hot|熱|3"] + userTable)
+        let words = try XCTUnwrap(hotServer._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
+        XCTAssertEqual(words.map(\.word), ["測試"], "the keyboard must still find the word")
+    }
+
+    // MARK: - Import: faults 5 and 6
+
+    func testImportOfGoodTableReplacesTheTable() throws {
+        try importDatabaseFile(server: server, url: zip("good.limedb", [("custom.db", try mappingDatabase())]),
+                               tableName: "custom")
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"])
+        XCTAssertEqual(try relatedRows(coldURL), userRelated)
+    }
+
+    func testFault5RefusedImportKeepsTheOldTable() throws {
+        let foreign = try database("foreign.db", "CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT)")
+        let damaged = try zip("damaged.limedb", [("custom.db", try mappingDatabase())])
+        try flipByteInFirstEntry(of: damaged, entry: "custom.db", offset: 5_000)
+        for source in [try zip("foreign.limedb", [("custom.db", foreign)]),
+                       try zip("noise.limedb", [("custom.db", noise(20_000))]),
+                       damaged] {
+            XCTAssertThrowsError(try importDatabaseFile(server: server, url: source, tableName: "custom"),
+                                 source.lastPathComponent)
+            try assertUserDataComplete()
+        }
+    }
+
+    func testFault5TextWithoutWordsKeepsTheOldTable() throws {
+        for (name, content) in [("empty.cin", Data()), ("noise.cin", Data(count: 4_000))] {
+            XCTAssertThrowsError(try server.importTxtFile(at: file(name, content).path, tableName: "custom",
+                                                          progress: nil), name)
+            try assertUserDataComplete()
+        }
+    }
+
+    func testFault6ZipWithSeveralDatabasesIsRefused() throws {
+        let several = try zip("several.limedb", [("first.db", try mappingDatabase()),
+                                                 ("second.db", try mappingDatabase())])
+        XCTAssertThrowsError(try importDatabaseFile(server: server, url: several, tableName: "custom"))
+        try assertUserDataComplete()
+        XCTAssertThrowsError(try server.importFromZip(at: several, tableName: "custom"))
+        try assertUserDataComplete()
+    }
+
+    // MARK: - Backup: faults 7 and 12
+
+    /// The keyboard answers a backup request. It must first take over what the app has published.
+    func testFault7BackupRightAfterRestoreHasTheRestoredData() throws {
+        let hotServer = try makeHotCopy()
+        try execute("DELETE FROM custom; INSERT INTO custom (code, word, score) VALUES ('new', '還', 5)",
+                    in: coldURL)
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        try requestBackup()
+
+        try engine(hotServer).scanAndApply()
+
+        XCTAssertEqual(try tableRows(SyncPaths.backupSnapshot(coldDir)), ["new|還|5"])
+    }
+
+    /// An old backup must not look like a complete one.
+    func testFault7NoBackupIfTheKeyboardCannotApplyTheChanges() throws {
+        let hotServer = try makeHotCopy()
+        // The keyboard cannot read what the app has published.
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = URL(fileURLWithPath: SyncPaths.coldDB(coldDir).path + suffix)
+            if FileManager.default.fileExists(atPath: sidecar.path) {
+                try FileManager.default.removeItem(at: sidecar)
+            }
+        }
+        try noise(20_000).write(to: SyncPaths.coldDB(coldDir))
+        try requestBackup()
+
+        XCTAssertThrowsError(try engine(hotServer).scanAndApply())
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.backupSnapshot(coldDir).path),
+                       "there must be no old backup")
+        XCTAssertEqual(try tableRows(hotURL), userTable, "the keyboard keeps its data")
+    }
+
+    func testKeyboardWithoutFullAccessMakesNoBackup() throws {
+        let hotServer = try makeHotCopy()
+        try requestBackup()
+
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.backupSnapshot(coldDir).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.receipt(coldDir).path))
+    }
+
+    /// The app owns the list of input methods. The copy in the keyboard is old.
+    /// This test plays the keyboard: it answers the request with a database without that list.
+    func testFault12BackupHasTheInputMethodsOfTheApp() async throws {
+        let keyboardData = try database("keyboard.db", """
+            CREATE TABLE im (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, title TEXT, desc TEXT,
+                             keyboard TEXT, disable BOOLEAN, selkey TEXT, endkey TEXT, spacestyle TEXT);
+            CREATE TABLE related (_id INTEGER PRIMARY KEY, pword TEXT, cword TEXT, basescore INTEGER, score INTEGER);
+            CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER);
+            INSERT INTO custom (code, word, score) VALUES ('zzq', '測試', 7);
+            INSERT INTO im (code, title, desc) VALUES ('custom', 'name', '舊的名稱');
+            """)
+        let base = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: LIMEPreferenceManager.suiteName)
+            ?? FileManager.default.temporaryDirectory
+        let keyboard = Task.detached { try await Self.answerBackupRequest(in: base, with: keyboardData) }
+
+        let result = await makeController().backupDBAsync()
+
+        try await keyboard.value
+        let backup = try result.get()
+        defer { try? FileManager.default.removeItem(at: backup) }
+        let restored = root.appendingPathComponent("from-backup.db")
+        let archive = try Archive(url: backup, accessMode: .read)
+        _ = try archive.extract(try XCTUnwrap(archive["lime.db"]), to: restored)
+        XCTAssertEqual(try tableRows(restored), userTable, "the words come from the keyboard")
+        XCTAssertEqual(try strings("SELECT desc FROM im WHERE code = 'custom' AND title = 'name'", in: restored),
+                       ["我的輸入法"], "the list of input methods comes from the app")
+    }
+
+    // MARK: - Related words: faults 8, 13 and 14
+
+    /// The button in the app gives the chosen file, which is a ZIP, to `importDbRelated`.
+    func testFault13ImportOfRelatedReachesAppAndKeyboard() throws {
+        let hotServer = try makeHotCopy()
+        let source = try zip("related.limedb", [("related.db", try relatedDatabase(
+            columns: "score INTEGER, basescore INTEGER",
+            "INSERT INTO related (pword, cword, score, basescore) VALUES ('甲', '乙', 5, 100)"))])
+
+        try server.importDbRelated(sourcedb: source)
+
+        XCTAssertEqual(try strings("SELECT score || '|' || basescore FROM related WHERE pword = '甲'", in: coldURL),
+                       ["5|100"])
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try strings("SELECT score || '|' || basescore FROM related WHERE pword = '甲'", in: hotURL),
+                       ["5|100"], "the keyboard must get the imported pairs as well")
+    }
+
+    /// The database that comes with the iOS app names the columns base_score and user_score.
+    func testFault13ImportAcceptsTheColumnNamesOfTheBundledDatabase() throws {
+        let source = try file("bundled.db", relatedDatabase(
+            columns: "base_score INTEGER, user_score INTEGER",
+            "INSERT INTO related (pword, cword, user_score, base_score) VALUES ('甲', '乙', 5, 100)"))
+
+        try server.importDbRelated(sourcedb: source)
+
+        XCTAssertEqual(try strings("SELECT score || '|' || basescore FROM related WHERE pword = '甲'", in: coldURL),
+                       ["5|100"])
+    }
+
+    func testFault5RefusedImportOfRelatedKeepsTheOldPairs() throws {
+        let sources = [try zip("table.limedb", [("custom.db", try mappingDatabase())]),
+                       try zip("noise.limedb", [("related.db", noise(20_000))]),
+                       try file("noise.db", noise(20_000)),
+                       try zip("empty.limedb", [("related.db", try relatedDatabase(columns: "score INTEGER, basescore INTEGER"))])]
+        for source in sources {
+            XCTAssertThrowsError(try server.importDbRelated(sourcedb: source), source.lastPathComponent)
+            try assertUserDataComplete()
+        }
+    }
+
+    /// A limit on the size of a file gives SQLite the same kind of write error as a full disk.
+    func testFault5ImportOfRelatedOnFullDiskKeepsTheOldPairs() throws {
+        let source = try file("large.db", relatedDatabase(columns: "score INTEGER, basescore INTEGER", """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+            INSERT INTO related (pword, cword, score, basescore) SELECT '字' || i, '詞' || i, 0, i FROM n
+            """))
+        var error: Error?
+        try withFileSizeLimit(512 * 1024) {
+            do { try server.importDbRelated(sourcedb: source) } catch let thrown { error = thrown }
+        }
+        XCTAssertNotNil(error, "the user must see an error")
+        try assertUserDataComplete()
+    }
+
+    func testFault14ImportOfRelatedKeepsLearnedAndAddedPairs() throws {
+        let source = try file("related.db", relatedDatabase(columns: "basescore INTEGER, score INTEGER", """
+            INSERT INTO related (pword, cword, score, basescore) VALUES ('甲', '乙', 0, 100);
+            INSERT INTO related (pword, cword, score, basescore) VALUES ('萊', '姆', 2, 50);
+            """))
+
+        try server.importDbRelated(sourcedb: source)
+
+        XCTAssertEqual(try relatedRows(coldURL), ["甲乙|0", "萊加|0", "萊姆|9"])
+        XCTAssertEqual(try strings("SELECT basescore FROM related WHERE cword = '姆'", in: coldURL), ["50"])
+    }
+
+    /// Pairs that the keyboard has learned but not yet handed to the app are also of the user.
+    func testFault14ImportKeepsPairsThatOnlyTheKeyboardHas() throws {
+        let hotServer = try makeHotCopy()
+        XCTAssertGreaterThanOrEqual(
+            try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateRelatedPhraseRecord("丙", "丁"), 0)
+        let source = try file("related.db", relatedDatabase(columns: "basescore INTEGER, score INTEGER",
+            "INSERT INTO related (pword, cword, score, basescore) VALUES ('甲', '乙', 0, 100)"))
+
+        try server.importDbRelated(sourcedb: source)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try strings("SELECT pword || cword FROM related WHERE pword IN ('甲', '丙') ORDER BY cword",
+                                   in: hotURL).sorted(), ["丙丁", "甲乙"].sorted())
+    }
+
+    // MARK: - The supplied related words
+    //
+    // iOS has no button for the default related words. It takes them only into an empty table, so no
+    // number is calculated here. The number of an edit comes from an Android backup or from a file.
+
+    func testDefaultRelatedDoesNotTouchATableWithPairs() async throws {
+        let rows = try putNumbers(in: coldURL)
+        let controller = await makeController()
+        for _ in 0..<2 {
+            await controller.seedRelatedIfNeeded()
+            XCTAssertEqual(try numbers(in: coldURL), rows, "app")
+        }
+
+        let hotServer = try makeHotCopy(related: ["符合|0", "符咒|2", "符號|0"] + userRelated)
+        for _ in 0..<2 {
+            _ = try hotServer.prepareKeyboardRuntimeDatabase()
+            XCTAssertEqual(try numbers(in: hotURL), rows, "keyboard")
+        }
+    }
+
+    func testRestoreBringsTheNumbersOfRelatedBackExactly() async throws {
+        let rows = try putNumbers(in: coldURL)
+        let backup = root.appendingPathComponent("numbers.zip")
+        try server.backupDatabase(uri: backup)
+        try execute("UPDATE related SET basescore = 1", in: coldURL)
+
+        let result = await makeController().restoreDB(from: backup)
+
+        if case .failure(let error) = result { XCTFail("restore must work: \(error)") }
+        XCTAssertEqual(try numbers(in: coldURL), rows)
+    }
+
+    /// 號 has the number of the released table, 合 a made-up number of a new table, and 咒 one of the user.
+    private func putNumbers(in url: URL) throws -> [String] {
+        try execute("""
+            DELETE FROM related WHERE pword = '符';
+            INSERT INTO related (pword, cword, score, basescore) VALUES
+                ('符', '合', 0, 900), ('符', '咒', 2, 701), ('符', '號', 0, 5);
+            """, in: url)
+        return ["合|0|900", "咒|2|701", "號|0|5"]
+    }
+
+    private func numbers(in url: URL) throws -> [String] {
+        try strings("""
+            SELECT cword || '|' || score || '|' || basescore FROM related
+            WHERE pword = '符' ORDER BY basescore DESC
+            """, in: url)
+    }
+
+    // MARK: - Only to report: faults 11 and 14b
+
+    func testFault11PickIsLearnedWhileAnotherConnectionWritesForAMoment() throws {
+        let datasource = try XCTUnwrap(server._datasourceForTesting)
+        let other = try DatabaseQueue(path: coldURL.path)
+        let locked = expectation(description: "locked")
+        let done = expectation(description: "done")
+        DispatchQueue.global().async {
+            try? other.writeWithoutTransaction { db in
+                try db.inTransaction(.immediate) {
+                    locked.fulfill()
+                    Thread.sleep(forTimeInterval: 0.3)
+                    return .commit
+                }
+            }
+            done.fulfill()
+        }
+        wait(for: [locked], timeout: 5)
+        let score = datasource.addOrUpdateRelatedPhraseRecord("丙", "丁")
+        wait(for: [done], timeout: 5)
+
+        XCTExpectFailure("Fault 11: not in this work, only reported") {
+            XCTAssertGreaterThan(score, 0, "the pick is lost")
+        }
+    }
+
+    /// Import over an installed table with "keep learning", for words only the keyboard knows.
+    func testFault14bImportOverInstalledTableKeepsWordsThatOnlyTheKeyboardHas() throws {
+        let hotServer = try makeHotCopy()
+        try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+
+        try importDatabaseFile(server: server, url: zip("good.limedb", [("custom.db", try mappingDatabase())]),
+                               tableName: "custom", restoreLearning: true)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        let rows = try tableRows(hotURL)
+        XCTAssertTrue(rows.contains("abc|新|0"))
+        XCTExpectFailure("Fault 14b: found while reading, not in this work yet") {
+            XCTAssertTrue(rows.contains("hot|熱|8"), "the learned word is lost: \(rows)")
+        }
+    }
+
+    // MARK: - What must be true after a refusal
+
+    private func assertRestoreRefused(_ backup: URL, line: UInt = #line) async throws {
+        let result = await makeController().restoreDB(from: backup)
+        assertFailure(result, line: line)
+        try assertUserDataComplete(line: line)
+    }
+
+    /// The screen shows a success for `.success` and the text of the error for `.failure`.
+    private func assertFailure<T>(_ result: Result<T, Error>, line: UInt = #line) {
+        guard case .failure(let error) = result else {
+            return XCTFail("the user must see an error, not a success", line: line)
+        }
+        XCTAssertFalse(error.localizedDescription.isEmpty, line: line)
+    }
+
+    private func assertUserDataComplete(line: UInt = #line) throws {
+        XCTAssertEqual(try tableRows(coldURL), userTable, "the table of the user", line: line)
+        XCTAssertEqual(try relatedRows(coldURL), userRelated, "the related words of the user", line: line)
+        XCTAssertEqual(try strings("SELECT desc FROM im WHERE code = 'custom' AND title = 'name'", in: coldURL),
+                       ["我的輸入法"], line: line)
+        let datasource = try XCTUnwrap(server._datasourceForTesting, line: line)
+        XCTAssertEqual(try datasource.getMappingByCode("zzq", tableName: "custom").map(\.word), ["測試"],
+                       "the open connection must still find the word", line: line)
+    }
+
+    // MARK: - Helpers
+
+    private func makeController() async -> LimeIME.SetupImController {
+        let defaults = UserDefaults(suiteName: "test.data.safety.\(UUID().uuidString)")!
+        return await LimeIME.SetupImController(dbServer: server,
+                                               prefs: LimeIME.LIMEPreferenceManager(defaults: defaults),
+                                               progress: LimeIME.ProgressManager())
+    }
+
+    private func engine(_ hotServer: DBServer) -> TableSyncEngine {
+        TableSyncEngine(appGroupBaseURL: coldDir, hotDatabaseURL: hotURL, dbServer: hotServer)
+    }
+
+    /// A keyboard that has taken over everything the app has.
+    private func makeHotCopy(related: [String]? = nil) throws -> DBServer {
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        let hotServer = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        XCTAssertEqual(try relatedRows(hotURL), (related ?? userRelated).sorted())
+        return hotServer
+    }
+
+    private func requestBackup() throws {
+        let request = ExportRequest(requestUUID: UUID().uuidString,
+                                    expiresAt: Date().addingTimeInterval(60).timeIntervalSince1970)
+        try atomicWrite(try JSONEncoder().encode(request), to: SyncPaths.exportRequest(coldDir))
+    }
+
+    private static func answerBackupRequest(in base: URL, with database: Data) async throws {
+        let requestURL = SyncPaths.exportRequest(base)
+        for _ in 0..<100 {
+            if let data = try? Data(contentsOf: requestURL),
+               let request = try? JSONDecoder().decode(ExportRequest.self, from: data) {
+                try atomicWrite(database, to: SyncPaths.backupSnapshot(base))
+                let receipt = ExportReceipt(requestUUID: request.requestUUID, epochUUID: "",
+                                            at: Date().timeIntervalSince1970)
+                try atomicWrite(try JSONEncoder().encode(receipt), to: SyncPaths.receipt(base))
+                return
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTFail("no backup request")
+    }
+
+    private func addUserData(to url: URL) throws {
+        try execute("""
+            INSERT INTO custom (code, word, score) VALUES ('zzq', '測試', 7);
+            INSERT INTO related (pword, cword, score, basescore) VALUES ('萊', '姆', 9, 0);
+            INSERT INTO related (pword, cword, score, basescore) VALUES ('萊', '加', 0, 0);
+            DELETE FROM im WHERE code = 'custom';
+            INSERT INTO im (code, title, desc) VALUES ('custom', 'name', '我的輸入法');
+            """, in: url)
+    }
+
+    /// A complete and valid lime.db of somebody else.
+    private func otherLimeDatabase(version: Int? = nil) throws -> Data {
+        let live = root.appendingPathComponent("\(UUID().uuidString).db")
+        let copy = root.appendingPathComponent("\(UUID().uuidString).db")
+        let datasource = try LimeIME.LimeDB(path: live.path)
+        datasource.addOrUpdateMappingRecord("custom", "other", "別", 1)
+        try datasource.exportDB(to: copy.path)
+        try datasource.closeForReplacement()
+        if let version { try execute("PRAGMA user_version = \(version)", in: copy) }
+        return try Data(contentsOf: copy)
+    }
+
+    private func mappingDatabase() throws -> Data {
+        try database("\(UUID().uuidString).db", """
+            CREATE TABLE custom (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT,
+                                 related TEXT, score INTEGER, basescore INTEGER);
+            CREATE TABLE im (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, title TEXT, desc TEXT,
+                             keyboard TEXT, disable BOOLEAN, selkey TEXT, endkey TEXT, spacestyle TEXT);
+            INSERT INTO custom (code, word, score, basescore) VALUES ('abc', '新', 0, 1);
+            INSERT INTO im (code, title, desc) VALUES ('custom', 'name', '新表');
+            """)
+    }
+
+    private func relatedDatabase(columns: String, _ insert: String = "") throws -> Data {
+        try database("\(UUID().uuidString).db", """
+            CREATE TABLE related (_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT, \(columns));
+            \(insert)
+            """)
+    }
+
+    private func database(_ name: String, _ sql: String) throws -> Data {
+        let url = root.appendingPathComponent(name)
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.write { try $0.execute(sql: sql) }
+        try queue.close()
+        return try Data(contentsOf: url)
+    }
+
+    private func execute(_ sql: String, in url: URL) throws {
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.write { try $0.execute(sql: sql) }
+        try queue.close()
+    }
+
+    /// Reads the file itself, so a lost lime.db cannot hide behind an open connection.
+    private func strings(_ sql: String, in url: URL) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return ["no file \(url.lastPathComponent)"] }
+        let queue = try DatabaseQueue(path: url.path)
+        defer { try? queue.close() }
+        return try queue.read { try String.fetchAll($0, sql: sql) }
+    }
+
+    private func tableRows(_ url: URL) throws -> [String] {
+        try strings("SELECT code || '|' || word || '|' || score FROM custom ORDER BY code", in: url)
+    }
+
+    private func relatedRows(_ url: URL) throws -> [String] {
+        try strings("SELECT pword || cword || '|' || score FROM related ORDER BY pword, cword", in: url).sorted()
+    }
+
+    private func file(_ name: String, _ content: Data) throws -> URL {
+        let url = root.appendingPathComponent(name)
+        try Data(content).write(to: url)
+        return url
+    }
+
+    /// Entries are stored without compression, so that a changed byte is only a wrong checksum.
+    private func zip(_ name: String, _ entries: [(String, Data)]) throws -> URL {
+        let url = root.appendingPathComponent(name)
+        let archive = try Archive(url: url, accessMode: .create)
+        for (path, content) in entries {
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(content.count),
+                                 compressionMethod: .none) { position, size in
+                content.subdata(in: Int(position)..<Int(position) + size)
+            }
+        }
+        return url
+    }
+
+    private func flipByteInFirstEntry(of zip: URL, entry: String, offset: Int) throws {
+        var data = try Data(contentsOf: zip)
+        data[30 + entry.utf8.count + offset] ^= 0x55
+        try data.write(to: zip)
+    }
+
+    private func noise(_ count: Int) -> Data {
+        var value: UInt32 = 1
+        return Data((0..<count).map { _ in
+            value = value &* 1_664_525 &+ 1_013_904_223
+            return UInt8(truncatingIfNeeded: value >> 16)
+        })
+    }
+
+    private func withFileSizeLimit(_ bytes: UInt64, _ body: () throws -> Void) throws {
+        var old = rlimit()
+        XCTAssertEqual(getrlimit(RLIMIT_FSIZE, &old), 0)
+        let oldHandler = signal(SIGXFSZ, SIG_IGN)
+        var limited = old
+        limited.rlim_cur = rlim_t(bytes)
+        XCTAssertEqual(setrlimit(RLIMIT_FSIZE, &limited), 0)
+        defer {
+            setrlimit(RLIMIT_FSIZE, &old)
+            signal(SIGXFSZ, oldHandler)
+        }
+        try body()
+    }
+}
+
+// MARK: - A move that fails
+
+/// Lets `FileManager.moveItem` to one file fail as if the disk were full.
+private enum FailingMove {
+    nonisolated(unsafe) static var target: String?
+
+    static func whileMoving<T>(to url: URL, _ body: () async -> T) async -> T {
+        exchange()
+        target = url.standardizedFileURL.path
+        let result = await body()
+        target = nil
+        exchange()
+        return result
+    }
+
+    private static func exchange() {
+        let original = class_getInstanceMethod(FileManager.self, NSSelectorFromString("moveItemAtURL:toURL:error:"))
+        let failing = class_getInstanceMethod(FileManager.self, #selector(FileManager.dataSafetyMoveItem(at:to:)))
+        guard let original, let failing else { return XCTFail("moveItem not found") }
+        method_exchangeImplementations(original, failing)
+    }
+}
+
+private extension FileManager {
+    @objc(dataSafetyMoveItemAtURL:toURL:error:)
+    dynamic func dataSafetyMoveItem(at source: URL, to destination: URL) throws {
+        // Only the new file fails. Putting the old file back must work.
+        if destination.standardizedFileURL.path == FailingMove.target, source.lastPathComponent.contains("tmp") {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        try dataSafetyMoveItem(at: source, to: destination)
+    }
+}

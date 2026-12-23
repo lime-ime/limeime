@@ -1,0 +1,862 @@
+package org.limeime;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.system.Os;
+import android.util.Log;
+
+import androidx.preference.PreferenceManager;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.junit.After;
+import org.junit.AfterClass;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.limeime.data.Mapping;
+import org.limeime.global.LIME;
+import org.limeime.global.LIMEUtilities;
+import org.limeime.global.PreferenceBackupAdapter;
+import org.limeime.limedb.LimeDB;
+import org.limeime.ui.controller.SetupImController;
+import org.limeime.ui.view.LIMESettingsView;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Restore, backup and import must not lose the data of the user, also when the file is damaged,
+ * incomplete or of the wrong kind. The number in a test name
+ * groups the tests of one fault.
+ *
+ * <p>Every test starts with a fresh default lime.db plus a few rows "of the user". The lime.db
+ * that was on the device before is put back at the end.
+ */
+@RunWith(AndroidJUnit4.class)
+public class DataSafetyTest {
+
+    private static final String TABLE = LIME.DB_TABLE_CUSTOM;
+    private static final String RELATED = LIME.DB_TABLE_RELATED;
+    private static final String MAPPING_COLUMNS =
+            "(_id integer primary key autoincrement, code text, code3r text, word text,"
+                    + " related text, score integer, basescore integer)";
+    private static final String IM_COLUMNS =
+            "(_id integer primary key autoincrement, code text, title text, desc text,"
+                    + " keyboard text, disable boolean, selkey text, endkey text, spacestyle text)";
+
+    private static byte[] savedDatabase;
+
+    private Context context;
+    private DBServer server;
+    private LimeDB datasource;
+    private SetupImController controller;
+    private RecordingView view;
+    private File dir;
+
+    // ---------------------------------------------------------------- set up
+
+    @BeforeClass
+    public static void saveDatabase() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB datasource = DBServer.getInstance(context).datasource;
+        datasource.holdDBConnection();
+        datasource.close();
+        File live = context.getDatabasePath(LIME.DATABASE_NAME);
+        savedDatabase = live.exists() ? readFile(live) : null;
+        datasource.unHoldDBConnection();
+        datasource.openDBConnection(true);
+    }
+
+    @AfterClass
+    public static void putDatabaseBack() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        replaceLive(context, DBServer.getInstance(context).datasource, savedDatabase);
+        SearchServer.resetCache(true);
+    }
+
+    @Before
+    public void setUp() throws Exception {
+        context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        server = DBServer.getInstance(context);
+        datasource = server.datasource;
+        replaceLive(context, datasource, defaultDatabase());
+
+        datasource.addOrUpdateMappingRecord(TABLE, "zzq", "測試", 7);
+        datasource.setImConfig(TABLE, LIME.IM_FULL_NAME, "我的輸入法");
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("insert into related (pword, cword, score, basescore) values ('萊', '姆', 9, 0)");
+            // A pair that the user added in the editor and never picked.
+            db.execSQL("insert into related (pword, cword, score, basescore) values ('萊', '加', 0, 0)");
+        }
+        SearchServer.resetCache(true);
+
+        view = new RecordingView();
+        controller = new SetupImController(context, server, new SearchServer(context));
+        controller.setSettingsView(view);
+
+        dir = new File(context.getCacheDir(), "data-safety-" + SystemClock.elapsedRealtimeNanos());
+        assertTrue(dir.mkdirs());
+        assertUserDataComplete();
+    }
+
+    @After
+    public void tearDown() {
+        File[] files = dir.listFiles();
+        if (files != null) for (File file : files) assertTrue(file.delete());
+        assertTrue(dir.delete());
+    }
+
+    // ---------------------------------------------------------------- restore: faults 1, 2 and 4
+
+    @Test
+    public void restoreOfGoodBackupBringsTheDataBack() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        datasource.clearTable(TABLE);
+        datasource.clearTable(RELATED);
+
+        controller.performRestore(Uri.fromFile(backup));
+
+        assertUserDataComplete();
+        assertNoError();
+    }
+
+    @Test
+    public void fault1_restoreThatBreaksHalfWayKeepsTheOldData() throws Exception {
+        // The read fails on the checksum when the entry has already been written: the same moment
+        // as a full disk or a process that is killed half way.
+        File backup = zip("damaged.zip", "databases/lime.db", defaultDatabase());
+        flipByteInFirstEntry(backup, "databases/lime.db", 200_000);
+
+        assertRestoreRefused(backup);
+    }
+
+    @Test
+    public void fault1_restoreOfCutOffZipKeepsTheOldData() throws Exception {
+        byte[] whole = readFile(zip("whole.zip", "databases/lime.db", defaultDatabase()));
+        assertRestoreRefused(file("cut.zip", Arrays.copyOf(whole, whole.length / 2)));
+    }
+
+    @Test
+    public void fault2_restoreOfZipWithoutDatabaseKeepsTheOldData() throws Exception {
+        assertRestoreRefused(zip("other.zip", "readme.txt", text("hello")));
+        assertRestoreRefused(zip("similar-name.zip", "databases/notlime.db", defaultDatabase()));
+    }
+
+    @Test
+    public void fault2_restoreOfDatabaseOfAnotherAppKeepsTheOldData() throws Exception {
+        File foreign = database("foreign.db", 1, "create table notes (_id integer primary key, body text)",
+                "insert into notes (body) values (hex(randomblob(20000)))");
+        assertTrue("must be over the size at which LIME copies the default db", foreign.length() > 10_000);
+        assertRestoreRefused(zip("foreign.zip", "databases/lime.db", readFile(foreign)));
+    }
+
+    @Test
+    public void fault2_restoreOfVerySmallDatabaseKeepsTheOldData() throws Exception {
+        assertRestoreRefused(zip("empty.zip", "databases/lime.db", new byte[0]));
+        File small = database("small.db", 105);
+        assertTrue(small.length() < 10_000);
+        assertRestoreRefused(zip("small.zip", "databases/lime.db", readFile(small)));
+    }
+
+    @Test
+    public void fault2_restoreOfFileThatIsNoDatabaseKeepsTheOldData() throws Exception {
+        assertRestoreRefused(zip("text.zip", "databases/lime.db", noise(20_000)));
+    }
+
+    @Test
+    public void fault2_restoreOfDamagedDatabaseKeepsTheOldData() throws Exception {
+        byte[] bytes = defaultDatabase();
+        // Keep the header and schema, destroy pages in the middle.
+        System.arraycopy(noise(400_000), 0, bytes, 400_000, 400_000);
+        assertRestoreRefused(zip("pages.zip", "databases/lime.db", bytes));
+    }
+
+    @Test
+    public void fault4_restoreOfNewerDatabaseVersionIsRefused() throws Exception {
+        File newer = file("newer.db", defaultDatabase());
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(newer.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.setVersion(106);
+        }
+        assertRestoreRefused(zip("newer.zip", "databases/lime.db", readFile(newer)));
+    }
+
+    // ---------------------------------------------------------------- import: faults 5 and 6
+
+    @Test
+    public void importOfGoodTableReplacesTheTable() throws Exception {
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, false);
+
+        assertEquals(Collections.singletonList("abc|新|0"),
+                rows("select code || '|' || word || '|' || score from custom"));
+        assertEquals(Collections.singletonList("新表"),
+                rows("select desc from im where code='custom' and title='name'"));
+        assertRelatedOfUserComplete();
+        assertNoError();
+    }
+
+    @Test
+    public void importOfGoodTableKeepsTheLearnedWords() throws Exception {
+        controller.importZippedDb(zip("good.limedb", "custom.db", goodMappingDatabase()), TABLE, true);
+
+        assertEquals(Arrays.asList("abc|新", "zzq|測試"),
+                rows("select code || '|' || word from custom order by code"));
+        assertNoError();
+    }
+
+    @Test
+    public void fault5_importWithoutTheTableKeepsTheOldTable() throws Exception {
+        File foreign = database("foreign.db", 1, "create table notes (_id integer primary key, body text)");
+        assertImportRefused(zip("foreign.limedb", "custom.db", readFile(foreign)), TABLE);
+    }
+
+    @Test
+    public void fault5_importOfEmptyTableKeepsTheOldTable() throws Exception {
+        File empty = database("empty.db", 105, "create table custom " + MAPPING_COLUMNS,
+                "create table im " + IM_COLUMNS);
+        assertImportRefused(zip("empty.limedb", "custom.db", readFile(empty)), TABLE);
+    }
+
+    @Test
+    public void fault5_importOfZipWithWrongChecksumKeepsTheOldTable() throws Exception {
+        File damaged = zip("damaged.limedb", "custom.db", goodMappingDatabase());
+        flipByteInFirstEntry(damaged, "custom.db", 5_000);
+        assertImportRefused(damaged, TABLE);
+    }
+
+    /** The worst case: Android's default handler can delete all of lime.db after a failed ATTACH. */
+    @Test
+    public void fault5b_importOfFileThatIsNoDatabaseKeepsAllOfTheOldData() throws Exception {
+        assertOtherTablesSurvive(zip("noise.limedb", "custom.db", noise(20_000)), TABLE);
+    }
+
+    @Test
+    public void fault5b_importOfRelatedThatIsNoDatabaseKeepsAllOfTheOldData() throws Exception {
+        assertOtherTablesSurvive(zip("noise.limedb", "related.db", noise(20_000)), RELATED);
+    }
+
+    /** The checksum is right and the header is intact, but the rest of the file is missing. */
+    @Test
+    public void fault5b_importOfCutOffDatabaseKeepsAllOfTheOldData() throws Exception {
+        byte[] cut = Arrays.copyOf(defaultDatabase(), 100_000);
+        assertOtherTablesSurvive(zip("cut.limedb", "custom.db", cut), TABLE);
+    }
+
+    @Test
+    public void fault5_importOfRelatedWithoutTheTableKeepsTheOldPairs() throws Exception {
+        assertImportRefused(zip("table.limedb", "custom.db", goodMappingDatabase()), RELATED);
+    }
+
+    @Test
+    public void fault5_importOfTextWithoutWordsKeepsTheOldTable() throws Exception {
+        assertTextImportRefused(file("empty.cin", new byte[0]));
+        assertTextImportRefused(file("noise.cin", new byte[4_000]));
+    }
+
+    @Test
+    public void fault5_importOfMissingTextKeepsTheOldTable() throws Exception {
+        assertTextImportRefused(new File(dir, "gone.cin"));
+    }
+
+    @Test
+    public void importOfGoodTextReplacesTheTable() throws Exception {
+        importText(file("good.cin", text("%gen_inp\n%ename good\n%cname 好\n%chardef begin\nabc 新\nabd 舊\n%chardef end\n")));
+
+        assertEquals(Arrays.asList("abc|新", "abd|舊"),
+                rows("select code || '|' || word from custom order by code"));
+        assertNoError();
+    }
+
+    @Test
+    public void fault6_importOfZipWithSeveralDatabasesIsRefused() throws Exception {
+        File several = new File(dir, "several.limedb");
+        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(several))) {
+            addEntry(out, "first.db", goodMappingDatabase());
+            addEntry(out, "second.db", goodMappingDatabase());
+        }
+        assertImportRefused(several, TABLE);
+    }
+
+    // ---------------------------------------------------------------- related words: faults 8 and 14
+
+    /** iOS writes basescore before score. The columns must be matched by name. */
+    @Test
+    public void fault8_importOfRelatedFromIosKeepsBothScoresApart() throws Exception {
+        importRelated(relatedDatabase("basescore integer, score integer",
+                "insert into related (pword, cword, score, basescore) values ('甲', '乙', 5, 100)"));
+
+        assertEquals(Collections.singletonList("5|100"),
+                rows("select score || '|' || basescore from related where pword='甲' and cword='乙'"));
+        assertNoError();
+    }
+
+    /** After the restore of an iOS backup the live tables have the iOS column order. */
+    @Test
+    public void fault8_exportFromDatabaseWithIosColumnOrderKeepsTheValues() throws Exception {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("drop table related");
+            db.execSQL("create table related (_id integer primary key autoincrement, pword text, cword text,"
+                    + " basescore integer default 0, score integer default 0)");
+            db.execSQL("insert into related (pword, cword, score, basescore) values ('甲', '乙', 5, 100)");
+            db.execSQL("drop table custom");
+            db.execSQL("create table custom (_id integer primary key autoincrement, code text, word text,"
+                    + " score integer default 0, basescore integer default 0, code3r text)");
+            db.execSQL("insert into custom (code, word, score, basescore) values ('zzq', '測試', 7, 3)");
+        }
+        datasource.openDBConnection(true);
+
+        File related = server.exportZippedDbRelated(new File(dir, "related.limedb"), null);
+        assertNotNull(related);
+        assertEquals(Collections.singletonList("5|100"), rows(unzipSingle(related),
+                "select score || '|' || basescore from related where pword='甲' and cword='乙'"));
+
+        File table = server.exportZippedDb(TABLE, new File(dir, "custom.limedb"), null);
+        assertNotNull(table);
+        assertEquals(Collections.singletonList("zzq|測試|7|3"), rows(unzipSingle(table),
+                "select code || '|' || word || '|' || score || '|' || basescore from custom"));
+    }
+
+    @Test
+    public void fault14_importOfRelatedKeepsLearnedAndAddedPairs() throws Exception {
+        importRelated(relatedDatabase("score integer, basescore integer",
+                "insert into related (pword, cword, score, basescore) values ('甲', '乙', 0, 100)",
+                // The user picked this pair more often than the file says.
+                "insert into related (pword, cword, score, basescore) values ('萊', '姆', 2, 50)"));
+
+        assertEquals(Arrays.asList("甲乙|0|100", "萊加|0|0", "萊姆|9|50"),
+                rows("select pword || cword || '|' || score || '|' || basescore from related"
+                        + " where pword in ('甲', '萊') order by pword || cword"));
+        // Words of LIME itself that the user never picked are replaced, not mixed with the file.
+        assertEquals(3, Integer.parseInt(rows("select count(*) from related").get(0)));
+        assertNoError();
+    }
+
+    @Test
+    public void fault14_importOfDefaultRelatedKeepsLearnedPairs() throws Exception {
+        controller.importDbDefaultRelated();
+        settle();
+
+        assertRelatedOfUserComplete();
+        assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
+        assertNoError();
+    }
+
+    // ---------------------------------------------------------------- 匯入預設字庫 with the new related table
+
+    /*
+     * The words after 符. OLD has the numbers of the table that LIME released since 2015. NEW is made up:
+     * the new table has another scale, so a number of one table has no meaning in the other.
+     */
+    private static final Object[][] OLD = {
+            {"合", 6}, {"號", 5}, {"碼", 4}, {"咒", 3}, {"拉迪沃斯托克", 2}, {"號消費論", 1}};
+    private static final Object[][] NEW = {
+            {"合", 900}, {"號", 700}, {"甲", 500}, {"碼", 300}, {"乙", 200}, {"咒", 100}};
+
+    /** A later LIME would take a pair that kept its old number for an edit of the user. */
+    @Test
+    public void defaultRelated_pairWithTheOldNumberGetsTheNewNumber() throws Exception {
+        putRelated("符", OLD);
+        // The released table has this pair two times.
+        putRelated("回", new Object[][]{{"來", 97}, {"來", 27}});
+        setRelated("號", "score=2");
+
+        for (int i = 0; i < 2; i++) {
+            importNewDefaultRelated();
+
+            assertEquals("score and number", Arrays.asList(
+                    "合|0|900", "號|2|700", "甲|0|500", "碼|0|300", "乙|0|200", "咒|0|100"), newPairs());
+            assertEquals(Collections.singletonList("800"),
+                    rows("select basescore from related where pword='回' and cword='來'"));
+        }
+    }
+
+    @Test
+    public void defaultRelated_pairWithANumberOfTheUserKeepsItsPlace() throws Exception {
+        putRelated("符", OLD);
+        setRelated("咒", "basescore=9, score=2");
+        setRelated("合", "basescore=1");
+
+        importNewDefaultRelated();
+
+        assertEditsKeptTheirPlace();
+        // The same again must not change anything.
+        importNewDefaultRelated();
+        assertEditsKeptTheirPlace();
+    }
+
+    private void assertEditsKeptTheirPlace() {
+        assertEquals("first stays first, last stays last",
+                Arrays.asList("咒", "號", "甲", "碼", "乙", "合"), newPairsInOrder());
+        assertEquals("the other pairs get the new number", Arrays.asList("700", "500", "300", "200"),
+                rows("select basescore from related where pword='符' and cword in ('號', '甲', '碼', '乙')"
+                        + " order by basescore desc"));
+        assertEquals("the uses stay", Collections.singletonList("2"),
+                rows("select score from related where pword='符' and cword='咒'"));
+        // Only a number that no supplied table has for the pair shows a later LIME that it is an edit.
+        assertEquals(Collections.singletonList("0"), rows("select count(*) from related where pword='符'"
+                + " and ((cword='咒' and basescore in (3, 100)) or (cword='合' and basescore in (6, 900)))"));
+    }
+
+    @Test
+    public void defaultRelated_mixOfOldAndNewPairs() throws Exception {
+        putRelated("符", new Object[][]{
+                {"合", 900}, {"甲", 500}, {"碼", 300},       // new
+                {"號", 5}, {"咒", 3},                        // released
+                {"乙", 600}});                               // from the user, who saw it in the second place
+        setRelated("咒", "score=4");
+
+        importNewDefaultRelated();
+
+        assertEquals(Arrays.asList("合", "乙", "號", "甲", "碼", "咒"), newPairsInOrder());
+        assertEquals("score and number", Arrays.asList(
+                "合|0|900", "號|0|700", "甲|0|500", "碼|0|300", "咒|4|100"),
+                rows("select cword || '|' || score || '|' || basescore from related"
+                        + " where pword='符' and cword<>'乙' and cword in " + NEW_WORDS + " order by basescore desc"));
+    }
+
+    /*
+     * The number of an edited pair must not be a number that the released or the new table has for this
+     * pair: a later LIME would take the pair for a supplied one. The released numbers here are
+     * 合 6, 號 5, 碼 4 and 咒 3. Each list below is the complete result, from the first word to the last.
+     */
+
+    @Test
+    public void editedRelated_calculatedNumberIsTheReleasedOne() throws Exception {
+        // One above 合 is 3, the released number of 咒.
+        assertNumbers(new Object[][]{{"咒", 9}, {"合", 6}, {"號", 5}},
+                new Object[][]{{"合", 2}, {"號", 1}, {"咒", 40}},
+                "咒|4", "合|2", "號|1");
+        // One below 碼 is 6, the released number of 合. The user moved 合 down, so the next one is lower.
+        assertNumbers(new Object[][]{{"號", 5}, {"碼", 4}, {"合", 1}},
+                new Object[][]{{"號", 10}, {"碼", 7}, {"合", 20}},
+                "號|10", "碼|7", "合|5");
+    }
+
+    @Test
+    public void editedRelated_calculatedNumberIsTheNewOne() throws Exception {
+        // One above 合 is 21.
+        assertNumbers(new Object[][]{{"咒", 9}, {"合", 6}, {"號", 5}},
+                new Object[][]{{"合", 20}, {"號", 10}, {"咒", 21}},
+                "咒|22", "合|20", "號|10");
+        // A pair that the user moved down does not go above its new number, and it cannot have this number.
+        assertNumbers(new Object[][]{{"號", 5}, {"碼", 4}, {"合", 1}},
+                new Object[][]{{"號", 10}, {"碼", 8}, {"合", 3}},
+                "號|10", "碼|8", "合|2");
+    }
+
+    @Test
+    public void editedRelated_nextNumberIsTakenToo() throws Exception {
+        // Between 合 and 碼: 3 is the released number of 咒, and 4 the new one.
+        assertNumbers(new Object[][]{{"合", 6}, {"咒", 5}, {"碼", 4}},
+                new Object[][]{{"合", 8}, {"碼", 2}, {"咒", 4}},
+                "合|8", "咒|5", "碼|2");
+        // Only 3 is between them, and 4 belongs to 合. The nearest free number is one place higher.
+        assertNumbers(new Object[][]{{"合", 6}, {"咒", 5}, {"碼", 4}},
+                new Object[][]{{"合", 4}, {"碼", 2}, {"咒", 30}},
+                "咒|5", "合|4", "碼|2");
+        // Two edits: 碼 cannot have 3 (new) or 4 (released), and 咒 must stay before it.
+        assertNumbers(new Object[][]{{"咒", 9}, {"碼", 8}, {"合", 6}, {"號", 5}},
+                new Object[][]{{"合", 2}, {"號", 1}, {"碼", 3}, {"咒", 40}},
+                "咒|6", "碼|5", "合|2", "號|1");
+    }
+
+    /** An edited pair that only the released table has (its number is 2), and a pair that the user added. */
+    @Test
+    public void editedRelated_pairThatTheNewTableDoesNotHaveKeepsItsPlace() throws Exception {
+        assertNumbers(new Object[][]{{"拉迪沃斯托克", 9}, {"水", 8}, {"合", 6}, {"號", 5}},
+                new Object[][]{{"合", 90}, {"號", 70}},
+                "拉迪沃斯托克|92", "水|91", "合|90", "號|70");
+    }
+
+    private void assertNumbers(Object[][] before, Object[][] supplied, String... expected) throws Exception {
+        putRelated("符", before);
+        for (String time : new String[]{"first import", "second import"}) {
+            importDefaultRelated(supplied);
+            assertEquals(time, Arrays.asList(expected), rows("select cword || '|' || basescore from related"
+                    + " where pword='符' order by basescore desc, _id"));
+        }
+    }
+
+    private static final String NEW_WORDS = "('合', '號', '甲', '碼', '乙', '咒')";
+
+    private List<String> newPairs() {
+        return rows("select cword || '|' || score || '|' || basescore from related where pword='符' and cword in "
+                + NEW_WORDS + " order by basescore desc");
+    }
+
+    private List<String> newPairsInOrder() {
+        return rows("select cword from related where pword='符' and cword in " + NEW_WORDS
+                + " order by basescore desc");
+    }
+
+    /** Puts these pairs in the place of all pairs with this first word. */
+    private void putRelated(String first, Object[][] pairs) {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("delete from related where pword=?", new Object[]{first});
+            for (Object[] pair : pairs) {
+                db.execSQL("insert into related (pword, cword, score, basescore) values (?, ?, 0, ?)",
+                        new Object[]{first, pair[0], pair[1]});
+            }
+        }
+    }
+
+    private void setRelated(String second, String values) {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("update related set " + values + " where pword='符' and cword=?", new Object[]{second});
+        }
+    }
+
+    /** The button gives the default database to the same method. The file here has only a few pairs of it. */
+    private void importNewDefaultRelated() throws Exception {
+        importDefaultRelated(NEW, "insert into related (pword, cword, score, basescore) values ('回', '來', 0, 800)");
+    }
+
+    private void importDefaultRelated(Object[][] pairs, String... more) throws Exception {
+        List<String> inserts = new ArrayList<>(Arrays.asList(more));
+        for (Object[] pair : pairs) {
+            inserts.add("insert into related (pword, cword, score, basescore) values ('符', '"
+                    + pair[0] + "', 0, " + pair[1] + ")");
+        }
+        server.importDbRelated(file("default" + SystemClock.elapsedRealtimeNanos() + ".db",
+                relatedDatabase("score integer default 0 not null, basescore integer default 0",
+                        inserts.toArray(new String[0]))));
+    }
+
+    // ---------------------------------------------------------------- fault 9: only to report
+
+    /** Runs only with {@code -e dataSafetyReportOnly true}: it shows a fault that is not in this work. */
+    @Test
+    public void fault9_backupOfSettingsHasTheActiveInputMethods() throws Exception {
+        Assume.assumeTrue("true".equals(
+                InstrumentationRegistry.getArguments().getString("dataSafetyReportOnly")));
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String before = prefs.getString("keyboard_list", null);
+        try {
+            assertTrue(prefs.edit().putString("keyboard_list", "custom;phonetic").commit());
+            byte[] manifest = PreferenceBackupAdapter.exportManifestBytes(context);
+            assertTrue(prefs.edit().remove("keyboard_list").commit());
+
+            assertTrue(PreferenceBackupAdapter.restoreManifest(context, new ByteArrayInputStream(manifest)));
+
+            assertEquals("custom;phonetic", prefs.getString("keyboard_list", null));
+        } finally {
+            prefs.edit().putString("keyboard_list", before).commit();
+        }
+    }
+
+    // ---------------------------------------------------------------- what must be true after a refusal
+
+    private void assertRestoreRefused(File backup) {
+        view.clear();
+        boolean refused = false;
+        try {
+            controller.performRestore(Uri.fromFile(backup));
+        } catch (Exception expected) {
+            refused = true;
+        }
+        settle();
+        assertUserDataComplete();
+        assertTrue(backup.getName() + ": the user must see an error", refused && !view.errors.isEmpty());
+        assertNoSuccessMessage();
+    }
+
+    private void assertImportRefused(File source, String table) {
+        view.clear();
+        controller.importZippedDb(source, table, false);
+        settle();
+        assertUserDataComplete();
+        assertFalse(source.getName() + ": the user must see an error", view.errors.isEmpty());
+        assertNoSuccessMessage();
+    }
+
+    /**
+     * Looks first at data that has nothing to do with the import. So a failure says if only the chosen
+     * table is lost or all of lime.db. The log line is the proof: another inode is another file.
+     */
+    private void assertOtherTablesSurvive(File source, String table) throws Exception {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("insert into dayi (code, word, score) values ('zzq', '別表', 3)");
+        }
+        long before = Os.stat(liveFile().getPath()).st_ino;
+        view.clear();
+        controller.importZippedDb(source, table, false);
+        settle();
+
+        String state = "inode before=" + before
+                + ", after=" + (liveFile().exists() ? Os.stat(liveFile().getPath()).st_ino : "no file")
+                + ", dayi=" + rows("select word from dayi where code='zzq'")
+                + ", custom=" + rows("select word from custom where code='zzq'")
+                + ", related=" + rows("select cword from related where pword='萊' and cword in ('姆', '加')")
+                + ", errors=" + view.errors + ", messages=" + view.messages;
+        Log.i("DataSafetyTest", source.getName() + " into " + table + ": " + state);
+
+        assertEquals("a table that was not imported is lost, so all of lime.db is lost: " + state,
+                Collections.singletonList("別表"), rows("select word from dayi where code='zzq'"));
+        assertUserDataComplete();
+        assertFalse("the user must see an error", view.errors.isEmpty());
+        assertNoSuccessMessage();
+    }
+
+    private void assertTextImportRefused(File source) {
+        importText(source);
+        assertUserDataComplete();
+        assertFalse(source.getName() + ": the user must see an error", view.errors.isEmpty());
+        assertNoSuccessMessage();
+    }
+
+    private void assertUserDataComplete() {
+        assertEquals("the table of the user", Collections.singletonList("zzq|測試|7"),
+                rows("select code || '|' || word || '|' || score from custom"));
+        assertEquals("the name of the table", Collections.singletonList("我的輸入法"),
+                rows("select desc from im where code='custom' and title='name'"));
+        assertRelatedOfUserComplete();
+        assertEquals("105", rows("pragma user_version").get(0));
+
+        // The keyboard uses the same connection as the settings.
+        datasource.setTableName(TABLE);
+        boolean found = false;
+        List<Mapping> candidates = datasource.getMappingByCode("zzq", true, false);
+        if (candidates != null) for (Mapping mapping : candidates) found |= "測試".equals(mapping.getWord());
+        assertTrue("the keyboard must still find the word", found);
+    }
+
+    private void assertRelatedOfUserComplete() {
+        assertEquals("the related words of the user", Arrays.asList("加|0", "姆|9"),
+                rows("select cword || '|' || score from related where pword='萊' and cword in ('姆', '加')"
+                        + " order by cword"));
+    }
+
+    private void assertNoError() {
+        settle();
+        assertTrue("no error expected: " + view.errors, view.errors.isEmpty());
+    }
+
+    private void assertNoSuccessMessage() {
+        String success = context.getString(R.string.setup_im_import_complete);
+        assertFalse("no success message after a refusal", view.messages.contains(success));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private void importRelated(byte[] database) throws IOException {
+        controller.importZippedDb(zip("related.limedb", "related.db", database), RELATED, false);
+        settle();
+    }
+
+    /** The text import works in its own thread, and the end shows as hidden progress. */
+    private void importText(File source) {
+        view.clear();
+        controller.importTxtTable(source, TABLE, false);
+        long end = SystemClock.elapsedRealtime() + 20_000;
+        while (view.hidden == 0 && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
+        assertTrue("the text import must end", view.hidden > 0);
+        SystemClock.sleep(300);
+        settle();
+    }
+
+    private void settle() {
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+
+    private byte[] goodMappingDatabase() {
+        return readQuietly(database("good" + SystemClock.elapsedRealtimeNanos() + ".db", 105,
+                "create table custom " + MAPPING_COLUMNS,
+                "create table im " + IM_COLUMNS,
+                "insert into custom (code, word, score, basescore) values ('abc', '新', 0, 1)",
+                "insert into im (code, title, desc) values ('custom', 'name', '新表')"));
+    }
+
+    private byte[] relatedDatabase(String scoreColumns, String... inserts) {
+        List<String> sql = new ArrayList<>();
+        sql.add("create table related (_id integer primary key autoincrement, pword text, cword text, "
+                + scoreColumns + ")");
+        sql.addAll(Arrays.asList(inserts));
+        return readQuietly(database("related" + SystemClock.elapsedRealtimeNanos() + ".db", 105,
+                sql.toArray(new String[0])));
+    }
+
+    private File database(String name, int version, String... statements) {
+        File file = new File(dir, name);
+        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            // Android adds a journal beside the file; one plain file is what a user has.
+            for (String sql : statements) db.execSQL(sql);
+            db.setVersion(version);
+        }
+        return file;
+    }
+
+    private byte[] defaultDatabase() throws IOException {
+        try (InputStream input = context.getResources().openRawResource(R.raw.lime)) {
+            return readAll(input);
+        }
+    }
+
+    private static void replaceLive(Context context, LimeDB datasource, byte[] content) throws IOException {
+        datasource.holdDBConnection();
+        datasource.close();
+        File live = context.getDatabasePath(LIME.DATABASE_NAME);
+        for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) {
+            File file = new File(live.getPath() + suffix);
+            if (file.exists()) assertTrue(file.delete());
+        }
+        if (content != null) write(live, content);
+        datasource.unHoldDBConnection();
+        assertTrue(datasource.openDBConnection(true));
+        datasource.ensureCurrentDatabase();
+    }
+
+    private File liveFile() {
+        return context.getDatabasePath(LIME.DATABASE_NAME);
+    }
+
+    private SQLiteDatabase openLive() {
+        return SQLiteDatabase.openDatabase(liveFile().getPath(), null,
+                SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS, damaged -> { });
+    }
+
+    /** Reads the file itself, so a lost lime.db cannot hide behind an open connection. */
+    private List<String> rows(String sql) {
+        return rows(liveFile(), sql);
+    }
+
+    private static List<String> rows(File file, String sql) {
+        List<String> result = new ArrayList<>();
+        if (!file.exists()) return Collections.singletonList("no file " + file.getName());
+        // The empty handler keeps this test from deleting a damaged file itself.
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
+                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS, damaged -> { });
+             Cursor cursor = db.rawQuery(sql, null)) {
+            while (cursor.moveToNext()) result.add(cursor.getString(0));
+        }
+        return result;
+    }
+
+    private File unzipSingle(File zip) throws IOException {
+        try (ZipFile input = new ZipFile(zip)) {
+            assertEquals(1, input.size());
+            try (InputStream entry = input.getInputStream(input.entries().nextElement())) {
+                return file("unzipped" + SystemClock.elapsedRealtimeNanos() + ".db", readAll(entry));
+            }
+        }
+    }
+
+    private File file(String name, byte[] content) throws IOException {
+        File file = new File(dir, name);
+        write(file, content);
+        return file;
+    }
+
+    private File zip(String name, String entry, byte[] content) throws IOException {
+        File file = new File(dir, name);
+        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(file))) {
+            addEntry(out, entry, content);
+        }
+        return file;
+    }
+
+    /** Stored without compression, so that a changed byte is a wrong checksum and nothing else. */
+    private static void addEntry(ZipOutputStream out, String name, byte[] content) throws IOException {
+        CRC32 crc = new CRC32();
+        crc.update(content);
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(content.length);
+        entry.setCompressedSize(content.length);
+        entry.setCrc(crc.getValue());
+        out.putNextEntry(entry);
+        out.write(content);
+        out.closeEntry();
+    }
+
+    private static void flipByteInFirstEntry(File zip, String entry, int offset) throws IOException {
+        byte[] bytes = readFile(zip);
+        int position = 30 + entry.getBytes(StandardCharsets.UTF_8).length + offset;
+        bytes[position] ^= 0x55;
+        write(zip, bytes);
+    }
+
+    private static byte[] noise(int size) {
+        byte[] bytes = new byte[size];
+        new java.util.Random(1).nextBytes(bytes);
+        return bytes;
+    }
+
+    private static byte[] text(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readQuietly(File file) {
+        try {
+            return readFile(file);
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static byte[] readFile(File file) throws IOException {
+        try (InputStream input = new FileInputStream(file)) {
+            return readAll(input);
+        }
+    }
+
+    private static byte[] readAll(InputStream input) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[64 * 1024];
+        int count;
+        while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
+        return out.toByteArray();
+    }
+
+    private static void write(File file, byte[] content) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(content);
+        }
+    }
+
+    /** Keeps what the user would see. */
+    private static class RecordingView implements LIMESettingsView {
+        final List<String> errors = Collections.synchronizedList(new ArrayList<>());
+        final List<String> messages = Collections.synchronizedList(new ArrayList<>());
+        volatile int hidden;
+
+        void clear() {
+            errors.clear();
+            messages.clear();
+            hidden = 0;
+        }
+
+        @Override public void onError(String message) { errors.add(message); }
+        @Override public void showToast(String message, int duration) { messages.add(message); }
+        @Override public void onProgress(int percentage, String status) { messages.add(status); }
+        @Override public void showProgress(String message) { }
+        @Override public synchronized void hideProgress() { hidden++; }
+        @Override public void navigateToFragment(int position) { }
+        @Override public void finishActivity() { }
+    }
+}
