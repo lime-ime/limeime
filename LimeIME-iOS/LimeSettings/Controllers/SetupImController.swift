@@ -490,6 +490,7 @@ private func buildBackupArchive(server: DBServer, snapshotURL: URL) throws -> UR
         .appendingPathComponent("lime_backup_\(Int(Date().timeIntervalSince1970)).zip")
     try? FileManager.default.removeItem(at: zipURL)
 
+    try server.copyImList(intoBackup: snapshotURL)
     let archive = try Archive(url: zipURL, accessMode: .create)
     try archive.addEntry(with: DBServer.databaseName, fileURL: snapshotURL)
     if FileManager.default.fileExists(atPath: sharedPrefsURL.path) {
