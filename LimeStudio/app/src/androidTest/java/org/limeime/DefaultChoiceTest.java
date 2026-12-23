@@ -258,7 +258,6 @@ public class DefaultChoiceTest {
         Field prefetch = SearchServer.class.getDeclaredField("prefetchThread");
         prefetch.setAccessible(true);
         ((Thread) prefetch.get(null)).join();
-        type("array10", "1234", false);
         lookups.clear();
         assertTrue(server.getMappingByCode("12345", true, false).get(0).isDefaultChoice());
         server.keyToKeyname("12345");
