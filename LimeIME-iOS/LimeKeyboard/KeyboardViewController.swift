@@ -6314,6 +6314,10 @@ extension KeyboardViewController {
     /// Drive the real key handler for one primary code.
     func _testDriveKey(_ primaryCode: Int) { onKey(primaryCode: primaryCode) }
 
+    /// Pick a candidate, or only highlight it, as the strip does.
+    func _testPick(_ candidate: Mapping) { pickCandidateManually(candidate) }
+    func _testHighlight(_ candidate: Mapping) { selectedCandidate = candidate }
+
     /// Drive popup dispatch through the production route.
     func _testFirePopupKey(_ keyDef: KeyDef) { firePopupKey(keyDef) }
 
