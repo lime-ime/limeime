@@ -201,9 +201,16 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         navigationManager = new NavigationManager(this);
 
         // An import or restore may run already, started before the user turned the phone.
+        View cancel = findViewById(R.id.activity_progress_cancel);
+        cancel.setOnClickListener(v -> DataTask.cancel());
         DataTask.state().observe(this, state -> {
-            if (state.progress != null) showProgress(state.progress);
-            else hideProgress();
+            cancel.setVisibility(state.cancellable ? View.VISIBLE : View.GONE);
+            if (state.progress != null) {
+                showProgress(state.progress);
+            } else {
+                hideProgress();
+                setupImController.loadNavigationMenu(); // It is empty if this screen was made during the task.
+            }
         });
 
         // Set navigation callbacks to NavigationManager

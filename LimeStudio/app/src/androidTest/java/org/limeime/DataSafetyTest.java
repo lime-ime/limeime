@@ -49,6 +49,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1157,6 +1158,35 @@ public class DataSafetyTest {
             datasource.unHoldDBConnection();
         }
         assertUserDataComplete();
+    }
+
+    /** The server takes the connection and never answers. */
+    @Test
+    public void task_downloadThatHangsCanBeCancelled() throws Exception {
+        AtomicBoolean imported = new AtomicBoolean();
+        try (ServerSocket silent = new ServerSocket(0)) {
+            controller.downloadAndImportZippedDb(TABLE, "https://127.0.0.1:" + silent.getLocalPort() + "/x.limedb", false,
+                    () -> imported.set(true));
+            SystemClock.sleep(500);
+            assertTrue("the download must still wait", DataTask.isRunning());
+
+            DataTask.cancel();
+
+            assertFalse("the next task can start at once", controller.refuseIfBusy());
+        }
+        SystemClock.sleep(1_000);
+        settle();
+        assertFalse(imported.get());
+        assertNoError();
+        assertUserDataComplete();
+    }
+
+    @Test(timeout = 60_000)
+    public void task_downloadThatHangsEndsByItself() throws Exception {
+        try (ServerSocket silent = new ServerSocket(0)) {
+            assertNull(LIMEUtilities.downloadRemoteFile("https://127.0.0.1:" + silent.getLocalPort() + "/x.limedb",
+                    null, context.getCacheDir(), null, null));
+        }
     }
 
     @Test

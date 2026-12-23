@@ -569,6 +569,9 @@ public class LIMEUtilities {
 		try {
 			URL downloadUrl = new URL(url);
 			URLConnection conn = downloadUrl.openConnection();
+			// Without a limit, a server that does not answer blocks every import, backup and restore.
+			conn.setConnectTimeout(15_000);
+			conn.setReadTimeout(30_000);
 			conn.connect();
 			InputStream is = conn.getInputStream();
 			long remoteFileSize = conn.getContentLength();
