@@ -3832,6 +3832,88 @@ public class LimeDBTest {
         }
     }
 
+    /** 你 moves from su3 to ru3 in the list of the app. Input without tones must find it there. */
+    @Test(timeout = 5000)
+    public void editOfCodeWritesTonelessCode() {
+        LimeDB db = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(db));
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        sql.beginTransaction();
+        try {
+            for (String table : new String[]{"phonetic", "cj"}) {
+                // Shadow the installed table only for this transaction.
+                sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                        + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                sql.execSQL("INSERT INTO " + table + " VALUES (1,'su3','su','你',5,9,null), (2,'su3','su','妳',4,8,null)");
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put("code", "ru3");
+                values.put("word", "你");
+                values.put("score", 6);
+                assertEquals(1, db.updateRecord(table, values, "_id = ?", new String[]{"1"}));
+                assertEquals("the values of the caller stay", 3, values.size());
+            }
+            assertEquals("ru3|ru|你|6|9,su3|su|妳|4|8", mappingRows(sql, "phonetic"));
+            assertEquals("ru3|su|你|6|9,su3|su|妳|4|8", mappingRows(sql, "cj"));
+        } finally {
+            sql.endTransaction();
+        }
+    }
+
+    /** A .limedb file can have no toneless code, or the old one of an edited row. */
+    @Test(timeout = 10000)
+    public void importWritesTonelessCode() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        java.lang.reflect.Method copy = LimeDB.class.getDeclaredMethod("importMappingRowsFromAttachedSource",
+                android.database.sqlite.SQLiteDatabase.class, String.class, String.class);
+        copy.setAccessible(true);
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        for (boolean column : new boolean[]{true, false}) {
+            File file = new File(context.getCacheDir(), "toneless" + column + ".db");
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            try (android.database.sqlite.SQLiteDatabase source =
+                         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+                source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER"
+                        + (column ? ", code3r TEXT)" : ")"));
+                String[] old = {"'su'", "null", "''"};
+                String[] rows = {"1,'ru3','你',6,9", "2,'su3cl3','你好',5,8", "3,'ji ','窩',4,7"};
+                for (int i = 0; i < rows.length; i++) {
+                    source.execSQL("INSERT INTO custom VALUES (" + rows[i] + (column ? "," + old[i] + ")" : ")"));
+                }
+            }
+            sql.execSQL("ATTACH DATABASE ? AS sourceDB", new Object[]{file.getPath()});
+            try {
+                sql.beginTransaction();
+                try {
+                    for (String table : new String[]{"phonetic", "cj"}) {
+                        sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                                + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                        copy.invoke(db, sql, table, "custom");
+                    }
+                    assertEquals("ru3|ru|你|6|9,su3cl3|sucl|你好|5|8,ji |ji|窩|4|7", mappingRows(sql, "phonetic"));
+                    assertEquals(column ? "ru3|su|你|6|9,su3cl3|null|你好|5|8,ji ||窩|4|7"
+                            : "ru3|null|你|6|9,su3cl3|null|你好|5|8,ji |null|窩|4|7", mappingRows(sql, "cj"));
+                } finally {
+                    sql.endTransaction();
+                }
+            } finally {
+                sql.execSQL("DETACH DATABASE sourceDB");
+                android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            }
+        }
+    }
+
+    private static String mappingRows(android.database.sqlite.SQLiteDatabase sql, String table) {
+        List<String> rows = new ArrayList<>();
+        try (android.database.Cursor c = sql.rawQuery("SELECT code, code3r, word, score, basescore FROM " + table + " ORDER BY _id", null)) {
+            while (c.moveToNext()) {
+                rows.add(c.getString(0) + "|" + c.getString(1) + "|" + c.getString(2) + "|" + c.getInt(3) + "|" + c.getInt(4));
+            }
+        }
+        return String.join(",", rows);
+    }
+
     @Test(timeout = 5000)
     public void testLimeDBGetMappingByCodeWithPhoneticBranches() {
         // Test getMappingByCode with phonetic table specific branches
