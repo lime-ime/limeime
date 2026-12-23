@@ -2802,8 +2802,7 @@ final class LimeDBTest: XCTestCase {
                 }
             }
             try source.close()
-            try db.performTableLifecycleMutation(.replaceFromStaging(table: "phonetic", stagingDatabaseURL: file,
-                                                                     preserveLearning: false, publishImmediately: false))
+            try DBServer(_testDatasource: db).importFromAttachedDB(sourcePath: file.path, tableName: "phonetic", publish: false)
             XCTAssertEqual(try mappingRows("phonetic"), ["ru3|ru|你|6", "su3cl3|sucl|你好|5", "ji |ji|窩|4"])
         }
     }
