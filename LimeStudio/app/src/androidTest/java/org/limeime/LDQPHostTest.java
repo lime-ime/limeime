@@ -59,6 +59,8 @@ import org.limeime.keyboard.LIMEBaseKeyboard;
 import org.limeime.keyboard.LIMEKeyboardBaseView;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -91,6 +93,7 @@ public class LDQPHostTest {
     private static final String CAPTURES = "/data/local/tmp/ldqp-captures";
     private static int captures;
     private static String mode;
+    private static String table;
 
     private static Instrumentation instrumentation;
     private static UiAutomation automation;
@@ -170,6 +173,7 @@ public class LDQPHostTest {
     @After
     public void leaveField() throws Exception {
         shell("input keyevent KEYCODE_HOME");
+        restoreOtherTable();
     }
 
     /** Bugs 3, 4, 12, 22 and paths LD/QP: the pick takes only its own keys and both codes are saved. */
@@ -267,7 +271,7 @@ public class LDQPHostTest {
         assertEquals("你好", text());
         endInput();
         // Path 3 QP rows are deferred, so sc/你好 is intentionally absent.
-        expectCodes("sucl");
+        expectLearned("sucl/你好/1");
         for (boolean smart : new boolean[]{true, false}) {
             configure("phonetic", smart);
             for (String spelling : new String[]{"su3cl3", "sucl"}) {
@@ -279,7 +283,7 @@ public class LDQPHostTest {
                         spelling.equals("sucl") ? "ㄋㄧㄏㄠ" : "ㄋㄧˇㄏㄠˇ", readingLine());
             }
         }
-        expectCodes("sucl");
+        expectLearned("sucl/你好/1");
     }
 
     /** Bug 13 control: a repeated input still learns its phrase. */
@@ -293,7 +297,7 @@ public class LDQPHostTest {
         type("sucl");
         pick("你好");
         endInput();
-        expectCodes("sucl");
+        expectLearned("sucl/你好/1");
     }
 
     /** Bug 15: equal LD and QP codes are written once. */
@@ -348,7 +352,7 @@ public class LDQPHostTest {
         type("ne3hz3");
         pick("你好");
         endInput();
-        expectCodes("sucl");
+        expectLearned("sucl/你好/1");
         startSession();
         type("ne3hz3");
         assertEquals("ㄋㄧˇㄏㄠˇ", readingLine());
@@ -372,15 +376,195 @@ public class LDQPHostTest {
         pick("你好");
         assertEquals("你你好", text());
         endInput();
-        expectCodes("sucl");
+        expectLearned("sucl/你好/1");
+    }
+
+    /** Review 1: the phrase replaces the lists of the same input that this keyboard process already has. */
+    @Test(timeout = 90000)
+    public void learnedPhraseAppearsWithoutRestart() throws Exception {
+        for (String[] input : new String[][]{{"phonetic", "su3cl3", "sucl"}, {"eten", "ne3hz3", "nehz"}}) {
+            configure(input[0], false);
+            reset(new String[0][]);
+            startSession();
+            for (int i = 2; i >= 1; i--) {
+                type(input[i]);
+                assertFalse(candidates().toString(), candidates().contains("你好"));
+                if (i == 2) backspace(input[i].length());
+            }
+            pick("你");
+            pick("好");
+            endInput();
+            expectLearned("sc/你好/1", "sucl/你好/1");
+            openField();
+            for (int i = 1; i <= 2; i++) {
+                type(input[i]);
+                assertEquals(input[i], "你好", candidates().get(0));
+                backspace(input[i].length());
+            }
+            endInput();
+        }
+    }
+
+    /** Review 2: every way to cancel the rest of an input closes the open phrase, like Backspace does. */
+    @Test(timeout = 90000)
+    public void cancelledInputClosesPhrase() throws Exception {
+        for (String exit : new String[]{"dismiss", "back", "english"}) {
+            reset(new String[0][]);
+            startSession();
+            type("suclwu0");
+            pick("你");
+            if (exit.equals("dismiss")) touch(center(org.limeime.R.id.candidate_dismiss));
+            else if (exit.equals("back")) shell("input keyevent KEYCODE_BACK");
+            else tapKey(LIMEService.KEYCODE_SWITCH_TO_ENGLISH_MODE);
+            waitFor(exit, () -> readingLine().isEmpty());
+            settle();
+            record("cancel-" + exit);
+            if (exit.equals("english")) {
+                tapKey(LIMEService.KEYCODE_SWITCH_TO_IM_MODE);
+                settle();
+            }
+            String before = text();
+            type("wu0");
+            pick("天");
+            assertEquals(exit, before + "天", text());
+            endInput();
+            waitForScore("wu0", "天", 1);
+            expectLearned();
+        }
+    }
+
+    /** Review 2: a key that is no root of the table commits the first candidate and closes the phrase. */
+    @Test(timeout = 60000)
+    public void otherKeyClosesPhrase() throws Exception {
+        otherTable("cj", "cjnum", "ab", "明", "a", "日", "b", "月", "c", "金");
+        startSession();
+        type("abc");
+        pick("明");
+        assertEquals("明c", text());
+        tapKey('1');
+        waitFor("key 1", () -> text().endsWith("1"));
+        settle();
+        type("a");
+        pick("日");
+        endInput();
+        assertEquals(Collections.emptyList(), learned("cj"));
+    }
+
+    /** Review 5: EZ has one alias key, not two readings per key. A front pick keeps the rest, like on iOS. */
+    @Test(timeout = 60000)
+    public void ezFrontPickKeepsRest() throws Exception {
+        otherTable("ez", "ez", "vb", "好", "oy", "天");
+        startSession();
+        type("vboy");
+        pick("好");
+        assertEquals("好oy", text());
+        pick("天");
+        assertEquals("好天", text());
+        endInput();
+        waitFor("saved phrase", () -> !learned("ez").isEmpty());
+        assertEquals(Collections.singletonList("vboy/好天/1"), learned("ez"));
+    }
+
+    /** Review 3: the runtime phrase of ETEN takes its own keys only. */
+    @Test(timeout = 60000)
+    public void etenRuntimePhraseKeepsLaterKeys() throws Exception {
+        configure("eten", true);
+        db.execSQL("DELETE FROM phonetic WHERE word NOT IN ('你','好','天')");
+        startSession();
+        type("ne3hz3t");
+        pick("你好");
+        assertEquals("你好t", text());
+    }
+
+    /** Review 4: the first character stays if only a later one has a tone. */
+    @Test(timeout = 60000)
+    public void frontStaysWhenOnlyLaterToneIsTyped() throws Exception {
+        for (String[] input : new String[][]{{"suc3", "c3"}, {"sucl3", "cl3"}, {"sucl3wu0", "cl3wu0"}}) {
+            startSession();
+            type(input[0]);
+            pick("你");
+            assertEquals("你" + input[1], text());
+        }
+    }
+
+    /** Review 6: picking a runtime phrase raises its saved rows, and never lowers one. */
+    @Test(timeout = 60000)
+    public void runtimePickKeepsHigherScore() throws Exception {
+        reset(new String[][]{{"sc", "你好"}});
+        db.execSQL("UPDATE phonetic SET score=30 WHERE word='你好'");
+        startSession();
+        type("su3cl3");
+        pick("你好");
+        endInput();
+        expectLearned("sc/你好/30", "sucl/你好/1");
+    }
+
+    /** Owner reports 1 and 2, with the real 注音連打 dictionary: LD of 植物, then the whole phrase in one pick. */
+    @Test(timeout = 180000)
+    public void dictionaryPhraseTakesItsKeysAndFrontStays() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        startSession();
+        type("56j4");
+        assertTrue("植 is not in the first list: " + candidates(), candidates().contains("植"));
+        reveal("植");
+        pick("植");
+        assertEquals("植j4", text());
+        pick("物");
+        assertEquals("植物", text());
+        endInput();
+        expectScored("5j/植物/1");
+        openField();
+        for (String[] input : new String[][]{{"56j4", ""}, {"56j", ""}, {"56j4w", "w"}}) {
+            String before = text();
+            type(input[0]);
+            reveal("植物");
+            pick("植物");
+            assertEquals(input[0], before + "植物" + input[1], text());
+            backspace(input[1].length());
+        }
+    }
+
+    /** The main scenarios once more, with thousands of competing rows. */
+    @Test(timeout = 180000)
+    public void dictionaryMainScenarios() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        startSession();
+        type("su3cl3");
+        assertEquals("你好", candidates().get(0));
+        pick("你");
+        assertEquals("你cl3", text());
+        pick("好");
+        assertEquals("你好", text());
+        type("smc9");
+        pick("女");
+        assertEquals("你好女c9", text());
+        backspace(2);
+        type("sm3c96");
+        pick("女");
+        assertEquals("你好女女c96", text());
+        pick("孩");
+        endInput();
+        // The erased rest closed its phrase, so 女孩 is learned once.
+        expectScored("sc/你好/1", "sc/女孩/1", "smc9/女孩/1", "sucl/你好/1");
+        openField();
+        String before = text();
+        for (String spelling : new String[]{"su3cl3", "sucl", "su3cl", "sucl3"}) {
+            type(spelling);
+            pick("你好");
+            assertEquals(spelling, before + "你好", text());
+            before = text();
+        }
     }
 
     // Keyboard
 
     private static void configure(String layout, boolean smart) {
+        table = "phonetic";
         mode = layout + (smart ? "-smart" : "-plain");
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        assertTrue(prefs.edit().putString("phonetic_keyboard_type", layout).putString("keyboard_list", "phonetic")
+        assertTrue(prefs.edit().putString("phonetic_keyboard_type", layout).putString("keyboard_list", table)
                 .putBoolean("smart_chinese_input", smart).putBoolean("learn_phrase", true)
                 .putBoolean("candidate_suggestion", true).putString("similiar_list", "20").commit());
         assertEquals(layout, prefs.getString("phonetic_keyboard_type", null));
@@ -398,6 +582,11 @@ public class LDQPHostTest {
         new SearchServer(context).initialCache();
         shell("ime enable " + IME);
         shell("ime set " + IME);
+        openField();
+    }
+
+    /** A new client in the same keyboard process, with every cache as the last input left it. */
+    private static void openField() throws Exception {
         shell("am start -W -f 0x10008000 -n " + CLIENT);
         waitFor("client", () -> field() != null);
         SystemClock.sleep(300);
@@ -522,6 +711,50 @@ public class LDQPHostTest {
         });
     }
 
+    private static int[] center(int id) throws Exception {
+        return onMain(() -> {
+            View view = get(service(), LIMEService.class, "mInputView", View.class).getRootView().findViewById(id);
+            assertTrue("hidden button", view != null && view.isShown());
+            int[] origin = new int[2];
+            view.getLocationOnScreen(origin);
+            return new int[]{origin[0] + view.getWidth() / 2, origin[1] + view.getHeight() / 2};
+        });
+    }
+
+    /** Scrolls the strip like a user until the word is visible. The first scroll loads the full list. */
+    private static void reveal(String word) throws Exception {
+        for (int swipes = 0; swipes < 40; swipes++) {
+            int[] strip = onMain(() -> {
+                CandidateView view = candidateView();
+                List<?> list = get(view, CandidateView.class, "mSuggestions", List.class);
+                int[] x = get(view, CandidateView.class, "mWordX", int[].class);
+                int[] width = get(view, CandidateView.class, "mWordWidth", int[].class);
+                for (int i = 0; i < list.size() && i < x.length; i++) {
+                    if (!word.equals(((Mapping) list.get(i)).getWord())) continue;
+                    int center = x[i] + width[i] / 2 - view.getScrollX();
+                    if (width[i] > 0 && center > 0 && center < view.getWidth()) return null;
+                }
+                int[] origin = new int[2];
+                view.getLocationOnScreen(origin);
+                return new int[]{origin[0] + 60, origin[0] + view.getWidth() - 60, origin[1] + view.getHeight() / 2};
+            });
+            if (strip == null) return;
+            long down = SystemClock.uptimeMillis();
+            for (int step = 0; step <= 14; step++) {
+                // The finger rests at the end, so the strip does not fling past the word.
+                int x = strip[1] + (strip[0] - strip[1]) * Math.min(step, 10) / 10;
+                int action = step == 0 ? MotionEvent.ACTION_DOWN : step == 14 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+                MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, strip[2], 0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                assertTrue(automation.injectInputEvent(event, true));
+                event.recycle();
+                SystemClock.sleep(16);
+            }
+            SystemClock.sleep(300);
+        }
+        fail(word + " cannot be reached: " + candidates());
+    }
+
     private static CandidateView candidateView() throws Exception {
         return get(service(), LIMEService.class, "mCandidateView", CandidateView.class);
     }
@@ -644,6 +877,60 @@ public class LDQPHostTest {
 
     // Database
 
+    /** Another table with a few rows as the active one. reset() and restoreDevice() clean up. */
+    private static void otherTable(String name, String keyboard, String... rows) {
+        table = name;
+        mode = name;
+        assertTrue(PreferenceManager.getDefaultSharedPreferences(context).edit().putString("keyboard_list", name)
+                .putBoolean("smart_chinese_input", false).commit());
+        db.execSQL("DROP TABLE IF EXISTS ldqp_other");
+        db.execSQL("CREATE TABLE ldqp_other AS SELECT * FROM " + name);
+        db.execSQL("DELETE FROM " + name);
+        db.execSQL("DELETE FROM im WHERE code='" + name + "'");
+        db.execSQL("INSERT INTO im(code,title,desc) VALUES('" + name + "','name','" + name + "')");
+        db.execSQL("INSERT INTO im(code,title,desc,keyboard) VALUES('" + name + "','keyboard','" + name + "','" + keyboard + "')");
+        for (int i = 0; i < rows.length; i += 2) {
+            db.execSQL("INSERT INTO " + name + "(code,word,score,basescore) VALUES(?,?,0,1000)", new Object[]{rows[i], rows[i + 1]});
+        }
+    }
+
+    private static void restoreOtherTable() {
+        if (table == null || table.equals("phonetic")) return;
+        db.execSQL("DELETE FROM " + table);
+        db.execSQL("INSERT INTO " + table + " SELECT * FROM ldqp_other");
+        db.execSQL("DROP TABLE ldqp_other");
+        db.execSQL("DELETE FROM im WHERE code='" + table + "'");
+        table = "phonetic";
+    }
+
+    /** Like the download in Settings: the import of the app replaces the table. */
+    private static void importDictionary() throws Exception {
+        File zip = new File(context.getCacheDir(), "phoneticcomplete.zip");
+        try (InputStream in = instrumentation.getContext().getAssets().open(zip.getName());
+             FileOutputStream out = new FileOutputStream(zip)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        }
+        DBServer.getInstance(context).importZippedDb(zip, "phonetic");
+        assertTrue(zip.delete());
+        try (Cursor cursor = db.rawQuery("SELECT count(*) FROM phonetic", null)) {
+            assertTrue(cursor.moveToFirst() && cursor.getInt(0) > 90000);
+        }
+    }
+
+    /** The dictionary has these phrases already, so only a score shows what was learned. */
+    private static void expectScored(String... expected) throws Exception {
+        Callable<List<String>> scored = () -> {
+            List<String> rows = new ArrayList<>();
+            for (String row : learned()) if (!row.endsWith("/0")) rows.add(row);
+            return rows;
+        };
+        long end = SystemClock.uptimeMillis() + 5000;
+        while (!scored.call().equals(Arrays.asList(expected)) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
+        SystemClock.sleep(800);
+        assertEquals(Arrays.asList(expected), scored.call());
+    }
+
     private static void reset(String[][] learned) {
         db.beginTransaction();
         try {
@@ -667,8 +954,12 @@ public class LDQPHostTest {
 
     /** Learned phrases as code/word/score. Runtime learning also records its first character. */
     private static List<String> learned() {
+        return learned("phonetic");
+    }
+
+    private static List<String> learned(String table) {
         List<String> rows = new ArrayList<>();
-        try (Cursor cursor = db.rawQuery("SELECT code, word, score FROM phonetic WHERE length(word) > 1"
+        try (Cursor cursor = db.rawQuery("SELECT code, word, score FROM " + table + " WHERE length(word) > 1"
                 + " ORDER BY code, word", null)) {
             while (cursor.moveToNext()) {
                 rows.add(cursor.getString(0) + "/" + cursor.getString(1) + "/" + cursor.getInt(2));
@@ -682,26 +973,6 @@ public class LDQPHostTest {
         while (!learned().equals(Arrays.asList(expected)) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
         SystemClock.sleep(800);
         assertEquals(Arrays.asList(expected), learned());
-    }
-
-    /** Android also adds the pick itself to the score of the new row, so only codes are exact here. */
-    private static void expectCodes(String... expected) throws Exception {
-        Callable<List<String>> codes = () -> {
-            List<String> rows = new ArrayList<>();
-            for (String row : learned()) rows.add(row.substring(0, row.indexOf('/')));
-            return rows;
-        };
-        long end = SystemClock.uptimeMillis() + 5000;
-        while (!codes.call().equals(Arrays.asList(expected)) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
-        SystemClock.sleep(800);
-        assertEquals(Arrays.asList(expected), codes.call());
-        assertEquals(Collections.nCopies(expected.length, "你好"), words());
-    }
-
-    private static List<String> words() {
-        List<String> words = new ArrayList<>();
-        for (String row : learned()) words.add(row.split("/")[1]);
-        return words;
     }
 
     private static void waitForScore(String code, String word, int expected) throws Exception {
