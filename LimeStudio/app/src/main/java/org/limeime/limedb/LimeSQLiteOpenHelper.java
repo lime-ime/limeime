@@ -28,6 +28,7 @@ package org.limeime.limedb;
 
 import android.content.Context;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.util.Log;
 
 import org.limeime.global.LIME;
@@ -85,6 +86,17 @@ public abstract class LimeSQLiteOpenHelper {
 
 
     public synchronized SQLiteDatabase getWritableDatabase() {
+        try {
+            return openWritableDatabase();
+        } catch (SQLiteDatabaseCorruptException e) {
+            // LIME must start, but the words of the user may still be readable with other tools.
+            Log.e(TAG, "The database is damaged, starting with the default one", e);
+            if (!LimeDatabaseFile.setAside(mContext, mContext.getDatabasePath(mName))) return null;
+            return openWritableDatabase();
+        }
+    }
+
+    private SQLiteDatabase openWritableDatabase() {
 
         if(DEBUG)
             Log.i(TAG,"getWritableDatabase()");
@@ -145,7 +157,9 @@ public abstract class LimeSQLiteOpenHelper {
 
         	// Not Android's default handler: it deletes lime.db, also if only an attached file is damaged.
         	db = LimeDatabaseFile.open(dbPath);
-        }catch(Exception e){
+        } catch (SQLiteDatabaseCorruptException e) {
+            throw e;
+        } catch (Exception e) {
 
             File ch = new File(dbPath.getAbsolutePath());
             Log.i("LIME", ch.getAbsolutePath());
