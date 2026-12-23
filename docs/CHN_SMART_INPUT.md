@@ -61,6 +61,7 @@ The runtime suggestion has three stages:
 | Exact-match tracking | When the current code has exact matches, the best exact candidates are stored in `suggestionLoL` and `bestSuggestionStack`. |
 | Remaining-code search | When the current full code is not an exact phrase, the engine checks whether a previous exact candidate plus an exact candidate from the remaining code can form a phrase. |
 | Candidate assembly | The best runtime-built phrase may be inserted after the composing-code echo and before DB candidates. |
+| Default choice | Space, Enter, a symbol key and the end key write the highlighted candidate. The typed keys are the choice if they are an English word or its beginning, or if the only offer is a short code with a rest that is no code. A runtime phrase is the choice if the related table knows it, if its average score is above 200, or in 注音. A weak phrase is listed behind the rows of the table. The mark is `isDefaultChoice` on the composing-code echo. |
 
 Runtime phrase suggestion only controls whether runtime phrase candidates are built and shown. It does not by itself write the phrase to the main IM table. A runtime-built phrase is written only if the user selects it and `learn_phrase` is also on.
 

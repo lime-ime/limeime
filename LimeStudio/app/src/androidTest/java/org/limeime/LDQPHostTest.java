@@ -746,6 +746,48 @@ public class LDQPHostTest {
         }
     }
 
+    /** Issue 235 on the real keyboard: Space, Enter, a symbol key and the end key write the same guess. */
+    @Test(timeout = 300000)
+    public void everyKeyWritesTheSameGuess() throws Exception {
+        otherTable("array10", "phonenum");
+        importDictionary("array10.zip", "array10", 20000);
+        db.execSQL("INSERT INTO im(code,title,desc) VALUES('array10','limeendkey',';')");
+        db.execSQL("INSERT INTO related SELECT * FROM ldqp_related");
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        for (boolean smart : new boolean[]{false, true}) {
+            assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
+            startSession();
+            for (String[] input : new String[][]{{"12345", "12345"}, {"0912345678", "0912345678"}, {"38783", "測"}}) {
+                for (char key : new char[]{' ', '\n', '?', ';'}) {
+                    String before = text();
+                    type(input[0]);
+                    onMain(() -> {
+                        service().onKey(key, null);
+                        return null;
+                    });
+                    settle();
+                    String expected = before + input[1] + (key == '?' || key == ';' ? String.valueOf(key) : "");
+                    waitFor(input[0] + " and key " + (int) key + ", smart=" + smart, () -> expected.equals(text()));
+                }
+            }
+        }
+        // The weak phrase is still on offer, and a pick makes it the first choice from then on.
+        type("12345");
+        reveal("㔿十石");
+        pick("㔿十石");
+        waitFor("saved phrase", () -> learned("array10").contains("12345/㔿十石/1"));
+        for (boolean smart : new boolean[]{false, true}) {
+            assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
+            startSession();
+            type("12345");
+            onMain(() -> {
+                service().onKey(' ', null);
+                return null;
+            });
+            waitFor("learned phrase, smart=" + smart, () -> "㔿十石".equals(text()));
+        }
+    }
+
     // Keyboard
 
     private static void configure(String layout, boolean smart) {
@@ -1101,15 +1143,19 @@ public class LDQPHostTest {
     }
 
     private static void importDictionary(String name, int rows) throws Exception {
+        importDictionary(name, "phonetic", rows);
+    }
+
+    private static void importDictionary(String name, String target, int rows) throws Exception {
         File zip = new File(context.getCacheDir(), name);
         try (InputStream in = instrumentation.getContext().getAssets().open(zip.getName());
              FileOutputStream out = new FileOutputStream(zip)) {
             byte[] buffer = new byte[65536];
             for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
         }
-        DBServer.getInstance(context).importZippedDb(zip, "phonetic");
+        DBServer.getInstance(context).importZippedDb(zip, target);
         assertTrue(zip.delete());
-        try (Cursor cursor = db.rawQuery("SELECT count(*) FROM phonetic", null)) {
+        try (Cursor cursor = db.rawQuery("SELECT count(*) FROM " + target, null)) {
             assertTrue(cursor.moveToFirst() && cursor.getInt(0) > rows);
         }
     }

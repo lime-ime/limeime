@@ -5404,6 +5404,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return result;
     }
 
+    /** True if the dictionary has exactly this word. It is written in small letters there. */
+    public boolean isEnglishWord(String word) {
+        if (word == null || word.isEmpty() || checkDBConnection()) return false;
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM " + DICTIONARY_TABLE + " WHERE word = ? LIMIT 1", new String[]{word})) {
+            return cursor.moveToFirst();
+        } catch (Exception e) {
+            Log.e(TAG, "Error looking for an English word", e);
+            return false;
+        }
+    }
+
     /**
      * Half-open upper bound for a prefix range scan: the prefix with its final code point
      * incremented ("sal" -> "sam"). If the prefix ends at the maximum code point, drop it
