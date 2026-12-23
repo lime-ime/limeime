@@ -416,9 +416,7 @@ final class SearchServer {
 
             while k < 5 && k < exactRows.count {
                 let em = exactRows[k]
-                // Learned rows have a user score but no dictionary frequency.
-                guard em.baseScore > 0 || em.score > 0 else { k += 1; continue }
-
+                // A phrase in a dictionary can have no score at all. It counts with the lowest score.
                 var emScore = em.baseScore
                 if emScore < minScoreThreshold { emScore = minScoreThreshold }
                 if emScore > maxScoreThreshold { emScore = maxScoreThreshold }
