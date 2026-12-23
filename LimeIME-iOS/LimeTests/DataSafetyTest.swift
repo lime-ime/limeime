@@ -377,6 +377,65 @@ final class DataSafetyTest: XCTestCase {
                        ["我的輸入法"], "the list of input methods comes from the app")
     }
 
+    // MARK: - The database of the keyboard is damaged or busy
+
+    func testBusyKeyboardDatabaseIsNotReplaced() throws {
+        let hotServer = try makeHotCopy()
+        // Learned by the keyboard only. A new copy from the app would not have it.
+        try execute("INSERT INTO custom (code, word, score) VALUES ('hot', '熱', 3)", in: hotURL)
+        try requestBackup()
+        try hotServer._datasourceForTesting?.closeForReplacement()
+        let other = try DatabaseQueue(path: hotURL.path)
+        try other.writeWithoutTransaction { db in
+            // Nobody else can read now.
+            _ = try String.fetchOne(db, sql: "PRAGMA journal_mode = DELETE")
+            try db.execute(sql: "BEGIN EXCLUSIVE")
+            XCTAssertThrowsError(try engine(hotServer).scanAndApply())
+            try db.execute(sql: "COMMIT")
+        }
+        try other.close()
+
+        XCTAssertEqual(try tableRows(hotURL), ["hot|熱|3"] + userTable)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.backupSnapshot(coldDir).path))
+        let receipt = try JSONDecoder().decode(ExportReceipt.self, from: Data(contentsOf: SyncPaths.receipt(coldDir)))
+        XCTAssertEqual(receipt.failed, true, "the app must hear at once that there is no backup")
+    }
+
+    func testDamagedKeyboardDatabaseIsKeptAndReplaced() throws {
+        let hotServer = try makeHotCopy()
+        let kept = URL(fileURLWithPath: hotURL.path + ".damaged")
+        var first: Data?
+        for size in [20_000, 30_000] {
+            try hotServer._datasourceForTesting?.closeForReplacement()
+            for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: hotURL.path + suffix) }
+            let damaged = noise(size)
+            try damaged.write(to: hotURL)
+            first = first ?? damaged
+
+            XCTAssertTrue(try engine(hotServer).scanAndApply())
+
+            XCTAssertEqual(try tableRows(hotURL), userTable, "the keyboard gets the words of the app")
+            XCTAssertEqual(try Data(contentsOf: kept), first, "the first damaged file stays")
+            let words = try XCTUnwrap(hotServer._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
+            XCTAssertEqual(words.map(\.word), ["測試"], "the keyboard uses the new file")
+        }
+    }
+
+    func testDamagedKeyboardDatabaseStaysIfTheMoveFails() async throws {
+        let hotServer = try makeHotCopy()
+        try hotServer._datasourceForTesting?.closeForReplacement()
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: hotURL.path + suffix) }
+        let damaged = noise(20_000)
+        try damaged.write(to: hotURL)
+
+        let failed = await FailingMove.whileMoving(to: hotURL) { () -> Bool in
+            do { try self.engine(hotServer).scanAndApply(); return false } catch { return true }
+        }
+
+        XCTAssertTrue(failed)
+        XCTAssertEqual(try Data(contentsOf: hotURL), damaged)
+    }
+
     // MARK: - Related words: faults 8, 13 and 14
 
     /// The button in the app gives the chosen file, which is a ZIP, to `importDbRelated`.
