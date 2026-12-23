@@ -640,6 +640,12 @@ private func validateImportDatabaseSource(_ url: URL, tableName: String) throws 
     let queue = try DatabaseQueue(path: url.path, configuration: config)
     defer { try? queue.close() }
 
+    do {
+        // A damaged table can lose words without any error.
+        try queue.read { try DatabaseFile.checkIntact($0) }
+    } catch DBServerError.unusableBackup {
+        throw DBServerError.invalidRestoreSource("匯入檔已毀損。原有資料沒有變更。")
+    }
     let sourceTable = try queue.read { db -> String in
         if try db.tableExists("custom") { return "custom" }
         if try db.tableExists(tableName) { return tableName }
