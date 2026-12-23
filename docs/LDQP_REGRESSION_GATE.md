@@ -78,7 +78,7 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | O5 | LIME built 工開賽 before 公開賽 and 非行員 before 飛行員: a phrase with a known tail came before a phrase that the related table knows | Host `testSpaceKeepsRuntimePhrase`, `testDictionaryKnownPhraseComesBeforeKnownTail` | Host `spaceKeepsRuntimePhrase`, `knownPhraseComesBeforeKnownTail` |
 | U3 | The phrases of the old input method could survive a change of the method | Not affected | `tableSwitchDropsRuntimePhrases` |
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
-| R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch` | Not affected: the methods are synchronized |
+| R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
 `s83`, `so3` and `u.3`, and the related table knows 那個人 but only the tail 個人 of the other two.
