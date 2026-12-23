@@ -1123,7 +1123,8 @@ public class SearchServer {
         if (!prefetchCache && mLIMEPref.getSmartChineseInput() && abandonPhraseSuggestion && code.length()==1){
             clearRunTimeSuggestion(false);
         }
-        String keys = dbadapter.searchKeys(code);
+        // A prefetch runs beside a change of the database, and it does not need the keys.
+        String keys = prefetchCache ? code : dbadapter.searchKeys(code);
         // make run-time suggestion '15, 6, 9 Jeremy.
         if (!abandonPhraseSuggestion && !prefetchCache && mLIMEPref.getSmartChineseInput()) {
             makeRunTimeSuggestion(code, keys, resultList);
