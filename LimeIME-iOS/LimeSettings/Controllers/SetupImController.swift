@@ -627,7 +627,12 @@ private func extractImportDatabase(from zipURL: URL) throws -> (databaseURL: URL
         .appendingPathComponent("lime-import-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     let databaseURL = tempDir.appendingPathComponent("import.db")
-    _ = try archive.extract(entry, to: databaseURL)
+    do {
+        try archive.extractChecked(entry, to: databaseURL)
+    } catch {
+        try? FileManager.default.removeItem(at: tempDir)
+        throw error
+    }
     return (databaseURL, tempDir)
 }
 

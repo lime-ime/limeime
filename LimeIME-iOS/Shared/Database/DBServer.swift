@@ -1148,24 +1148,24 @@ final class DBServer {
                         at: preferenceManifest.deletingLastPathComponent(),
                         withIntermediateDirectories: true)
                     try? FileManager.default.removeItem(at: preferenceManifest)
-                    _ = try archive.extract(entry, to: preferenceManifest, skipCRC32: false)
+                    try archive.extractChecked(entry, to: preferenceManifest)
                     continue
                 }
                 if name == DBServer.sharedPrefsBackupName {
                     try? FileManager.default.removeItem(at: sharedPrefBackup)
-                    _ = try archive.extract(entry, to: sharedPrefBackup, skipCRC32: false)
+                    try archive.extractChecked(entry, to: sharedPrefBackup)
                     continue
                 }
                 if [DBServer.databaseJournal, "databases/" + DBServer.databaseJournal].contains(name) {
                     // SQLite finds the journal of an old backup only under this name.
                     let journal = URL(fileURLWithPath: tempDBPath.path + "-journal")
                     try? FileManager.default.removeItem(at: journal)
-                    _ = try archive.extract(entry, to: journal, skipCRC32: false)
+                    try archive.extractChecked(entry, to: journal)
                     continue
                 }
                 guard !dbExtracted, [DBServer.databaseName, "databases/" + DBServer.databaseName].contains(name)
                 else { continue }
-                _ = try archive.extract(entry, to: tempDBPath, skipCRC32: false)
+                try archive.extractChecked(entry, to: tempDBPath)
                 try? FileManager.default.setAttributes(
                     [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
                 let size = ((try? FileManager.default.attributesOfItem(atPath: tempDBPath.path))?[.size] as? Int) ?? -1
@@ -1361,7 +1361,7 @@ final class DBServer {
 
             var extracted = false
             for entry in archive {
-                _ = try archive.extract(entry, to: outputURL, skipCRC32: false)
+                try archive.extractChecked(entry, to: outputURL)
                 extracted = true
             }
             if !extracted {
@@ -1581,7 +1581,7 @@ final class DBServer {
             try? FileManager.default.createDirectory(
                 at: destURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
-            _ = try archive.extract(entry, to: destURL, skipCRC32: false)
+            try archive.extractChecked(entry, to: destURL)
             // Apply complete file protection after extraction
             // (ZIPFoundation does not set protection attributes itself).
             try? FileManager.default.setAttributes(
@@ -1899,6 +1899,13 @@ final class DBServer {
     }
 }
 
+extension Archive {
+    /// `extract` of the library returns the checksum, but does not compare it.
+    func extractChecked(_ entry: Entry, to url: URL) throws {
+        guard try extract(entry, to: url) == entry.checksum else { throw DBServerError.damagedArchive }
+    }
+}
+
 // MARK: - DBServerError
 enum DBServerError: Error {
     case datasourceUnavailable
@@ -1909,6 +1916,7 @@ enum DBServerError: Error {
     case invalidRestoreSource(String)
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
+    case damagedArchive
     case unusableBackup(String)
     case backupIsNewer
     case writeFailed
@@ -1945,6 +1953,8 @@ extension DBServerError: LocalizedError {
             return "備份檔格式不正確"
         case .missingDatabaseInRestoreArchive:
             return "備份檔內找不到 lime.db"
+        case .damagedArchive:
+            return "檔案已毀損或不完整。原有資料沒有變更。"
         case .unusableBackup:
             return "檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。"
         case .backupIsNewer:
