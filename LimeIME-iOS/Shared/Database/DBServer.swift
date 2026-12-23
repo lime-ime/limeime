@@ -163,6 +163,8 @@ final class SharedDatabase {
         let dbURL: URL
         do {
             dbURL = try ensureDatabaseFile()
+            // If this fails, the database stays closed, because LIME would publish it. The next call tries again.
+            try DatabaseFile.undoForeignRestore(dbURL)
         } catch {
             print("[DBServer] openDatasource: database bootstrap failed: \(error)")
             return nil
