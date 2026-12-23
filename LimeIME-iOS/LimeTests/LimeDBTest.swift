@@ -3029,6 +3029,18 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// The phrases of 注音連打 have score 0 and frequency 0. LIME builds on them, and the listed phrase comes first.
+    func testDictionaryPhraseWithoutScoreStartsAPhrase() throws {
+        let (_, ss) = try dictionaryServer()
+        ss.smartChineseInput = true
+        for (input, phrase) in [("rup wu0", "今天"), ("suclcl", "你好好"), ("su3cl3wu0", "你好天")] {
+            var words: [String] = []
+            ss.initialCache()
+            for end in 1...input.count { words = ss.getMappingByCode(String(input.prefix(end))).map(\.word) }
+            XCTAssertEqual(words.dropFirst().first, phrase, input)
+        }
+    }
+
     /// Fifth review: a space that is a first tone belongs to its own character, also if fast typing skips its search.
     func testDictionaryFirstToneBuildsTheRuntimePhrase() throws {
         let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
