@@ -171,6 +171,23 @@ public class DataSafetyTest {
         assertRestoreRefused(file("cut.zip", Arrays.copyOf(whole, whole.length / 2)));
     }
 
+    /** Not the text about the storage space: the user must know that this file is of no use. */
+    @Test
+    public void restoreOfDamagedZipSaysThatTheFileIsDamaged() throws Exception {
+        File checksum = zip("checksum.zip", "databases/lime.db", defaultDatabase());
+        flipByteInFirstEntry(checksum, "databases/lime.db", 200_000);
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        byte[] packed = readFile(backup);
+        System.arraycopy(noise(50_000), 0, packed, packed.length / 2, 50_000);
+        byte[] half = Arrays.copyOf(readFile(backup), packed.length / 2);
+
+        for (File damaged : new File[]{checksum, file("packed.zip", packed), file("half.zip", half), file("no.zip", noise(20_000))}) {
+            assertRestoreRefused(damaged);
+            assertTrue(damaged.getName() + ": " + view.errors, view.errors.contains(context.getString(R.string.error_restore_file)));
+        }
+    }
+
     @Test
     public void fault2_restoreOfZipWithoutDatabaseKeepsTheOldData() throws Exception {
         assertRestoreRefused(zip("other.zip", "readme.txt", text("hello")));
