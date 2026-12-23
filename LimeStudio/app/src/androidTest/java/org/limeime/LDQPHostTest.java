@@ -620,15 +620,22 @@ public class LDQPHostTest {
                     }
                 });
             }
-            // A first tone builds its own phrase.
+            // A first tone builds its own phrase, and the next space picks it.
             for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}}) {
                 String before = text();
                 type(input[0]);
                 assertEquals(input[0], input[1], candidates().get(0));
-                pick(input[1]);
-                assertEquals(before + input[1], text());
+                if (!input[0].endsWith(" ")) type(" ");
+                tapKey(' ');
+                waitFor("space after " + input[0], () -> (before + input[1]).equals(text()));
+                settle();
             }
             endInput();
+            SystemClock.sleep(800);
+            try (Cursor c = db.rawQuery("SELECT count(*) FROM phonetic WHERE code LIKE '% %'", null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("codes with a space", 0, c.getInt(0));
+            }
         }
     }
 

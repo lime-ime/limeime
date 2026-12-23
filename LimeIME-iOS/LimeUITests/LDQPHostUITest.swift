@@ -443,15 +443,19 @@ final class LDQPHostUITest: XCTestCase {
                 let codes = "SELECT code, word, 0 FROM phonetic WHERE word = '\(word)'"
                 XCTAssertTrue(waitUntil(8) { (try? self.query(codes))?.map(\.code) == [learned] }, "learned code of \(word)")
             }
-            // A first tone builds its own phrase.
+            // A first tone builds its own phrase, and the next space picks it.
             for (input, word) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年")] {
                 let before = text()
                 type(input)
                 XCTAssertEqual(candidates().first, word, input)
-                pick(word)
-                XCTAssertEqual(text(), before + word)
+                if !input.hasSuffix(" ") { type(" ") }
+                tap(try XCTUnwrap(keys[" "]))
+                XCTAssertTrue(waitUntil(5) { self.text() == before + word }, "space after \(input) gave \(text())")
+                Thread.sleep(forTimeInterval: 0.6)
             }
             endInput()
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertEqual(try query("SELECT code, word, 0 FROM phonetic WHERE code LIKE '% %'").count, 0, "codes with a space")
         }
     }
 
