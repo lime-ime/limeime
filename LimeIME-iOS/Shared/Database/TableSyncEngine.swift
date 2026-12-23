@@ -621,7 +621,7 @@ final class TableSyncEngine {
 
         try connection.write { db in
             for intent in lifecycleIntents where intent.action == .delete && intent.preserveLearning {
-                try Self.backupUserRecords(table, in: db)
+                try Self.addUserRecordsToBackup(table, in: db)
             }
             // An import over an installed table comes without a delete. The app's table has no learned
             // scores any more, so they are only here.
