@@ -86,14 +86,28 @@ public abstract class LimeSQLiteOpenHelper {
 
 
     public synchronized SQLiteDatabase getWritableDatabase() {
-        try {
-            return openWritableDatabase();
-        } catch (SQLiteDatabaseCorruptException e) {
-            // LIME must start, but the words of the user may still be readable with other tools.
-            Log.e(TAG, "The database is damaged, starting with the default one", e);
-            if (!LimeDatabaseFile.setAside(mContext, mContext.getDatabasePath(mName))) return null;
-            LimeDatabaseFile.leaveDamageNotice(mContext);
-            return openWritableDatabase();
+        // The keyboard and the settings have their own helpers for one file and one connection. Only one may
+        // open it, or both would move it away.
+        synchronized (LimeSQLiteOpenHelper.class) {
+            try {
+                return openWritableDatabase();
+            } catch (SQLiteDatabaseCorruptException e) {
+                // LIME must start, but the words of the user may still be readable with other tools.
+                Log.e(TAG, "The database cannot be used, starting with the default one", e);
+                File live = mContext.getDatabasePath(mName);
+                boolean moved = e instanceof ForeignDatabaseException
+                        ? LimeDatabaseFile.setForeignAside(mContext, live) : LimeDatabaseFile.setAside(mContext, live);
+                if (!moved) return null;
+                LimeDatabaseFile.leaveDamageNotice(mContext);
+                return openWritableDatabase();
+            }
+        }
+    }
+
+    /** The file is intact, but it does not have the tables of LIME. */
+    private static class ForeignDatabaseException extends SQLiteDatabaseCorruptException {
+        ForeignDatabaseException(String message) {
+            super(message);
         }
     }
 
@@ -176,6 +190,10 @@ public abstract class LimeSQLiteOpenHelper {
         }
         try {
         	 mIsInitializing = true;
+            // Before the upgrade, which needs these tables.
+            String missing = LimeDatabaseFile.missingInLime(db);
+            if (missing != null) throw new ForeignDatabaseException(missing);
+
             int version = db.getVersion();
             if(DEBUG)
             	Log.i(TAG,"getWritableDatabase(), db version= "+ version +"; newversion = " + mNewVersion + "WAL mode=" + db.isWriteAheadLoggingEnabled());
@@ -218,9 +236,11 @@ public abstract class LimeSQLiteOpenHelper {
             Log.i(TAG,"close()");
         if (mIsInitializing) throw new IllegalStateException("Closed during initialization");
 
-        if (mDatabase != null && mDatabase.isOpen()) {
-            mDatabase.close();
-            mDatabase = null;
+        synchronized (LimeSQLiteOpenHelper.class) {
+            if (mDatabase != null && mDatabase.isOpen()) {
+                mDatabase.close();
+                mDatabase = null;
+            }
         }
     }
 

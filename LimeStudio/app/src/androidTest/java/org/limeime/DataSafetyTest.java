@@ -20,6 +20,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseLockedException;
 import android.net.Uri;
 import android.os.FileObserver;
 import android.os.Looper;
@@ -938,6 +939,170 @@ public class DataSafetyTest {
             if (aside.exists()) assertTrue(aside.delete());
             if (newest.exists()) assertTrue(newest.delete());
         }
+    }
+
+    /** LIME until 6.1.38 restored the database of another app, and then stopped at each start. */
+    @Test
+    public void foreignLiveDatabaseIsKeptAndLimeStarts() throws Exception {
+        withoutFilesAside(() -> {
+            byte[] damaged = noise(20_001);
+            assertStartsWithDefault(liveFile(), damaged);
+            int count = 0;
+            for (int version : new int[]{1, 104, 105, 106}) {
+                LimeDB.clearDamageNotice(context);
+                byte[] foreign = foreignDatabase(version);
+                assertStartsWithDefault(liveFile(), foreign);
+                File aside = foreignFile(++count);
+                assertArrayEquals("the file of version " + version + " stays", foreign, readFile(aside));
+                assertTrue("the user must see it", LimeDB.hasDamageNotice(context));
+            }
+            assertArrayEquals("the first one stays", foreignDatabase(1), readFile(foreignFile(1)));
+            assertArrayEquals("the damaged one stays", damaged, readFile(asideFile("damaged")));
+        });
+    }
+
+    /** Each one is a database that a restore accepts too. */
+    @Test
+    public void oldDatabaseOfLimeIsNeverSetAside() throws Exception {
+        withoutFilesAside(() -> {
+            for (int version : new int[]{77, 101, 102, 103, 104, 105, 106}) {
+                String[] changes = version == 77 ? new String[]{
+                        "drop table cj4", "drop table tricode", "drop table emoji_data", "drop table emoji_user",
+                        "drop table emoji_fts", "drop table dictionary", "drop table custom", "drop table related",
+                        "create table custom (_id integer primary key autoincrement, code text, word text, score integer)",
+                        "create table related (_id integer primary key autoincrement, pword text, cword text,"
+                                + " score integer, user_score integer)"} : new String[0];
+                byte[] old = realDatabase(version, changes);
+                datasource.close();
+                write(liveFile(), old);
+
+                assertTrue("version " + version, datasource.openDBConnection(true));
+
+                assertEquals("version " + version, Collections.singletonList("舊詞"),
+                        rows("select word from custom where code='old'"));
+                assertEquals("version " + version, Collections.singletonList("1"),
+                        rows("select count(*) from related where pword='舊' and cword='詞'"));
+                assertNothingAside();
+            }
+        });
+    }
+
+    /** While another connection writes, LIME cannot look into the file. That says nothing about the file. */
+    @Test
+    public void lockedDatabaseIsNeverSetAside() throws Exception {
+        withoutFilesAside(() -> {
+            for (byte[] content : new byte[][]{realDatabase(105), realDatabase(104), foreignDatabase(1)}) {
+                datasource.close();
+                write(liveFile(), content);
+                try (SQLiteDatabase other = openLive()) {
+                    // With a WAL, reading would not have to wait.
+                    try (Cursor mode = other.rawQuery("pragma journal_mode = delete", null)) {
+                        assertTrue(mode.moveToFirst());
+                        assertEquals("delete", mode.getString(0));
+                    }
+                    other.beginTransaction();
+                    try {
+                        // Android sees the lock either when it opens the file or at the first query.
+                        assertFalse("the database must be locked", datasource.openDBConnection(true));
+                    } catch (SQLiteDatabaseLockedException expected) {
+                        Log.i("DataSafetyTest", "locked", expected);
+                    } finally {
+                        other.endTransaction();
+                    }
+                }
+                assertArrayEquals("the same file is still there", content, readFile(liveFile()));
+                assertNothingAside();
+            }
+        });
+    }
+
+    /** The keyboard and the settings start at the same time, each with its own LimeDB. */
+    @Test
+    public void onlyOneOfTwoStartsSetsTheForeignDatabaseAside() throws Exception {
+        withoutFilesAside(() -> {
+            for (int round = 1; round <= 5; round++) {
+                byte[] foreign = foreignDatabase(1);
+                datasource.close();
+                write(liveFile(), foreign);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
+                Thread[] threads = new Thread[2];
+                for (int i = 0; i < threads.length; i++) {
+                    threads[i] = new Thread(() -> {
+                        try {
+                            await(start);
+                            assertTrue(new LimeDB(context).openDBConnection(false));
+                        } catch (Throwable e) {
+                            errors.add(e);
+                        }
+                    });
+                    threads[i].start();
+                }
+                start.countDown();
+                for (Thread thread : threads) thread.join();
+
+                assertEquals(Collections.emptyList(), errors);
+                assertArrayEquals(foreign, readFile(foreignFile(round)));
+                assertFalse("only one file is set aside", foreignFile(round + 1).exists());
+                assertFalse("no default database is set aside", asideFile("damaged").exists());
+                assertTrue(datasource.openDBConnection(true));
+                assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
+            }
+        });
+    }
+
+    private interface Check {
+        void run() throws Exception;
+    }
+
+    private void withoutFilesAside(Check test) throws Exception {
+        assertNothingAside();
+        try {
+            LimeDB.clearDamageNotice(context);
+            test.run();
+        } finally {
+            LimeDB.clearDamageNotice(context);
+            for (File file : filesAside()) assertTrue(file.delete());
+            // On an old LIME the foreign file is still in place.
+            replaceLive(context, datasource, defaultDatabase());
+        }
+    }
+
+    private void assertNothingAside() {
+        assertEquals(Collections.emptyList(), Arrays.asList(filesAside()));
+    }
+
+    private File[] filesAside() {
+        return context.getNoBackupFilesDir().listFiles((folder, name) -> name.startsWith("lime.db."));
+    }
+
+    private File asideFile(String suffix) {
+        return new File(context.getNoBackupFilesDir(), "lime.db." + suffix);
+    }
+
+    private File foreignFile(int number) {
+        return asideFile("foreign" + (number == 1 ? "" : number));
+    }
+
+    private byte[] foreignDatabase(int version) {
+        String name = "foreign" + version + ".db";
+        File file = new File(dir, name);
+        return readQuietly(file.exists() ? file : database(name, version,
+                "create table notes (_id integer primary key, body text)",
+                "insert into notes (body) values (hex(randomblob(20000)))"));
+    }
+
+    /** The default database with a word of the user and this version. */
+    private byte[] realDatabase(int version, String... changes) throws IOException {
+        File file = file("real" + SystemClock.elapsedRealtimeNanos() + ".db", defaultDatabase());
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
+                SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS)) {
+            for (String sql : changes) db.execSQL(sql);
+            db.execSQL("insert into custom (code, word, score) values ('old', '舊詞', 1)");
+            db.execSQL("insert into related (pword, cword, score) values ('舊', '詞', 1)");
+            db.setVersion(version);
+        }
+        return readFile(file);
     }
 
     private void assertStartsWithDefault(File live, byte[] damaged) throws Exception {
