@@ -760,6 +760,7 @@ NavigationStack (continued)
 - `.lime（文字）` export path: `SetupImController.exportIMAsText` → `DBServer.exportTxtTable`.
 - `.limedb（資料庫）` export path: `exportIMAsLimedb` / `exportRelatedAsLimedb` → `DBServer.exportZippedDb` / `DBServer.exportZippedDbRelated`.
 - A progress overlay shows during export; cancelling the picker performs no export.
+- An export that fails, or that has no rows, leaves no file and shows an alert (Android: a toast).
 
 > `keyboard_list` (last-used IM) is **not** cleared after remove — mirrors Android behaviour.
 > The keyboard extension will naturally find no candidates if the cleared IM is still active.

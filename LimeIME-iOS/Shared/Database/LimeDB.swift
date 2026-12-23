@@ -409,41 +409,43 @@ final class LimeDB {
                 (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM keyboard WHERE code = 'phonetic'") ?? 0) > 0
             }
             guard try !dbQueue.read(hasPhonetic) else { return }
-            try dbQueue.write { db in
-                guard try !hasPhonetic(db) else { return }
-
+            try dbQueue.writeWithoutTransaction { db in
                 try db.execute(sql: "ATTACH DATABASE ? AS bundled_keyboard_seed",
                                arguments: [bundledDatabaseURL.path])
-                defer {
+                defer { // Not inside the transaction: SQLite refuses it there.
                     try? db.execute(sql: "DETACH DATABASE bundled_keyboard_seed")
                 }
 
-                let seedHasKeyboard = (try Int.fetchOne(db,
-                    sql: """
-                        SELECT COUNT(*)
-                        FROM bundled_keyboard_seed.sqlite_master
-                        WHERE type = 'table' AND name = 'keyboard'
-                    """) ?? 0) > 0
-                guard seedHasKeyboard else { return }
+                try db.inTransaction(.immediate) {
+                    guard try !hasPhonetic(db) else { return .rollback }
+                    let seedHasKeyboard = (try Int.fetchOne(db,
+                        sql: """
+                            SELECT COUNT(*)
+                            FROM bundled_keyboard_seed.sqlite_master
+                            WHERE type = 'table' AND name = 'keyboard'
+                        """) ?? 0) > 0
+                    guard seedHasKeyboard else { return .rollback }
 
-                try db.execute(sql: "DELETE FROM keyboard")
-                try db.execute(sql: """
-                    INSERT INTO keyboard (
-                        code, name, desc, type, image,
-                        imkb, imshiftkb, engkb, engshiftkb,
-                        symbolkb, symbolshiftkb, defaultkb, defaultshiftkb,
-                        extendedkb, extendedshiftkb, disable
-                    )
-                    SELECT
-                        code, name, desc, type, image,
-                        imkb, imshiftkb, engkb, engshiftkb,
-                        symbolkb, symbolshiftkb, defaultkb, defaultshiftkb,
-                        extendedkb, extendedshiftkb, disable
-                    FROM bundled_keyboard_seed.keyboard
-                """)
-                try LimeDB.ensureComputerNumKeyboard(db)
-                try LimeDB.ensureCangjieSemicolonKeyboards(db)
-                try LimeDB.ensureLimeNumSym2Keyboard(db)
+                    try db.execute(sql: "DELETE FROM keyboard")
+                    try db.execute(sql: """
+                        INSERT INTO keyboard (
+                            code, name, desc, type, image,
+                            imkb, imshiftkb, engkb, engshiftkb,
+                            symbolkb, symbolshiftkb, defaultkb, defaultshiftkb,
+                            extendedkb, extendedshiftkb, disable
+                        )
+                        SELECT
+                            code, name, desc, type, image,
+                            imkb, imshiftkb, engkb, engshiftkb,
+                            symbolkb, symbolshiftkb, defaultkb, defaultshiftkb,
+                            extendedkb, extendedshiftkb, disable
+                        FROM bundled_keyboard_seed.keyboard
+                    """)
+                    try LimeDB.ensureComputerNumKeyboard(db)
+                    try LimeDB.ensureCangjieSemicolonKeyboards(db)
+                    try LimeDB.ensureLimeNumSym2Keyboard(db)
+                    return .commit
+                }
             }
         } catch {
             NSLog("LimeDB keyboard catalog repair failed: \(error)")
@@ -4102,79 +4104,93 @@ final class LimeDB {
 
     // MARK: - Backup via ATTACH DATABASE
 
-    func prepareBackup(targetFile: URL, tableNames: [String], includeRelated: Bool) {
-        guard !checkDBConnection() else { return }
-        guard FileManager.default.createFile(atPath: targetFile.path, contents: nil) || true else { return }
+    /// Returns true if the file has all rows.
+    @discardableResult
+    func prepareBackup(targetFile: URL, tableNames: [String], includeRelated: Bool) -> Bool {
+        guard !checkDBConnection() else { return false }
         holdDBConnection()
         defer { unHoldDBConnection() }
-        let path = targetFile.path.replacingOccurrences(of: "'", with: "''")
-        try? dbQueue.write { db in
-            try db.execute(sql: "ATTACH DATABASE '\(path)' AS sourceDB")
-            defer { try? db.execute(sql: "DETACH DATABASE sourceDB") }
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS sourceDB.custom (
-                    _id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                    code      TEXT,
-                    code3r    TEXT,
-                    word      TEXT,
-                    related   TEXT,
-                    score     INTEGER DEFAULT 0,
-                    basescore INTEGER DEFAULT 0
-                )
-            """)
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS sourceDB.im (
-                    _id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                    code       TEXT,
-                    title      TEXT,
-                    desc       TEXT,
-                    keyboard   TEXT,
-                    disable    BOOLEAN,
-                    selkey     TEXT,
-                    endkey     TEXT,
-                    spacestyle TEXT
-                )
-            """)
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS sourceDB.related (
-                    _id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                    pword     TEXT,
-                    cword     TEXT,
-                    basescore INTEGER DEFAULT 0,
-                    score     INTEGER DEFAULT 0
-                )
-            """)
-            for t in tableNames where isValidTableName(t) {
-                let cols = try Row.fetchAll(db, sql: "PRAGMA table_info(\(t))").map {
-                    $0["name"] as String? ?? ""
+        do {
+            try dbQueue.writeWithoutTransaction { db in
+                try db.execute(sql: "ATTACH DATABASE ? AS sourceDB", arguments: [targetFile.path])
+                // Not inside the transaction: SQLite refuses it there, and then the next export cannot attach its file.
+                defer { try? db.execute(sql: "DETACH DATABASE sourceDB") }
+                try db.inTransaction(.immediate) {
+                    try copyIntoSourceDB(tableNames: tableNames, includeRelated: includeRelated, db: db)
+                    return .commit
                 }
-                guard cols.contains("code"), cols.contains("word") else { continue }
-                let scoreExpr = cols.contains("score") ? "COALESCE(score, 0)" : "0"
-                let baseScoreExpr = cols.contains("basescore") ? "COALESCE(basescore, 0)" : "0"
-                let code3rExpr = cols.contains("code3r") ? "code3r" : "NULL"
-                let relatedExpr = cols.contains("related") ? "related" : "NULL"
-                try db.execute(sql: """
-                    INSERT INTO sourceDB.custom (code, code3r, word, related, score, basescore)
-                    SELECT code, \(code3rExpr), word, \(relatedExpr), \(scoreExpr), \(baseScoreExpr)
-                    FROM \(t)
-                    WHERE code IS NOT NULL AND word IS NOT NULL
-                """)
             }
-            for t in tableNames where isValidTableName(t) {
-                try db.execute(sql: """
-                    INSERT INTO sourceDB.im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
-                    SELECT code, title, desc, keyboard, disable, selkey, endkey, spacestyle
-                    FROM im
-                    WHERE code = ?
-                """, arguments: [t])
+            return true
+        } catch {
+            NSLog("LimeDB: the export is not complete: \(error)")
+            return false
+        }
+    }
+
+    private func copyIntoSourceDB(tableNames: [String], includeRelated: Bool, db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS sourceDB.custom (
+                _id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                code      TEXT,
+                code3r    TEXT,
+                word      TEXT,
+                related   TEXT,
+                score     INTEGER DEFAULT 0,
+                basescore INTEGER DEFAULT 0
+            )
+        """)
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS sourceDB.im (
+                _id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                code       TEXT,
+                title      TEXT,
+                desc       TEXT,
+                keyboard   TEXT,
+                disable    BOOLEAN,
+                selkey     TEXT,
+                endkey     TEXT,
+                spacestyle TEXT
+            )
+        """)
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS sourceDB.related (
+                _id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                pword     TEXT,
+                cword     TEXT,
+                basescore INTEGER DEFAULT 0,
+                score     INTEGER DEFAULT 0
+            )
+        """)
+        for t in tableNames where isValidTableName(t) {
+            let cols = try Row.fetchAll(db, sql: "PRAGMA table_info(\(t))").map {
+                $0["name"] as String? ?? ""
             }
-            if includeRelated {
-                try db.execute(sql: """
-                    INSERT INTO sourceDB.related (pword, cword, basescore, score)
-                    SELECT pword, cword, COALESCE(basescore, 0), COALESCE(score, 0)
-                    FROM related
-                """)
-            }
+            guard cols.contains("code"), cols.contains("word") else { continue }
+            let scoreExpr = cols.contains("score") ? "COALESCE(score, 0)" : "0"
+            let baseScoreExpr = cols.contains("basescore") ? "COALESCE(basescore, 0)" : "0"
+            let code3rExpr = cols.contains("code3r") ? "code3r" : "NULL"
+            let relatedExpr = cols.contains("related") ? "related" : "NULL"
+            try db.execute(sql: """
+                INSERT INTO sourceDB.custom (code, code3r, word, related, score, basescore)
+                SELECT code, \(code3rExpr), word, \(relatedExpr), \(scoreExpr), \(baseScoreExpr)
+                FROM \(t)
+                WHERE code IS NOT NULL AND word IS NOT NULL
+            """)
+        }
+        for t in tableNames where isValidTableName(t) {
+            try db.execute(sql: """
+                INSERT INTO sourceDB.im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                SELECT code, title, desc, keyboard, disable, selkey, endkey, spacestyle
+                FROM im
+                WHERE code = ?
+            """, arguments: [t])
+        }
+        if includeRelated {
+            try db.execute(sql: """
+                INSERT INTO sourceDB.related (pword, cword, basescore, score)
+                SELECT pword, cword, COALESCE(basescore, 0), COALESCE(score, 0)
+                FROM related
+            """)
         }
     }
 
@@ -4247,52 +4263,58 @@ final class LimeDB {
         }
         holdDBConnection()
         defer { unHoldDBConnection() }
-        let path = sourceFile.path.replacingOccurrences(of: "'", with: "''")
-        try? dbQueue.write { db in
-            try db.execute(sql: "ATTACH DATABASE '\(path)' AS sourceDB")
-            defer { try? db.execute(sql: "DETACH DATABASE sourceDB") }
-            for t in valid {
-                // Try backup format (custom table) first, fall back to direct
-                let hasCustom = (try? Row.fetchOne(db,
-                    sql: "SELECT name FROM sourceDB.sqlite_master WHERE type='table' AND name='custom'")) != nil
-                if hasCustom {
-                    try? importMappingRowsFromAttachedSource(db, targetTable: t, sourceTable: "custom")
-                } else {
-                    try? importMappingRowsFromAttachedSource(db, targetTable: t, sourceTable: t)
-                }
+        try? dbQueue.writeWithoutTransaction { db in
+            try db.execute(sql: "ATTACH DATABASE ? AS sourceDB", arguments: [sourceFile.path])
+            defer { try? db.execute(sql: "DETACH DATABASE sourceDB") } // Not inside the transaction: SQLite refuses it there.
+            try db.inTransaction(.immediate) {
+                try importFromSourceDB(valid, includeRelated: includeRelated, db: db)
+                return .commit
             }
-            let hasImTable = ((try? Int.fetchOne(db,
-                sql: "SELECT COUNT(*) FROM sourceDB.sqlite_master WHERE type='table' AND name='im'")) ?? 0) > 0
-            if hasImTable && !valid.isEmpty {
-                if valid.count == 1, let tableName = valid.first {
-                    try? db.execute(sql: "DELETE FROM im WHERE code = ?", arguments: [tableName])
-                    try? db.execute(sql: """
-                        INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
-                        SELECT ?, title, desc, keyboard, disable, selkey, endkey, spacestyle
-                        FROM sourceDB.im
-                    """, arguments: [tableName])
-                } else {
-                    try? db.execute(sql: """
-                        DELETE FROM im
-                        WHERE code IN (SELECT code FROM sourceDB.im)
-                    """)
-                    try? db.execute(sql: """
-                        INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
-                        SELECT code, title, desc, keyboard, disable, selkey, endkey, spacestyle
-                        FROM sourceDB.im
-                    """)
-                }
+        }
+    }
+
+    private func importFromSourceDB(_ valid: [String], includeRelated: Bool, db: Database) throws {
+        for t in valid {
+            // Try backup format (custom table) first, fall back to direct
+            let hasCustom = (try? Row.fetchOne(db,
+                sql: "SELECT name FROM sourceDB.sqlite_master WHERE type='table' AND name='custom'")) != nil
+            if hasCustom {
+                try? importMappingRowsFromAttachedSource(db, targetTable: t, sourceTable: "custom")
+            } else {
+                try? importMappingRowsFromAttachedSource(db, targetTable: t, sourceTable: t)
             }
-            if includeRelated {
-                let hasRelatedTable = ((try? Int.fetchOne(db,
-                    sql: "SELECT COUNT(*) FROM sourceDB.sqlite_master WHERE type='table' AND name='related'")) ?? 0) > 0
-                if hasRelatedTable {
-                    try? db.execute(sql: """
-                        INSERT INTO related (pword, cword, basescore, score)
-                        SELECT pword, cword, COALESCE(basescore, 0), COALESCE(score, 0)
-                        FROM sourceDB.related
-                    """)
-                }
+        }
+        let hasImTable = ((try? Int.fetchOne(db,
+            sql: "SELECT COUNT(*) FROM sourceDB.sqlite_master WHERE type='table' AND name='im'")) ?? 0) > 0
+        if hasImTable && !valid.isEmpty {
+            if valid.count == 1, let tableName = valid.first {
+                try? db.execute(sql: "DELETE FROM im WHERE code = ?", arguments: [tableName])
+                try? db.execute(sql: """
+                    INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                    SELECT ?, title, desc, keyboard, disable, selkey, endkey, spacestyle
+                    FROM sourceDB.im
+                """, arguments: [tableName])
+            } else {
+                try? db.execute(sql: """
+                    DELETE FROM im
+                    WHERE code IN (SELECT code FROM sourceDB.im)
+                """)
+                try? db.execute(sql: """
+                    INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                    SELECT code, title, desc, keyboard, disable, selkey, endkey, spacestyle
+                    FROM sourceDB.im
+                """)
+            }
+        }
+        if includeRelated {
+            let hasRelatedTable = ((try? Int.fetchOne(db,
+                sql: "SELECT COUNT(*) FROM sourceDB.sqlite_master WHERE type='table' AND name='related'")) ?? 0) > 0
+            if hasRelatedTable {
+                try? db.execute(sql: """
+                    INSERT INTO related (pword, cword, basescore, score)
+                    SELECT pword, cword, COALESCE(basescore, 0), COALESCE(score, 0)
+                    FROM sourceDB.related
+                """)
             }
         }
     }
@@ -4580,6 +4602,7 @@ final class LimeDB {
         var lines: [String] = []
         if isRelated {
             let related = getRelated(nil, 0, 0)
+            guard !related.isEmpty || isEmpty(table) else { return false }
             let useEscapedFormat = related.contains {
                 needsEscaping($0.parentWord, delimiter: "|") || needsEscaping($0.childWord, delimiter: "|")
             }
@@ -4598,6 +4621,7 @@ final class LimeDB {
             var useEscapedFormat = records.contains {
                 needsEscaping($0.code, delimiter: "|", codeField: true) || needsEscaping($0.word, delimiter: "|")
             }
+            guard !records.isEmpty || isEmpty(table) else { return false }
             let configs = imConfig ?? getImConfigList(table, nil)
             if !configs.isEmpty {
                 var version = ""
@@ -4655,6 +4679,12 @@ final class LimeDB {
             try content.write(to: targetFile, atomically: true, encoding: .utf8)
             return true
         } catch { return false }
+    }
+
+    /// False also if the database cannot be read
+    private func isEmpty(_ table: String) -> Bool {
+        let word = table == "related" ? "pword" : "word"
+        return (try? dbQueue.read { try Bool.fetchOne($0, sql: "SELECT NOT EXISTS(SELECT 1 FROM \(table) WHERE ifnull(\(word), '') <> '')") }) == true
     }
 
     // MARK: - Import cancellation flag (mirrors Android LimeDB.threadAborted)

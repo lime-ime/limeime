@@ -1319,6 +1319,58 @@ public class DataSafetyTest {
         assertFalse("no success message after a refusal", view.messages.contains(success));
     }
 
+    // ---------------------------------------------------------------- export
+
+    @Test
+    public void export_oneAfterTheOtherIsComplete() throws Exception {
+        for (String table : new String[] {RELATED, RELATED, TABLE, TABLE, RELATED}) {
+            File target = new File(dir, "export.limedb");
+            File export = table.equals(TABLE) ? controller.exportZippedDb(table, target, null)
+                    : controller.exportZippedDbRelated(target, null);
+            assertNotNull(table, export);
+            assertEquals(rows("select count(*) from " + table), rows(unzipSingle(export), "select count(*) from " + table));
+        }
+        assertNoError();
+        assertUserDataComplete();
+    }
+
+    /** An empty file would look like a good one until the user needs it. */
+    @Test
+    public void export_thatFailsLeavesNoFileAndSaysSo() throws Exception {
+        File target = new File(dir, "export.limedb");
+        datasource.holdDBConnection();
+        try {
+            assertExportFailed(controller.exportZippedDbRelated(target, null), target);
+            assertExportFailed(controller.exportTxtTableRelated(target, null), target);
+        } finally {
+            datasource.unHoldDBConnection();
+        }
+        assertUserDataComplete();
+
+        // The words are copied, and then the names of the input method cannot be read.
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("alter table im rename to im_away");
+        }
+        datasource.openDBConnection(true);
+        assertExportFailed(controller.exportZippedDb(TABLE, target, null), target);
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("drop table if exists im");
+            db.execSQL("alter table im_away rename to im");
+            db.execSQL("delete from custom");
+        }
+        datasource.openDBConnection(true);
+        assertExportFailed(controller.exportZippedDb(TABLE, target, null), target);
+        assertExportFailed(controller.exportTxtTable(TABLE, target, null), target);
+    }
+
+    private void assertExportFailed(File export, File target) {
+        settle();
+        assertNull(export);
+        assertFalse("no file that looks like a good one", target.exists());
+        assertEquals("one message", Collections.singletonList(context.getString(R.string.error_export_table)), view.errors);
+        view.clear();
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void importRelated(byte[] database) throws IOException {
