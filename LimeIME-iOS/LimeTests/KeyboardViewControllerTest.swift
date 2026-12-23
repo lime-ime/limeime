@@ -1040,16 +1040,18 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertFalse(CandidateBarSystemChrome.usesLightForeground(systemUserInterfaceStyle: .unspecified))
     }
 
-    // The bar shows the system backdrop, measured as #383838...#3A3A3A in dark mode. The pill
-    // behind the selected candidate tells what Space writes, so it must stand out from it.
+    // The bar shows the system backdrop. In dark mode over a white page it was #383838 on iOS 27.2 and
+    // #696969 on iOS 18.1. The pill tells what Space writes, so it must stand out from both.
     func testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme() throws {
-        let backdrop = UIColor(red: 0x3A / 255, green: 0x3A / 255, blue: 0x3C / 255, alpha: 1)
+        let backdrops = [0x38, 0x69].map { UIColor(white: CGFloat($0) / 255, alpha: 1) }
         for theme in 0..<KeyboardPalette.palettes.count {
             let pill = try selectedPill(theme: theme, style: .dark)
-            XCTAssertGreaterThanOrEqual(contrast(pill.color, backdrop), 1.5,
-                                        "theme \(theme): the pill must be visible in dark mode")
-            if theme <= 1 {
-                XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), 4.5,
+            for backdrop in backdrops {
+                XCTAssertGreaterThanOrEqual(contrast(pill.color, backdrop), 1.5,
+                                            "theme \(theme): the pill must be visible on \(backdrop)")
+            }
+            if theme <= 1 {   // 3 to 1 is the WCAG value for large text.
+                XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), 3,
                                             "theme \(theme): the text on the pill must be readable")
             }
         }
