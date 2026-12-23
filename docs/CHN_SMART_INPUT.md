@@ -70,6 +70,7 @@ Known limits of the default choice (issue #235):
 - A weak phrase stands behind the rows of the table, up to 20 places later. The selection keys of a physical keyboard reach only the first ten candidates.
 - With 智慧組詞 off, the codes of three or more characters look like a number or a word, so LIME writes the typed keys. 注音 is the exception.
 - If Space comes before the search for the last key has ended, the choice belongs to the older input. Typed keys are then written completely. A character or a phrase of the older input is written, and the last key stays in the input.
+- iOS: Apple's word list knows some names only with a capital letter. `iphone`, `london` and `taiwan` are no words for it, so a built phrase or a character can stay first. Android has its own list and is not affected.
 
 Runtime phrase suggestion only controls whether runtime phrase candidates are built and shown. It does not by itself write the phrase to the main IM table. A runtime-built phrase is written only if the user selects it and `learn_phrase` is also on.
 
