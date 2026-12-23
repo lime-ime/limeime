@@ -140,6 +140,7 @@ public class LIMEKeyboardSwitcher {
     private static List<String> mActivatedIMShortnameList;
     
     private float mKeySizeScale;
+    private int mKeptHeight;
     
 
     public LIMEKeyboardSwitcher(LIMEService service, Context themedContext) {
@@ -247,6 +248,7 @@ public class LIMEKeyboardSwitcher {
     public void resetKeyboards(boolean forceCreate) {
         if(DEBUG)
             Log.i(TAG, "resetKeyboards(): forceCreate:" + forceCreate);
+        mKeptHeight = 0;
         if (forceCreate) clearKeyboards();
         // Configuration change is coming after the keyboard gets recreated. So don't rely on that.
         // If keyboards have already been made, check if we have a screen width change and 
@@ -267,6 +269,8 @@ public class LIMEKeyboardSwitcher {
         public int mMode;
         public boolean mEnableShiftLock;
         public boolean mCjSemicolonKey;
+        /** The height that the keyboard has to keep, or 0 for its own height. */
+        public int mHeight;
 
         public KeyboardId(int xml, int mode, boolean enableShiftLock) {
             this(xml, mode, enableShiftLock, false);
@@ -290,7 +294,8 @@ public class LIMEKeyboardSwitcher {
         public boolean equals(KeyboardId other) {
             return other.mXml == this.mXml && other.mMode == this.mMode
                     && other.mEnableShiftLock == this.mEnableShiftLock
-                    && other.mCjSemicolonKey == this.mCjSemicolonKey;
+                    && other.mCjSemicolonKey == this.mCjSemicolonKey
+                    && other.mHeight == this.mHeight;
         }
 
         public int hashCode() {
@@ -298,6 +303,7 @@ public class LIMEKeyboardSwitcher {
             result = 31 * result + mMode;
             result = 31 * result + (mEnableShiftLock ? 1 : 0);
             result = 31 * result + (mCjSemicolonKey ? 2 : 1);
+            result = 31 * result + mHeight;
             return result;
         }
     }
@@ -347,6 +353,7 @@ public class LIMEKeyboardSwitcher {
 	                phoneSplitForced // issue #169: resolved phone portrait/landscape split
                 );
                 keyboard.setKeyboardSwitcher(this);
+                keyboard.fitHeight(id.mHeight);
                 if (id.mCjSemicolonKey) {
                     keyboard.addCj4SemicolonKey();
                 }
@@ -581,6 +588,7 @@ public class LIMEKeyboardSwitcher {
                         kid = new KeyboardId(getKeyboardXMLID("symbols1"));
                         break;
 				}
+				kid.mHeight = mKeptHeight;
 
             }else{
             	switch (mode) {
@@ -672,7 +680,9 @@ public class LIMEKeyboardSwitcher {
      */
     public void rebuildCurrentKeyboard() {
         if (ImCode == null) return; // never shown yet; nothing to rebuild
+        int keptHeight = mKeptHeight;
         resetKeyboards(true);
+        mKeptHeight = keptHeight;
         if (mIsChinese)
             this.setKeyboardMode(ImCode, 0, mImeOptions, true, mIsSymbols, mIsShifted);
         else
@@ -713,7 +723,17 @@ public class LIMEKeyboardSwitcher {
 		}
     }
     
+    /**
+     * The symbol pages and the number pad have other rows than the letters. Some apps close the keyboard when it
+     * gets lower (#250), so these pages take the height of the keyboard that they replace.
+     */
+    private void keepHeight() {
+        LIMEBaseKeyboard shown = mInputView == null ? null : mInputView.getKeyboard();
+        mKeptHeight = shown == null ? 0 : shown.getHeight();
+    }
+
    public void toggleSymbols() {
+        if (!mIsSymbols) keepHeight();
 
     	if(mIsChinese)
         	this.setKeyboardMode(ImCode, 0, mImeOptions, true, !mIsSymbols, false);
@@ -747,9 +767,11 @@ public class LIMEKeyboardSwitcher {
     // keyboards instead of getting stuck in a phone-simple mode.
     public void switchToPhoneSimple() {
         if (mInputView == null) return;
+        keepHeight();
         mIsSymbols = false;
         mIsChinese = false;
         KeyboardId kid = new KeyboardId(getKeyboardXMLID("phone_simple"));
+        kid.mHeight = mKeptHeight;
         LIMEKeyboard keyboard = getKeyboard(kid);
         if (keyboard == null) return;
         mCurrentXmlId = kid.mXml; // SPLIT_ONE_HAND_KB
