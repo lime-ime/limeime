@@ -13479,4 +13479,48 @@ public class LIMEServiceTest {
         verify(ic, never()).commitText(any(), anyInt());
     }
 
+    /** Issue 253: a field that starts the input again when it gets empty must not lose the 中文標點. */
+    @Test
+    public void restartKeepsChinesePunctuation() throws Exception {
+        android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(
+                InstrumentationRegistry.getInstrumentation().getTargetContext());
+        boolean before = prefs.getBoolean("auto_chinese_symbol", false);
+        prefs.edit().putBoolean("auto_chinese_symbol", true).commit();
+        try {
+            EditorInfo field = new EditorInfo();
+            field.inputType = EditorInfo.TYPE_CLASS_TEXT;
+            LIMEService service = startedService253(createMockInputConnection(), field);
+            for (boolean restarting : new boolean[]{true, false}) {
+                setPrivateField(service, "mEnglishOnly", false);
+                setPrivateField(service, "hasCandidatesShown", true);
+                runOnMainAndRethrow(() -> invokePrivateNoArg(service, "clearSuggestions"));
+                assertTrue((Boolean) getPrivateField(service, "hasChineseSymbolCandidatesShown"));
+                runOnMainAndRethrow(() -> service.onStartInputView(field, restarting));
+                assertEquals(restarting, getPrivateField(service, "hasCandidatesShown"));
+                hideStrip(service);
+            }
+        } finally {
+            prefs.edit().putBoolean("auto_chinese_symbol", before).commit();
+        }
+    }
+
+    private void hideStrip(LIMEService service) throws Exception {
+        runOnMainAndRethrow(() -> invokePrivateNoArg(service, "hideCandidateView"));
+    }
+
+    private LIMEService startedService253(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
 }
