@@ -2784,12 +2784,12 @@ final class LimeDBTest: XCTestCase {
 
     /// The real 注音連打 dictionary, which has thousands of rows for one input. The small fixtures of the
     /// other tests cannot show what such a list pushes out.
-    private func dictionaryServer() throws -> (LimeDB, SearchServer) {
+    private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000) throws -> (LimeDB, SearchServer) {
         let zip = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database/phoneticcomplete.zip")
+            .deletingLastPathComponent().appendingPathComponent("Database/" + name)
         let db = try makeLimeDB()
         DBServer(_testDatasource: db).importZippedDb(sourceDbFile: zip, tableName: "phonetic")
-        XCTAssertGreaterThan(db.countRecords("phonetic", nil, nil), 90_000)
+        XCTAssertGreaterThan(db.countRecords("phonetic", nil, nil), rows)
         let ss = SearchServer(db: db)
         ss.initialCache()
         ss.setTableName("phonetic")
@@ -2969,6 +2969,47 @@ final class LimeDBTest: XCTestCase {
         XCTAssertGreaterThan(inputs.count, 1000)
         let wrong = inputs.filter { words($0, false) != words($0 + " ", false) }
         XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(inputs.count): \(wrong.prefix(10))")
+    }
+
+    /// Fourth review: a space that is no first tone keeps the phrase that LIME builds with smart input.
+    func testDictionarySpaceKeepsTheRuntimePhrase() throws {
+        for (name, rows, inputs) in [
+            ("phoneticcomplete.zip", 90_000, [("suclcl", "你好好"), ("ej/ru", "攻擊"), ("rup wu0", "今天"), ("su3cl3wu0", "你好天")]),
+            ("phonetic.zip", 30_000, [("sucl", "你好"), ("eji6cj84", "國華"), ("1j4nj04", "不算"), ("su3cl3", "你好"), ("su3 cl3", "你好")]),
+        ] {
+            let (_, ss) = try dictionaryServer(name, rows: rows)
+            ss.smartChineseInput = true
+            // Searches as the keyboard does, for every key after `typed`. Returns the last list without the typed code.
+            func type(_ input: String, after typed: String) -> [Mapping] {
+                if typed.isEmpty { ss.initialCache() }
+                var list: [Mapping] = []
+                for end in (typed.count + 1)...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+                return Array(list.dropFirst())
+            }
+            var phrases: [(String, Mapping)] = []
+            for (input, phrase) in inputs {
+                let plain = type(input, after: "").map(\.word)
+                XCTAssertEqual(plain.first, phrase, input)
+                XCTAssertEqual(type(input + " ", after: input).map(\.word), plain, "\(input) and a space")
+                XCTAssertEqual(type(input, after: String(input.dropLast())).map(\.word), plain, "\(input) after Backspace")
+                XCTAssertEqual(type(input + " ", after: input).map(\.word), plain, "\(input) after Backspace and a space")
+                let next = type(input + "w", after: input).map(\.word)
+                _ = type(input + " ", after: "")
+                XCTAssertEqual(type(input + " w", after: input + " ").map(\.word), next, "\(input), a space and w")
+                // Fast typing skips the search for the input without the space.
+                _ = type(String(input.dropLast()), after: "")
+                let fast = Array(ss.getMappingByCode(input + " ").dropFirst())
+                XCTAssertEqual(fast.map(\.word), plain, "\(input) and a fast space")
+                if let first = fast.first { phrases.append((input, first)) }
+            }
+            // The phrase takes its keys, and a key after them stays. This can save the phrases, so it comes last.
+            for (input, phrase) in phrases {
+                for (next, rest) in [(" ", ""), (" w", "w")] {
+                    let taken = ss.getRealCodeLength(mapping: phrase, composing: input + next)
+                    XCTAssertEqual((input + next).dropFirst(taken).trimmingCharacters(in: .whitespaces), rest, input)
+                }
+            }
+        }
     }
 
     /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.

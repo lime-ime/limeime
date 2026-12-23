@@ -591,6 +591,39 @@ public class LDQPHostTest {
         }
     }
 
+    /** Fourth review: the same with phrases that LIME builds itself. A new table each time, because a pick saves the phrase. */
+    @Test(timeout = 300000)
+    public void spaceKeepsRuntimePhrase() throws Exception {
+        configure("phonetic", true);
+        for (boolean fast : new boolean[]{false, true}) {
+            importDictionary("phonetic.zip", 30000);
+            startSession();
+            for (String[] input : new String[][]{{"sucl", "你好", "sucl"}, {"eji6cj84", "國華", "ejicj8"}}) {
+                String before = text();
+                type(input[0]);
+                assertEquals(input[0], input[1], candidates().get(0));
+                tapKey(' ');
+                if (!fast) {
+                    settle();
+                    assertEquals(input[0] + " and a space", input[1], candidates().get(0));
+                    backspace(1);
+                    assertEquals(input[0] + " after Backspace", input[1], candidates().get(0));
+                    type(" ");
+                    assertEquals(input[0] + " and a space again", input[1], candidates().get(0));
+                }
+                tapKey(' ');
+                waitFor((fast ? "fast" : "slow") + " spaces after " + input[0], () -> (before + input[1]).equals(text()));
+                settle();
+                waitFor("learned code of " + input[1], () -> {
+                    try (Cursor c = db.rawQuery("SELECT group_concat(code) FROM phonetic WHERE word=?", new String[]{input[1]})) {
+                        return c.moveToFirst() && input[2].equals(c.getString(0));
+                    }
+                });
+            }
+            endInput();
+        }
+    }
+
     /** Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick. */
     @Test(timeout = 180000)
     public void pickedPhraseMovesUp() throws Exception {
@@ -1022,7 +1055,11 @@ public class LDQPHostTest {
 
     /** Like the download in Settings: the import of the app replaces the table. */
     private static void importDictionary() throws Exception {
-        File zip = new File(context.getCacheDir(), "phoneticcomplete.zip");
+        importDictionary("phoneticcomplete.zip", 90000);
+    }
+
+    private static void importDictionary(String name, int rows) throws Exception {
+        File zip = new File(context.getCacheDir(), name);
         try (InputStream in = instrumentation.getContext().getAssets().open(zip.getName());
              FileOutputStream out = new FileOutputStream(zip)) {
             byte[] buffer = new byte[65536];
@@ -1031,7 +1068,7 @@ public class LDQPHostTest {
         DBServer.getInstance(context).importZippedDb(zip, "phonetic");
         assertTrue(zip.delete());
         try (Cursor cursor = db.rawQuery("SELECT count(*) FROM phonetic", null)) {
-            assertTrue(cursor.moveToFirst() && cursor.getInt(0) > 90000);
+            assertTrue(cursor.moveToFirst() && cursor.getInt(0) > rows);
         }
     }
 

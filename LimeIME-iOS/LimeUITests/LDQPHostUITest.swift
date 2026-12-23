@@ -416,6 +416,37 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// Fourth review: the same with phrases that LIME builds itself. A new table each time, because a pick saves the phrase.
+    func testSpaceKeepsRuntimePhrase() throws {
+        for fast in [false, true] {
+            try importDictionary("phonetic.zip", rows: 30000, smart: true)
+            startSession()
+            for (input, word, learned) in [("sucl", "你好", "sucl"), ("eji6cj84", "國華", "ejicj8")] {
+                let before = text()
+                type(input)
+                XCTAssertEqual(candidates().first, word, input)
+                let space = try XCTUnwrap(keys[" "])
+                if fast {
+                    host.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: space.midX, dy: space.midY)).doubleTap()
+                } else {
+                    type(" ")
+                    XCTAssertEqual(candidates().first, word, "\(input) and a space")
+                    backspace(1)
+                    XCTAssertEqual(candidates().first, word, "\(input) after Backspace")
+                    type(" ")
+                    XCTAssertEqual(candidates().first, word, "\(input) and a space again")
+                    tap(space)
+                }
+                XCTAssertTrue(waitUntil(5) { self.text() == before + word }, "\(input), fast \(fast), gave \(text())")
+                Thread.sleep(forTimeInterval: 0.6)
+                let codes = "SELECT code, word, 0 FROM phonetic WHERE word = '\(word)'"
+                XCTAssertTrue(waitUntil(8) { (try? self.query(codes))?.map(\.code) == [learned] }, "learned code of \(word)")
+            }
+            endInput()
+        }
+    }
+
     /// Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick.
     func testPickedPhraseMovesUp() throws {
         try importDictionary()
@@ -818,14 +849,14 @@ final class LDQPHostUITest: XCTestCase {
     }
 
     /// The import of the app and the sync of the keyboard, like the download in Settings.
-    private func importDictionary() throws {
+    private func importDictionary(_ name: String = "phoneticcomplete.zip", rows: Int = 90000, smart: Bool = false) throws {
         func count() -> Int { (try? query("SELECT '', '', count(*) FROM phonetic"))?.first?.score ?? 0 }
         host.terminate()
         killKeyboard()
         if try hasImportedTable() { try execute("DELETE FROM phonetic; DELETE FROM related;") }
-        try configure(smart: false, dictionary: "phoneticcomplete.zip")
+        try configure(smart: smart, dictionary: name)
         startSession()
-        XCTAssertTrue(waitUntil(90) { count() > 90000 }, "the keyboard has \(count()) rows")
+        XCTAssertTrue(waitUntil(90) { count() > rows }, "the keyboard has \(count()) rows")
         host.terminate()
         killKeyboard()
         try execute("UPDATE phonetic SET score = 0 WHERE score <> 0; DELETE FROM related;")

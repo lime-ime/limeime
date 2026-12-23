@@ -1391,6 +1391,21 @@ final class LimeDB {
         return String(code[..<rest.startIndex])
     }
 
+    /// The typed keys that say something: the lookup and the runtime phrase use the same ones.
+    func searchKeys(_ typed: String) -> String {
+        let table = currentTableName
+        guard typed.contains(" "), table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType),
+              !checkDBConnection() else { return typed }
+        let standard = preProcessingRemappingCode(typed).lowercased()
+        guard standard.count == typed.count else { return typed }
+        var kept = Substring(withoutPickingSpace(standard, table: table)), keys = ""
+        for (key, standardKey) in zip(typed, standard) where standardKey == kept.first {
+            keys.append(key)
+            kept = kept.dropFirst()
+        }
+        return keys
+    }
+
     /// The typed keys without the spaces that say nothing, for the lookup. A space after a tone says nothing. After
     /// other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
     /// space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.

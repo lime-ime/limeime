@@ -273,8 +273,9 @@ final class SearchServer {
         }
         let echo = composingEcho(for: code)
         if isPrefetch { return [echo] + rows }
-        if smartChineseInput { makeRunTimeSuggestion(code: code, completeCodeResultList: rows) }
-        return assembleResultList(echo: echo, dbResults: rows)
+        let keys = db.searchKeys(code)
+        if smartChineseInput { makeRunTimeSuggestion(typed: code, code: keys, completeCodeResultList: rows) }
+        return assembleResultList(echo: echo, keys: keys, dbResults: rows)
     }
 
     private func composingEcho(for code: String) -> Mapping {
@@ -284,10 +285,10 @@ final class SearchServer {
 
     /// Assemble final candidate list: echo at 0, optional bestSuggestion/englishSuggestion at 1,
     /// then dbResults. Mirrors Android getMappingByCode lines 876-917.
-    private func assembleResultList(echo: Mapping, dbResults: [Mapping]) -> [Mapping] {
+    private func assembleResultList(echo: Mapping, keys: String, dbResults: [Mapping]) -> [Mapping] {
         var englishSuggestion: Mapping? = nil
-        if echo.code.count > maxCodeLength {
-            if let es = getEnglishSuggestions(echo.code).first {
+        if keys.count > maxCodeLength {
+            if let es = getEnglishSuggestions(keys).first {
                 englishSuggestion = Mapping(id: es.id, code: echo.code, word: es.word,
                                             score: es.score, baseScore: es.baseScore,
                                             recordType: Mapping.RecordType.englishSuggestion)
@@ -331,6 +332,7 @@ final class SearchServer {
     private var suggestionLoL: [[(mapping: Mapping, code: String)]] = []
     private var bestSuggestionStack: [(mapping: Mapping, code: String)] = []
     private var lastCode: String = ""   // mirrors Android's static lastCode
+    private var lastTyped: String = ""  // The same input with every typed space.
     private let suggestionLock = NSLock()
 
     // MARK: - Runtime Phrase Suggestion (mirrors Android makeRunTimeSuggestion)
@@ -345,9 +347,16 @@ final class SearchServer {
     /// Full port of Android SearchServer.makeRunTimeSuggestion(code, completeCodeResultList).
     /// Called internally from getMappingByCode. Updates suggestionLoL and bestSuggestionStack.
     /// Must be called with suggestionLock NOT held — acquires it internally.
-    private func makeRunTimeSuggestion(code: String, completeCodeResultList: [Mapping]) {
+    /// The chains use `code`, the keys without the spaces that are no first tone. A phrase carries the typed keys.
+    private func makeRunTimeSuggestion(typed: String, code: String, completeCodeResultList: [Mapping]) {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
+        // Only such a space came or went, so the phrases stay.
+        let sameKeys = code == lastCode && typed != lastTyped && !suggestionLoL.isEmpty
+        lastTyped = typed
+        if sameKeys { return }
+        var phraseCode = typed
+        if !code.hasSuffix(" ") { while phraseCode.last == " " { phraseCode.removeLast() } }
         // Stage 0: session-state maintenance based on lastCode (mirrors Android lines 363-395)
         if !suggestionLoL.isEmpty {
             if code.count == 1 {
@@ -466,10 +475,12 @@ final class SearchServer {
                 for pair in seedSuggestionList {
                     let pCode = pair.code
                     guard pCode.count < code.count,
-                          code.hasPrefix(pCode),
-                          code.count - pCode.count <= maxCodeLength else { continue }
+                          code.hasPrefix(pCode) else { continue }
 
-                    let remainingCode = String(code.dropFirst(pCode.count))
+                    // A space is a tone, not one of the keys of a syllable. At the start it belongs to the word before.
+                    let remainingCode = String(code.dropFirst(pCode.count).drop { $0 == " " })
+                    let remainingLength = remainingCode.trimmingCharacters(in: .whitespaces).count
+                    guard remainingLength > 0, remainingLength <= maxCodeLength else { continue }
                     let resultList = getMappingByCodeFromCacheOrDB(remainingCode, getAllRecords: false)
                     guard let rem = resultList.first(where: { $0.isExactMatchToCodeRecord }) else { continue }
 
@@ -510,7 +521,7 @@ final class SearchServer {
                        isBetter(averageScore + scoreAdjustmentIncrement) {
                         highestRelatedScore = rm.baseScore
                         highestScore = averageScore + scoreAdjustmentIncrement
-                        let suggest = Mapping(id: 0, code: code, word: phrase,
+                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: highestRelatedScore,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
@@ -521,7 +532,7 @@ final class SearchServer {
                         tieWins = false
                     } else if isBetter(averageScore) {
                         highestScore = averageScore
-                        let suggest = Mapping(id: 0, code: code, word: phrase,
+                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: 0,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
