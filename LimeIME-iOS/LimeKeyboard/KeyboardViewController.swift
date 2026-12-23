@@ -3001,7 +3001,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let isSelected = (i == expandedSelectedIndex && expandedSelectedIndex >= 0)
             btn.setTitleColor(
                 isSelected
-                    ? LayoutMetrics.CandidateBar.pillText
+                    ? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)
                     : isComposingCode
                     ? adaptedCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
                     : adaptedCandiText,

@@ -1053,13 +1053,16 @@ final class KeyboardViewControllerTest: XCTestCase {
         }
     }
 
-    // The bar has white text in dark mode, but every pill is light enough for black text.
+    // The bar has white text in dark mode, but the pills of the coloured themes stay light, so their text is black: 4.5.
+    // Light and Dark keep white text on the grey pill, which is 3.3. The candidates are large text, and for large text
+    // the WCAG asks for 3.0. That choice is intended.
     func testTextOnSelectedCandidatePillIsReadableInEveryTheme() throws {
         for theme in 0..<KeyboardPalette.palettes.count {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 for index in 0...1 {   // The typed keys, then a character.
                     let pill = try selectedPill(theme: theme, style: style, index: index)
-                    XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), 4.5,
+                    let least: CGFloat = theme <= 1 && style == .dark ? 3.0 : 4.5
+                    XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), least,
                                                 "theme \(theme), style \(style.rawValue), candidate \(index)")
                 }
             }
@@ -1144,7 +1147,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("expandedComposingLabel?.textColor = adaptedCandiText.withAlphaComponent(LayoutMetrics.ComposingPopup.textAlpha)"))
         XCTAssertTrue(source.contains("btn.setTitleColor("))
         XCTAssertTrue(source.contains(": adaptedCandiText,"))
-        XCTAssertTrue(source.contains("? LayoutMetrics.CandidateBar.pillText"))
+        XCTAssertTrue(source.contains("? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)"))
         XCTAssertFalse(source.contains("adaptedCandiText = pal.candiText"))
     }
 
