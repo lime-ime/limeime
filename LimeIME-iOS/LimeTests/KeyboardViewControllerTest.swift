@@ -1601,7 +1601,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         searchServer.clearSuggestionContext()
         let controller = KeyboardViewController()
         controller._testConfigureDeclaredEndkeyPath(
-            imkeys: "abcdefghijklmnopqrstuvwxyz0123456789", limeendkey: "=", composing: "",
+            imkeys: "abcdefghijklmnopqrstuvwxyz0123456789;/'-", limeendkey: "=", composing: "",
             candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
             predictionOn: true, searchServer: searchServer)
         let field = TextProxy("")
@@ -1620,7 +1620,7 @@ final class KeyboardViewControllerTest: XCTestCase {
 
     /// Input, and what is written with 智慧組詞 on and off. The keys after | stay in the input.
     @MainActor
-    private func checkGuess(_ table: String, _ cases: [(String, on: String?, off: String?)]) throws {
+    private func checkGuess(_ table: String, _ cases: [(String, on: String?, off: String?)], endKey: Bool = true) throws {
         let (_, searchServer) = try shippedTable(table)
         for (input, on, off) in cases {
             for (smart, expected) in [(true, on), (false, off)] {
@@ -1637,6 +1637,7 @@ final class KeyboardViewControllerTest: XCTestCase {
                 let (symbol, symbolField) = type(input, searchServer, smart: smart)
                 symbol._testDriveKey(63)   // '?'
                 XCTAssertEqual(symbolField.text, parts[0] + "?", name)
+                guard endKey else { continue }
                 let (end, endField) = type(input, searchServer, smart: smart)
                 end._testDriveKey(61)   // '='
                 XCTAssertTrue(endField.text.hasPrefix(parts[0]), "\(name), the end key writes \(endField.text)")
@@ -1652,17 +1653,103 @@ final class KeyboardViewControllerTest: XCTestCase {
         try checkGuess("array", [("abcde", "叔小山門", "abcde"), ("hello", "hello", "hello"),
                                  ("server", "server", "server"), ("iphone", "iphone", "iphone")])
         try checkGuess("cj", [("abcde", "abcde", "abcde"), ("server", "server", "server")])
-        try checkGuess("dayi", [("12345", "12345", "12345"), ("hello", "hello", "hello")])
+        try checkGuess("scj", [("server", "server", "server")])
+        try checkGuess("dayi", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"), ("hello", "hello", "hello")])
+        try checkGuess("ez", [("0912345678", "0912345678", "0912345678")])
         try checkGuess("phonetic", [("hello", "hello", "hello"), ("server", "server", "server")])
     }
 
-    /// The rows that were right before and stay: issues 50 and 96, whole codes, and characters typed in a row.
+    /// Whole codes, issues 50 and 96, and characters in a row. Space and Enter wrote the same before issue 235.
+    /// The average of 台灣人 and 陳承宏 is exactly 200, and the related table does not know them.
     @MainActor
-    func testChineseStaysWhereTheGuessWasRight() throws {
-        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好|8")])
-        try checkGuess("cj", [("onfvnd", "你好", nil), ("amyoo", "是人", "是|o")])
-        try checkGuess("array", [("lokjc", "我你", "我|kjc")])
-        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("56j4", nil, "直|j4")])
+    private func checkChinese(endKey: Bool) throws {
+        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好|8"),
+                                   ("0361986754", "中文字", nil)], endKey: endKey)
+        try checkGuess("cj", [("onfvnd", "你好", nil), ("amyoo", "是人", "是|o"), ("irevfno", "台灣人", nil)], endKey: endKey)
+        try checkGuess("scj", [("vdo", "好人", nil), ("jjnohegi", "輸入法", nil)], endKey: endKey)
+        try checkGuess("array", [("lokjc", "我你", "我|kjc"), ("kq.jfup", "使用者", nil)], endKey: endKey)
+        try checkGuess("dayi", [("lga", "好人", "好|a"), ("o1kxmg", "中文字", nil)], endKey: endKey)
+        try checkGuess("ez", [("vbo", "好人", "好|o"), ("9d..7/", "陳承宏", nil)], endKey: endKey)
+        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("w96j0bp6", "臺灣人", "台|j0bp6"), ("56j4", nil, "直|j4")],
+                       endKey: endKey)
+    }
+
+    @MainActor
+    func testChineseStaysWhereTheGuessWasRight() throws { try checkChinese(endKey: false) }
+
+    @MainActor
+    func testEndKeyWritesWhatSpaceWrites() throws { try checkChinese(endKey: true) }
+
+    /// A number or a word stays whole if a comma or a full stop follows.
+    @MainActor
+    func testCommaAfterNumberOrWordKeepsTheTypedKeys() throws {
+        try checkGuess("array10", [("12345,", "12345,", "12345,")])
+        try checkGuess("array", [("hello,", "hello,", "hello,"), ("server.", "server.", "server.")])
+        try checkGuess("cj", [("hello,", "hello,", "hello,"), ("server,", "server,", "server,")])
+        try checkGuess("ez", [("12345,", "12345,", "12345,")])
+    }
+
+    /// With 智慧組詞 off, a comma or a full stop does not change the guess for two characters.
+    @MainActor
+    func testCommaAfterTwoCharactersKeepsTheFirst() throws {
+        try checkGuess("cj", [("amyoo,", nil, "是|o,"), ("amyoo.", nil, "是|o.")], endKey: false)
+        try checkGuess("dayi", [("kxa2,", nil, "文|a2,")], endKey: false)
+    }
+
+    /// With 智慧組詞 off, three characters look like a number or a word. LIME writes the keys there, except in 注音.
+    @MainActor
+    func testThreeCharactersWithoutPhrasesStayTyped() throws {
+        try checkGuess("cj", [("ojlkbqjka", nil, "ojlkbqjka")])
+        try checkGuess("array", [("kq.jfup", nil, "kq.jfup")])
+        try checkGuess("dayi", [("o1kxmg", nil, "o1kxmg")])
+        try checkGuess("ez", [("9d..7/", nil, "9d..7/")])
+        try checkGuess("array10", [("0361986754", nil, "0361986754")])
+    }
+
+    /// The typed case is written.
+    func testCapitalLettersAreWrittenAsTyped() throws {
+        for (table, input, expected) in [("cj", "Server", "Server"), ("cj", "SERVER", "SERVER"), ("cj", "ONFVND", "你好")] {
+            let (_, searchServer) = try shippedTable(table)
+            var list: [Mapping] = []
+            for end in 1...input.count { list = searchServer.getMappingByCode(String(input.prefix(end))) }
+            XCTAssertEqual(list[CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list)].word, expected)
+        }
+    }
+
+    /// In 注音 the first space can be a tone, so it is part of the input and is written after the word.
+    @MainActor
+    func testEnglishInPhoneticKeepsTheTypedSpace() throws {
+        let (db, searchServer) = try shippedTable("phonetic")
+        for (layout, smartValues) in [("phonetic", [true, false]), ("eten", [true, false]), ("hsu", [false]), ("eten26", [false])] {
+            db.phoneticKeyboardType = layout
+            for smart in smartValues {
+                let (controller, field) = type("hello ", searchServer, smart: smart)
+                controller._testDriveKey(LimeKeyCode.space.rawValue)
+                XCTAssertEqual(field.text, "hello ", "\(layout), smart=\(smart)")
+                XCTAssertEqual(controller._testComposing, "", layout)
+            }
+        }
+    }
+
+    /// Space comes before the search for the last key has ended. The typed keys are then the whole input.
+    @MainActor
+    func testTypedKeysOfAnOlderListAreTheWholeInput() throws {
+        let (_, searchServer) = try shippedTable("array10")
+        let (controller, field) = type("091234567", searchServer, smart: false)
+        controller._testDriveKey(56)   // '8'
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(field.text, "0912345678")
+        XCTAssertEqual(controller._testComposing, "")
+    }
+
+    /// Without an English dictionary Apple's check finds no fault in anything.
+    func testNoEnglishDictionaryMeansNoEnglishWord() {
+        let searchServer = SearchServer(db: SpyLimeDB())
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer)
+        XCTAssertEqual(searchServer.englishWordProvider?("hello"), true)
+        XCTAssertEqual(searchServer.englishWordProvider?("hellp"), false)
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer, languages: ["fr_FR"])
+        XCTAssertEqual(searchServer.englishWordProvider?("hello"), false)
     }
 
     /// A phrase that the user picked before stays first. The related table does not know this one.
