@@ -2227,9 +2227,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             updateCandidates()
         } else {
             // Not accepted: commit current candidate, then send char directly (spec §5)
-            _ = pickHighlightedCandidate()
+            let picked = pickHighlightedCandidate()
             let insertChar = isShiftOn ? charStr.uppercased() : charStr
             isSelfUpdate = true
+            // The key replaces the keys that the pick left, as commitText does on Android.
+            if picked { for _ in 0..<composingLength { textDocumentProxy.deleteBackward() } }
             textDocumentProxy.insertText(insertChar)
             isSelfUpdate = false
             finishComposing()

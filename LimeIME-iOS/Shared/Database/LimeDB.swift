@@ -1391,16 +1391,42 @@ final class LimeDB {
         return String(code[..<rest.startIndex])
     }
 
-    /// The first of the two spaces that pick a candidate becomes a part of the input. It says something only as the
-    /// first tone. After a tone, or if no phrase has the first tone there, the list stays the one without the space.
+    /// The typed keys without the spaces that say nothing, for the lookup. A space after a tone says nothing. After
+    /// other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
+    /// space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
+    /// A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
     private func withoutPickingSpace(_ code: String, table: String) -> String {
-        var rest = code
-        while rest.last == " " { rest.removeLast() }
-        guard let last = rest.last, rest != code else { return code }
-        if rest.count > 1, LimeDB.tones.contains(last) { return rest }
-        if LimeDB.firstSyllable(rest) == rest { return code }
-        guard let toned = tonedPhrases(code, order: "_id", limit: 1, table: table, input: code) else { return code }
-        return toned.phrases.first?.word.count == toned.syllables ? code : rest
+        guard code.contains(" ") else { return code }
+        var kept = "", tonesTyped = true, rest = Substring(code)
+        while let key = rest.first {
+            let syllable = LimeDB.firstSyllable(String(rest))
+            if syllable.isEmpty {
+                if key != " " || kept.isEmpty { kept.append(key) }
+                rest = rest.dropFirst()
+                continue
+            }
+            rest = rest.dropFirst(syllable.count)
+            guard syllable.hasSuffix(" ") else {
+                tonesTyped = tonesTyped && syllable.count > 1 && LimeDB.tones.contains(syllable.last!)
+                kept += syllable
+                continue
+            }
+            let keys = String(syllable.dropLast()), next = String(rest.drop { $0 == " " })
+            var joined = LimeDB.firstSyllable(keys + next)
+            while let last = joined.last, LimeDB.tones.contains(last) { joined.removeLast() }
+            var firstTone = joined.count > keys.count
+            if !firstTone, tonesTyped {
+                if kept.isEmpty {
+                    firstTone = !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
+                } else if let toned = tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
+                          let phrase = toned.phrases.first {
+                    // At the end, only a phrase of this length can use the tone.
+                    firstTone = !next.isEmpty || phrase.word.count == toned.syllables
+                }
+            }
+            kept += firstTone ? syllable : keys
+        }
+        return kept
     }
 
     /// Keeps the characters of the first syllable within reach, however many rows match the whole input.

@@ -68,6 +68,9 @@ the other tests cannot show what thousands of rows push out of a list.
 | S2 | A phrase with more characters than were typed left keys behind: 體育會 for `wu3m4cj` left `j` | Host `testPickedPhraseMovesUp`, `testDictionaryPhraseTakesEveryPrefixOfItsKeys`, `testLDConsumption` | Host `pickedPhraseMovesUp`, `phraseTakesEveryPrefixOfItsKeys`, `longerPhraseTakesEveryTypedKey` |
 | S3 | A picked phrase did not move up for toned input until the keyboard restarted | Host `testPickedPhraseMovesUp`, `testDictionaryPickedPhraseMovesUp` | Host `pickedPhraseMovesUp`, `pickRefreshesEveryTypedSpelling` |
 | S4 | A search during a cache reset could keep old rows | `testLDResetDuringSearchDropsItsRows` | `resetDuringSearchDropsItsRows` |
+| T1 | A space that is no first tone changed the list: `56 j4` began with 列, `ej/ru` and a space with 功績, `su` and a space with 農業 | Host `testFastSpacesPickHighlightedCandidate`, `testDictionarySpaceThatIsNoToneKeepsTheList` | Host `fastSpacesPickHighlightedCandidate`, `spaceThatIsNoToneKeepsTheList` |
+| T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
+| R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch` | Not affected: the methods are synchronized |
 
 ## Order of the candidates
 
@@ -79,9 +82,15 @@ A phrase for all typed keys comes before one for the complete syllables only. Eq
 Without a tone, such as `sucl`, the phrases keep their order. Characters of the first syllable take the places of the
 other single characters, and at most three rows stand before them. A single syllable such as `5j` keeps its list.
 
-The first space after an input becomes a part of it, and the second one picks. After a typed tone it changes nothing. After
-a syllable without a tone it is the first tone, as in `wu0` and a space. If no phrase has the first tone there, as for
-`sucl` and a space, the list stays the one without the space.
+The first space after an input becomes a part of it, and the second one picks. The space changes the list only as a
+first tone:
+
+- After a typed tone it changes nothing, also when more keys follow: `56 j4` is `56j4`.
+- After one syllable without a tone it is the first tone if the table has a character for it, as in `wu0` and a space.
+  `su` has none, so `su` and a space keeps 你 first.
+- After several syllables it is the first tone only if every earlier syllable has a typed tone or a space, and a phrase
+  has it there: `rup wu0` and a space. Input without tones keeps its list: `ej/ru` and a space keeps 攻擊 first.
+- Between two syllables that would join without it, it always stays: `5 ul4` is 只要, `5ul4` is one syllable.
 
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.
 
@@ -90,6 +99,7 @@ a syllable without a tone it is the first tone, as in `wu0` and a space. If no p
 - Bug 21 on iOS: the second word keeps the check of the first word on purpose.
 - LD and this order need a suggestion count (建議字顯示數量 in the settings) that is not 0. With 0 only exact rows are searched, so `56j4` offers neither 植物 nor 植.
 - A first tone that is typed without its key can join two syllables into one. `5ul4` does not offer 只要. With a space for the first tone it does. This limit is older than the fixes here.
+- The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
 - The space rule does not apply to Hsu and ETEN26, which keep their own order.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.

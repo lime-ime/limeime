@@ -564,6 +564,33 @@ public class LDQPHostTest {
         }
     }
 
+    /** Third review: two spaces commit the word that was highlighted before them, however fast they are typed. */
+    @Test(timeout = 300000)
+    public void fastSpacesPickHighlightedCandidate() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        for (boolean smart : new boolean[]{false, true}) {
+            configure("phonetic", smart);
+            startSession();
+            for (String[] input : new String[][]{{"ej/ru", "攻擊"}, {"15", "標準"}, {"su", "你"}, {"sucl", "你好"}, {"56j4", "植物"}}) {
+                for (boolean fast : new boolean[]{true, false}) {
+                    String before = text();
+                    type(input[0]);
+                    assertEquals(input[0], input[1], candidates().get(0));
+                    tapKey(' ');
+                    if (!fast) {
+                        settle();
+                        assertEquals(input[0] + " and a space", input[1], candidates().get(0));
+                    }
+                    tapKey(' ');
+                    waitFor((fast ? "fast" : "slow") + " spaces after " + input[0], () -> (before + input[1]).equals(text()));
+                    settle();
+                }
+            }
+            endInput();
+        }
+    }
+
     /** Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick. */
     @Test(timeout = 180000)
     public void pickedPhraseMovesUp() throws Exception {
