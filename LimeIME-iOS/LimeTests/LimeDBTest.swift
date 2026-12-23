@@ -3085,6 +3085,64 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// Of several tones in a row the last one counts, if the syllable has a character with it.
+    func testDictionaryLastToneCounts() throws {
+        for (name, rows, phrases) in [("phoneticcomplete.zip", 90_000, true), ("phonetic.zip", 30_000, false)] {
+            let (db, ss) = try dictionaryServer(name, rows: rows)
+            ss.learnPhrasePref = false // A pick must not change the table here.
+            func type(_ input: String, after typed: String = "") -> [Mapping] {
+                if typed.isEmpty { ss.initialCache() }
+                var list: [Mapping] = []
+                for end in (typed.count + 1)...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+                return Array(list.dropFirst())
+            }
+            func rests(_ rows: [Mapping], _ input: String) -> [String] {
+                rows.filter { !$0.isHasMoreMarkRecord }
+                    .map { db.lastTones(String(input.dropFirst(ss.getRealCodeLength(mapping: $0, composing: input)))) }
+            }
+            for smart in [true, false] {
+                ss.smartChineseInput = smart
+                for (typed, single) in [("cl63", "cl3"), ("cl33", "cl3"), ("cl36", "cl6"), ("cl 3", "cl3"), ("cl63 ", "cl3 "),
+                                        ("2k37", "2k7"), ("su3cl63", "su3cl3"), ("su3cl33", "su3cl3"), ("su63cl3", "su3cl3"),
+                                        ("su3cl63wu0", "su3cl3wu0")] {
+                    let once = type(single), onceRests = rests(once, single), twice = type(typed)
+                    XCTAssertEqual(twice.map(\.word), once.map(\.word), typed)
+                    XCTAssertEqual(highlighted(typed, twice), highlighted(single, once), "\(typed) is highlighted")
+                    // A pick takes the replaced tones too, and leaves the same keys.
+                    XCTAssertEqual(rests(twice, typed), onceRests, "\(typed) after a pick")
+                }
+                XCTAssertEqual(type("cl63").first?.word, "好")
+                XCTAssertEqual(type("cl36").first?.word, "號")
+                XCTAssertEqual(type("2k37").first?.word, "的")
+                let hello = try XCTUnwrap(type("su3cl63").first)
+                XCTAssertEqual(hello.word, smart || phrases ? "你好" : "你")
+                XCTAssertEqual(ss.getRealCodeLength(mapping: hello, composing: "su3cl63"), smart || phrases ? 7 : 3)
+                // Backspace brings the tone before it back.
+                let before = type("cl6").map(\.word)
+                _ = type("cl63")
+                XCTAssertEqual(type("cl6", after: "cl").map(\.word), before, "cl63 and Backspace")
+                // ㄋㄧ˙ has no character, so the list stays as it was before this rule.
+                for input in ["su37", "su372k"] {
+                    XCTAssertEqual(db.lastTones(input), input)
+                    let rows = type(input), you = rows.firstIndex { $0.word == "你" } ?? 99
+                    XCTAssertLessThan(you, 10, "\(input) has 你 at \(you)")
+                    if you < 99 { XCTAssertEqual(ss.getRealCodeLength(mapping: rows[you], composing: input), 3, input) }
+                }
+            }
+            // 倚天 41 has its own tone keys: 1 is ˙, 2 is ˊ, 3 is ˇ and 4 is ˋ.
+            ss.setPhoneticKeyboardType("et_41")
+            let once = type("hz3").map(\.word)
+            XCTAssertEqual(once.first, "好")
+            XCTAssertEqual(type("hz23").map(\.word), once)
+            // Here the key after a tone is a consonant, so every key counts.
+            for (layout, input) in [("hsu", "hwfd"), ("eten26", "hzfj")] {
+                ss.setPhoneticKeyboardType(layout)
+                XCTAssertEqual(db.searchKeys(input), input, layout)
+                XCTAssertEqual(db.lastTones("cl63"), "cl63", layout)
+            }
+        }
+    }
+
     /// Owner decision: a phrase that the related table knows comes before a phrase of which it knows only the tail.
     func testDictionaryKnownPhraseComesBeforeKnownTail() throws {
         let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
@@ -3179,7 +3237,7 @@ final class LimeDBTest: XCTestCase {
     /// The separate search for the front must not slow down typing. The limit is generous for slow machines.
     func testDictionaryLookupsStayFast() throws {
         let (db, _) = try dictionaryServer()
-        for input in ["5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j"] {
+        for input in ["5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j", "cl63", "su3cl63"] {
             _ = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false)
             let start = Date()
             for _ in 0..<5 { _ = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) }

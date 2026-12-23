@@ -2072,7 +2072,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     boolean tonesRemoved = false;
                     if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
                         String keys = code.trim();
-                        code = withoutPickingSpace(code, true);
+                        code = withoutPickingSpace(lastTones(code), true);
                         tonesRemoved = !code.trim().equals(keys);
                     }
                     final String typed = code;
@@ -2186,14 +2186,48 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
-     * The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
-     * with the first tone is enough. Every other decision is the one of the lookup.
+     * Of several tones in a row the last one counts, if the syllable has a character with it: cl63 is searched as
+     * cl3. Otherwise they stay as typed: su37, because ㄋㄧ˙ has no character. The space is the first tone.
+     *
+     * <p>The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
+     * a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
+     */
+    public String lastTones(String code) {
+        if (!code.matches(".*[^3467 ][3467 ]+[3467].*") || !LIME.DB_TABLE_PHONETIC.equals(tableName)
+                || isCodeDualMapped() || checkDBConnection()) return code;
+        StringBuilder kept = new StringBuilder();
+        for (String rest = code; !rest.isEmpty(); ) {
+            int end = Math.max(1, firstSyllable(rest).length()), last = end;
+            while (last < rest.length() && TONES.indexOf(rest.charAt(last)) >= 0) last++;
+            while (last > end && rest.charAt(last - 1) == ' ') last--;
+            String syllable = rest.substring(0, end);
+            if (last > end && end > 1 && TONES.indexOf(rest.charAt(end - 1)) >= 0) {
+                String toned = rest.substring(0, end - 1) + rest.charAt(last - 1);
+                syllable = lookUp("where " + FIELD_CODE + " = ? and length(word) = 1 limit 1", toned).isEmpty()
+                        ? rest.substring(0, last) : toned;
+                end = last;
+            }
+            kept.append(syllable);
+            rest = rest.substring(end);
+        }
+        return kept.toString();
+    }
+
+    /**
+     * The typed keys that say something, for the runtime phrase: no space that is no tone, and only the last of
+     * several tones in a row, see {@link #lastTones}. The table can have no phrases, so here a character with the first tone is enough.
+     * Every other decision is the one of the lookup.
      */
     public String searchKeys(String typed) {
-        if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
+        if (typed == null || !LIME.DB_TABLE_PHONETIC.equals(tableName)) return typed;
         String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
         if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = withoutPickingSpace(standard, false);
+        String kept = lastTones(standard);
+        if (kept.indexOf(' ') >= 0) {
+            if (checkDBConnection()) return typed;
+            kept = withoutPickingSpace(kept, false);
+        }
+        if (kept.length() == typed.length()) return typed;
         StringBuilder keys = new StringBuilder();
         for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
             if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));
