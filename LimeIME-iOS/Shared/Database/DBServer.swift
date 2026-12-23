@@ -131,7 +131,11 @@ final class SharedDatabase {
         }
         try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        let copy = URL(fileURLWithPath: destinationURL.path + ".default_tmp")
+        DatabaseFile.discard(copy)
+        defer { DatabaseFile.discard(copy) }
+        try FileManager.default.copyItem(at: sourceURL, to: copy)
+        try DatabaseFile.replace(destinationURL, with: copy)
     }
 
     func ensureDatabaseFile() throws -> URL {
@@ -360,27 +364,25 @@ final class DBServer {
         let tempURL = dataDirURL.appendingPathComponent(Self.databaseName + ".sync_tmp")
 
         try fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
-        try? fm.removeItem(at: tempURL)
+        DatabaseFile.discard(tempURL)
+        defer { DatabaseFile.discard(tempURL) }
         try fm.copyItem(at: snapshotURL, to: tempURL)
+        try DatabaseFile.checkIntact(tempURL)
+        try replaceLiveDatabase(dbURL, with: tempURL)
+    }
 
-        let liveDatasource = datasource
-        liveDatasource?.holdDBConnection()
+    /// Replaces the live database and opens the new one. If it fails, the old one is open again.
+    private func replaceLiveDatabase(_ dbURL: URL, with newFile: URL) throws {
+        let oldDatasource = datasource
+        oldDatasource?.holdDBConnection()
         closeDatabase()
-        datasource = nil
+        // The closed connection stays in its place until then, so that nobody opens the old file again.
         defer {
+            // First, because opening waits for the end of the hold.
+            oldDatasource?.unHoldDBConnection()
             reopenDatabaseFromDisk()
-            datasource?.unHoldDBConnection()
-            try? fm.removeItem(at: tempURL)
         }
-
-        for url in [
-            dbURL,
-            URL(fileURLWithPath: dbURL.path + "-wal"),
-            URL(fileURLWithPath: dbURL.path + "-shm")
-        ] {
-            try? fm.removeItem(at: url)
-        }
-        try fm.moveItem(at: tempURL, to: dbURL)
+        try DatabaseFile.replace(dbURL, with: newFile)
     }
 
     func markTableChangedAndPublish(_ table: String) throws {
@@ -1048,57 +1050,19 @@ final class DBServer {
             throw DBServerError.invalidRestoreSource("備份檔路徑是空的")
         }
         try validateRestoreFile(at: srcFilePath)
-        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
-
         let dataDir = dataDirURL
         let sharedPrefBackup = dataDir.appendingPathComponent(DBServer.sharedPrefsBackupName)
         let preferenceManifest = dataDir.appendingPathComponent(DBServer.preferenceManifestPath)
-
-        ds.holdDBConnection()
-        closeDatabase()
-
-        // Temp path: Android backup lands here during extraction, then swapped in after
-        // the old datasource closes (so GRDB checkpoints into the OLD lime.db, not the backup).
+        // Everything that can fail happens with a copy beside the live database.
         let tempDBPath = dataDir.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
-        let dbURL = dataDir.appendingPathComponent(DBServer.databaseName)
 
-        var restoreSucceeded = false
-        defer {
-            // Step 1: release old datasource — GRDB checkpoints its WAL into the OLD lime.db.
-            // lime.db is still the pre-restore file at this point, so the checkpoint is safe.
-            datasource = nil
-            // Step 2: now that the old connection is closed, remove old lime.db + WAL/SHM.
-            if restoreSucceeded {
-                try? FileManager.default.removeItem(at: dbURL)
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-wal"))
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-shm"))
-                // Step 3: move the backup (held at temp) into place as the new lime.db.
-                if FileManager.default.fileExists(atPath: tempDBPath.path) {
-                    try? FileManager.default.moveItem(at: tempDBPath, to: dbURL)
-                }
-            }
-            // Step 4: open a fresh datasource on the restored (or original) file.
-            print("[DBServer] restore defer: reopening at \(dbURL.path), exists=\(FileManager.default.fileExists(atPath: dbURL.path)), restoreSucceeded=\(restoreSucceeded)")
-            datasource = try? database.makeLimeDB(path: dbURL.path)
-            ds.unHoldDBConnection()
-            if restoreSucceeded {
-                if FileManager.default.fileExists(atPath: preferenceManifest.path),
-                   restorePreferenceCompatibilityManifest(file: preferenceManifest) {
-                    try? FileManager.default.removeItem(at: preferenceManifest)
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                } else if FileManager.default.fileExists(atPath: sharedPrefBackup.path) {
-                    restoreDefaultSharedPreference(file: sharedPrefBackup)
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                }
-                datasource?.checkAndUpdateRelatedTable()
-                datasource?.ensureCurrentDatabase()
-                markDatabaseReplaced()
-            }
+        func removeTemporaryFiles() {
+            DatabaseFile.discard(tempDBPath)
+            try? FileManager.default.removeItem(at: preferenceManifest)
+            try? FileManager.default.removeItem(at: sharedPrefBackup)
         }
-
-        // Clean up any leftover temp file from a previous failed restore.
-        try? FileManager.default.removeItem(at: tempDBPath)
-        try? FileManager.default.removeItem(at: preferenceManifest)
+        removeTemporaryFiles()
+        defer { removeTemporaryFiles() }
 
         do {
             let archive: Archive
@@ -1128,9 +1092,15 @@ final class DBServer {
                     _ = try archive.extract(entry, to: sharedPrefBackup, skipCRC32: false)
                     continue
                 }
-                guard !dbExtracted,
-                      URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.databaseName else { continue }
-                try? FileManager.default.removeItem(at: tempDBPath)
+                let name = URL(fileURLWithPath: entry.path).lastPathComponent
+                if name == DBServer.databaseJournal {
+                    // SQLite finds the journal of an old backup only under this name.
+                    let journal = URL(fileURLWithPath: tempDBPath.path + "-journal")
+                    try? FileManager.default.removeItem(at: journal)
+                    _ = try archive.extract(entry, to: journal, skipCRC32: false)
+                    continue
+                }
+                guard !dbExtracted, name == DBServer.databaseName else { continue }
                 _ = try archive.extract(entry, to: tempDBPath, skipCRC32: false)
                 try? FileManager.default.setAttributes(
                     [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
@@ -1143,12 +1113,36 @@ final class DBServer {
                 throw DBServerError.missingDatabaseInRestoreArchive
             }
             try validateRestoreFile(at: tempDBPath.path)
-            restoreSucceeded = true
+            try DatabaseFile.checkBackup(tempDBPath)
+            try installRestoredDatabase(tempDBPath)
         } catch {
-            print("[DBServer] restoreDatabase: extract failed — \(error)")
-            try? FileManager.default.removeItem(at: tempDBPath)
+            print("[DBServer] restoreDatabase: the old database stays — \(error)")
             throw error
         }
+
+        if !restorePreferenceCompatibilityManifest(file: preferenceManifest),
+           FileManager.default.fileExists(atPath: sharedPrefBackup.path) {
+            restoreDefaultSharedPreference(file: sharedPrefBackup)
+        }
+        markDatabaseReplaced()
+    }
+
+    /// Brings a checked database to the present version and puts it in the place of the live one.
+    private func installRestoredDatabase(_ newFile: URL) throws {
+        do {
+            try database.makeLimeDB(path: newFile.path).closeForReplacement()
+        } catch let error as DatabaseError {
+            throw DatabaseFile.backupError(error)
+        }
+        let base = dataDirURL
+        // The keyboard may be writing learned words into this database.
+        let lock = try KeyboardFlushLock.shared(baseURL: base)
+        guard try lock.lock(timeout: 5) else { throw DBServerError.databaseBusy }
+        defer { try? lock.unlock() }
+
+        try replaceLiveDatabase(base.appendingPathComponent(DBServer.databaseName), with: newFile)
+        guard let datasource else { throw DBServerError.datasourceUnavailable }
+        datasource.checkAndUpdateRelatedTable()
     }
 
     private func validateRestoreFile(at path: String) throws {
@@ -1168,48 +1162,14 @@ final class DBServer {
         guard let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") else {
             throw DBServerError.fileNotFound("lime.db (bundled)")
         }
-        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
-
-        let dataDir = dataDirURL
-        let dbURL = dataDir.appendingPathComponent(DBServer.databaseName)
-        let tempDBPath = dataDir.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
-
-        ds.holdDBConnection()
-        closeDatabase()
-
-        var restoreSucceeded = false
-        defer {
-            // Release old datasource — GRDB checkpoints its WAL into the OLD lime.db.
-            datasource = nil
-            if restoreSucceeded {
-                try? FileManager.default.removeItem(at: dbURL)
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-wal"))
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-shm"))
-                if FileManager.default.fileExists(atPath: tempDBPath.path) {
-                    try? FileManager.default.moveItem(at: tempDBPath, to: dbURL)
-                }
-            }
-            print("[DBServer] restoreBundledDatabase defer: reopening at \(dbURL.path), restoreSucceeded=\(restoreSucceeded)")
-            datasource = try? database.makeLimeDB(path: dbURL.path)
-            ds.unHoldDBConnection()
-            if restoreSucceeded {
-                datasource?.checkAndUpdateRelatedTable()
-                datasource?.ensureCurrentDatabase()
-                markDatabaseReplaced()
-            }
-        }
-
-        try? FileManager.default.removeItem(at: tempDBPath)
-        do {
-            try FileManager.default.copyItem(at: bundledURL, to: tempDBPath)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-            restoreSucceeded = true
-        } catch {
-            print("[DBServer] restoreBundledDatabase: copy failed — \(error)")
-            try? FileManager.default.removeItem(at: tempDBPath)
-            throw error
-        }
+        let tempDBPath = dataDirURL.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
+        DatabaseFile.discard(tempDBPath)
+        defer { DatabaseFile.discard(tempDBPath) }
+        try FileManager.default.copyItem(at: bundledURL, to: tempDBPath)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
+        try installRestoredDatabase(tempDBPath)
+        markDatabaseReplaced()
     }
 
     // MARK: - 12. backupDefaultSharedPreference
@@ -1867,6 +1827,10 @@ enum DBServerError: Error {
     case invalidRestoreSource(String)
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
+    case unusableBackup(String)
+    case backupIsNewer
+    case restoreFailed
+    case databaseBusy
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
     case securityScopedAccessDenied   // SEC: couldn't start security-scoped resource
@@ -1896,6 +1860,14 @@ extension DBServerError: LocalizedError {
             return "備份檔格式不正確"
         case .missingDatabaseInRestoreArchive:
             return "備份檔內找不到 lime.db"
+        case .unusableBackup:
+            return "檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。"
+        case .backupIsNewer:
+            return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
+        case .restoreFailed:
+            return "請確認儲存空間足夠後再試一次。原有資料沒有變更。"
+        case .databaseBusy:
+            return "資料庫使用中，請稍後再試。原有資料沒有變更。"
         case .unsafeZipEntry:
             return "備份檔包含不安全的路徑"
         case .zipBombDetected:

@@ -7,7 +7,6 @@
 
 import XCTest
 import GRDB
-import ObjectiveC
 import ZIPFoundation
 @testable import LimeIME
 
@@ -112,6 +111,23 @@ final class DataSafetyTest: XCTestCase {
         try await assertRestoreRefused(newer)
         XCTAssertThrowsError(try server.restoreDatabase(srcFilePath: newer.path))
         try assertUserDataComplete()
+    }
+
+    /// The two layouts of 2015. In both, user_score is the learned score.
+    func testRestoreOfOldBackupsKeepsBothScores() async throws {
+        for (supplied, sql) in [("score", "ALTER TABLE related DROP COLUMN basescore;"),
+                                ("base_score", "ALTER TABLE related DROP COLUMN score;"
+                                    + "ALTER TABLE related RENAME COLUMN basescore TO base_score;")] {
+            let url = try file("old-\(supplied).db", otherLimeDatabase())
+            try execute("DELETE FROM related; \(sql) ALTER TABLE related ADD COLUMN user_score INTEGER;"
+                + "INSERT INTO related (pword, cword, \(supplied), user_score) VALUES ('舊', '詞', 5, 2);"
+                + "PRAGMA user_version = 77", in: url)
+            let backup = try zip("old-\(supplied).zip", [("databases/lime.db", Data(contentsOf: url))])
+            let result = await makeController().restoreDB(from: backup)
+            if case .failure(let error) = result { XCTFail("\(supplied): \(error)") }
+            XCTAssertEqual(try strings("SELECT pword || cword || '|' || basescore || '|' || score FROM related", in: coldURL),
+                           ["舊詞|5|2"], supplied)
+        }
     }
 
     // MARK: - Failed move: fault 3
@@ -632,34 +648,21 @@ final class DataSafetyTest: XCTestCase {
 
 // MARK: - A move that fails
 
-/// Lets `FileManager.moveItem` to one file fail as if the disk were full.
+/// Lets the last step, the rename to one file, fail as if the disk were full.
 private enum FailingMove {
-    nonisolated(unsafe) static var target: String?
-
     static func whileMoving<T>(to url: URL, _ body: () async -> T) async -> T {
-        exchange()
-        target = url.standardizedFileURL.path
-        let result = await body()
-        target = nil
-        exchange()
-        return result
-    }
-
-    private static func exchange() {
-        let original = class_getInstanceMethod(FileManager.self, NSSelectorFromString("moveItemAtURL:toURL:error:"))
-        let failing = class_getInstanceMethod(FileManager.self, #selector(FileManager.dataSafetyMoveItem(at:to:)))
-        guard let original, let failing else { return XCTFail("moveItem not found") }
-        method_exchangeImplementations(original, failing)
-    }
-}
-
-private extension FileManager {
-    @objc(dataSafetyMoveItemAtURL:toURL:error:)
-    dynamic func dataSafetyMoveItem(at source: URL, to destination: URL) throws {
-        // Only the new file fails. Putting the old file back must work.
-        if destination.standardizedFileURL.path == FailingMove.target, source.lastPathComponent.contains("tmp") {
-            throw CocoaError(.fileWriteOutOfSpace)
+        let rename = LimeIME.DatabaseFile.rename
+        let target = url.standardizedFileURL.path
+        var failed = false
+        LimeIME.DatabaseFile.rename = { from, to in
+            guard URL(fileURLWithPath: to).standardizedFileURL.path == target else { return rename(from, to) }
+            failed = true
+            errno = ENOSPC
+            return -1
         }
-        try dataSafetyMoveItem(at: source, to: destination)
+        defer { LimeIME.DatabaseFile.rename = rename }
+        let result = await body()
+        XCTAssertTrue(failed, "the test must reach the rename")
+        return result
     }
 }

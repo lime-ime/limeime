@@ -189,7 +189,7 @@ final class LimeDB {
     // MARK: - Schema Migration
 
     // Current schema version (mirrors Android DB_VERSION = 105).
-    private static let CURRENT_DB_VERSION = 105
+    private static let CURRENT_DB_VERSION = DatabaseFile.currentVersion
     private static let EMOJI_DATA_VERSION = "17.0"
     private static let EMOJI_TABLE_DATA = "emoji_data"
     private static let EMOJI_TABLE_FTS = "emoji_fts"
@@ -278,6 +278,10 @@ final class LimeDB {
         // This covers any device that ran the app before the DDL was corrected.
         let relatedCols = try Row.fetchAll(db, sql: "PRAGMA table_info(related)").map {
             $0["name"] as String? ?? "" }
+        if relatedCols.contains("user_score"), relatedCols.contains("score"), !relatedCols.contains("basescore") {
+            // The oldest layout: score is the supplied number.
+            try db.execute(sql: "ALTER TABLE related RENAME COLUMN score TO basescore")
+        }
         if relatedCols.contains("base_score") {
             try db.execute(sql: "ALTER TABLE related RENAME COLUMN base_score TO basescore")
         }

@@ -479,8 +479,8 @@ struct DBManagerView: View {
                 manageImController.invalidate()
                 pushRestoredPrefsToInbox()
                 triggerSyncProbe()
-            case .failure:
-                statusMessage = "還原失敗"
+            case .failure(let error):
+                statusMessage = "還原失敗：\(error.localizedDescription)"
             }
             isWorking = false
         }
