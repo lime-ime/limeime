@@ -152,10 +152,7 @@ public class LDQPDictionaryTest {
         for (Mapping row : rows) if ("植物".equals(row.getWord())) phrase = row;
         assertNotNull("植物 is not offered for 56j4", phrase);
         assertEquals("5j", phrase.getCode());
-        Map<String, Set<String>> readings = new HashMap<>();
-        try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) = 1", null)) {
-            while (c.moveToNext()) readings.computeIfAbsent(c.getString(0), key -> new HashSet<>()).add(c.getString(1));
-        }
+        Map<String, Set<String>> readings = readings();
         int checked = 0;
         List<String> wrong = new ArrayList<>();
         try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) = 2 AND _id % 7 = 0"
@@ -212,6 +209,89 @@ public class LDQPDictionaryTest {
         // They stay reachable, and a pick takes the whole input.
         assertTrue(words(db.getMappingByCode("56j4", true, true)).contains("豬"));
         assertEquals(4, PhraseLearning.consumed("5j", "56j4"));
+    }
+
+    /**
+     * Second review H1: the space that starts a pick keeps the list. As the first tone it still selects its characters.
+     */
+    @Test(timeout = 60000)
+    public void spaceKeepsTheOrder() {
+        for (String input : new String[]{"su3", "56", "a8a87", "vu;3", "56j4", "56j4w", "56j4m06", "su3cl3", "sucl3", "sm3c96", "suclwu0"}) {
+            String typed = input + " ";
+            for (boolean all : new boolean[]{false, true}) {
+                List<Mapping> plain = db.getMappingByCode(input, true, all), spaced = db.getMappingByCode(typed, true, all);
+                assertEquals(typed, words(plain), words(spaced));
+                for (int i = 0; i < plain.size(); i++) {
+                    assertEquals(typed + i, plain.get(i).isExactMatchToCodeRecord(), spaced.get(i).isExactMatchToCodeRecord());
+                }
+            }
+        }
+        expectFirst("56j4 ", "植物", "職務", "植", "職", "直");
+        expectFirst("su3cl3 ", "你好", "妳好", "你", "妳", "擬");
+        // No phrase has the first tone here, so the space only picks.
+        expectFirst("sucl ", "你好", "妳好", "你", "妳", "呢");
+        expectFirst("su3 ", "你", "妳");
+        expectFirst("wu0 ", "天");
+        expectFirst("rup wu0 ", "今天", "今");
+        assertTrue(words(db.getMappingByCode("5j ", true, false)).subList(0, 5).contains("豬"));
+        assertEquals("植 takes 56 of 56j4 and a space", 2, PhraseLearning.consumed("56", "56j4 "));
+        assertFalse(PhraseLearning.hasRemainder("56j4 ", PhraseLearning.consumed("5j", "56j4 ")));
+    }
+
+    /** Second review H2: a phrase takes every typed key, however many of its keys are still missing. */
+    @Test(timeout = 120000)
+    public void phraseTakesEveryPrefixOfItsKeys() {
+        Map<String, Set<String>> readings = readings();
+        int checked = 0;
+        List<String> wrong = new ArrayList<>();
+        try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) BETWEEN 2 AND 4 AND _id % 5 = 0"
+                + " UNION SELECT word, code FROM phonetic WHERE word IN ('體育會','怎麼說','小說家')", null)) {
+            while (c.moveToNext()) {
+                String word = c.getString(0), code = c.getString(1);
+                if (code == null) continue;
+                for (String keys : spellings(word, code, readings)) {
+                    for (int typed = 1; typed <= keys.length(); typed++) {
+                        checked++;
+                        String input = keys.substring(0, typed);
+                        int consumed = PhraseLearning.consumed(code, input);
+                        if (consumed != typed) wrong.add(word + " " + input + " takes " + consumed);
+                    }
+                }
+            }
+        }
+        assertTrue("only " + checked + " inputs", checked > 20000);
+        assertTrue(wrong.size() + " of " + checked + ": " + wrong.subList(0, Math.min(10, wrong.size())), wrong.isEmpty());
+        for (String[] pick : new String[][]{{"wu3m4cj", "體育會"}, {"yk3a86m", "怎麼說"}, {"vul3m,4e", "小說家"}}) {
+            Mapping phrase = null;
+            for (Mapping row : db.getMappingByCode(pick[0], true, false)) if (pick[1].equals(row.getWord())) phrase = row;
+            assertNotNull(pick[1] + " is not offered", phrase);
+            assertEquals(pick[0], pick[0].length(), PhraseLearning.consumed(phrase.getCode(), pick[0]));
+        }
+    }
+
+    private static Map<String, Set<String>> readings() {
+        Map<String, Set<String>> readings = new HashMap<>();
+        try (Cursor c = sql.rawQuery("SELECT word, code FROM phonetic WHERE length(word) = 1", null)) {
+            while (c.moveToNext()) readings.computeIfAbsent(c.getString(0), key -> new HashSet<>()).add(c.getString(1));
+        }
+        return readings;
+    }
+
+    /** Every toned spelling of the phrase that has the keys of its row. */
+    private static List<String> spellings(String word, String code, Map<String, Set<String>> readings) {
+        List<String> found = new ArrayList<>(Arrays.asList(""));
+        for (int i = 0, end; i < word.length(); i = end) {
+            end = word.offsetByCodePoints(i, 1);
+            List<String> longer = new ArrayList<>();
+            for (String start : found) {
+                for (String reading : readings.getOrDefault(word.substring(i, end), new HashSet<>())) {
+                    if (reading != null && code.startsWith(PhraseLearning.withoutTones(start + reading))) longer.add(start + reading);
+                }
+            }
+            found = longer;
+        }
+        found.removeIf(keys -> !PhraseLearning.withoutTones(keys).equals(code));
+        return found;
     }
 
     /** Without a tone, no phrase moves. A learned phrase comes forward with its score. */

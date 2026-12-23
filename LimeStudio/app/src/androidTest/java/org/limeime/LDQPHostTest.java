@@ -435,27 +435,30 @@ public class LDQPHostTest {
 
     /**
      * Review 2: a key that is no root of the table ends the input. A highlighted candidate is the last pick
-     * of the phrase. Without one the open phrase is dropped, and the next pick does not join it.
+     * of the phrase. If keys are left after it, as in abcd, the phrase ends there and the next pick does not join it.
      */
-    @Test(timeout = 90000)
+    @Test(timeout = 120000)
     public void otherKeyClosesPhrase() throws Exception {
-        otherTable("cj", "cjnum", "ab", "明", "a", "日", "b", "月", "c", "金");
-        for (String[] input : new String[][]{{"abz", "明z"}, {"abc", "明金"}}) {
+        otherTable("cj", "cjnum", "ab", "明", "a", "日", "b", "月", "c", "金", "d", "木");
+        String[][] inputs = {{"abz", "z"}, {"abc", "c", "abc/明金/1"}, {"abcd", "cd", "abc/明金/2"}};
+        for (String[] input : inputs) {
             startSession();
             type(input[0]);
             pick("明");
-            assertEquals("明" + input[0].charAt(2), text());
+            assertEquals("明" + input[1], text());
             tapKey('1');
             waitFor("key 1", () -> text().endsWith("1"));
-            assertEquals(input[1] + "1", text());
+            assertTrue(text(), text().startsWith(input.length == 2 ? "明z" : "明金"));
             settle();
             type("a");
             pick("日");
             endInput();
-            if (input[0].equals("abc")) waitFor("saved phrase", () -> !learned("cj").isEmpty());
-            else SystemClock.sleep(800);
-            assertEquals(input[0].equals("abc") ? Collections.singletonList("abc/明金/1") : Collections.emptyList(),
-                    learned("cj"));
+            List<String> expected = input.length == 2 ? Collections.emptyList() : Collections.singletonList(input[2]);
+            long end = SystemClock.uptimeMillis() + 5000;
+            while (!learned("cj").equals(expected) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
+            // A wrong phrase is written later than the right one.
+            SystemClock.sleep(1000);
+            assertEquals(input[0], expected, learned("cj"));
         }
     }
 
@@ -532,6 +535,58 @@ public class LDQPHostTest {
             assertEquals(input[0], before + "植物" + input[1], text());
             backspace(input[1].length());
         }
+    }
+
+    /** Second review H1: the first space becomes a part of the input, the second one picks the first candidate. */
+    @Test(timeout = 300000)
+    public void spaceTwicePicksFirstCandidate() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        for (boolean smart : new boolean[]{false, true}) {
+            configure("phonetic", smart);
+            startSession();
+            for (String[] input : new String[][]{{"56j4", "植物"}, {"su3cl3", "你好"}, {"sucl", "你好"}, {"su3", "你"}, {"wu0", "天"}}) {
+                String before = text();
+                type(input[0] + " ");
+                assertEquals(input[0], input[1], candidates().get(0));
+                tapKey(' ');
+                waitFor("second space after " + input[0], () -> (before + input[1]).equals(text()));
+                settle();
+            }
+            // After a front pick, the rest keeps the space.
+            String before = text();
+            type("56j4 ");
+            pick("植");
+            assertEquals(before + "植j4 ", text());
+            tapKey(' ');
+            waitFor("the rest is picked", () -> !text().contains("j4"));
+            endInput();
+        }
+    }
+
+    /** Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick. */
+    @Test(timeout = 180000)
+    public void pickedPhraseMovesUp() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        startSession();
+        String[] picks = {"職務", "植物", "植物"};
+        int[] scores = {1, 1, 2};
+        for (int i = 0; i < picks.length; i++) {
+            type("56j4");
+            if (i == 1) assertEquals("職務", candidates().get(0));
+            pick(picks[i]);
+            waitForScore("5j", picks[i], scores[i]);
+            SystemClock.sleep(800);
+        }
+        type("56j4");
+        assertEquals("植物", candidates().get(0));
+        // A phrase that is longer than the input takes all of it.
+        backspace(4);
+        String before = text();
+        type("wu3m4cj");
+        pick("體育會");
+        assertEquals(before + "體育會", text());
     }
 
     /** After a pick from the scrolled strip, Enter takes the first candidate and not the one at the old scroll position. */

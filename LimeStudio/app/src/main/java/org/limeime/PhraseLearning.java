@@ -58,7 +58,8 @@ final class PhraseLearning {
                 if (key != code.charAt(matched)) return code.length();
                 matched++;
             }
-            return matched == code.length() ? input.length() : code.length();
+            // Every typed key belongs to the phrase, even if it has more characters than were typed.
+            return input.length();
         }
         if (input.startsWith(code)) return code.length();
         return !plain.isEmpty() && input.startsWith(plain) ? plain.length() : input.length();

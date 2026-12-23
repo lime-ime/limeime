@@ -23,12 +23,24 @@ public class PhraseLearningTest {
     @Test public void commitsOnlyConsumedKeys() {
         assertEquals(3, PhraseLearning.consumed("wu0", "wu0 fu4"));
         assertEquals(6, PhraseLearning.consumed("sucl", "su3cl3wu0"));
-        assertEquals(4, PhraseLearning.consumed("sucl", "su"));
+        assertEquals(2, PhraseLearning.consumed("sucl", "su"));
         for (String input : Arrays.asList("su3cl3", "suc", "su3", "su", "su3 ", "abc")) {
             int n = PhraseLearning.consumed("su3", input);
             String suffix = PhraseLearning.hasRemainder(input, n) ? input.substring(n) : "";
             assertEquals(input, input.equals("su3cl3") ? "cl3" : input.equals("suc") ? "c" : "", suffix);
         }
+    }
+
+    /** Second review H2: a phrase with more characters than were typed takes every typed key. */
+    @Test public void longerPhraseTakesEveryTypedKey() {
+        for (String[] pick : new String[][]{{"體育會", "wum4cjo4", "wu3m4cj"}, {"怎麼說", "ypa8gji", "yp3a86gj"},
+                {"你好", "sucl", "su3c"}, {"你好", "sucl", "su3"}}) {
+            String code = PhraseLearning.withoutTones(pick[1]);
+            assertEquals(pick[0], pick[2].length(), PhraseLearning.consumed(code, pick[2]));
+            assertFalse(PhraseLearning.hasRemainder(pick[2] + " ", PhraseLearning.consumed(code, pick[2] + " ")));
+        }
+        // The next key does not belong to the phrase.
+        assertEquals(4, PhraseLearning.consumed("5j", "56j4w"));
     }
 
     @Test public void partialRowsKeepPickedReadingAndOrder() {

@@ -2887,6 +2887,11 @@ final class SearchServerTest: XCTestCase {
         let m = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 0, recordType: Mapping.RecordType.partialMatchToCode)
         let learned = Mapping(id: 2, code: "sucl", word: "你好", score: 1, baseScore: 0)
         XCTAssertEqual(ss.getRealCodeLength(mapping: learned, composing: "su3cl3wu0"), 6)
+        // Second review H2: a phrase with more characters than were typed takes every typed key.
+        let longer = Mapping(id: 3, code: "wumcjo", word: "體育會", score: 0, baseScore: 1)
+        for input in ["wu3m4cj", "wu3m4c", "wu3m4", "wu"] {
+            XCTAssertEqual(ss.getRealCodeLength(mapping: longer, composing: input), input.count, input)
+        }
         for (input, suffix) in [("su3cl3","cl3"), ("suc","c"), ("su3",""), ("abc","")] {
             XCTAssertEqual(String(input.dropFirst(ss.getRealCodeLength(mapping: m, composing: input))), suffix)
         }
@@ -3114,27 +3119,47 @@ final class SearchServerTest: XCTestCase {
         XCTAssertEqual(ss.getMappingByCode("su3cl3").last?.word, "你好")
     }
 
-    /// Review 9: a search for the old input that ends after the pick must not bring the old front back.
+    /// Review 9: searches for the old input that end after the pick must not bring the old front back.
     func testLDLateSearchDoesNotBringOldFrontBack() {
-        let ni = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 43541)
-        let partial = Mapping(id: 1, code: "su3", word: "你", score: 0, baseScore: 43541,
-                              recordType: Mapping.RecordType.partialMatchToCode)
-        for learned in [false, true] {
+        func row(_ word: String, _ code: String, _ base: Int, exact: Bool = true) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: base == 0 ? 1 : 0, baseScore: base,
+                    recordType: exact ? Mapping.RecordType.exactMatchToCode : Mapping.RecordType.partialMatchToCode)
+        }
+        for late in [["suclwu0"], ["sucl"], ["sucl", "suclwu0"]] {
             let spy = SpyLimeDB()
             spy.getMappingByCodeResponses = [
-                "su": [ni], "cl": [Mapping(id: 2, code: "cl3", word: "好", score: 0, baseScore: 41078)],
-                "sucl": learned ? [Mapping(id: 3, code: "sucl", word: "你好", score: 1, baseScore: 0), partial] : [partial],
+                "su": [row("你", "su3", 43541)],
+                "sucl": [row("你好", "sucl", 0), row("你", "su3", 43541, exact: false)],
+                "suclwu0": [row("你", "su3", 43541, exact: false)],
+                "cl": [row("好", "cl3", 41078)],
+                "clwu0": [row("好", "cl3", 41078, exact: false)],
+                "wu0": [row("天", "wu0", 27164)],
             ]
             let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
             ss.smartChineseInput = true
-            for typed in ["su", "sucl"] { _ = ss.getMappingByCode(typed) }
-            XCTAssertEqual(ss.getRealCodeLength(mapping: ni, composing: "sucl"), 2)
-            _ = ss.getMappingByCode("sucl")
-            for rest in ["cl", "clw"] {
-                let words = ss.getMappingByCode(rest).map(\.word)
-                XCTAssertFalse(words.contains { $0.hasPrefix("你") }, "\(rest) \(words)")
+            _ = ss.getMappingByCode("su")
+            XCTAssertEqual(ss.getRealCodeLength(mapping: row("你", "su3", 43541), composing: "suclwu0"), 2)
+            for typed in late { _ = ss.getMappingByCode(typed) }
+            for typed in ["clwu0", "cl", "clwu0"] {
+                let words = ss.getMappingByCode(typed).map(\.word)
+                XCTAssertFalse(words.contains { $0.hasPrefix("你") }, "\(late) \(typed) \(words)")
             }
+            XCTAssertTrue(ss.getMappingByCode("clwu0").contains { $0.word == "好天" }, "the rest builds its own phrase")
         }
+    }
+
+    /// Second review L4: a search that read its rows before a reset must not cache them after it.
+    func testLDResetDuringSearchDropsItsRows() {
+        let spy = SpyLimeDB()
+        let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+        spy.getMappingByCodeResponses["ab"] = [Mapping(id: 1, code: "ab", word: "舊", score: 0, baseScore: 1)]
+        spy.onGetMappingByCode = { [weak spy] in
+            spy?.onGetMappingByCode = nil
+            ss.initialCache()
+        }
+        _ = ss.getMappingByCode("ab")
+        spy.getMappingByCodeResponses["ab"] = [Mapping(id: 1, code: "ab", word: "新", score: 0, baseScore: 1)]
+        XCTAssertEqual(ss.getMappingByCode("ab").last?.word, "新")
     }
 
     /// Review 3: a runtime phrase carries the typed ETEN keys. The keys after it stay.
