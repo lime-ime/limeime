@@ -486,6 +486,8 @@ final class LDQPHostUITest: XCTestCase {
     /// The main scenarios once more, with thousands of competing rows.
     func testDictionaryMainScenarios() throws {
         try importDictionary()
+        // Related words after 好 once cancelled the search for the keys that the next pick left.
+        try execute("INSERT INTO related(pword,cword,score,basescore) VALUES('好','像',0,200),('好','處',0,100)")
         startSession()
         type("su3cl3")
         XCTAssertEqual(candidates().first, "你好")
@@ -493,13 +495,16 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertEqual(text(), "你cl3")
         pick("好")
         XCTAssertEqual(text(), "你好")
+        expectFirst("像", "the related words")
         type("smc9")
         pick("女")
         XCTAssertEqual(text(), "你好女c9")
+        expectFirst("還", "the rest c9")
         backspace(2)
         type("sm3c96")
         pick("女")
         XCTAssertEqual(text(), "你好女女c96")
+        expectFirst("還", "the rest c96")
         pick("孩")
         endInput()
         // The erased rest closed its phrase, so 女孩 is learned once.
@@ -721,6 +726,12 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    private func expectFirst(_ word: String, _ message: String, line: UInt = #line) {
+        var shown = candidates()
+        _ = waitUntil(5) { shown = candidates(); return shown.first == word }
+        XCTAssertEqual(shown.first, word, "\(message): \(shown)", line: line)
+    }
+
     private func candidates() -> [String] { candidateItems().map(\.label) }
 
     private func tap(_ frame: CGRect) {
@@ -881,6 +892,10 @@ final class LDQPHostUITest: XCTestCase {
         try configure(smart: smart, dictionary: name)
         startSession()
         XCTAssertTrue(waitUntil(90) { count() > rows }, "the keyboard has \(count()) rows")
+        // The related table and this mark come after the table. Without the mark the next start copies them again.
+        XCTAssertTrue(waitUntil(20) {
+            (try? query("SELECT key, value, 0 FROM sync_meta WHERE key = 'applied_generation'").isEmpty) == false
+        }, "the import did not end")
         host.terminate()
         killKeyboard()
         try execute("UPDATE phonetic SET score = 0 WHERE score <> 0; DELETE FROM related;")
