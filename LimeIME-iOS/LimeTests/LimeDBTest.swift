@@ -2971,6 +2971,12 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(inputs.count): \(wrong.prefix(10))")
     }
 
+    /// The place that a space or Enter picks, 0 for the typed keys.
+    private func highlighted(_ typed: String, _ rows: [Mapping]) -> Int {
+        let keys = Mapping(id: 0, code: typed, word: typed, score: 0, baseScore: 0, recordType: Mapping.RecordType.composingCode)
+        return CandidateSelectionPolicy.defaultHighlightedCandidateIndex([keys] + rows)
+    }
+
     /// Fourth review: a space that is no first tone keeps the phrase that LIME builds with smart input.
     func testDictionarySpaceKeepsTheRuntimePhrase() throws {
         for (name, rows, inputs) in [
@@ -2988,9 +2994,13 @@ final class LimeDBTest: XCTestCase {
             }
             var phrases: [(String, Mapping)] = []
             for (input, phrase) in inputs {
-                let plain = type(input, after: "").map(\.word)
+                var list = type(input, after: "")
+                let plain = list.map(\.word)
                 XCTAssertEqual(plain.first, phrase, input)
-                XCTAssertEqual(type(input + " ", after: input).map(\.word), plain, "\(input) and a space")
+                XCTAssertEqual(highlighted(input, list), 1, "\(input) is highlighted")
+                list = type(input + " ", after: input)
+                XCTAssertEqual(list.map(\.word), plain, "\(input) and a space")
+                XCTAssertEqual(highlighted(input + " ", list), 1, "\(input) and a space is highlighted")
                 XCTAssertEqual(type(input, after: String(input.dropLast())).map(\.word), plain, "\(input) after Backspace")
                 XCTAssertEqual(type(input + " ", after: input).map(\.word), plain, "\(input) after Backspace and a space")
                 let next = type(input + "w", after: input).map(\.word)
@@ -3000,6 +3010,7 @@ final class LimeDBTest: XCTestCase {
                 _ = type(String(input.dropLast()), after: "")
                 let fast = Array(ss.getMappingByCode(input + " ").dropFirst())
                 XCTAssertEqual(fast.map(\.word), plain, "\(input) and a fast space")
+                XCTAssertEqual(highlighted(input + " ", fast), 1, "\(input) and a fast space is highlighted")
                 if let first = fast.first { phrases.append((input, first)) }
             }
             // The phrase takes its keys, and a key after them stays. This can save the phrases, so it comes last.
@@ -3030,9 +3041,13 @@ final class LimeDBTest: XCTestCase {
         for (input, phrase) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年"), ("rup wu0 ", "今天")] {
             let slow = type(input)
             XCTAssertEqual(slow.first?.word, phrase, input)
+            XCTAssertEqual(highlighted(input, slow), 1, "\(input) is highlighted")
             XCTAssertEqual(type(input, skipTones: true).map(\.word), slow.map(\.word), "\(input) typed fast")
             if let first = slow.first { phrases.append((input, first)) }
         }
+        // A forgotten first tone, typed so fast after Backspace that only the last search runs.
+        _ = type("tjg")
+        XCTAssertEqual(ss.getMappingByCode("tj g").dropFirst().first?.word, "出是", "tj g after tjg")
         XCTAssertEqual(type("wk4fm").first?.word, "特去")
         _ = ss.getMappingByCode("wk4fm ")
         XCTAssertEqual(ss.getMappingByCode("wk4fm").dropFirst().first?.word, "特去", "space and Backspace")

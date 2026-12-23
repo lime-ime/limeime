@@ -317,7 +317,10 @@ final class SearchServer {
            bestLen > 1,
            (englishSuggestion == nil && averageScore > minScoreThreshold)
              || (englishSuggestion != nil && averageScore > maxScoreThreshold) {
-            result.append(bs)
+            // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
+            let takesAll = echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
+            result.append(Mapping(id: bs.id, code: takesAll ? echo.code : bs.code, word: bs.word, score: bs.score,
+                                  baseScore: bs.baseScore, recordType: bs.recordType))
         } else if let es = englishSuggestion, averageScore <= maxScoreThreshold {
             clearRunTimeSuggestion(abandonSuggestion: true)
             result.append(es)
@@ -360,7 +363,7 @@ final class SearchServer {
         var start = Substring(code)
         while start.last == " " { start.removeLast() }
         while let key = start.last, key != " " { start.removeLast() }
-        if !start.isEmpty, suggestionLoL.allSatisfy({ $0.allSatisfy { $0.code.count < start.count } }),
+        if !start.isEmpty, suggestionLoL.allSatisfy({ $0.allSatisfy { $0.code.count < start.count || !code.hasPrefix($0.code) } }),
            db.searchKeys(String(start)).hasSuffix(" ") {
             var typedStart = "", rest = start
             for key in typed where !rest.isEmpty {

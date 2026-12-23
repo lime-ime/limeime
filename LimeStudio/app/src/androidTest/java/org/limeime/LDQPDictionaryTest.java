@@ -299,6 +299,7 @@ public class LDQPDictionaryTest {
             for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}, {"rup wu0 ", "今天"}}) {
                 List<Mapping> slow = typeKeys(server, input[0], "");
                 assertEquals(input[0], input[1], slow.get(0).getWord());
+                assertEquals(input[0] + " is highlighted", 1, highlighted(input[0], slow));
                 assertEquals(input[0] + " is taken", input[0].length(), PhraseLearning.consumed(slow.get(0).getCode(), input[0]));
                 server.initialCache();
                 List<Mapping> fast = null;
@@ -308,6 +309,9 @@ public class LDQPDictionaryTest {
                 }
                 assertEquals(input[0] + " typed fast", words(slow), words(fast.subList(1, fast.size())));
             }
+            // A forgotten first tone, typed so fast after Backspace that only the last search runs.
+            typeKeys(server, "tjg", "");
+            assertEquals("tj g after tjg", "出是", typeKeys(server, "tj g", "tj ").get(0).getWord());
             assertEquals("space and Backspace", "特去", typeKeys(server, "wk4fm", "").get(0).getWord());
             typeKeys(server, "wk4fm ", "wk4fm");
             assertEquals("space and Backspace", "特去", typeKeys(server, "wk4fm", "wk4f").get(0).getWord());
@@ -357,9 +361,13 @@ public class LDQPDictionaryTest {
     private static void checkRuntimePhrases(SearchServer server, String... inputs) throws Exception {
         for (int i = 0; i < inputs.length; i += 2) {
             String input = inputs[i], phrase = inputs[i + 1];
-            List<String> plain = words(typeKeys(server, input, ""));
+            List<Mapping> rows = typeKeys(server, input, "");
+            List<String> plain = words(rows);
             assertEquals(input, phrase, plain.get(0));
-            assertEquals(input + " and a space", plain, words(typeKeys(server, input + " ", input)));
+            assertEquals(input + " is highlighted", 1, highlighted(input, rows));
+            rows = typeKeys(server, input + " ", input);
+            assertEquals(input + " and a space", plain, words(rows));
+            assertEquals(input + " and a space is highlighted", 1, highlighted(input + " ", rows));
             assertEquals(input + " after Backspace", plain, words(typeKeys(server, input, input.substring(0, input.length() - 1))));
             assertEquals(input + " after Backspace and a space", plain, words(typeKeys(server, input + " ", input)));
             List<String> next = words(typeKeys(server, input + "w", input));
@@ -369,11 +377,23 @@ public class LDQPDictionaryTest {
             typeKeys(server, input.substring(0, input.length() - 1), "");
             List<Mapping> fast = server.getMappingByCode(input + " ", true, false);
             assertEquals(input + " and a fast space", plain, words(fast.subList(1, fast.size())));
+            assertEquals(input + " and a fast space is highlighted", 1, LIMEService.defaultHighlightedCandidateIndex(fast, false));
             // The phrase takes its keys, and a key after them stays.
             String code = fast.get(1).getCode();
             assertFalse(input, PhraseLearning.hasRemainder(input + " ", PhraseLearning.consumed(code, input + " ")));
             assertEquals(input, "w", (input + " w").substring(PhraseLearning.consumed(code, input + " w")).trim());
         }
+    }
+
+    /** The place that a space or Enter picks, 0 for the typed keys. */
+    private static int highlighted(String typed, List<Mapping> rows) {
+        Mapping keys = new Mapping();
+        keys.setWord(typed);
+        keys.setCode(typed);
+        keys.setComposingCodeRecord();
+        List<Mapping> all = new ArrayList<>(rows);
+        all.add(0, keys);
+        return LIMEService.defaultHighlightedCandidateIndex(all, false);
     }
 
     /** Searches as the keyboard does, for every key after {@code typed}. Returns the last list without the typed code. */

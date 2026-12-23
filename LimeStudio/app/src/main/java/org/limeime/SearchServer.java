@@ -506,7 +506,7 @@ public class SearchServer {
         // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
         int end = code.replaceAll(" +$", "").lastIndexOf(' ') + 1;
         if (end > 0 && suggestionLoL != null
-                && suggestionLoL.stream().allMatch(chain -> chain.stream().allMatch(p -> p.second.length() < end))) {
+                && suggestionLoL.stream().allMatch(chain -> chain.stream().allMatch(p -> p.second.length() < end || !code.startsWith(p.second)))) {
             String start = code.substring(0, end);
             if (dbadapter.searchKeys(start).endsWith(" ")) {
                 int typedEnd = 0;
@@ -1216,6 +1216,12 @@ public class SearchServer {
                     && bestSuggestionLength > 1
                     && ( (englishSuggestion==null && averageScore  > MIN_SCORE_THRESHOLD) || (englishSuggestion!=null && averageScore > MAX_SCORE_THRESHOLD ))  ) {
                 result.add(self);
+                String phraseCode = bestSuggestion.getCode();
+                if (phraseCode != null && code.startsWith(phraseCode) && code.substring(phraseCode.length()).trim().isEmpty()) {
+                    // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
+                    bestSuggestion = new Mapping(bestSuggestion);
+                    bestSuggestion.setCode(code);
+                }
                 result.add(bestSuggestion);
 
             } else if( !prefetchCache && englishSuggestion!=null && averageScore <= MAX_SCORE_THRESHOLD){
