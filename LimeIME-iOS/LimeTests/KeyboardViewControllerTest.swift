@@ -1050,9 +1050,19 @@ final class KeyboardViewControllerTest: XCTestCase {
                 XCTAssertGreaterThanOrEqual(contrast(pill.color, backdrop), 1.5,
                                             "theme \(theme): the pill must be visible on \(backdrop)")
             }
-            if theme <= 1 {   // 3 to 1 is the WCAG value for large text.
-                XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), 3,
-                                            "theme \(theme): the text on the pill must be readable")
+        }
+    }
+
+    // The bar has white text in dark mode, but the pills of the coloured themes stay light.
+    func testTextOnSelectedCandidatePillIsReadableInEveryTheme() throws {
+        for theme in 0..<KeyboardPalette.palettes.count {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                for index in 0...1 {   // The typed keys, then a character.
+                    let pill = try selectedPill(theme: theme, style: style, index: index)
+                    let least: CGFloat = theme <= 1 && style == .dark ? 3 : 4.5   // 3 to 1 is the WCAG value for large text.
+                    XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), least,
+                                                "theme \(theme), style \(style.rawValue), candidate \(index)")
+                }
             }
         }
     }
@@ -1064,7 +1074,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         }
     }
 
-    private func selectedPill(theme: Int, style: UIUserInterfaceStyle) throws -> (color: UIColor, text: UIColor) {
+    private func selectedPill(theme: Int, style: UIUserInterfaceStyle, index: Int = 1) throws -> (color: UIColor, text: UIColor) {
         let bar = CandidateBarView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
         bar.systemUserInterfaceStyle = style
         bar.theme = theme
@@ -1072,8 +1082,8 @@ final class KeyboardViewControllerTest: XCTestCase {
             Mapping(id: 0, code: "ab", word: "ab", score: 0, baseScore: 0,
                     recordType: Mapping.RecordType.composingCode),
             Mapping(id: 1, code: "ab", word: "明", score: 0, baseScore: 0),
-        ], selectedIndex: 1)
-        let button = try XCTUnwrap(candidateButtons(in: bar).last)
+        ], selectedIndex: index)
+        let button = try XCTUnwrap(candidateButtons(in: bar).first { $0.tag == index })
         let traits = UITraitCollection(userInterfaceStyle: style)
         return (try XCTUnwrap(button.pillView.backgroundColor).resolvedColor(with: traits),
                 try XCTUnwrap(button.titleColor(for: .normal)).resolvedColor(with: traits))
@@ -1135,6 +1145,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("expandedComposingLabel?.textColor = adaptedCandiText.withAlphaComponent(LayoutMetrics.ComposingPopup.textAlpha)"))
         XCTAssertTrue(source.contains("btn.setTitleColor("))
         XCTAssertTrue(source.contains(": adaptedCandiText,"))
+        XCTAssertTrue(source.contains("? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)"))
         XCTAssertFalse(source.contains("adaptedCandiText = pal.candiText"))
     }
 
