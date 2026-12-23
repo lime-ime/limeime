@@ -3577,12 +3577,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param targetFile The target database file to write backup to
      * @param tableNames List of table names to backup (null or empty for none)
      * @param includeRelated If true, also backup the related phrase table
+     * @return true if the file has all rows
      */
-    public void prepareBackup(File targetFile, List<String> tableNames, boolean includeRelated) {
-        if (checkDBConnection()) return;
+    public boolean prepareBackup(File targetFile, List<String> tableNames, boolean includeRelated) {
+        if (checkDBConnection()) return false;
         if (targetFile == null) {
             Log.e(TAG, "prepareBackup(): targetFile is null");
-            return;
+            return false;
         }
 
         // Validate all table names
@@ -3590,7 +3591,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             for (String tableName : tableNames) {
                 if (!isValidTableName(tableName)) {
                     Log.e(TAG, "prepareBackup(): Invalid table name: " + tableName);
-                    return;
+                    return false;
                 }
             }
         }
@@ -3600,7 +3601,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (parentDir != null && !parentDir.exists()) {
             if (!parentDir.mkdirs()) {
                 Log.e(TAG, "prepareBackup(): Failed to create parent directory: " + parentDir.getAbsolutePath());
-                return;
+                return false;
             }
         }
 
@@ -3639,6 +3640,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             }
 
             db.execSQL("detach database sourceDB");
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "prepareBackup(): Error during backup", e);
             try {
@@ -3646,6 +3648,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             } catch (Exception e2) {
                 // Ignore detach errors
             }
+            return false;
         } finally {
             unHoldDBConnection();
         }
@@ -6894,7 +6897,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             progressStatus = mContext.getString(R.string.l3_database_exporting_complete);
                         }
                     }
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException e) {
+                    exportSuccess[0] = false; // The last rows go into the file only when it is closed.
                     Log.e(TAG, "exportTxtTable(): Error writing to file", e);
                     if (progressListener != null) {
                         progressListener.onError(-1, "Error writing to file");
@@ -6937,7 +6941,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             Log.e(TAG, "exportTxtTable(): Thread interrupted", e);
             return false;
         }
-        
+
+        // A file without words would look like a good one.
+        if (!exportSuccess[0] && targetFile.exists() && !targetFile.delete()) {
+            Log.w(TAG, "exportTxtTable(): the incomplete file is still there");
+        }
         return exportSuccess[0];
     }
     

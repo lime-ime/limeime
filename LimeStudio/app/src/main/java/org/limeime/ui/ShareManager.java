@@ -1,11 +1,15 @@
 package org.limeime.ui;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 
@@ -234,23 +238,48 @@ public class ShareManager {
                     : setupImController.exportZippedDb(tableName, tempFile, null);
         }
 
-        if (exported == null) {
-            Log.e(TAG, "Failed to export file for local save: " + tableName);
-            return;
-        }
+        boolean saved = save(activity.getContentResolver(), exported, targetUri);
+        if (exported == null) return; // The controller has told the user.
+        int message = saved ? R.string.share_save_local_finish : R.string.error_export_table;
+        activity.runOnUiThread(() -> Toast.makeText(activity, message, saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
+    }
 
-        try (InputStream in = new FileInputStream(exported);
-             OutputStream out = activity.getContentResolver().openOutputStream(targetUri)) {
-            if (out == null) throw new java.io.IOException("Unable to open output stream");
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = in.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
+    /**
+     * Copies the export into the document that the user has just created. If that fails, the document is deleted: empty or
+     * incomplete, it would look like a good export. An older file that the user chose stays if nothing was written.
+     *
+     * @param exported null if the export failed
+     */
+    public static boolean save(ContentResolver resolver, @Nullable File exported, Uri target) {
+        boolean started = false;
+        try {
+            if (exported != null) {
+                try (InputStream in = new FileInputStream(exported);
+                     OutputStream out = resolver.openOutputStream(target, "wt")) {
+                    if (out == null) throw new java.io.IOException("Unable to open output stream");
+                    started = true;
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, count);
+                    }
+                }
+                return true;
             }
-            activity.runOnUiThread(() -> Toast.makeText(activity, R.string.share_save_local_finish, Toast.LENGTH_SHORT).show());
         } catch (Exception e) {
             Log.e(TAG, "Failed to save export file", e);
-            activity.runOnUiThread(() -> Toast.makeText(activity, R.string.error_export_table, Toast.LENGTH_LONG).show());
+        }
+        try {
+            if (started || isEmpty(resolver, target)) DocumentsContract.deleteDocument(resolver, target);
+        } catch (Exception e) {
+            Log.w(TAG, "The incomplete document is still there", e);
+        }
+        return false;
+    }
+
+    private static boolean isEmpty(ContentResolver resolver, Uri document) throws java.io.IOException {
+        try (ParcelFileDescriptor file = resolver.openFileDescriptor(document, "r")) {
+            return file != null && file.getStatSize() == 0; // -1 if it is not known
         }
     }
 

@@ -889,7 +889,8 @@ final class DBServer {
             print("[DBServer] exportTxtTable: datasource is nil")
             return false
         }
-        return ds.exportTxtTable(table, targetFile: targetFile, imConfig: imConfigList)
+        // A file without words would look like a good one.
+        return ds.tableHasData(table) && ds.exportTxtTable(table, targetFile: targetFile, imConfig: imConfigList)
     }
 
     @discardableResult
@@ -1447,35 +1448,9 @@ final class DBServer {
             print("[DBServer] exportZippedDb: table is invalid or empty: \(tableName)")
             return nil
         }
-        do {
-            let cacheDir = FileManager.default.temporaryDirectory
-            let dbFile = cacheDir.appendingPathComponent(tableName + DBServer.databaseExt)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            try? FileManager.default.removeItem(at: targetDbFile)
-
-            progressCallback?()
-
-            if let template = bundledBlankTemplateURL(named: "blank") {
-                try FileManager.default.copyItem(at: template, to: dbFile)
-            }
-
-            ds.prepareBackup(targetFile: dbFile, tableNames: [tableName], includeRelated: false)
-            guard try rawTableHasData(databaseURL: dbFile, tableName: "custom") else {
-                try? FileManager.default.removeItem(at: dbFile)
-                return nil
-            }
-
-            let archive = try Archive(url: targetDbFile, accessMode: .create)
-            try archive.addEntry(with: dbFile.lastPathComponent, fileURL: dbFile)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: targetDbFile.path)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            return targetDbFile
-        } catch {
-            print("[DBServer] exportZippedDb: error — \(error)")
-            return nil
+        progressCallback?()
+        return exportZipped(tableName, template: "blank", to: targetDbFile) {
+            ds.prepareBackup(targetFile: $0, tableNames: [tableName], includeRelated: false)
         }
     }
 
@@ -1492,32 +1467,34 @@ final class DBServer {
             print("[DBServer] exportZippedDbRelated: datasource is nil")
             return nil
         }
+        progressCallback?()
+        return exportZipped(DBServer.dbTableRelated, template: "blankrelated", to: targetFile) {
+            ds.prepareBackup(targetFile: $0, tableNames: [], includeRelated: true)
+        }
+    }
+
+    /// Returns nil if the export is not complete or has no rows. Then no file stays.
+    private func exportZipped(_ table: String, template: String, to target: URL, _ copyRows: (URL) -> Bool) -> URL? {
+        let files = FileManager.default
+        let dbFile = files.temporaryDirectory.appendingPathComponent(table + DBServer.databaseExt)
+        try? files.removeItem(at: dbFile)
+        try? files.removeItem(at: target)
+        defer { try? files.removeItem(at: dbFile) }
         do {
-            let cacheDir = FileManager.default.temporaryDirectory
-            let dbFile = cacheDir.appendingPathComponent(DBServer.dbTableRelated + DBServer.databaseExt)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            try? FileManager.default.removeItem(at: targetFile)
-
-            progressCallback?()
-
-            if let template = bundledBlankTemplateURL(named: "blankrelated") {
-                try FileManager.default.copyItem(at: template, to: dbFile)
-            } else {
-                _ = try LimeDB(path: dbFile.path)
+            if let blank = bundledBlankTemplateURL(named: template) {
+                try files.copyItem(at: blank, to: dbFile)
             }
-
-            ds.prepareBackup(targetFile: dbFile, tableNames: [], includeRelated: true)
-
-            let archive = try Archive(url: targetFile, accessMode: .create)
+            let name = table == DBServer.dbTableRelated ? table : "custom"
+            guard copyRows(dbFile), try rawTableHasData(databaseURL: dbFile, tableName: name) else {
+                throw DBServerError.archiveCreationFailed
+            }
+            let archive = try Archive(url: target, accessMode: .create)
             try archive.addEntry(with: dbFile.lastPathComponent, fileURL: dbFile)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: targetFile.path)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            return targetFile
+            try? files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
+            return target
         } catch {
-            print("[DBServer] exportZippedDbRelated: error — \(error)")
+            NSLog("[DBServer] the export of \(table) failed: \(error)")
+            try? files.removeItem(at: target)
             return nil
         }
     }

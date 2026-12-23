@@ -59,8 +59,10 @@ import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.zip.DataFormatException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -1026,46 +1028,8 @@ public class  DBServer {
 			return null;
 		}
 
-		try {
-			File cacheDir = appContext.getExternalCacheDir();
-			if (cacheDir == null) {
-				cacheDir = appContext.getCacheDir();
-			}
-
-			File dbFile = new File(cacheDir, tableName + LIME.DATABASE_EXT);
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting existing file");
-			}
-
-			if (targetDbFile.exists() && !targetDbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting existing zip file");
-			}
-
-			if (progressCallback != null) {
-				progressCallback.run();
-			}
-
-			// Copy blank database template from raw resources
-			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(org.limeime.R.raw.blank), dbFile);
-
-			// Prepare backup using LimeDB
-			List<String> tableNames = new ArrayList<>();
-			tableNames.add(tableName);
-			datasource.prepareBackup(dbFile, tableNames, false);
-
-			// Zip the database file
-			LIMEUtilities.zip(targetDbFile.getAbsolutePath(), dbFile.getAbsolutePath(), true);
-
-			// Clean up unzipped file
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting temp file");
-			}
-
-			return targetDbFile;
-		} catch (Exception e) {
-			Log.e(TAG, "exportZippedDb(): Error exporting database", e);
-			return null;
-		}
+		return exportZipped(tableName, org.limeime.R.raw.blank, targetDbFile, progressCallback,
+				file -> datasource.prepareBackup(file, Collections.singletonList(tableName), false));
 	}
 
 	/**
@@ -1092,43 +1056,38 @@ public class  DBServer {
 			return null;
 		}
 
+		return exportZipped(LIME.DB_TABLE_RELATED, org.limeime.R.raw.blankrelated, targetFile, progressCallback,
+				file -> datasource.prepareBackup(file, null, true));
+	}
+
+	/** @return null if the export is not complete or has no rows. Then no file stays. */
+	private File exportZipped(String table, int template, File target, Runnable progressCallback, Predicate<File> copyRows) {
+		File cacheDir = appContext.getExternalCacheDir();
+		File dbFile = new File(cacheDir != null ? cacheDir : appContext.getCacheDir(), table + LIME.DATABASE_EXT);
+		boolean complete = false;
 		try {
-			File cacheDir = appContext.getExternalCacheDir();
-			if (cacheDir == null) {
-				cacheDir = appContext.getCacheDir();
-			}
-
-			File dbFile = new File(cacheDir, LIME.DB_TABLE_RELATED + LIME.DATABASE_EXT);
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting existing file");
-			}
-
-			if (targetFile.exists() && !targetFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting existing zip file");
-			}
-
+			delete(dbFile);
+			delete(target);
 			if (progressCallback != null) {
 				progressCallback.run();
 			}
-
-			// Copy blank database template from raw resources
-			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(org.limeime.R.raw.blankrelated), dbFile);
-
-			// Prepare backup using LimeDB
-			datasource.prepareBackup(dbFile, null, true);
-
-			// Zip the database file
-			LIMEUtilities.zip(targetFile.getAbsolutePath(), dbFile.getAbsolutePath(), true);
-
-			// Clean up unzipped file
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting temp file");
+			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(template), dbFile);
+			if (datasource.countRecords(table, null, null) > 0 && copyRows.test(dbFile)) {
+				LIMEUtilities.zip(target.getAbsolutePath(), dbFile.getAbsolutePath(), true);
+				complete = true;
 			}
-
-			return targetFile;
 		} catch (Exception e) {
-			Log.e(TAG, "exportZippedDbRelated(): Error exporting database", e);
-			return null;
+			Log.e(TAG, "exportZipped(): Error exporting " + table, e);
+		} finally {
+			delete(dbFile);
+			if (!complete) delete(target);
+		}
+		return complete ? target : null;
+	}
+
+	private static void delete(File file) {
+		if (file.exists() && !file.delete()) {
+			Log.e(TAG, "Error deleting " + file.getName());
 		}
 	}
 

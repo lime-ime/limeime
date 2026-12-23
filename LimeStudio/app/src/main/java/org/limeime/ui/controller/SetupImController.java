@@ -658,10 +658,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
-                    hideProgress(settingsView);
-                    if (settingsView != null && source != null && !source.isEmpty()) {
-                        settingsView.onError(source);
-                    }
+                    Log.e(TAG, "The export failed: " + source); // The user gets one message at the end.
 
                 }
 
@@ -676,7 +673,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 }
             });
             
-            return resultFile[0];
+            hideProgress(settingsView);
+            return orTellTheUser(resultFile[0]);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -696,7 +694,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             File result = dbServer.exportZippedDb(tableName, targetFile, onProgress);
             
             hideProgress(settingsView);
-            return result;
+            return orTellTheUser(result);
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_export_table), e);
@@ -731,10 +729,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
-                    hideProgress(settingsView);
-                    if (settingsView != null && source != null && !source.isEmpty()) {
-                        settingsView.onError(source);
-                    }
+                    Log.e(TAG, "The export failed: " + source); // The user gets one message at the end.
                 }
 
                 @Override
@@ -749,7 +744,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 }
             });
             
-            return resultFile[0];
+            hideProgress(settingsView);
+            return orTellTheUser(resultFile[0]);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -771,7 +767,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             
             hideProgress(settingsView);
 
-            return result;
+            return orTellTheUser(result);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -779,8 +775,10 @@ public class SetupImController extends BaseController implements ImportDialog.On
         }
     }
 
-
-
+    private File orTellTheUser(File exported) {
+        if (exported == null) handleError(settingsView, context.getString(R.string.error_export_table), null);
+        return exported;
+    }
 
     /**
      * Imports a text file into an IM table with optional user record restore.

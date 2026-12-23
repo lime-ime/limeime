@@ -23,10 +23,18 @@
 
 package org.limeime;
 
+import android.content.ContentProvider;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.limeime.ui.LIMESettings;
@@ -35,6 +43,10 @@ import org.limeime.ui.ShareManager;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.nio.file.Files;
 
 import static org.junit.Assert.*;
 
@@ -231,5 +243,54 @@ public class ShareManagerTest {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** The file app creates the document before LIME can write into it. Empty, it would look like a good export. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void aFailedExportLeavesNoEmptyDocument() throws Exception {
+        File folder = InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir();
+        File document = File.createTempFile("document", ".limedb", folder), export = File.createTempFile("export", ".limedb", folder);
+        try {
+            Uri uri = Uri.parse("content://org.limeime.test.documents/document/1");
+            ContentResolver resolver = ContentResolver.wrap(new OneDocument(document));
+            byte[] older = "an older and longer export".getBytes(), present = "the export".getBytes();
+
+            Files.write(document.toPath(), older);
+            assertFalse(ShareManager.save(resolver, null, uri));
+            assertArrayEquals("an older file that the user chose stays", older, Files.readAllBytes(document.toPath()));
+
+            Files.write(export.toPath(), present);
+            assertTrue(ShareManager.save(resolver, export, uri));
+            assertArrayEquals(present, Files.readAllBytes(document.toPath()));
+
+            Files.write(document.toPath(), new byte[0]);
+            assertFalse(ShareManager.save(resolver, null, uri));
+            assertFalse(document.exists());
+        } finally {
+            Files.deleteIfExists(document.toPath());
+            Files.deleteIfExists(export.toPath());
+        }
+    }
+
+    private static class OneDocument extends ContentProvider {
+        private final File file;
+
+        OneDocument(File file) { this.file = file; }
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+        }
+        @Override public Bundle call(String method, String argument, Bundle extras) {
+            assertEquals("android:deleteDocument", method);
+            assertTrue(file.delete());
+            return Bundle.EMPTY;
+        }
+        @Override public boolean onCreate() { return true; }
+        @Override public String getType(Uri uri) { return null; }
+        @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+        @Override public int delete(Uri uri, String where, String[] arguments) { return 0; }
+        @Override public int update(Uri uri, ContentValues values, String where, String[] arguments) { return 0; }
+        @Override public Cursor query(Uri uri, String[] columns, String where, String[] arguments, String order) { return null; }
     }
 }

@@ -850,6 +850,56 @@ final class DataSafetyTest: XCTestCase {
                        "the open connection must still find the word", line: line)
     }
 
+    // MARK: - Export
+
+    /// SQLite does not detach a file inside a transaction. Then every later export of the same run failed.
+    func testExportsOneAfterTheOtherAreComplete() throws {
+        for order in [["related", "related"], ["custom", "custom"], ["related", "custom"], ["import", "related", "custom"]] {
+            let datasource = try LimeDB(path: coldURL.path)
+            let server = DBServer(_testDatasource: datasource)
+            for (step, table) in order.enumerated() {
+                let name = "\(order) \(step)"
+                if table == "import" {
+                    let source = try file("import.db", mappingDatabase())
+                    datasource.importDb(sourceFile: source, tableNames: ["cj"], overwriteExisting: true, includeRelated: false)
+                    XCTAssertEqual(try strings("SELECT word FROM cj", in: coldURL), ["新"], name)
+                    continue
+                }
+                let target = root.appendingPathComponent("\(UUID()).limedb")
+                let export = table == "related" ? server.exportZippedDbRelated(targetFile: target)
+                    : server.exportZippedDb(tableName: table, targetDbFile: target)
+                let folder = root.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.unzipItem(at: XCTUnwrap(export, name), to: folder)
+                let database = folder.appendingPathComponent("\(table).db")
+                XCTAssertEqual(try table == "related" ? relatedRows(database) : tableRows(database),
+                               table == "related" ? userRelated : userTable, name)
+            }
+        }
+        try assertUserDataComplete()
+    }
+
+    /// An empty file would look like a good one until the user needs it.
+    func testExportThatFailsLeavesNoFile() throws {
+        let datasource = try XCTUnwrap(server._datasourceForTesting)
+        let target = root.appendingPathComponent("export.limedb")
+        func assertNoExport(line: UInt = #line) {
+            for export in [server.exportZippedDbRelated(targetFile: target),
+                           server.exportZippedDb(tableName: "custom", targetDbFile: target)] {
+                XCTAssertNil(export, line: line)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: target.path), line: line)
+            }
+        }
+        datasource.holdDBConnection()
+        assertNoExport()
+        datasource.unHoldDBConnection()
+        try assertUserDataComplete()
+
+        try execute("DELETE FROM related; DELETE FROM custom", in: coldURL)
+        assertNoExport()
+        XCTAssertFalse(server.exportTxtTable(table: "custom", targetFile: target, imConfigList: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+
     // MARK: - Helpers
 
     /// The same search as in the keyboard, with the connection that is open.

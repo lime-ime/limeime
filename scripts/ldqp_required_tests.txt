@@ -198,3 +198,10 @@ ios-unit KeyboardViewControllerTest/testKeyboardReadsMissingSmartInputAsTheSetti
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
+
+# Not LD/QP: an export must be complete, or it must say that it failed
+android-search DataSafetyTest/export_oneAfterTheOtherIsComplete
+android-search DataSafetyTest/export_thatFailsLeavesNoFileAndSaysSo
+android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
+ios-unit DataSafetyTest/testExportsOneAfterTheOtherAreComplete
+ios-unit DataSafetyTest/testExportThatFailsLeavesNoFile

@@ -1582,7 +1582,8 @@ public class DBServerTest {
                 // Log warning but continue
             }
             
-            // Export IM database
+            // Export IM database. An export without words gives no file.
+            dbServer.datasource.addOrUpdateMappingRecord("custom", "test1", "測試", 10);
             File result = dbServer.exportZippedDb("custom", targetFile, null);
             
             // Verify file was created
@@ -1727,7 +1728,8 @@ public class DBServerTest {
                 // Log warning but continue
             }
             
-            // Export related database
+            // Export related database. An export without words gives no file.
+            dbServer.datasource.addOrUpdateRelatedPhraseRecord("測試", "詞彙");
             File result = dbServer.exportZippedDbRelated(targetFile, null);
             
             // Verify file was created
