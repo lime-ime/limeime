@@ -172,7 +172,17 @@ public class LDQPHostTest {
 
     @After
     public void leaveField() throws Exception {
-        shell("input keyevent KEYCODE_HOME");
+        endInput();
+        // The end of an input can still save its phrase. That must not reach the table of the next test.
+        long version = -1, quiet = SystemClock.uptimeMillis();
+        while (SystemClock.uptimeMillis() - quiet < 500) {
+            try (Cursor cursor = db.rawQuery("PRAGMA data_version", null)) {
+                assertTrue(cursor.moveToFirst());
+                if (cursor.getLong(0) != version) quiet = SystemClock.uptimeMillis();
+                version = cursor.getLong(0);
+            }
+            SystemClock.sleep(50);
+        }
         restoreOtherTable();
     }
 
@@ -563,7 +573,9 @@ public class LDQPHostTest {
             assertEquals(before + "植j4 ", text());
             tapKey(' ');
             waitFor("the rest is picked", () -> !text().contains("j4"));
+            String phrase = text().substring(before.length());
             endInput();
+            waitForScore("5j", phrase, smart ? 2 : 1);
         }
     }
 

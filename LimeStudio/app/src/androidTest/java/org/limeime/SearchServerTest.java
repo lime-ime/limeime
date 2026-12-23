@@ -1334,7 +1334,7 @@ public class SearchServerTest {
         seedList.add(new Pair<>(seedMap, "p"));
         suggestionLoL.add(seedList);
 
-        callMakeRunTimeSuggestion("zzz", new ArrayList<>());
+        callMakeRunTimeSuggestion("pzz", new ArrayList<>());
 
         assertFalse(suggestionLoL.isEmpty());
         assertTrue(suggestionLoL.get(0).stream().anyMatch(p -> "p".equals(p.second)));
@@ -2098,7 +2098,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update score for m2 to trigger eviction + re-warm
         Class<?> clazz = SearchServer.class;
@@ -2115,7 +2115,7 @@ public class SearchServerTest {
 
         // Entry was evicted and re-warmed from the stub (which returns an empty list),
         // so the in-memory bubble-shift/score-bump is gone and cache.get is empty.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2178,27 +2178,23 @@ public class SearchServerTest {
 
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
-        // Update with related phrase record (id=null) - should trigger cache removal
+        // A phrase that LIME built has no row (id=null). Learning saves it and evicts its lists, so this writes nothing.
         Class<?> clazz = SearchServer.class;
         java.lang.reflect.Method method = clazz.getDeclaredMethod("updateScoreCache", Mapping.class);
         method.setAccessible(true);
 
         Mapping relatedPhrase = new Mapping();
-        relatedPhrase.setId(null); // null id indicates related phrase
+        relatedPhrase.setId(null); // a built phrase has no row
         relatedPhrase.setCode("ab");
         relatedPhrase.setWord("related");
         relatedPhrase.setRuntimeBuiltPhraseRecord();
 
         method.invoke(searchServer, relatedPhrase);
 
-        // Issue #49 follow-up: the unified evict-and-re-warm path always re-queries
-        // the DB after evicting. The stub returns an empty list, so cache.get may
-        // be null (eviction without re-populate) or [] (re-warmed empty). Either
-        // way the stale mapping is gone.
-        List<Mapping> resultList = cache.get("customab");
-        assertTrue(resultList == null || resultList.isEmpty());
+        assertFalse(stub.addScoreCalled);
+        assertSame(mappings, cache.get(cacheKey("ab")));
 
         setStatic("dbadapter", original);
     }
@@ -2229,7 +2225,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m2 - score becomes 4, still less than m1, so no reorder
         Class<?> clazz = SearchServer.class;
@@ -2246,7 +2242,7 @@ public class SearchServerTest {
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
         // Stub returns empty list so cache is empty; in-memory score-bump no longer happens.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2280,7 +2276,7 @@ public class SearchServerTest {
         // the full-code cache key from the DB. The stub returns an empty list,
         // so cache.get may be null OR an empty list. Either is acceptable — the
         // invariant is "no stale mapping is cached".
-        List<Mapping> resultList = cache.get("customzz");
+        List<Mapping> resultList = cache.get(cacheKey("zz"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2320,7 +2316,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m3 - score becomes 3, should stay in position (still less than m2)
         Class<?> clazz = SearchServer.class;
@@ -2336,7 +2332,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2369,7 +2365,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Update m2 - score goes from 5 to 6, still less than m1
         Class<?> clazz = SearchServer.class;
@@ -2385,7 +2381,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2425,7 +2421,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m3 - score becomes 11, verify score increment works
         Class<?> clazz = SearchServer.class;
@@ -2441,7 +2437,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2615,7 +2611,7 @@ public class SearchServerTest {
         m1.setWord("phrase1");
         m1.setScore(3);
         phraseList.add(m1);
-        cache.put("customphrase", phraseList);
+        cache.put(cacheKey("phrase"), phraseList);
 
         // Invoke updateScoreCache - should remove from cache
         Class<?> clazz = SearchServer.class;
@@ -2627,7 +2623,7 @@ public class SearchServerTest {
         // Issue #49 follow-up: unified evict-and-re-warm always re-queries the DB;
         // the stub returns empty so cache may be null or []. Either confirms the
         // stale mapping was removed.
-        List<Mapping> resultList = cache.get("customphrase");
+        List<Mapping> resultList = cache.get(cacheKey("phrase"));
         assertTrue(resultList == null || resultList.isEmpty());
 
         setStatic("dbadapter", original);
@@ -2659,7 +2655,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Update m1 - already at position 0, no reordering needed (j > 0 is false)
         Class<?> clazz = SearchServer.class;
@@ -2675,7 +2671,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2715,7 +2711,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m2: score 50→51, but 51 is still < 100 (m1), so no reordering
         Class<?> clazz = SearchServer.class;
@@ -2731,7 +2727,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2775,7 +2771,7 @@ public class SearchServerTest {
             List<Mapping> mappings = new LinkedList<>();
             mappings.add(m1);
             mappings.add(m2);
-            cache.put("customkey", mappings);
+            cache.put(cacheKey("key"), mappings);
 
             // Update m2 - tests physical keyboard path (isPhysicalKeyboardPressed == true)
             Class<?> clazz = SearchServer.class;
@@ -2798,7 +2794,7 @@ public class SearchServerTest {
             //       entry is evicted and re-warmed to an empty list via the stub
             //   (B) prefetch did not race → physical=true → cacheKey mismatch → else branch,
             //       "customkey" entry is left untouched with the original 2 items
-            List<Mapping> resultList = cache.get("customkey");
+            List<Mapping> resultList = cache.get(cacheKey("key"));
             assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
             assertTrue(stub.addScoreCalled);
         } finally {
@@ -2847,7 +2843,7 @@ public class SearchServerTest {
         mappings.add(m2);
         mappings.add(m3);
         mappings.add(m4);
-        cache.put("customorder", mappings);
+        cache.put(cacheKey("order"), mappings);
 
         // Update m4: score 10→11, can move up but < m3.score (30), so inserts between m4 and m3
         Class<?> clazz = SearchServer.class;
@@ -2863,7 +2859,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customorder");
+        List<Mapping> resultList = cache.get(cacheKey("order"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2904,7 +2900,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Ensure not physical keyboard
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2925,7 +2921,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2966,7 +2962,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customabc", mappings);
+        cache.put(cacheKey("abc"), mappings);
 
         // Set physical keyboard pressed
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2990,7 +2986,7 @@ public class SearchServerTest {
             // See comment in test_3_3_5_12: setTableName's background prefetch races with
             // the explicit physicalField=true. Either outcome (evict/re-warm or untouched)
             // is valid; assert both are acceptable.
-            List<Mapping> resultList = cache.get("customabc");
+            List<Mapping> resultList = cache.get(cacheKey("abc"));
             assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
             assertTrue(stub.addScoreCalled);
         } finally {
