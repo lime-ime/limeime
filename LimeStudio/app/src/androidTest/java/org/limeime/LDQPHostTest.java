@@ -525,6 +525,32 @@ public class LDQPHostTest {
         }
     }
 
+    /** After a pick from the scrolled strip, Enter takes the first candidate and not the one at the old scroll position. */
+    @Test(timeout = 90000)
+    public void enterTakesFirstCandidateAfterScrolledPick() throws Exception {
+        configure("phonetic", false);
+        importDictionary();
+        startSession();
+        type("56j4");
+        reveal("植");
+        assertTrue("the strip did not scroll", onMain(() -> candidateView().getScrollX()) > 0);
+        pick("植");
+        assertEquals("植j4", text());
+        String first = candidates().get(0);
+        // Index 0 is the typed code.
+        assertEquals("highlighted candidate", 1, (int) get(candidateView(), CandidateView.class, "mSelectedIndex", Integer.class));
+        tapKey('\n');
+        waitFor("Enter", () -> !text().endsWith("j4"));
+        assertEquals("植" + first, text());
+        endInput();
+        waitForScore("j4", first, 1);
+        List<String> scored = new ArrayList<>();
+        try (Cursor cursor = db.rawQuery("SELECT word FROM phonetic WHERE score > 0 AND length(word) = 1", null)) {
+            while (cursor.moveToNext()) scored.add(cursor.getString(0));
+        }
+        assertEquals(Collections.singletonList(first), scored);
+    }
+
     /** The main scenarios once more, with thousands of competing rows. */
     @Test(timeout = 180000)
     public void dictionaryMainScenarios() throws Exception {
