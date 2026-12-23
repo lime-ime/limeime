@@ -1933,6 +1933,28 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
     }
 
+    /// A table that the keyboard makes from the published one, and a table from an older version, get their index here.
+    func testScanAndApplyCreatesMissingCodeIndexes() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold, rows: [("a", "冷", 7)], epoch: "epoch-a", revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a", includeCustomTable: false)
+        try editCustomRows(in: hot) { try $0.execute(sql: "CREATE TABLE wb (_id INTEGER PRIMARY KEY, code TEXT, word TEXT)") }
+        try publish(cold, appGroup: appGroup)
+
+        try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply()
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        let queue = try DatabaseQueue(path: hot.path)
+        defer { try? queue.close() }
+        XCTAssertEqual(try queue.read { try String.fetchAll($0, sql: """
+            SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('custom', 'wb') ORDER BY 1
+            """) }, ["custom_idx_code", "wb_idx_code"])
+    }
+
     func testCloseReconcileAppliesColdAddEditAndDeleteToHot() throws {
         let root = try tempDir()
         defer { try? FileManager.default.removeItem(at: root) }

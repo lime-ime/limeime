@@ -3796,7 +3796,38 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
     }
 
+    /**
+     * Creates the index for a search by code if the table has none. The order of the candidates does not depend on it:
+     * every search ends its order with _id. The tables have indexes with different names, so this looks at the columns.
+     */
+    private static void ensureCodeIndex(SQLiteDatabase database, String table) {
+        if (LIME.DB_TABLE_RELATED.equals(table)) return;
+        try (Cursor indexes = database.rawQuery("PRAGMA main.index_list(\"" + table + "\")", null)) {
+            while (indexes.moveToNext()) {
+                String index = indexes.getString(indexes.getColumnIndexOrThrow("name"));
+                try (Cursor columns = database.rawQuery("PRAGMA main.index_info(\"" + index + "\")", null)) {
+                    if (columns.moveToFirst() && FIELD_CODE.equals(columns.getString(columns.getColumnIndexOrThrow("name")))) return;
+                }
+            }
+        }
+        database.execSQL("CREATE INDEX IF NOT EXISTS main.\"" + table + "_idx_code\" ON \"" + table + "\" (" + FIELD_CODE + ")");
+    }
+
+    /**
+     * For databases that exist already: the shipped one has these tables without an index, so every search read all
+     * their rows. It writes, so the keyboard must not call it when it opens.
+     */
+    public void createMissingCodeIndexes() {
+        if (checkDBConnection()) return;
+        try {
+            for (String table : new String[]{LIME.DB_TABLE_CJ5, LIME.DB_TABLE_ECJ, LIME.DB_TABLE_WB}) ensureCodeIndex(db, table);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Creating the missing indexes failed", e);
+        }
+    }
+
     private void importMappingRowsFromAttachedSource(SQLiteDatabase database, String targetTable, String sourceTable) {
+        ensureCodeIndex(database, targetTable);
         Set<String> targetColumns = tableColumns(database, targetTable);
         Set<String> sourceColumns = tableColumns(database, "sourceDB." + sourceTable);
         if (!targetColumns.contains(LIME.DB_COLUMN_CODE) || !targetColumns.contains(LIME.DB_COLUMN_WORD)
@@ -4124,6 +4155,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 try {
                     if (countRecords(table, null, null) > 0) db.delete(table, null, null);
+                    ensureCodeIndex(db, table);
 
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
                         if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");

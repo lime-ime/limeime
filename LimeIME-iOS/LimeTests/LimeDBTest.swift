@@ -3201,6 +3201,48 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(ss.getMappingByCode(rest).contains { $0.word == "好" })
     }
 
+    /// The shipped tables cj5, ecj and wb have no index. The app and an import create it, opening the database does not.
+    func testCodeIndexIsCreatedByImportAndByTheApp() throws {
+        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Database")
+        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
+        let db = try makeLimeDB()
+        func indexed() throws -> [String] {
+            try withRawDB { raw in
+                try String.fetchAll(raw, sql: """
+                    SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('cj5', 'ecj', 'wb') ORDER BY 1
+                    """)
+            }
+        }
+        XCTAssertEqual(try indexed(), [], "opening the database must not write an index")
+
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent("wb.zip"), tableName: "wb")
+        XCTAssertEqual(try indexed(), ["wb"])
+        let (plan, inputs) = try withRawDB { raw in
+            (try Row.fetchAll(raw, sql: """
+                EXPLAIN QUERY PLAN SELECT * FROM wb
+                WHERE word IS NOT NULL AND code = 'a' OR (code >= 'ab' AND code < 'ac')
+                """).map { String(describing: $0) }.joined(),
+             try String.fetchAll(raw, sql: "SELECT DISTINCT substr(code, 1, 2) FROM wb ORDER BY 1"))
+        }
+        XCTAssertTrue(plan.contains("wb_idx_code"), plan)
+
+        // Rows with equal scores keep the order of the table.
+        db.setTableName("wb")
+        func lists() -> [[String]] {
+            inputs.map { input in
+                (db.getMappingByCode(input, softKeyboard: true, getAllRecords: true) ?? []).map { $0.code + $0.word }
+            }
+        }
+        let withIndex = lists()
+        XCTAssertGreaterThan(withIndex.joined().count, 1000)
+        try withRawDB { try $0.execute(sql: "DROP INDEX wb_idx_code") }
+        XCTAssertEqual(lists(), withIndex)
+
+        db.createMissingCodeIndexes()
+        XCTAssertEqual(try indexed(), ["cj5", "ecj", "wb"])
+    }
+
     /// The rows of the main query without the phrases or the characters of an extra query are no result to keep.
     func testFailedExtraLookupIsNotCached() throws {
         let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078), ("sucl","你好",1,0)])
