@@ -18,6 +18,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,10 +42,26 @@ final class RelatedImport {
         final List<Integer> numbers = new ArrayList<>(1);
         /** Those of the numbers that LIME did not supply. */
         final List<Integer> ownNumbers = new ArrayList<>(1);
+        /** The numbers that LIME released for the pair. Only filled if they matter. */
+        final List<Integer> released = new ArrayList<>(0);
 
         Pair(String first, String second) {
             this.first = first;
             this.second = second;
+        }
+
+        /** The number of the user, or 0. The default table has a row without a second word: no edit. */
+        int edited() {
+            return ownNumbers.isEmpty() || isIncomplete() ? 0 : Math.max(Collections.max(ownNumbers), 0);
+        }
+
+        boolean isIncomplete() {
+            return second == null || second.isEmpty();
+        }
+
+        /** LIME gives 0 to a pair that it learned. For a pair with a released number, 0 is from the user. */
+        boolean isSetToZero() {
+            return !ownNumbers.isEmpty() && edited() == 0 && !released.isEmpty();
         }
     }
 
@@ -75,7 +93,8 @@ final class RelatedImport {
     }
 
     /**
-     * @param keepUnused true keeps every present pair. False removes the pairs that LIME supplied and the
+     * @param keepUnused true keeps every present pair, and a pair whose number the user changed keeps its
+     *                   place. False removes the pairs that LIME supplied and the
      *                   user never picked, so that the file takes their place.
      */
     static void run(SQLiteDatabase db, Context context, boolean keepUnused) throws IOException {
@@ -87,6 +106,8 @@ final class RelatedImport {
         if (!keepUnused) removeUnused();
         List<Row> rows = readFile();
 
+        if (keepUnused) rows = keepNumbersOfTheUser(rows);
+
         for (Row row : rows) {
             Pair pair = present.get(key(row.first, row.second));
             if (pair != null) row.learned = Math.max(row.learned, pair.learned);
@@ -97,6 +118,87 @@ final class RelatedImport {
             for (int number : pair.numbers) rows.add(new Row(pair.first, pair.second, pair.learned, number));
         }
         write(rows);
+    }
+
+    /** All present pairs with one first word, and all new ones. */
+    private static final class Group {
+        final List<Pair> edited = new ArrayList<>(1);
+        final List<Integer> old = new ArrayList<>();
+        final List<Integer> table = new ArrayList<>();
+        final List<Integer> others = new ArrayList<>();
+        boolean changes;
+    }
+
+    /**
+     * Gives each pair whose number the user changed a new number, so that it keeps its place among the pairs
+     * with the same first word. These pairs are then in the result once, and no longer in {@link #present}.
+     */
+    private List<Row> keepNumbersOfTheUser(List<Row> rows) throws IOException {
+        Map<String, List<Integer>> newNumbers = new HashMap<>();
+        for (Row row : rows) {
+            String key = key(row.first, row.second);
+            List<Integer> numbers = newNumbers.get(key);
+            if (numbers == null) newNumbers.put(key, numbers = new ArrayList<>(1));
+            numbers.add(row.number);
+            markSupplied(row.first, row.second, row.number);
+        }
+        readReleased((first, second, number) -> {
+            Pair pair = present.get(key(first, second));
+            if (pair == null || pair.ownNumbers.isEmpty()) return;
+            if (pair.numbers.size() > 1 || pair.numbers.get(0) != number) pair.released.add(number);
+            markSupplied(first, second, number);
+        });
+
+        Map<String, Group> groups = new HashMap<>();
+        for (Pair pair : present.values()) {
+            if (pair.edited() == 0) continue;
+            Group group = groups.get(pair.first);
+            if (group == null) groups.put(pair.first, group = new Group());
+            group.edited.add(pair);
+        }
+        for (Map.Entry<String, Pair> entry : present.entrySet()) {
+            Pair pair = entry.getValue();
+            Group group = groups.get(pair.first);
+            if (group == null) continue;
+            group.old.addAll(pair.edited() > 0 ? Collections.singletonList(pair.edited()) : pair.numbers);
+            if (pair.edited() == 0 && !newNumbers.containsKey(entry.getKey())) group.others.addAll(pair.numbers);
+        }
+
+        List<Row> result = new ArrayList<>(rows.size());
+        for (Row row : rows) {
+            String key = key(row.first, row.second);
+            Pair pair = present.get(key);
+            if (pair != null && (pair.edited() > 0 || pair.isSetToZero())) continue;
+            result.add(row);
+            Group group = groups.get(row.first);
+            if (group == null) continue;
+            group.table.add(row.number);
+            // If no other pair changes, the number of the user already has the scale of this table.
+            if (pair == null || !new HashSet<>(pair.numbers).equals(new HashSet<>(newNumbers.get(key)))) {
+                group.changes = true;
+            }
+        }
+
+        for (Group group : groups.values()) {
+            List<RelatedPlaces.Edit> edits = new ArrayList<>();
+            for (Pair pair : group.edited) {
+                List<Integer> numbers = newNumbers.get(key(pair.first, pair.second));
+                edits.add(new RelatedPlaces.Edit(pair.edited(), pair.released,
+                        numbers == null ? null : Collections.min(numbers)));
+                if (numbers != null) edits.get(edits.size() - 1).supplied.addAll(numbers);
+            }
+            if (group.changes) RelatedPlaces.place(edits, group.old, group.table, group.others);
+            for (int i = 0; i < edits.size(); i++) {
+                Pair pair = group.edited.get(i);
+                int number = group.changes ? edits.get(i).number() : pair.edited();
+                result.add(new Row(pair.first, pair.second, pair.learned, number));
+            }
+        }
+        // The pairs that the user set to 0 stay in the present table, like all pairs that the file does not have.
+        for (Group group : groups.values()) {
+            for (Pair pair : group.edited) present.remove(key(pair.first, pair.second));
+        }
+        return result;
     }
 
     private void readPresent() {
@@ -120,7 +222,7 @@ final class RelatedImport {
         // Only after the first list, because this one needs a copy of the whole default database.
         if (hasUnusedPairOfTheUser()) readDefault(this::markSupplied);
         present.values().removeIf(pair -> pair.learned <= 0
-                && (pair.ownNumbers.isEmpty() || pair.second == null || pair.second.isEmpty()));
+                && (pair.ownNumbers.isEmpty() || pair.isIncomplete()));
     }
 
     private boolean hasUnusedPairOfTheUser() {

@@ -45,7 +45,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -493,6 +495,48 @@ public class DataSafetyTest {
         assertNumbers(new Object[][]{{"拉迪沃斯托克", 9}, {"水", 8}, {"合", 6}, {"號", 5}},
                 new Object[][]{{"合", 90}, {"號", 70}},
                 "拉迪沃斯托克|92", "水|91", "合|90", "號|70");
+    }
+
+    /** The complete released table, and a made-up new table with half of its pairs and another scale. */
+    @Test
+    public void editedRelated_wholeTableKeepsAllEditsAndLearnedScores() throws Exception {
+        File supplied = file("whole-table.db", defaultDatabase());
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(supplied.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.execSQL("delete from related where cword is null or _id % 2 = 1 or _id not in"
+                    + " (select min(_id) from related group by pword, cword)");
+            db.execSQL("update related set basescore = basescore * 7 + 1000, score = 0");
+        }
+        try (SQLiteDatabase db = openLive()) {
+            // Above all numbers of both tables.
+            db.execSQL("update related set basescore = 900000 where _id % 500 < 2 and cword is not null");
+            db.execSQL("update related set score = 3 where _id % 100 = 7");
+        }
+        String pairs = "select count(*) from (select distinct pword, cword from related)";
+        String learned = "select count(*) from (select distinct pword, cword from related where score > 0)";
+        String edits = "select pword || char(9) || cword from related where basescore = 900000 order by 1";
+        List<String> pairsBefore = rows(pairs);
+        List<String> learnedBefore = rows(learned);
+        List<String> editsBefore = rows(edits);
+        assertTrue(editsBefore.size() > 200);
+
+        server.importDbRelated(supplied);
+
+        assertEquals("no pair is lost", pairsBefore, rows(pairs));
+        assertEquals("no learned score is lost", learnedBefore, rows(learned));
+        List<String> all = rows("select pword || char(9) || cword || char(9) || basescore from related"
+                + " where cword is not null order by 1");
+        Set<String> now = new HashSet<>(all);
+        List<String> known = rows(supplied, "select pword || char(9) || cword || char(9) || basescore from related");
+        Set<String> edited = new HashSet<>(editsBefore);
+        for (String row : known) {
+            boolean isEdit = edited.contains(row.substring(0, row.lastIndexOf('\t')));
+            assertEquals("only the edits have a number of their own: " + row, !isEdit, now.contains(row));
+        }
+
+        server.importDbRelated(supplied);
+        assertEquals("the same import again changes nothing", all, rows(
+                "select pword || char(9) || cword || char(9) || basescore from related"
+                + " where cword is not null order by 1"));
     }
 
     private void assertNumbers(Object[][] before, Object[][] supplied, String... expected) throws Exception {
