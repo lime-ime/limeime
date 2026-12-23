@@ -1795,6 +1795,40 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller._testSelectedCandidateWord, "日", "the related words came too late")
     }
 
+    /// A slow search must not show its candidates after the input has ended. Space or Enter would insert the first one.
+    func testSlowSearchShowsNothingAfterTheInputEnds() {
+        func row(_ code: String, _ word: String) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1, recordType: Mapping.RecordType.exactMatchToCode)
+        }
+        for (composing, end) in [("", "Back on the only key"), ("ab", "a key that is no root after a front pick")] {
+            let spy = SpyLimeDB()
+            spy.getMappingByCodeResponses = ["a": [row("a", "日")], "b": [row("b", "月")]]
+            spy.onGetMappingByCode = { Thread.sleep(forTimeInterval: 0.3) }
+            let searchServer = SearchServer(db: spy)
+            searchServer.setTableName("cj")
+            let controller = KeyboardViewController()
+            controller._testConfigureDeclaredEndkeyPath(
+                imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: composing,
+                candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+                predictionOn: true, searchServer: searchServer)
+            let field = TextProxy(composing)
+            field.attach(to: controller)
+            if composing.isEmpty {
+                controller._testDriveKey(97)   // 'a'
+                controller._testDriveKey(LimeKeyCode.delete.rawValue)
+                XCTAssertEqual(field.text, "")
+            } else {
+                controller._testHighlight(row("a", "日"))
+                controller._testDriveKey(49)   // '1'
+                XCTAssertEqual(field.text, "日1")
+            }
+            XCTAssertEqual(controller._testComposing, "", end)
+            RunLoop.current.run(until: Date() + 1)
+            XCTAssertNil(controller._testSelectedCandidateWord, end)
+            XCTAssertFalse(controller._testHasCandidatesShown, end)
+        }
+    }
+
     func testSettingsGroupedSurfacesMatchSetupTabColors() throws {
         let settingsSource = try String(
             contentsOf: projectFileURL("LimeSettings/LimeSettingsView.swift"),
