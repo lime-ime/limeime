@@ -204,6 +204,7 @@ public class LIMEService extends InputMethodService
     private CompletionInfo[] mCompletions;
 
     private StringBuilder mComposing = new StringBuilder();
+    private EditorInfo mLastEditor;
 
     private boolean mPredictionOn;
     private boolean mCompletionOn;
@@ -804,6 +805,7 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInput()");
         super.onStartInputView(attribute, restarting);
+        if (keepsComposing(attribute, restarting)) return;
         initOnStartInput(attribute, restarting);
 
         // Don't restore keyboard view here - only restore when user explicitly touches
@@ -815,6 +817,7 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInputView()");
         super.onStartInputView(attribute, restarting);
+        if (keepsComposing(attribute, restarting)) return;
         resetEmojiKeyboardState();
 
         // Ensure InputView container is visible
@@ -887,6 +890,27 @@ public class LIMEService extends InputMethodService
         boolean symbolsShown = restarting && !mEnglishOnly && hasChineseSymbolCandidatesShown;
         initOnStartInput(attribute);
         if (symbolsShown && !mEnglishOnly && mLIMEPref.getAutoChineseSymbol()) updateChineseSymbol();
+    }
+
+    /**
+     * Some fields start the input again after every key, and their text is still the same. The keys that are being
+     * composed then go on, else each key is a single letter without candidates (#252). A field that cleared or changed
+     * its text, or another field, starts from the beginning.
+     */
+    private boolean keepsComposing(EditorInfo attribute, boolean restarting) {
+        EditorInfo last = mLastEditor;
+        mLastEditor = attribute;
+        int length = mComposing == null ? 0 : mComposing.length();
+        if (!restarting || length == 0 || last == null || attribute == null || !mPredictionOn
+                || last.fieldId != attribute.fieldId || last.inputType != attribute.inputType
+                || !Objects.equals(last.packageName, attribute.packageName)) return false;
+        int end = attribute.initialSelEnd;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || end < length || attribute.initialSelStart != end) return false;
+        CharSequence before = ic.getTextBeforeCursor(length, 0);
+        if (before == null || !mComposing.toString().contentEquals(before)) return false;
+        // The new connection does not know which text is still being composed.
+        return ic.setComposingRegion(end - length, end);
     }
 
     /**
