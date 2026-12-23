@@ -405,11 +405,13 @@ private func requestKeyboardBackup(server: DBServer) throws -> URL {
 }
 
 private func publishRestoredCold(server: DBServer) throws {
-    let liveURL = server.liveDatabaseURL()
-    _ = try SyncMetaStore(databaseURL: liveURL).replaceEpochUUID()
-    try server.publishColdSnapshot()
-    // publishColdSnapshot republishes im.json and removes the legacy unversioned lifecycle inbox
-    // only after the marked snapshot is visible.
+    do {
+        try server.publishColdSnapshot()
+    } catch {
+        // The restored data is in place. The next start of the app publishes it again.
+        NSLog("SetupImController: the restored database is not published yet: \(error)")
+        throw DBServerError.restoredButNotPublished
+    }
 }
 
 private func requestKeyboardSnapshot(server: DBServer) throws -> URL {

@@ -736,21 +736,23 @@ final class LimeDB {
         }
     }
 
+    /// Changes of the editor or a restored database that the keyboard cannot see yet.
     func hasPendingEditorChanges(comparedToSnapshot snapshotURL: URL) throws -> Bool {
-        let liveRevisions = try dbQueue.read { db in
-            try revisionMap(db)
+        let (liveRevisions, liveEpoch) = try dbQueue.read { db in
+            (try revisionMap(db), try SyncMetaStore.epochUUID(in: db))
         }
-        guard !liveRevisions.isEmpty else { return false }
+        guard !liveRevisions.isEmpty || liveEpoch != nil else { return false }
         guard FileManager.default.fileExists(atPath: snapshotURL.path) else {
-            return liveRevisions.values.contains { $0 > 0 }
+            return liveEpoch != nil || liveRevisions.values.contains { $0 > 0 }
         }
         var config = Configuration()
         config.readonly = true
         let snapshotQueue = try DatabaseQueue(path: snapshotURL.path, configuration: config)
         defer { closeQueue(snapshotQueue, label: snapshotURL.path) }
-        let snapshotRevisions = try snapshotQueue.read { db in
-            try revisionMap(db)
+        let (snapshotRevisions, snapshotEpoch) = try snapshotQueue.read { db in
+            (try revisionMap(db), try SyncMetaStore.epochUUID(in: db))
         }
+        if let liveEpoch, liveEpoch != snapshotEpoch { return true }
         return liveRevisions.contains { table, revision in
             revision > (snapshotRevisions[table] ?? 0)
         }

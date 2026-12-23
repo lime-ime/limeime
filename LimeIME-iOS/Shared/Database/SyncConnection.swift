@@ -122,6 +122,12 @@ final class SyncMetaStore {
         try value(forKey: Self.epochUUIDKey)
     }
 
+    /// For a database that must not be changed. It may have no `sync_meta`.
+    static func epochUUID(in db: Database) throws -> String? {
+        guard try db.tableExists("sync_meta") else { return nil }
+        return try String.fetchOne(db, sql: "SELECT value FROM sync_meta WHERE key = ?", arguments: [epochUUIDKey])
+    }
+
     @discardableResult
     func replaceEpochUUID() throws -> String {
         let uuid = UUID().uuidString
