@@ -104,10 +104,25 @@ final class TableSyncEngine {
     /// those are FA-on operations, so a stale request never triggers an FA-off write.
     @discardableResult
     func scanAndApply(hasFullAccess: Bool = true) throws -> Bool {
-        if hasFullAccess {
-            try processBackupExportRequestIfNeeded()
+        let applied: Bool
+        do {
+            applied = try applyColdChanges(hasFullAccess: hasFullAccess)
+        } catch {
+            if hasFullAccess { refuseBackupRequest(because: error) }
+            throw error
         }
+        // Only now, because a backup right after a restore must have the restored data.
+        if hasFullAccess {
+            do {
+                try processBackupExportRequestIfNeeded()
+            } catch {
+                refuseBackupRequest(because: error)
+            }
+        }
+        return applied
+    }
 
+    private func applyColdChanges(hasFullAccess: Bool) throws -> Bool {
         let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
         guard FileManager.default.fileExists(atPath: hotDatabaseURL.path),
               Self.quickCheckOK(hotDatabaseURL) else {
@@ -321,11 +336,13 @@ final class TableSyncEngine {
     private func processBackupExportRequestIfNeeded() throws {
         let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
         guard FileManager.default.fileExists(atPath: requestURL.path) else { return }
-        defer { try? FileManager.default.removeItem(at: requestURL) }
 
         let request = try JSONDecoder().decode(ExportRequest.self,
                                                from: Data(contentsOf: requestURL))
-        guard request.expiresAt >= Date().timeIntervalSince1970 else { return }
+        guard request.expiresAt >= Date().timeIntervalSince1970 else {
+            try? FileManager.default.removeItem(at: requestURL)
+            return
+        }
 
         let snapshotURL = SyncPaths.backupSnapshot(appGroupBaseURL)
         let tempURL = SyncPaths.outboxDir(appGroupBaseURL)
@@ -350,6 +367,21 @@ final class TableSyncEngine {
                                     at: Date().timeIntervalSince1970)
         try atomicWrite(try JSONEncoder().encode(receipt),
                         to: SyncPaths.receipt(appGroupBaseURL))
+        try? FileManager.default.removeItem(at: requestURL)
+    }
+
+    /// Tells the app at once that there is no backup. An old snapshot must not look like a new one.
+    private func refuseBackupRequest(because error: Error) {
+        let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
+        guard let data = try? Data(contentsOf: requestURL) else { return }
+        NSLog("TableSyncEngine: no backup: \(error)")
+        try? FileManager.default.removeItem(at: SyncPaths.backupSnapshot(appGroupBaseURL))
+        if let request = try? JSONDecoder().decode(ExportRequest.self, from: data),
+           let receipt = try? JSONEncoder().encode(ExportReceipt(requestUUID: request.requestUUID, epochUUID: "",
+                                                                 at: Date().timeIntervalSince1970, failed: true)) {
+            try? atomicWrite(receipt, to: SyncPaths.receipt(appGroupBaseURL))
+        }
+        try? FileManager.default.removeItem(at: requestURL)
     }
 
     /// §1.8: copy the active device profile's keyboard-owned prefs from the extension's own container
