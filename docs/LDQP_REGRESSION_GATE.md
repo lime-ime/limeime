@@ -82,6 +82,7 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | T4 | iOS did not cancel a running search when the input ended. Its late list appeared with no keys, and Space or Enter would insert the first word | `testSlowSearchShowsNothingAfterTheInputEnds` | Not checked |
 | T5 | iOS: the copy of an imported table into the keyboard ended with "database is locked" when another part of the keyboard wrote at the same time, and the new table was missing until the keyboard opened again. The released code `1ec43469` has the fault too | `testScanAndApplyWaitsForAnotherWriterOfHot`, every host test that imports a table | Not checked |
 | T6 | iOS 26 and later drew the candidates blurred: the system puts an effect on the edges of every scroll view | `testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects`, checks nothing before iOS 26 | Not affected |
+| E1 | If only the query for the phrases or for the characters of the first syllable failed, for example because the database was busy, the incomplete list stayed in the cache. Now the search counts as failed: no candidates for this key, and the next search reads the table again | `testFailedExtraLookupIsNotCached` | `failedExtraLookupIsNotCached` |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings

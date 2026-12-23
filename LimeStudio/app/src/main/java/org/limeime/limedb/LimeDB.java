@@ -2160,10 +2160,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 } catch (SQLiteException e) {
                     Log.e(TAG, "Error in database operation", e);
+                    result = null; // An extra query failed. The caller would keep the incomplete list in its cache.
                 }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in database operation", e);
+            result = null;
         }
 
         if(DEBUG|| probePerformance){
@@ -2193,7 +2195,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
         String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
         if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = withoutPickingSpace(standard, false);
+        String kept;
+        try {
+            kept = withoutPickingSpace(standard, false);
+        } catch (SQLiteException e) {
+            Log.e(TAG, "Error in database operation", e);
+            return typed;
+        }
         StringBuilder keys = new StringBuilder();
         for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
             if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));

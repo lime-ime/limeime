@@ -3201,6 +3201,26 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(ss.getMappingByCode(rest).contains { $0.word == "好" })
     }
 
+    /// The rows of the main query without the phrases or the characters of an extra query are no result to keep.
+    func testFailedExtraLookupIsNotCached() throws {
+        let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078), ("sucl","你好",1,0)])
+        // Reading the frequency of 你 fails. Only the query for the characters of the first syllable reads it.
+        try withRawDB { raw in
+            try raw.execute(sql: "ALTER TABLE phonetic DROP COLUMN basescore")
+            try raw.execute(sql: """
+                ALTER TABLE phonetic ADD COLUMN basescore INTEGER GENERATED ALWAYS AS
+                    (CASE WHEN code = 'su3' THEN abs(-9223372036854775807 - 1) ELSE 1 END) VIRTUAL
+                """)
+        }
+        XCTAssertFalse(ss.getMappingByCode("su3cl3").contains { $0.word == "你" })
+        try withRawDB { raw in
+            try raw.execute(sql: "ALTER TABLE phonetic DROP COLUMN basescore")
+            try raw.execute(sql: "ALTER TABLE phonetic ADD COLUMN basescore INTEGER DEFAULT 1")
+        }
+        let rows = ss.getMappingByCode("su3cl3").map(\.word)
+        XCTAssertTrue(rows.contains("你") && rows.contains("你好"), "the failed search stayed in the cache: \(rows)")
+    }
+
     func testLearnedPhraseExtendsHistory() throws {
         let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078),
                                      ("wu0","天",0,27164), ("sucl","你好",1,0)])
