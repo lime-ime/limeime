@@ -188,7 +188,7 @@ public class DataSafetyTest {
     @Test
     public void fault2_restoreOfVerySmallDatabaseKeepsTheOldData() throws Exception {
         assertRestoreRefused(zip("empty.zip", "databases/lime.db", new byte[0]));
-        File small = database("small.db", 105);
+        File small = database("small.db", 105, "pragma page_size = 512", "vacuum");
         assertTrue(small.length() < 10_000);
         assertRestoreRefused(zip("small.zip", "databases/lime.db", readFile(small)));
     }
@@ -1026,6 +1026,7 @@ public class DataSafetyTest {
     }
 
     private void importText(File source, boolean keepLearned) {
+        settle(); // An import before this one may still hide its progress.
         view.clear();
         controller.importTxtTable(source, TABLE, keepLearned);
         long end = SystemClock.elapsedRealtime() + 20_000;
