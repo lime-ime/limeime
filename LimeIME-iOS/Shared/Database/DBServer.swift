@@ -783,6 +783,34 @@ final class DBServer {
         }
     }
 
+    /// Puts the app's list of input methods into a backup from the keyboard, whose own list is old.
+    func copyImList(intoBackup backupURL: URL) throws {
+        let app = try SyncDatabaseConnection(databaseURL: liveDatabaseURL())
+        let backup = try SyncDatabaseConnection(databaseURL: backupURL)
+        try app.read { appDB in
+            try backup.write { db in
+                let known = Set(try Self.tableColumns(table: "im", in: db))
+                let columns = try Self.tableColumns(table: "im", in: appDB)
+                    .filter { $0 != "_id" && known.contains($0) }
+                    .map(Self.quotedIdentifier)
+                guard !columns.isEmpty else { throw DBServerError.archiveCreationFailed }
+                let list = columns.joined(separator: ", ")
+                // The row of the emoji belongs to the emoji in the backup.
+                try db.execute(sql: "DELETE FROM im WHERE code IS NOT 'emoji'")
+                let insert = try db.makeStatement(sql: """
+                    INSERT INTO im (\(list)) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))
+                    """)
+                // The values stay as they are: `disable` can be a number or a text.
+                let rows = try Row.fetchCursor(appDB, sql: "SELECT \(list) FROM im WHERE code IS NOT 'emoji' ORDER BY _id")
+                while let row = try rows.next() {
+                    try insert.execute(arguments: StatementArguments(row.databaseValues))
+                }
+            }
+        }
+        try backup.close()
+        try DatabaseFile.foldIntoOneFile(backupURL)
+    }
+
     func liveDatabaseURL() -> URL {
         if let path = datasource?.dbPath(), !path.isEmpty {
             return URL(fileURLWithPath: path)
