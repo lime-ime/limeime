@@ -3797,6 +3797,9 @@ public class LimeDBTest {
             assertEquals("cl3", "su3cl3".substring(PhraseLearning.consumed(ni.getCode(), "su3cl3")));
             sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES ('sucl','sucl','你好',1,0)");
             assertEquals("你好", db.getMappingByCode("su3cl3", true, false).get(0).getWord());
+            // The learned row has no tones. The reading line still shows what was typed.
+            assertEquals("ㄋㄧˇㄏㄠˇ", db.keyToKeyName("su3cl3", "phonetic", true));
+            assertEquals("ㄋㄧㄏㄠ", db.keyToKeyName("sucl", "phonetic", true));
         } finally {
             sql.endTransaction();
             prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
