@@ -620,6 +620,14 @@ public class LDQPHostTest {
                     }
                 });
             }
+            // A first tone builds its own phrase.
+            for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}}) {
+                String before = text();
+                type(input[0]);
+                assertEquals(input[0], input[1], candidates().get(0));
+                pick(input[1]);
+                assertEquals(before + input[1], text());
+            }
             endInput();
         }
     }

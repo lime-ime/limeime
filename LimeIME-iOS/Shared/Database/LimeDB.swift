@@ -1223,7 +1223,7 @@ final class LimeDB {
         let extraExactClause  = extra?.1 ?? ""
 
         if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
-            queryCode = withoutPickingSpace(queryCode, table: table)
+            queryCode = withoutPickingSpace(queryCode, table: table, needsPhrase: true)
         }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
@@ -1391,14 +1391,15 @@ final class LimeDB {
         return String(code[..<rest.startIndex])
     }
 
-    /// The typed keys that say something: the lookup and the runtime phrase use the same ones.
+    /// The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
+    /// with the first tone is enough. Every other decision is the one of the lookup.
     func searchKeys(_ typed: String) -> String {
         let table = currentTableName
         guard typed.contains(" "), table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType),
               !checkDBConnection() else { return typed }
         let standard = preProcessingRemappingCode(typed).lowercased()
         guard standard.count == typed.count else { return typed }
-        var kept = Substring(withoutPickingSpace(standard, table: table)), keys = ""
+        var kept = Substring(withoutPickingSpace(standard, table: table, needsPhrase: false)), keys = ""
         for (key, standardKey) in zip(typed, standard) where standardKey == kept.first {
             keys.append(key)
             kept = kept.dropFirst()
@@ -1410,7 +1411,7 @@ final class LimeDB {
     /// other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
     /// space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
     /// A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
-    private func withoutPickingSpace(_ code: String, table: String) -> String {
+    private func withoutPickingSpace(_ code: String, table: String, needsPhrase: Bool) -> String {
         guard code.contains(" ") else { return code }
         var kept = "", tonesTyped = true, rest = Substring(code)
         while let key = rest.first {
@@ -1431,7 +1432,7 @@ final class LimeDB {
             while let last = joined.last, LimeDB.tones.contains(last) { joined.removeLast() }
             var firstTone = joined.count > keys.count
             if !firstTone, tonesTyped {
-                if kept.isEmpty {
+                if kept.isEmpty || !needsPhrase {
                     firstTone = !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
                 } else if let toned = tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
                           let phrase = toned.phrases.first {

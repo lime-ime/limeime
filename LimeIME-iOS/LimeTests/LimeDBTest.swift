@@ -3012,6 +3012,36 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// Fifth review: a space that is a first tone belongs to its own character, also if fast typing skips its search.
+    func testDictionaryFirstToneBuildsTheRuntimePhrase() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        func type(_ input: String, skipTones: Bool = false) -> [Mapping] {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for end in 1...input.count {
+                let typed = String(input.prefix(end))
+                if skipTones, end < input.count, typed.hasSuffix(" ") { continue }
+                list = ss.getMappingByCode(typed)
+            }
+            return Array(list.dropFirst())
+        }
+        var phrases: [(String, Mapping)] = []
+        for (input, phrase) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年"), ("rup wu0 ", "今天")] {
+            let slow = type(input)
+            XCTAssertEqual(slow.first?.word, phrase, input)
+            XCTAssertEqual(type(input, skipTones: true).map(\.word), slow.map(\.word), "\(input) typed fast")
+            if let first = slow.first { phrases.append((input, first)) }
+        }
+        XCTAssertEqual(type("wk4fm").first?.word, "特去")
+        _ = ss.getMappingByCode("wk4fm ")
+        XCTAssertEqual(ss.getMappingByCode("wk4fm").dropFirst().first?.word, "特去", "space and Backspace")
+        // This can save the phrases, so it comes last.
+        for (input, phrase) in phrases {
+            XCTAssertEqual(ss.getRealCodeLength(mapping: phrase, composing: input), input.count, input)
+        }
+    }
+
     /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
     func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
         let (db, ss) = try dictionaryServer()
