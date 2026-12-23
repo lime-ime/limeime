@@ -2561,6 +2561,14 @@ public class LIMEService extends InputMethodService
         if (suggestions == null || suggestions.isEmpty()) {
             return -1;
         }
+        // The end key writes what Space writes.
+        Mapping first = suggestions.get(0);
+        if (first != null && first.isComposingCodeRecord()) {
+            int highlighted = defaultHighlightedCandidateIndex(suggestions, false);
+            if (highlighted == 1 || first.isDefaultChoice()) {
+                return highlighted;
+            }
+        }
         for (int i = 0; i < suggestions.size(); i++) {
             if (isEndkeyCommitCandidate(suggestions.get(i))) {
                 return i;
@@ -2592,6 +2600,9 @@ public class LIMEService extends InputMethodService
             return -1;
         }
         Mapping first = suggestions.get(0);
+        if (first.isDefaultChoice()) {
+            return 0;   // The search server chose the typed keys (issue 235).
+        }
         if (suggestions.size() > 1
                 && (suggestions.get(1).isExactMatchToCodeRecord()
                 || suggestions.get(1).isPartialMatchToCodeRecord()
@@ -2627,7 +2638,7 @@ public class LIMEService extends InputMethodService
         if (suggestions == null || suggestions.isEmpty()) {
             return null;
         }
-        if (suggestions.size() > 1
+        if (suggestions.size() > 1 && !suggestions.get(0).isDefaultChoice()
                 && (!physicalKeyPressed
                 || suggestions.get(1).isExactMatchToCodeRecord()
                 || suggestions.get(1).isPartialMatchToCodeRecord())) {

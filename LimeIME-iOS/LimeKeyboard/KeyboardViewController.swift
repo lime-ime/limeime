@@ -1095,12 +1095,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // `dictionary` table which no longer exists once the scored-dictionary seed
             // ships. Keeps SearchServer UIKit-free via a plain (String) -> [String] closure.
             // See docs/ENG_AUTO_COMPLETION.md "iOS impact of the seed change".
-            ss.englishCompletionProvider = { [weak self] word in
-                guard let self, !word.isEmpty else { return [] }
-                let range = NSRange(location: 0, length: (word as NSString).length)
-                return self.textChecker.completions(
-                    forPartialWordRange: range, in: word, language: "en_US") ?? []
-            }
+            Self.useAppleWords(self.textChecker, in: ss)
 
             // Reconcile the active IM after a (re)prepare (§1.7 Rule 2). First setup has
             // no trustworthy live IM yet (a fresh process may open in English mode), so
@@ -1440,6 +1435,20 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                                        phoneLandscapeSplit: phoneLandscapeSplit,
                                        geometryProfile: isOnPad ? "tablet" : "phone")
         return true
+    }
+
+    /// Apple's completions and its spelling check answer for English words.
+    static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer) {
+        searchServer.englishCompletionProvider = { word in
+            guard !word.isEmpty else { return [] }
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.completions(forPartialWordRange: range, in: word, language: "en_US") ?? []
+        }
+        searchServer.englishWordProvider = { word in
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false,
+                                                 language: "en_US").location == NSNotFound
+        }
     }
 
     /// §1.8: the active IM (`active_im`) is keyboard-owned in the hot store. Read from there,
@@ -6326,6 +6335,7 @@ extension KeyboardViewController {
 
     var _testComposing: String { mComposing }
     var _testCandidateCount: Int { mCandidateList.count }
+    var _testCandidates: [Mapping] { mCandidateList }
     var _testHasCandidatesShown: Bool { hasCandidatesShown }
     var _testSelectedCandidateWord: String? { selectedCandidate?.word }
 }

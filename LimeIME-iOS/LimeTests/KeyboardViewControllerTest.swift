@@ -1560,6 +1560,144 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([composing, punctuation]), 1)
     }
 
+    // MARK: - Issue 235: what Space, Enter, a symbol key and the end key write
+
+    /// Issue 235: the mark of the search server decides, also for the end key.
+    func testMarkedTypedKeysAreTheDefaultForEveryKey() {
+        var typed = Mapping(id: 0, code: "12345", word: "12345", score: 0, baseScore: 0,
+                            recordType: Mapping.RecordType.composingCode)
+        let partial = Mapping(id: 1, code: "1", word: "一", score: 0, baseScore: 0,
+                              recordType: Mapping.RecordType.partialMatchToCode)
+        XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([typed, partial]), 1)
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex([typed, partial]), 1)
+        typed.isDefaultChoice = true
+        XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([typed, partial]), 0)
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex([typed, partial]), 0)
+    }
+
+    /// The tables and the related words that LIME ships, and Apple's word list.
+    private func shippedTable(_ table: String) throws -> (LimeDB, SearchServer) {
+        let folder = projectFileURL("../Database")
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
+        try FileManager.default.copyItem(at: folder.appendingPathComponent("lime.db"), to: copy)
+        let db = try LimeDB(path: copy.path)
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: folder.appendingPathComponent(table + ".zip"), tableName: table)
+        XCTAssertGreaterThan(db.countRecords(table, nil, nil), 10_000)
+        XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
+        let searchServer = SearchServer(db: db)
+        searchServer.initialCache()
+        searchServer.setTableName(table)
+        searchServer.learnPhrasePref = false
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer)
+        return (db, searchServer)
+    }
+
+    /// Types on a new keyboard and waits for the candidates after every key.
+    @MainActor
+    private func type(_ input: String, _ searchServer: SearchServer, smart: Bool) -> (KeyboardViewController, TextProxy) {
+        searchServer.smartChineseInput = smart
+        searchServer.initialCache()
+        searchServer.clearSuggestionContext()
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(
+            imkeys: "abcdefghijklmnopqrstuvwxyz0123456789", limeendkey: "=", composing: "",
+            candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+            predictionOn: true, searchServer: searchServer)
+        let field = TextProxy("")
+        field.attach(to: controller)
+        for key in input.utf8 {
+            controller._testDriveKey(Int(key))
+            let end = Date() + 5
+            while Date() < end, controller._testCandidates.first?.word != controller._testComposing
+                    || controller._testCandidates.contains(where: \.isHasMoreMarkRecord) {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            XCTAssertEqual(controller._testCandidates.first?.word, controller._testComposing, input)
+        }
+        return (controller, field)
+    }
+
+    /// Input, and what is written with 智慧組詞 on and off. The keys after | stay in the input.
+    @MainActor
+    private func checkGuess(_ table: String, _ cases: [(String, on: String?, off: String?)]) throws {
+        let (_, searchServer) = try shippedTable(table)
+        for (input, on, off) in cases {
+            for (smart, expected) in [(true, on), (false, off)] {
+                guard let expected else { continue }
+                let parts = expected.split(separator: "|").map(String.init)
+                let name = "\(table) \(input), smart=\(smart)"
+                // In 注音 the first space can be a tone, which the LD/QP tests cover.
+                for key in table == "phonetic" ? [LimeKeyCode.enter.rawValue] : [LimeKeyCode.space.rawValue, LimeKeyCode.enter.rawValue] {
+                    let (controller, field) = type(input, searchServer, smart: smart)
+                    controller._testDriveKey(key)
+                    XCTAssertEqual(field.text, parts.joined(), "\(name), key \(key)")
+                    XCTAssertEqual(controller._testComposing, parts.count > 1 ? parts[1] : "", "\(name), key \(key)")
+                }
+                let (symbol, symbolField) = type(input, searchServer, smart: smart)
+                symbol._testDriveKey(63)   // '?'
+                XCTAssertEqual(symbolField.text, parts[0] + "?", name)
+                let (end, endField) = type(input, searchServer, smart: smart)
+                end._testDriveKey(61)   // '='
+                XCTAssertTrue(endField.text.hasPrefix(parts[0]), "\(name), the end key writes \(endField.text)")
+            }
+        }
+    }
+
+    /// The rows that were wrong before.
+    @MainActor
+    func testTypedKeysAreWrittenWhereTheGuessWasWrong() throws {
+        try checkGuess("array10", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"),
+                                   ("2026", "2026", "乙|026"), ("38783", "測", "測")])
+        try checkGuess("array", [("abcde", "叔小山門", "abcde"), ("hello", "hello", "hello"),
+                                 ("server", "server", "server"), ("iphone", "iphone", "iphone")])
+        try checkGuess("cj", [("abcde", "abcde", "abcde"), ("server", "server", "server")])
+        try checkGuess("dayi", [("12345", "12345", "12345"), ("hello", "hello", "hello")])
+        try checkGuess("phonetic", [("hello", "hello", "hello"), ("server", "server", "server")])
+    }
+
+    /// The rows that were right before and stay: issues 50 and 96, whole codes, and characters typed in a row.
+    @MainActor
+    func testChineseStaysWhereTheGuessWasRight() throws {
+        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好|8")])
+        try checkGuess("cj", [("onfvnd", "你好", nil), ("amyoo", "是人", "是|o")])
+        try checkGuess("array", [("lokjc", "我你", "我|kjc")])
+        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("56j4", nil, "直|j4")])
+    }
+
+    /// A phrase that the user picked before stays first. The related table does not know this one.
+    @MainActor
+    func testLearnedPhraseStaysFirst() throws {
+        let (db, searchServer) = try shippedTable("array10")
+        searchServer.learnPhrasePref = true
+        XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
+        let (controller, _) = type("12345", searchServer, smart: true)
+        controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
+        let end = Date() + 5
+        while db.countRecords("array10", "code = ? AND word = ?", ["12345", "㔿十石"]) == 0, Date() < end {
+            RunLoop.current.run(until: Date() + 0.02)
+        }
+        for smart in [true, false] {
+            let (next, field) = type("12345", searchServer, smart: smart)
+            next._testDriveKey(LimeKeyCode.space.rawValue)
+            XCTAssertEqual(field.text, "㔿十石", "smart=\(smart)")
+        }
+    }
+
+    /// With 智慧組詞 off, a key costs at most one more lookup.
+    func testGuessCostsAtMostOneLookupPerKey() {
+        let spy = SpyLimeDB()
+        let one = Mapping(id: 1, code: "a", word: "日", score: 0, baseScore: 1, recordType: Mapping.RecordType.partialMatchToCode)
+        let searchServer = SearchServer(db: spy)
+        searchServer.smartChineseInput = false
+        for input in ["abc", "abcd"] { spy.getMappingByCodeResponses[input] = [one] }
+        for (input, lookups) in [("abc", ["abc", "bc"]), ("abcd", ["abcd", "bcd"])] {
+            spy.clearCallHistory()
+            XCTAssertEqual(searchServer.getMappingByCode(input).first?.isDefaultChoice, true)
+            XCTAssertEqual(spy.getMappingByCodeCallArgs, lookups)
+        }
+    }
+
     // The exact-match rule is code-equality driven, not record-type driven: a candidate
     // whose code differs from the composing echo's code is NOT an exact match and the
     // composing echo stays highlighted.

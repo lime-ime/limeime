@@ -51,6 +51,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -201,6 +202,22 @@ public class LIMEServiceTest {
         candidates.add(punctuation);
 
         assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+    }
+
+    /** Issue 235: the mark of the search server decides, also for the end key. */
+    @Test
+    public void markedTypedKeysAreTheDefaultForEveryKey() {
+        Mapping typed = createPlainCandidate("12345", "12345");
+        typed.setComposingCodeRecord();
+        Mapping partial = createPlainCandidate("1", "一");
+        partial.setPartialMatchToCodeRecord();
+        List<Mapping> candidates = new ArrayList<>(Arrays.asList(typed, partial));
+
+        assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(partial, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
+        typed.setDefaultChoice(true);
+        assertEquals(0, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(typed, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
     }
 
     // The exact-match rule is code-equality driven, not record-type driven: a candidate whose
