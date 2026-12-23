@@ -372,6 +372,44 @@ enum DatabaseFile {
                 columns.contains("base_score") ? "base_score" : userScore && score ? "score" : "0")
     }
 
+    /// Copies that the app could not delete, because it was stopped. They can be as big as the database. Only
+    /// names that LIME gives. No other process makes these.
+    static func deleteOldCopiesOfApp(appGroup: URL, temporary: URL) {
+        deleteFiles(in: appGroup) {
+            ($0.hasPrefix(".cold.") && $0.contains(".limedb.tmp"))
+                || $0.hasPrefix("lime.db.restore_tmp") || $0.hasPrefix("lime.db.default_tmp")
+                || $0 == DBServer.sharedPrefsBackupName
+        }
+        try? FileManager.default.removeItem(at: appGroup.appendingPathComponent(DBServer.preferenceManifestPath))
+        deleteFiles(in: temporary) { name in
+            ["lime_restore_", "lime_backup_", "lime-import-", "lime-text-import-", "limehd_",
+             DBServer.databaseBackupName + "_restore_"].contains { name.hasPrefix($0) }
+        }
+    }
+
+    /// The same for the keyboard. Two keyboards can run at the same time, so a new copy may still be in use.
+    static func deleteOldCopiesOfKeyboard(hot: URL, appGroup: URL?, olderThan age: TimeInterval = 600) {
+        deleteFiles(in: hot, olderThan: age) {
+            $0.hasPrefix(".hot-rebuild.") || $0.hasPrefix("lime.db.sync_tmp") || $0.hasPrefix("lime.db.default_tmp")
+        }
+        guard let appGroup else { return }
+        deleteFiles(in: SyncPaths.outboxDir(appGroup), olderThan: age) {
+            $0.hasPrefix(".backup.") && $0.contains(".limedb.tmp")
+        }
+    }
+
+    private static func deleteFiles(in folder: URL, olderThan age: TimeInterval = 0, where isOwn: (String) -> Bool) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where isOwn(name) {
+            let url = folder.appendingPathComponent(name)
+            if age > 0 {
+                guard let changed = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+                      changed.timeIntervalSinceNow < -age else { continue }
+            }
+            try? fm.removeItem(at: url)
+        }
+    }
+
     static func discard(_ url: URL) {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             try? FileManager.default.removeItem(atPath: url.path + suffix)

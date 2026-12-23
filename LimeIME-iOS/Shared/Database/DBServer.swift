@@ -214,6 +214,14 @@ final class DBServer {
 
     private init(database: SharedDatabase) {
         self.database = database
+        // Before anything else, so that no copy is in use.
+        if SyncDatabaseLocator.isKeyboardExtension() {
+            DatabaseFile.deleteOldCopiesOfKeyboard(hot: database.dataDirURL,
+                                                   appGroup: SyncDatabaseLocator.appGroupDirectory())
+        } else {
+            DatabaseFile.deleteOldCopiesOfApp(appGroup: database.dataDirURL,
+                                              temporary: FileManager.default.temporaryDirectory)
+        }
         schedulePendingEditorPublicationRecovery()
     }
 
