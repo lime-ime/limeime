@@ -313,6 +313,26 @@ public class ManageImController extends BaseController {
     }
 
     /**
+     * Removes an input method.
+     *
+     * @param keepLearned If true, the learned words are saved for the next import of this table.
+     * @return false if they cannot be saved. Then nothing is removed.
+     */
+    public boolean removeTable(String table, boolean keepLearned) {
+        if (keepLearned) {
+            try {
+                searchServer.backupUserRecords(table);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Failed to save the learned words of " + table, e);
+                return false;
+            }
+        }
+        searchServer.clearTable(table);
+        searchServer.resetImConfig(table);
+        return true;
+    }
+
+    /**
      * Returns the record count for a table.
      *
      * @param tableName the table to count records for
