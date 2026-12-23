@@ -5133,8 +5133,8 @@ final class LimeDB {
         let archive = try Archive(url: zipURL, accessMode: .read)
         guard let entry = archive.first(where: { $0.path.hasSuffix(".db") }) else { throw LimeDBError.fileNotFound("*.db inside zip") }
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
-        _ = try archive.extract(entry, to: tempURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }
+        try archive.extractChecked(entry, to: tempURL)
         try importFromAttachedDB(sourcePath: tempURL.path, tableName: tableName)
     }
 
