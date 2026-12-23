@@ -244,7 +244,22 @@ final class DataSafetyTest: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.backupSnapshot(coldDir).path),
                        "there must be no old backup")
+        let receipt = try JSONDecoder().decode(ExportReceipt.self, from: Data(contentsOf: SyncPaths.receipt(coldDir)))
+        XCTAssertEqual(receipt.failed, true, "the app must not wait and then give wrong advice")
         XCTAssertEqual(try tableRows(hotURL), userTable, "the keyboard keeps its data")
+    }
+
+    func testFault7TheAppSaysThatTheKeyboardCouldNotMakeTheBackup() async throws {
+        let base = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: LIMEPreferenceManager.suiteName)
+            ?? FileManager.default.temporaryDirectory
+        let keyboard = Task.detached { try await Self.answerBackupRequest(in: base, with: nil) }
+
+        let result = await makeController().backupDBAsync()
+
+        try await keyboard.value
+        guard case .failure(let error) = result else { return XCTFail("there must be no backup") }
+        XCTAssertEqual(error.localizedDescription, "鍵盤無法套用最新資料，請稍後再試")
     }
 
     func testKeyboardWithoutFullAccessMakesNoBackup() throws {
@@ -515,14 +530,14 @@ final class DataSafetyTest: XCTestCase {
         try atomicWrite(try JSONEncoder().encode(request), to: SyncPaths.exportRequest(coldDir))
     }
 
-    private static func answerBackupRequest(in base: URL, with database: Data) async throws {
+    private static func answerBackupRequest(in base: URL, with database: Data?) async throws {
         let requestURL = SyncPaths.exportRequest(base)
         for _ in 0..<100 {
             if let data = try? Data(contentsOf: requestURL),
                let request = try? JSONDecoder().decode(ExportRequest.self, from: data) {
-                try atomicWrite(database, to: SyncPaths.backupSnapshot(base))
+                if let database { try atomicWrite(database, to: SyncPaths.backupSnapshot(base)) }
                 let receipt = ExportReceipt(requestUUID: request.requestUUID, epochUUID: "",
-                                            at: Date().timeIntervalSince1970)
+                                            at: Date().timeIntervalSince1970, failed: database == nil)
                 try atomicWrite(try JSONEncoder().encode(receipt), to: SyncPaths.receipt(base))
                 return
             }

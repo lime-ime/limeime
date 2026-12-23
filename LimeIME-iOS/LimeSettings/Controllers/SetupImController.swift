@@ -354,6 +354,7 @@ final class SetupImController: BaseController {
 
 enum SetupImControllerError: Error {
     case backupTimedOut
+    case keyboardCouldNotBackUp
 }
 
 extension SetupImControllerError: LocalizedError {
@@ -361,6 +362,8 @@ extension SetupImControllerError: LocalizedError {
         switch self {
         case .backupTimedOut:
             return "備份逾時，請開啟完整取用權限並將鍵盤切換至萊姆輸入法後再試"
+        case .keyboardCouldNotBackUp:
+            return "鍵盤無法套用最新資料，請稍後再試"
         }
     }
 }
@@ -410,6 +413,9 @@ private func publishRestoredCold(server: DBServer) throws {
 }
 
 private func requestKeyboardSnapshot(server: DBServer) throws -> URL {
+    // The keyboard applies these before it makes the backup.
+    try server.publishPendingEditorChanges()
+
     let baseURL = appGroupBaseURL()
     let requestURL = SyncPaths.exportRequest(baseURL)
     let snapshotURL = SyncPaths.backupSnapshot(baseURL)
@@ -428,12 +434,16 @@ private func requestKeyboardSnapshot(server: DBServer) throws -> URL {
     do {
         let deadline = Date().addingTimeInterval(backupReceiptPollTimeout)
         while Date() <= deadline {
-            if let receipt = matchingReceipt(at: receiptURL, requestUUID: requestUUID),
-               snapshotIsFresh(at: snapshotURL, since: requestedAt) {
-                try? FileManager.default.removeItem(at: requestURL)
-                try? FileManager.default.removeItem(at: receiptURL)
-                _ = receipt
-                return snapshotURL
+            if let receipt = matchingReceipt(at: receiptURL, requestUUID: requestUUID) {
+                if receipt.failed == true {
+                    try? FileManager.default.removeItem(at: receiptURL)
+                    throw SetupImControllerError.keyboardCouldNotBackUp
+                }
+                if snapshotIsFresh(at: snapshotURL, since: requestedAt) {
+                    try? FileManager.default.removeItem(at: requestURL)
+                    try? FileManager.default.removeItem(at: receiptURL)
+                    return snapshotURL
+                }
             }
             Thread.sleep(forTimeInterval: backupReceiptPollInterval)
         }

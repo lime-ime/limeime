@@ -602,6 +602,8 @@ struct ExportReceipt: Codable, Equatable {
     var requestUUID: String
     var epochUUID: String
     var at: TimeInterval
+    /// True if the keyboard could not make the backup. There is no snapshot then.
+    var failed: Bool?
 }
 
 struct KeyboardHeartbeat: Codable, Equatable {
