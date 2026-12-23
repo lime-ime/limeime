@@ -69,6 +69,9 @@ import java.util.zip.ZipOutputStream;
 public class  DBServer {
 	private static final boolean DEBUG = false;
 	private static final String TAG = "DBServer";
+	/** In the cache, for files that the user chose or another app sent */
+	public static final String IMPORT_FOLDER = "imports";
+	private static final String UNZIP_FOLDER = "limehd";
 	
 	// Singleton instance
 	@SuppressLint("StaticFieldLeak")
@@ -83,6 +86,7 @@ public class  DBServer {
 	
 	protected LimeDB datasource = null;  // LIMEDB for shared LIMEDB between DBServer instances
 	protected LIMEPreferenceManager mLIMEPref;
+	private final Object unzipLock = new Object();
 	private String loadingTablename = "";  //Jeremy '12,6,2 change all variable to static for all instances to share these variables
 
 	/**
@@ -116,11 +120,55 @@ public class  DBServer {
 		if (instance == null) {
 			synchronized (DBServer.class) {
 				if (instance == null) {
+					deleteOldTemporaryFiles(context.getApplicationContext());
 					instance = new DBServer(context);
 				}
 			}
 		}
 		return instance;
+	}
+
+	/**
+	 * Deletes copies that a restore, a backup or an import could not delete, because LIME was stopped. They
+	 * can be as big as the database. Only files with the names that LIME gives them.
+	 */
+	static void deleteOldTemporaryFiles(Context context) {
+		String live = context.getDatabasePath(LIME.DATABASE_NAME).getPath();
+		for (String copy : new String[]{live + ".restore_tmp", live + ".default_tmp"}) {
+			for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) deleteFile(new File(copy + suffix));
+		}
+		File data = ContextCompat.getDataDir(context);
+		if (data != null) {
+			deleteFile(new File(data, LIME.SHARED_PREFS_BACKUP_NAME));
+			deleteFile(new File(data, PreferenceBackupAdapter.MANIFEST_PATH));
+		}
+		File cache = context.getCacheDir();
+		deleteFile(new File(cache, LIME.DATABASE_BACKUP_NAME));
+		deleteFile(new File(cache, LIME.DATABASE_NAME)); // the default related words
+		deleteFilesIn(new File(cache, UNZIP_FOLDER));
+		deleteFilesIn(new File(cache, IMPORT_FOLDER));
+		File[] files = cache.listFiles();
+		if (files == null) return;
+		for (File file : files) {
+			// Downloaded tables, and the default database that is read for its related words.
+			if (file.getName().matches("temp-?\\d+zip|default-?\\d+\\.db(-journal|-wal|-shm)?")) deleteFile(file);
+		}
+	}
+
+	private static void deleteFilesIn(File folder) {
+		File[] files = folder.listFiles();
+		if (files != null) for (File file : files) deleteFile(file);
+	}
+
+	private static void deleteFile(File file) {
+		if (file.isFile() && !file.delete()) Log.w(TAG, "Failed to delete " + file);
+	}
+
+	/** Deletes a file that was copied into the folder for imports. Other files stay. */
+	public void deleteImportedCopy(File file) {
+		if (file != null && new File(appContext.getCacheDir(), IMPORT_FOLDER).equals(file.getParentFile())) {
+			deleteFile(file);
+		}
 	}
 
 	/** See {@link LimeDB#hasDamageNotice(Context)} */
@@ -342,7 +390,7 @@ public class  DBServer {
 	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDbRelated(File compressedSourceDB) {
-		datasource.importDb(unzipSingleFile(compressedSourceDB), null, true, true);
+		withUnzippedFile(compressedSourceDB, file -> datasource.importDb(file, null, true, true));
 	}
 
 	/**
@@ -387,13 +435,28 @@ public class  DBServer {
 	 * @param keepLearned See {@link LimeDB#importTable(File, String, boolean)}
 	 */
 	public void importZippedDb(File sourceDbFile, String tableName, boolean keepLearned) {
-		datasource.importTable(unzipSingleFile(sourceDbFile), tableName, keepLearned);
+		withUnzippedFile(sourceDbFile, file -> datasource.importTable(file, tableName, keepLearned));
 	}
 
-	private File unzipSingleFile(File zip) {
+	private interface FileImport {
+		void run(File file);
+	}
+
+	/** One at a time, because all imports use the same folder. */
+	private void withUnzippedFile(File zip, FileImport fileImport) {
+		synchronized (unzipLock) {
+			File folder = new File(appContext.getCacheDir(), UNZIP_FOLDER);
+			try {
+				fileImport.run(unzipSingleFile(zip, folder));
+			} finally {
+				deleteFilesIn(folder);
+			}
+		}
+	}
+
+	private File unzipSingleFile(File zip, File unzipTargetDir) {
 		List<String> files;
 		try {
-			File unzipTargetDir = new File(appContext.getCacheDir(), "limehd");
 			files = LIMEUtilities.unzip(zip.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
 		} catch (Exception e) {
 			throw new LimeFileException(R.string.error_import_db, "the ZIP is damaged", e);
