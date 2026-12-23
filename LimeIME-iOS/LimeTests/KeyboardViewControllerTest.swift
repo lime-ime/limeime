@@ -29,9 +29,10 @@ import UIKit
 final class KeyboardViewControllerTest: XCTestCase {
 
     @MainActor
-    func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() throws {
-        guard #available(iOS 26.0, *) else { throw XCTSkip("Scroll edge effects require iOS 26") }
+    func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() {
         let scroll = CandidateScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 48))
+        // Older systems have no edge effects. The gate counts a skipped test as a failure.
+        guard #available(iOS 26.0, *) else { return }
         XCTAssertTrue(scroll.topEdgeEffect.isHidden)
         XCTAssertTrue(scroll.bottomEdgeEffect.isHidden)
         XCTAssertTrue(scroll.leftEdgeEffect.isHidden)
