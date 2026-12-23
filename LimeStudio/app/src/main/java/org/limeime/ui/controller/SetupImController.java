@@ -317,25 +317,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             }
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_dialog_import_confirm_title));
-                if (restoreUserRecords && countRecords(tableName) > 0) {
-                    try {
-                        searchServer.backupUserRecords(tableName);
-                    } catch (Exception e) {
-                        handleError(settingsView,context.getString(R.string.error_backup_user_records),e);
-                    }
-                }
-                dbServer.importZippedDb(fileToImport, tableName);
-                searchServer.resetCache();
-                if (restoreUserRecords) {
-                    try {
-                        if (searchServer.checkBackupTable(tableName)) {
-                            searchServer.restoreUserRecords(tableName);
-                        }
-                    } catch (Exception e) {
-                        handleError(settingsView, context.getString(R.string.error_backup_user_records), e);
-                    }
-                }
-
+                dbServer.importZippedDb(fileToImport, tableName, restoreUserRecords);
                 showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
                 return true;
             } catch (Exception e) {
@@ -597,13 +579,12 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_standard));
-            try {
+            if (!restoreUserRecords && !LIME.DB_TABLE_RELATED.equals(tableName)) {
+                // They do not come back now, but the user can still get them with a later import.
                 searchServer.backupUserRecords(tableName);
-            } catch (Exception e) {
-                handleError(settingsView, context.getString(R.string.error_backup_user_records), e);
             }
 
-            dbServer.importTxtTable(file.getAbsolutePath(), tableName, new org.limeime.global.LIMEProgressListener() {
+            dbServer.importTxtTable(file, tableName, restoreUserRecords, new org.limeime.global.LIMEProgressListener() {
                 @Override
                 public void onProgress(long percentageDone, long var2, String status) {
                     updateProgress(settingsView, (int) percentageDone, status != null ? status : "");
@@ -630,20 +611,13 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                     if (success) updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));
                     hideProgress(settingsView);
-
-                    if (restoreUserRecords && success) {
-                        if (searchServer.checkBackupTable(tableName)) {
-                            showProgress(settingsView, context.getString(R.string.setup_im_restore_learning_data));
-                            searchServer.restoreUserRecords(tableName);
-                            hideProgress(settingsView);
-                        }
-                    }
                     refreshSetupImButtonStates();
                     refreshNavigationMenu();
                     if (success && onSuccess != null) mainHandler.post(onSuccess);
                 }
             });
         } catch (Exception e) {
+            hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
         }
     }

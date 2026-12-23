@@ -178,6 +178,15 @@ public class  DBServer {
 	 * @param progressListener Optional progress listener for import updates (can be null)
 	 */
 	public void importTxtTable(File sourcefile, String tablename, LIMEProgressListener progressListener) {
+		importTxtTable(sourcefile, tablename, false, progressListener);
+	}
+
+	/**
+	 * Like {@link #importTxtTable(File, String, LIMEProgressListener)}.
+	 *
+	 * @param keepLearned See {@link LimeDB#importTable(File, String, boolean)}
+	 */
+	public void importTxtTable(File sourcefile, String tablename, boolean keepLearned, LIMEProgressListener progressListener) {
 		if (DEBUG)
 			Log.i(TAG, "importTxtTable() on " + loadingTablename);
 
@@ -189,7 +198,7 @@ public class  DBServer {
 		datasource.setFilename(sourcefile);
 
 		//showNotificationMessage(ctx.getText(R.string.lime_setting_notification_loading) + "");
-		datasource.importTxtTable(tablename, progressListener);
+		datasource.importTxtTable(tablename, keepLearned, progressListener);
 		//datasource.close();
 
 		// Reset for SearchSrv
@@ -330,23 +339,15 @@ public class  DBServer {
 	 * Imports a database file into the specified IM table.
 	 * 
 	 * <p>This method imports a database file into the specified input method table.
-	 * It delegates to {@link LimeDB#importDb(File, List, boolean, boolean)} to perform
-	 * the actual import operation with overwrite enabled.
-	 * 
-	 * <p>This method:
-	 * <ul>
-	 *   <li>Creates a list containing the specified IM type</li>
-	 *   <li>Delegates to LimeDB.importDb() with overwriteExisting=true</li>
-	 * </ul>
+	 * It delegates to {@link LimeDB#importTable(File, String, boolean)} to perform
+	 * the actual import operation.
 	 * 
 	 * @param sourceDbFile The source database file to import
 	 * @param tableName The IM type (table name) to import data into
 	 */
 	public void importDb(File sourceDbFile, String tableName) {
-        List<String> tableNames = new ArrayList<>();
-        tableNames.add(tableName);
-        datasource.importDb(sourceDbFile, tableNames, false, true);
-    }
+		datasource.importTable(sourceDbFile, tableName, false);
+	}
 
 	/**
 	 * Imports a compressed database file (.limedb) into the specified IM table.
@@ -367,7 +368,16 @@ public class  DBServer {
 	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDb(File sourceDbFile, String tableName) {
-		importDb(unzipSingleFile(sourceDbFile), tableName);
+		importZippedDb(sourceDbFile, tableName, false);
+	}
+
+	/**
+	 * Like {@link #importZippedDb(File, String)}.
+	 *
+	 * @param keepLearned See {@link LimeDB#importTable(File, String, boolean)}
+	 */
+	public void importZippedDb(File sourceDbFile, String tableName, boolean keepLearned) {
+		datasource.importTable(unzipSingleFile(sourceDbFile), tableName, keepLearned);
 	}
 
 	private File unzipSingleFile(File zip) {
