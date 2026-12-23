@@ -682,8 +682,9 @@ final class LDQPHostUITest: XCTestCase {
 
     private func isKeyboardVisible() -> Bool {
         // The first key of the system keyboard or of LIME.
-        let first = host.keys.firstMatch
-        return first.exists && first.frame.minY < host.frame.maxY
+        // One snapshot, because the key can go away between two questions while the keyboard closes.
+        guard host.keys.firstMatch.exists, let first = try? host.keys.firstMatch.snapshot() else { return false }
+        return first.frame.minY < host.frame.maxY
     }
 
     /// A label can continue with a second one, such as "123 EN".
@@ -846,10 +847,10 @@ final class LDQPHostUITest: XCTestCase {
         return (try? query("SELECT code, word, 0 FROM phonetic LIMIT 1").isEmpty) == false
     }
 
-    private func sql<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+    private func sql<T>(at path: String? = nil, _ body: (OpaquePointer) throws -> T) throws -> T {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(try databasePath(), &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            throw NSError(domain: "LDQP", code: 2, userInfo: [NSLocalizedDescriptionKey: "cannot open keyboard db"])
+        guard sqlite3_open_v2(try path ?? databasePath(), &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            throw NSError(domain: "LDQP", code: 2, userInfo: [NSLocalizedDescriptionKey: "cannot open the database"])
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 5000)
@@ -865,8 +866,8 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
-    private func query(_ statement: String) throws -> [Row] {
-        try sql { db in
+    private func query(_ statement: String, at path: String? = nil) throws -> [Row] {
+        try sql(at: path) { db in
             var handle: OpaquePointer?
             guard sqlite3_prepare_v2(db, statement, -1, &handle, nil) == SQLITE_OK else {
                 throw NSError(domain: "LDQP", code: 4, userInfo: [
@@ -921,7 +922,7 @@ final class LDQPHostUITest: XCTestCase {
         }
         try configure(smart: smart, dictionary: name)
         startSession()
-        XCTAssertTrue(waitUntil(90) { count() > rows }, "the keyboard has \(count()) rows")
+        XCTAssertTrue(waitUntil(90) { count() > rows }, "the keyboard has \(count()) rows: \(syncState())")
         // The related table and this mark come after the table. Without the mark the next start copies them again.
         XCTAssertTrue(waitUntil(20) {
             (try? query("SELECT key, value, 0 FROM sync_meta WHERE key = 'applied_generation'").isEmpty) == false
@@ -929,6 +930,19 @@ final class LDQPHostUITest: XCTestCase {
         host.terminate()
         killKeyboard()
         try execute("UPDATE phonetic SET score = 0 WHERE score <> 0; DELETE FROM related;")
+    }
+
+    /// What the app published, what the keyboard took over, and the last error of the keyboard.
+    private func syncState() -> String {
+        let marks = "SELECT key, value, 0 FROM sync_meta WHERE key LIKE 'rev:%' OR key LIKE '%generation'"
+            + " UNION ALL SELECT 'intent ' || tbl || ' ' || action, revision, 0 FROM im_lifecycle_intent"
+            + " UNION ALL SELECT 'fence ' || tbl || ' ' || action, revision, 0 FROM editor_table_fence"
+        let published = (try? container("Shared/AppGroup", id: "group.org.limeime")).map { $0 + "/cold.limedb" } ?? ""
+        let app = Result { try query(marks + " UNION ALL SELECT 'rows', count(*), 0 FROM phonetic", at: published) }
+        let keyboard = Result { try query("SELECT key, value, 0 FROM sync_meta") }
+        let preferences = (try? container("Data/PluginKitPlugin", id: "org.limeime.keyboard"))
+            .flatMap { NSDictionary(contentsOfFile: $0 + "/Library/Preferences/org.limeime.keyboard.plist") }
+        return "app \(app), keyboard \(keyboard), error \(preferences?["keyboard_db_last_error"] ?? "none")"
     }
 
     /// The dictionary has these phrases already, so only a score shows what was learned.
