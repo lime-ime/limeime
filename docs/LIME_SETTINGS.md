@@ -862,7 +862,9 @@ NavigationStack (continued)
         │       └── Button "匯入 .cin / .lime"  → beginImport(for: family.id, requestedType: .txt)
         │       // 自建 (custom): no cloud variants; after a successful import → seedCustomIM()
         ├── DisclosureGroup "關聯字庫"  systemImage: "text.bubble"
-        │   └── Button "匯入 .limedb" → beginImport(for: "related", .relatedDb)
+        │   │   // never locked and never "已安裝": LIME always has related words
+        │   └── Button "匯入 .limedb" → alert (supplied words are replaced, those of the user stay)
+        │         → "繼續" → beginImport(for: "related", .relatedDb)
         │         → DBServer.importDbRelated → manageRelatedController.invalidate()
         └── [if statusMessage non-empty] Section "狀態" → Text(statusMessage).font(.footnote).secondary
     // Import flow: beginImport → .fileImporter → handleSelectedImportURL →
