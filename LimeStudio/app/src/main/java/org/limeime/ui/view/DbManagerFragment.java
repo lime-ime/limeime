@@ -277,8 +277,8 @@ public class DbManagerFragment extends Fragment {
             // Only reached when no exception propagated from the controller/DBServer chain.
             runOnUi(() -> setStatus(getString(R.string.db_status_restore_ok)));
         } catch (Exception e) {
+            // The controller has told the user the reason already.
             Log.e(TAG, "Failed to restore database", e);
-            showToastMessage(getString(R.string.l3_initial_restore_error), Toast.LENGTH_LONG);
             runOnUi(() -> setStatus(getString(R.string.db_status_restore_fail, e.getMessage() != null ? e.getMessage() : "unknown")));
         }
     }
