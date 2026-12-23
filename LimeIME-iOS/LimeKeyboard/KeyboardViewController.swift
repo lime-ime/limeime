@@ -1472,7 +1472,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         hanConvertOption        = seededHotInt("han_convert_option", cold: d)   // §1.8 hot store
         autoChineseSymbol       = d?.bool(forKey: "auto_chinese_symbol")                        ?? false
         sortSuggestions         = (d?.object(forKey: "learning_switch")          as? Bool)      ?? true
-        smartChineseInput       = d?.bool(forKey: "smart_chinese_input")                        ?? false
+        smartChineseInput       = (d?.object(forKey: "smart_chinese_input")       as? Bool)     ?? true
         learnPhrase             = (d?.object(forKey: "learn_phrase")              as? Bool)     ?? true
         candidateSuggestion     = (d?.object(forKey: "candidate_suggestion")      as? Bool)     ?? true
         englishPredictionOn     = (d?.object(forKey: "english_dictionary_enable") as? Bool)     ?? true
@@ -6313,6 +6313,9 @@ extension KeyboardViewController {
         autoChineseSymbol = false            // keep clearSuggestions on its plain-clear branch
         isShiftOn = false
     }
+
+    /// Read the stored settings again and hand them to the search server, as a new keyboard does.
+    func _testLoadSettings() { loadSettings() }
 
     /// Drive the real key handler for one primary code.
     func _testDriveKey(_ primaryCode: Int) { onKey(primaryCode: primaryCode) }
