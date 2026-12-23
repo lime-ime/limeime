@@ -1,5 +1,6 @@
 package org.limeime;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -546,6 +547,28 @@ public class DataSafetyTest {
         server.importDbRelated(file("default" + SystemClock.elapsedRealtimeNanos() + ".db",
                 relatedDatabase("score integer default 0 not null, basescore integer default 0",
                         inserts.toArray(new String[0]))));
+    }
+
+    // ---------------------------------------------------------------- a damaged database of LIME itself
+
+    @Test
+    public void damagedLiveDatabaseIsKeptAndLimeStarts() throws Exception {
+        File live = liveFile();
+        File aside = new File(context.getNoBackupFilesDir(), "lime.db.damaged");
+        try {
+            for (int seed = 1; seed <= 2; seed++) {
+                byte[] damaged = noise(20_000 + seed);
+                datasource.close();
+                write(live, damaged);
+
+                assertTrue("LIME must start", datasource.openDBConnection(true));
+
+                assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
+                assertArrayEquals("the newest damaged file stays", damaged, readFile(aside));
+            }
+        } finally {
+            if (aside.exists()) assertTrue(aside.delete());
+        }
     }
 
     // ---------------------------------------------------------------- fault 9: only to report

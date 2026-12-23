@@ -33,6 +33,7 @@ import java.util.Set;
 final class LimeDatabaseFile {
 
     private static final String TAG = "LimeDatabaseFile";
+    private static final String[] SIDE_FILES = {"-journal", "-wal", "-shm"};
 
     private LimeDatabaseFile() {
     }
@@ -203,6 +204,24 @@ final class LimeDatabaseFile {
         }
     }
 
+    /**
+     * Moves a damaged {@code lime.db} away. There is never more than one such file. It is not in the
+     * folder of the databases, so that the backup of Android does not get twice the size.
+     */
+    static boolean setAside(Context context, File live) {
+        File damaged = new File(context.getNoBackupFilesDir(), live.getName() + ".damaged");
+        deleteSideFiles(damaged);
+        if (!live.renameTo(damaged)) {
+            Log.e(TAG, "Cannot move " + live);
+            return false;
+        }
+        for (String suffix : SIDE_FILES) {
+            File file = new File(live.getPath() + suffix);
+            if (file.exists() && !file.renameTo(new File(damaged.getPath() + suffix))) Log.w(TAG, "Cannot move " + file);
+        }
+        return true;
+    }
+
     static void copy(InputStream input, OutputStream output) throws IOException {
         byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
         int count;
@@ -216,7 +235,7 @@ final class LimeDatabaseFile {
     }
 
     private static void deleteSideFiles(File database) {
-        for (String suffix : new String[]{"-journal", "-wal", "-shm"}) {
+        for (String suffix : SIDE_FILES) {
             File file = new File(database.getPath() + suffix);
             if (file.exists() && !file.delete()) Log.w(TAG, "Cannot delete " + file);
         }
