@@ -419,6 +419,10 @@ public class SearchServer {
      * So every list of its table goes, except single keys that start other codes.
      */
     private void evictLearned(String code, String table) {
+        evictLearned(Collections.singletonList(code), table);
+    }
+
+    private void evictLearned(List<String> codes, String table) {
         LimeDB db = dbadapter;
         LIMEPreferenceManager pref = mLIMEPref;
         if (db == null || pref == null) return;
@@ -429,8 +433,12 @@ public class SearchServer {
             for (String key : cache.keySet()) {
                 String[] parts = key.split("\\|", 4);
                 if (parts.length < 4 || !parts[0].equals(table)) continue;
-                if (parts[3].length() == 1 && canRemap && parts[2].equals(layout)
-                        && !code.startsWith(db.preProcessingRemappingCode(parts[3]).toLowerCase(Locale.US))) continue;
+                if (parts[3].length() == 1 && canRemap && parts[2].equals(layout)) {
+                    String typed = db.preProcessingRemappingCode(parts[3]).toLowerCase(Locale.US);
+                    boolean affected = false;
+                    for (String code : codes) affected |= code.startsWith(typed);
+                    if (!affected) continue;
+                }
                 cache.remove(key);
             }
         }
@@ -459,6 +467,14 @@ public class SearchServer {
         if (bestSuggestionStack != null) bestSuggestionStack.clear();
         String lastConfirmedBestSuggestion = null;
         abandonPhraseSuggestion =abandonSuggestion;
+    }
+
+    /** A search for the input before a pick can end after the pick. Its chains do not belong to the rest. */
+    private static void dropOtherChains(String code) {
+        if (suggestionLoL == null || bestSuggestionStack == null) return;
+        for (List<Pair<Mapping, String>> chain : suggestionLoL) chain.removeIf(p -> !code.startsWith(p.second));
+        suggestionLoL.removeIf(List::isEmpty);
+        bestSuggestionStack.removeIf(p -> !code.startsWith(p.second));
     }
 
     private static final boolean dumpRunTimeSuggestion = false;
@@ -517,6 +533,7 @@ public class SearchServer {
 
         }
         lastCode = code;
+        dropOtherChains(code);
 
 
         if (DEBUG || dumpRunTimeSuggestion)
@@ -1335,7 +1352,7 @@ public class SearchServer {
                 if (pair.first.getWord().length() > 8) break;
                 String learned = pair.second;
                 if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                    learned = dbadapter.preProcessingRemappingCode(learned);
+                    learned = dbadapter.preProcessingRemappingCode(learned).trim(); // The table has no space for the first tone.
                     if (codePointLength(pair.first.getWord()) > 1) learned = PhraseLearning.withoutTones(learned);
                 }
                 if (!learned.isEmpty() && seen.add(Arrays.asList(learned, pair.first.getWord()))) {
@@ -1368,7 +1385,11 @@ public class SearchServer {
         } catch (RemoteException e) {
             Log.e(TAG, "Error in search operation", e);
         }
-        cache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
+        synchronized (CACHE_LOCK) {
+            // A query that started before the reset must not store its old rows in the new cache.
+            cacheGeneration++;
+            cache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
+        }
         engcache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
         emojicache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
         relatedcache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
@@ -1398,6 +1419,17 @@ public class SearchServer {
         updateScoreCache(cachedMapping, tablename);
     }
 
+    /** The score belongs to every row of the word, and any typed spelling can show one of them. */
+    private void evictPicked(Mapping picked, String table) {
+        List<String> codes = new ArrayList<>();
+        codes.add(picked.getCode().toLowerCase(Locale.US));
+        List<Mapping> rows = dbadapter.getMappingByWord(picked.getWord(), table);
+        if (rows != null) {
+            for (Mapping row : rows) if (row != null && row.getCode() != null) codes.add(row.getCode().toLowerCase(Locale.US));
+        }
+        evictLearned(codes, table);
+    }
+
     private void updateScoreCache(Mapping cachedMapping, String table) {
         if (DEBUG) Log.i(TAG, "updateScoreCache(): code=" + cachedMapping.getCode());
 
@@ -1405,7 +1437,7 @@ public class SearchServer {
         if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
         dbadapter.addScore(cachedMapping, table);
         if (!table.equals(tablename)) {
-            if (!cachedMapping.isRelatedPhraseRecord()) evictLearned(cachedMapping.getCode().toLowerCase(Locale.US), table);
+            if (!cachedMapping.isRelatedPhraseRecord()) evictPicked(cachedMapping, table);
             return;
         }
         // Jeremy '11,7,29 update cached here
@@ -1428,6 +1460,7 @@ public class SearchServer {
             // addScore() writes back the same stale score + 1, so the DB appears
             // "stuck" at the first bump. Issue #49 follow-up.
             List<String> evictedPrefixes = updateSimilarCodeCache(code);
+            evictPicked(cachedMapping, table);
             try {
                 getMappingByCode(code, !isPhysicalKeyboardPressed, false, true);
                 for (String prefix : evictedPrefixes) {

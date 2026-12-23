@@ -2069,6 +2069,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String codeCol = FIELD_CODE;
 
                     String front = "";
+                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) code = withoutPickingSpace(code);
                     final String typed = code;
                     boolean tonesRemoved = false;
                     final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
@@ -2178,6 +2179,20 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         if (end > 0 && end < code.length() && TONES.indexOf(code.charAt(end)) >= 0) end++;
         return code.substring(0, end);
+    }
+
+    /**
+     * The first of the two spaces that pick a candidate becomes a part of the input. It says something only as the
+     * first tone. After a tone, or if no phrase has the first tone there, the list stays the one without the space.
+     */
+    private String withoutPickingSpace(String code) {
+        String rest = code.replaceAll(" +$", "");
+        if (rest.isEmpty() || rest.length() == code.length()) return code;
+        if (rest.length() > 1 && TONES.indexOf(rest.charAt(rest.length() - 1)) >= 0) return rest;
+        if (firstSyllable(rest).length() == rest.length()) return code;
+        List<String> syllables = new ArrayList<>();
+        List<Mapping> phrases = tonedPhrases(code, syllables, "_id", "1");
+        return phrases != null && (phrases.isEmpty() || length(phrases.get(0)) != syllables.size()) ? rest : code;
     }
 
     /**

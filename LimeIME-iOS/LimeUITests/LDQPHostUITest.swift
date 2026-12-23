@@ -361,6 +361,53 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// Second review H1: the first space becomes a part of the input, the second one picks the first candidate.
+    func testSpaceTwicePicksFirstCandidate() throws {
+        try importDictionary()
+        for smart in [false, true] {
+            try configure(smart: smart)
+            startSession()
+            for (input, word) in [("56j4", "植物"), ("su3cl3", "你好"), ("sucl", "你好"), ("su3", "你"), ("wu0", "天")] {
+                let before = text()
+                type(input + " ")
+                XCTAssertEqual(candidates().first, word, input)
+                record("space after \(input)")
+                tap(try XCTUnwrap(keys[" "]))
+                XCTAssertTrue(waitUntil(5) { self.text() == before + word }, "\(input) gave \(text())")
+                Thread.sleep(forTimeInterval: 0.6)
+            }
+            // After a front pick, the rest keeps the space.
+            let before = text()
+            type("56j4 ")
+            pick("植")
+            XCTAssertEqual(text(), before + "植j4 ")
+            tap(try XCTUnwrap(keys[" "]))
+            XCTAssertTrue(waitUntil(5) { !self.text().contains("j4") }, text())
+            endInput()
+        }
+    }
+
+    /// Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick.
+    func testPickedPhraseMovesUp() throws {
+        try importDictionary()
+        startSession()
+        for (index, (word, score)) in [("職務", 1), ("植物", 1), ("植物", 2)].enumerated() {
+            type("56j4")
+            if index == 1 { XCTAssertEqual(candidates().first, "職務") }
+            pick(word)
+            try waitForScore("5j", word, score)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        type("56j4")
+        XCTAssertEqual(candidates().first, "植物")
+        // A phrase that is longer than the input takes all of it.
+        backspace(4)
+        let before = text()
+        type("wu3m4cj")
+        pick("體育會")
+        XCTAssertEqual(text(), before + "體育會")
+    }
+
     /// The main scenarios once more, with thousands of competing rows.
     func testDictionaryMainScenarios() throws {
         try importDictionary()
@@ -545,6 +592,7 @@ final class LDQPHostUITest: XCTestCase {
             keyboardOrigin = CGPoint(x: screen.minX - local.frame.minX, y: screen.minY - local.frame.minY)
             for item in items() where item.isKey && !item.label.isEmpty {
                 let name = item.label.split(separator: " ")[0]
+                if name == "space.bar" { keys[" "] = item.frame }
                 if name.count == 1, keys[name.first!] == nil { keys[name.first!] = item.frame }
             }
         }

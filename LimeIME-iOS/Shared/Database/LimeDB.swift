@@ -1222,6 +1222,9 @@ final class LimeDB {
         let extraSelectClause = extra?.0 ?? ""
         let extraExactClause  = extra?.1 ?? ""
 
+        if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
+            queryCode = withoutPickingSpace(queryCode, table: table)
+        }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
         var codeCol = "code"
@@ -1386,6 +1389,18 @@ final class LimeDB {
         }
         if rest.startIndex > code.startIndex, let key = rest.first, tones.contains(key) { rest = rest.dropFirst() }
         return String(code[..<rest.startIndex])
+    }
+
+    /// The first of the two spaces that pick a candidate becomes a part of the input. It says something only as the
+    /// first tone. After a tone, or if no phrase has the first tone there, the list stays the one without the space.
+    private func withoutPickingSpace(_ code: String, table: String) -> String {
+        var rest = code
+        while rest.last == " " { rest.removeLast() }
+        guard let last = rest.last, rest != code else { return code }
+        if rest.count > 1, LimeDB.tones.contains(last) { return rest }
+        if LimeDB.firstSyllable(rest) == rest { return code }
+        guard let toned = tonedPhrases(code, order: "_id", limit: 1, table: table, input: code) else { return code }
+        return toned.phrases.first?.word.count == toned.syllables ? code : rest
     }
 
     /// Keeps the characters of the first syllable within reach, however many rows match the whole input.

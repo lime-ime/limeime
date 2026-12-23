@@ -162,7 +162,8 @@ final class SearchServer {
     func runtimeLearningCode(_ input: String, singleCharacter: Bool = false) -> String {
         guard isPhoneticTable else { return input }
         let standard = db.preProcessingRemappingCode(input)
-        return singleCharacter ? standard : standard.filter { !"3467 ".contains($0) }
+        // The table has no space for the first tone.
+        return singleCharacter ? standard.trimmingCharacters(in: .whitespaces) : standard.filter { !"3467 ".contains($0) }
     }
 
     /// Match the stored reading against typed keys before trimming the host buffer.
@@ -176,15 +177,21 @@ final class SearchServer {
             let noToneCode = mappingCode.filter { !toneChars.contains($0) }
             let input = db.preProcessingRemappingCode(composing)
             if mappingCode == noToneCode && !mappingCode.isEmpty {
-                // Learned rows omit tones. Count the corresponding physical keys.
+                // Learned rows omit tones. Count the corresponding physical keys. If all of them match, the phrase
+                // takes them all, even if it has more characters than were typed.
                 var next = mappingCode.startIndex
+                realCodeLen = input.count
                 for (offset, key) in input.enumerated() {
-                    if key == " " && next == mappingCode.endIndex { break }
-                    if !toneChars.contains(key) {
-                        guard next != mappingCode.endIndex, key == mappingCode[next] else { break }
-                        mappingCode.formIndex(after: &next)
+                    if toneChars.contains(key) {
+                        guard key == " ", next == mappingCode.endIndex else { continue }
+                        realCodeLen = offset
+                        break
                     }
-                    if next == mappingCode.endIndex { realCodeLen = offset + 1 }
+                    guard next != mappingCode.endIndex, key == mappingCode[next] else {
+                        realCodeLen = next == mappingCode.endIndex ? offset : mappingCode.count
+                        break
+                    }
+                    mappingCode.formIndex(after: &next)
                 }
             } else if mappingCode != noToneCode {
                 if input.hasPrefix(mappingCode) {
@@ -361,6 +368,9 @@ final class SearchServer {
             }
         }
         lastCode = code
+        // A search for the input before a pick can end after the pick. Its chains do not belong to the rest.
+        suggestionLoL = suggestionLoL.map { $0.filter { code.hasPrefix($0.code) } }.filter { !$0.isEmpty }
+        bestSuggestionStack.removeAll { !code.hasPrefix($0.code) }
 
         let firstIsExact = completeCodeResultList.first?.isExactMatchToCodeRecord ?? false
         if firstIsExact {
@@ -604,6 +614,8 @@ final class SearchServer {
                 try? self.db.updateScore(id: candidate.id, score: newScore, tableName: tableName)
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
+                // Any typed spelling can show the row, such as 56j4 for 5j.
+                self.evictLearned(candidate.code.lowercased(), tableName: tableName)
                 // Re-warm all evicted entries on this background thread so the next
                 // composition is still a cache hit — with the updated score order from DB.
                 let snapshotTable = self.currentTableName
@@ -1096,6 +1108,7 @@ final class SearchServer {
         scorelist.removeAll()
         scorelistLock.unlock()
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
@@ -1121,6 +1134,7 @@ final class SearchServer {
         scorelist.removeAll()
         scorelistLock.unlock()
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()

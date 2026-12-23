@@ -1126,6 +1126,32 @@ public class LimeDBTest {
         }
     }
 
+    /** Review 6: a pick of an old candidate must not lower the saved score, in the table that the caller names. */
+    @Test(timeout = 5000)
+    public void addScoreNeverLowersSavedScore() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        String code = "ldqpscore", word = "測試最高分";
+        limeDB.setTableName("custom");
+        limeDB.deleteRecord("custom", "code = ?", new String[]{code});
+        try {
+            limeDB.addOrUpdateMappingRecord(code, word);
+            Mapping candidate = new Mapping();
+            candidate.setId(1);
+            candidate.setCode(code);
+            candidate.setWord(word);
+            limeDB.setTableName("cj");
+            int[][] picks = {{30, 31}, {2, 32}, {0, 33}, {40, 41}};
+            for (int[] pick : picks) {
+                candidate.setScore(pick[0]);
+                limeDB.addScore(candidate, "custom");
+                assertEquals("candidate " + pick[0], pick[1], limeDB.getMappingByWord(word, "custom").get(0).getScore());
+            }
+        } finally {
+            limeDB.deleteRecord("custom", "code = ?", new String[]{code});
+        }
+    }
+
     @Test
     public void testLimeDBCodeDualMapped() {
         // Test codeDualMapped flag

@@ -45,7 +45,8 @@ A, B and C are defects that were found while this gate was built.
 
 ## Found later
 
-The first fixes of bugs 9 and 22 did not cover these cases. R numbers come from the review, O numbers from daily use.
+The first fixes of bugs 9 and 22 did not cover these cases. R numbers come from the first review, S numbers from the
+second one, O numbers from daily use.
 "Dictionary" tests use the complete 注音連打 dictionary (`Database/phoneticcomplete.zip`). The small tables of
 the other tests cannot show what thousands of rows push out of a list.
 
@@ -60,9 +61,13 @@ the other tests cannot show what thousands of rows push out of a list.
 | R3 | On ETEN 41 a runtime phrase deleted the keys after it | Host `testEtenRuntimePhraseKeepsLaterKeys`, `testLDRuntimePhraseKeepsLaterKeysOnETEN` | Host `etenRuntimePhraseKeepsLaterKeys` |
 | R4 | A tone on the second syllable only removed the front character | Host `testFrontStaysWhenOnlyLaterToneIsTyped` | Host `frontStaysWhenOnlyLaterToneIsTyped` |
 | R5 | On EZ a front pick deleted the rest | Not affected | Host `ezFrontPickKeepsRest` |
-| R6 | A pick could lower a saved score, or change it in another table | Host `testRuntimePickKeepsHigherScore`, `testLDPickNeverLowersSavedScore` | Host `runtimePickKeepsHigherScore`, `runtimePhrasePickWritesNoScore` |
-| R9 | A late search could bring the old front back | `testLDLateSearchDoesNotBringOldFrontBack` | `lateSearchDoesNotBringOldFrontBack` |
+| R6 | A pick could lower a saved score, or change it in another table | Host `testRuntimePickKeepsHigherScore`, `testLDPickNeverLowersSavedScore` | Host `runtimePickKeepsHigherScore`, `runtimePhrasePickWritesNoScore`, `addScoreNeverLowersSavedScore` |
+| R9 | Searches that ended after a pick could bring the old front back. The first version of this test could not fail | `testLDLateSearchDoesNotBringOldFrontBack` | `lateSearchDoesNotBringOldFrontBack` |
 | R11 | Rows of a new table could be cached for the old one | Not affected | `tableSwitchDoesNotMixCachedRows` |
+| S1 | The first of the two spaces that pick a candidate changed the order: `56j4` and a space began with 列 | Host `testSpaceTwicePicksFirstCandidate`, `testDictionarySpaceKeepsTheOrder` | Host `spaceTwicePicksFirstCandidate`, `spaceKeepsTheOrder` |
+| S2 | A phrase with more characters than were typed left keys behind: 體育會 for `wu3m4cj` left `j` | Host `testPickedPhraseMovesUp`, `testDictionaryPhraseTakesEveryPrefixOfItsKeys`, `testLDConsumption` | Host `pickedPhraseMovesUp`, `phraseTakesEveryPrefixOfItsKeys`, `longerPhraseTakesEveryTypedKey` |
+| S3 | A picked phrase did not move up for toned input until the keyboard restarted | Host `testPickedPhraseMovesUp`, `testDictionaryPickedPhraseMovesUp` | Host `pickedPhraseMovesUp`, `pickRefreshesEveryTypedSpelling` |
+| S4 | A search during a cache reset could keep old rows | `testLDResetDuringSearchDropsItsRows` | `resetDuringSearchDropsItsRows` |
 
 ## Order of the candidates
 
@@ -74,11 +79,18 @@ A phrase for all typed keys comes before one for the complete syllables only. Eq
 Without a tone, such as `sucl`, the phrases keep their order. Characters of the first syllable take the places of the
 other single characters, and at most three rows stand before them. A single syllable such as `5j` keeps its list.
 
+The first space after an input becomes a part of it, and the second one picks. After a typed tone it changes nothing. After
+a syllable without a tone it is the first tone, as in `wu0` and a space. If no phrase has the first tone there, as for
+`sucl` and a space, the list stays the one without the space.
+
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.
 
 ## Exceptions
 
 - Bug 21 on iOS: the second word keeps the check of the first word on purpose.
+- LD and this order need a suggestion count (建議字顯示數量 in the settings) that is not 0. With 0 only exact rows are searched, so `56j4` offers neither 植物 nor 植.
+- A first tone that is typed without its key can join two syllables into one. `5ul4` does not offer 只要. With a space for the first tone it does. This limit is older than the fixes here.
+- The space rule does not apply to Hsu and ETEN26, which keep their own order.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.

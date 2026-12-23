@@ -2899,6 +2899,98 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(ss.getRealCodeLength(mapping: try XCTUnwrap(rows.first { $0.word == "豬" }), composing: "56j4"), 4)
     }
 
+    /// Second review H1: the space that starts a pick keeps the list. As the first tone it still selects its characters.
+    func testDictionarySpaceKeepsTheOrder() throws {
+        let (db, ss) = try dictionaryServer()
+        for input in ["su3", "56", "a8a87", "vu;3", "56j4", "56j4w", "56j4m06", "su3cl3", "sucl3", "sm3c96", "suclwu0"] {
+            for all in [false, true] {
+                let plain = db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []
+                let spaced = db.getMappingByCode(input + " ", softKeyboard: true, getAllRecords: all) ?? []
+                XCTAssertEqual(plain.map(\.word), spaced.map(\.word), input)
+                XCTAssertEqual(plain.map(\.isExactMatchToCodeRecord), spaced.map(\.isExactMatchToCodeRecord), input)
+            }
+        }
+        for (input, expected) in [
+            ("56j4 ", ["植物", "職務", "植", "職", "直"]),
+            ("su3cl3 ", ["你好", "妳好", "你", "妳", "擬"]),
+            // No phrase has the first tone here, so the space only picks.
+            ("sucl ", ["你好", "妳好", "你", "妳", "呢"]),
+            ("su3 ", ["你", "妳"]),
+            ("wu0 ", ["天"]),
+            ("rup wu0 ", ["今天", "今"]),
+        ] {
+            for all in [false, true] {
+                let words = (db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []).map(\.word)
+                XCTAssertEqual(Array(words.prefix(expected.count)), expected, input)
+            }
+        }
+        let firstTone = (db.getMappingByCode("5j ", softKeyboard: true, getAllRecords: false) ?? []).map(\.word)
+        XCTAssertTrue(firstTone.prefix(5).contains("豬"), "\(firstTone)")
+        // A front pick leaves the space with the rest, a phrase takes it or leaves it alone.
+        XCTAssertEqual(ss.getRealCodeLength(mapping: Mapping(id: 1, code: "56", word: "植", score: 0, baseScore: 0), composing: "56j4 "), 2)
+        XCTAssertGreaterThanOrEqual(ss.getRealCodeLength(mapping: Mapping(id: 1, code: "5j", word: "植物", score: 0, baseScore: 0), composing: "56j4 "), 4)
+    }
+
+    /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
+    func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
+        let (db, ss) = try dictionaryServer()
+        var readings: [String: Set<String>] = [:], phrases: [(String, String)] = []
+        try withRawDB { raw in
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) = 1 AND code IS NOT NULL") {
+                readings[row["word"], default: []].insert(row["code"])
+            }
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) BETWEEN 2 AND 4"
+                                        + " AND code IS NOT NULL AND (_id % 5 = 0 OR word IN ('體育會','怎麼說','小說家'))") {
+                phrases.append((row["word"], row["code"]))
+            }
+        }
+        func plain(_ keys: String) -> String { keys.filter { !"3467 ".contains($0) } }
+        var checked = 0
+        var wrong: [String] = []
+        for (word, code) in phrases {
+            // Every toned spelling of the phrase that has the keys of its row.
+            var spellings = [""]
+            for character in word {
+                let own = readings[String(character)] ?? []
+                spellings = spellings.flatMap { start in own.map { start + $0 }.filter { code.hasPrefix(plain($0)) } }
+            }
+            let phrase = Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0)
+            for keys in spellings where plain(keys) == code {
+                for typed in 1...keys.count {
+                    checked += 1
+                    let input = String(keys.prefix(typed))
+                    let consumed = ss.getRealCodeLength(mapping: phrase, composing: input)
+                    if consumed != typed { wrong.append("\(word) \(input) takes \(consumed)") }
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 20_000)
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(checked): \(wrong.prefix(10))")
+        for (input, word) in [("wu3m4cj", "體育會"), ("yk3a86m", "怎麼說"), ("vul3m,4e", "小說家")] {
+            let rows = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) ?? []
+            let phrase = try XCTUnwrap(rows.first { $0.word == word }, "\(word) is not offered")
+            XCTAssertEqual(ss.getRealCodeLength(mapping: phrase, composing: input), input.count, input)
+        }
+    }
+
+    /// Second review M1: a picked phrase moves up for every typed spelling of its keys, at every pick.
+    func testDictionaryPickedPhraseMovesUp() throws {
+        let (_, ss) = try dictionaryServer()
+        func words(_ input: String) -> [String] {
+            ss.getMappingByCode(input).filter { !$0.isComposingCodeRecord }.map(\.word)
+        }
+        XCTAssertEqual(words("56j4").first, "植物")
+        XCTAssertEqual(words("56j4 ").first, "植物")
+        for (word, first) in [("職務", "職務"), ("植物", "植物"), ("植物", "植物"), ("職務", "植物"), ("職務", "職務")] {
+            let picked = try XCTUnwrap(ss.getMappingByCode("56j4").first { $0.word == word })
+            ss.learnRelatedPhraseAndUpdateScore(picked)
+            let written = expectation(description: "score of \(word)")
+            ss.postFinishInput { written.fulfill() }
+            wait(for: [written], timeout: 10)
+            for input in ["56j4", "56j4 "] { XCTAssertEqual(words(input).first, first, "\(input) after \(word)") }
+        }
+    }
+
     /// Without a tone, no phrase moves. A learned phrase comes forward with its score.
     func testDictionaryTonelessInputAndScoresKeepTheirOrder() throws {
         let (db, _) = try dictionaryServer()
