@@ -432,7 +432,7 @@ final class DataSafetyTest: XCTestCase {
             """, in: url)
     }
 
-    // MARK: - Only to report: faults 11 and 14b
+    // MARK: - Fault 11 (only to report) and 14b
 
     func testFault11PickIsLearnedWhileAnotherConnectionWritesForAMoment() throws {
         let datasource = try XCTUnwrap(server._datasourceForTesting)
@@ -462,16 +462,14 @@ final class DataSafetyTest: XCTestCase {
     func testFault14bImportOverInstalledTableKeepsWordsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()
         try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+        // zzq is learned as well, and the app has it already.
 
         try importDatabaseFile(server: server, url: zip("good.limedb", [("custom.db", try mappingDatabase())]),
                                tableName: "custom", restoreLearning: true)
         try engine(hotServer).scanAndApply(hasFullAccess: false)
 
         let rows = try tableRows(hotURL)
-        XCTAssertTrue(rows.contains("abc|新|0"))
-        XCTExpectFailure("Fault 14b: found while reading, not in this work yet") {
-            XCTAssertTrue(rows.contains("hot|熱|8"), "the learned word is lost: \(rows)")
-        }
+        XCTAssertEqual(rows, ["abc|新|0", "hot|熱|8", "zzq|測試|7"], "a learned word is lost")
     }
 
     // MARK: - What must be true after a refusal
