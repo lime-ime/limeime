@@ -231,7 +231,7 @@ public class ManageImController extends BaseController {
     }
     
     /**
-     * Adds a related phrase.
+     * Adds a related phrase. If the pair is there already, the higher score stays.
      * 
      * @param pWord The parent word
      * @param cWord The child word
@@ -244,7 +244,9 @@ public class ManageImController extends BaseController {
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
             if (searchServer.hasRelated(pWord, cWord)) {
-                searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND " + LIME.DB_RELATED_COLUMN_CWORD + " = ?", new String[]{pWord, cWord});
+                searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND "
+                        + LIME.DB_RELATED_COLUMN_CWORD + " = ? AND " + LIME.DB_RELATED_COLUMN_USERSCORE + " < ?",
+                        new String[]{pWord, cWord, String.valueOf(score)});
             } else {
                 searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
             }

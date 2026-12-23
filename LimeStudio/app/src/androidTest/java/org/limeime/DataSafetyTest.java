@@ -450,6 +450,18 @@ public class DataSafetyTest {
     }
 
     @Test
+    public void addedRelatedPair_neverLowersTheLearnedScore() {
+        ManageImController manage = new ManageImController(new SearchServer(context));
+        manage.addRelatedPhrase("萊", "姆", 1);
+        manage.addRelatedPhrase("萊", "加", 3);
+        manage.addRelatedPhrase("萊", "茵", 2);
+
+        assertEquals(Arrays.asList("加|3", "姆|9", "茵|2"),
+                rows("select cword || '|' || score from related where pword='萊' and cword in ('姆', '加', '茵')"
+                        + " order by cword"));
+    }
+
+    @Test
     public void fault14_importOfDefaultRelatedKeepsLearnedPairs() throws Exception {
         controller.importDbDefaultRelated();
         settle();
