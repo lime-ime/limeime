@@ -3315,7 +3315,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Commit Flow (spec §8 commitTyped)
 
     private func commitTyped() {
-        guard let candidate = selectedCandidate else { return }
+        guard var candidate = selectedCandidate else { return }
+        // Fast typing can pick from the list of an older input. The typed keys are then the whole present input.
+        if !mEnglishOnly, candidate.isComposingCodeRecord, !mComposing.isEmpty, candidate.word != mComposing {
+            candidate = Mapping(id: candidate.id, code: mComposing, word: mComposing, score: 0, baseScore: 0,
+                                recordType: Mapping.RecordType.composingCode)
+            selectedCandidate = candidate
+        }
 
         // Unicode surrogate / emoji: commit directly and force-clear (spec §8)
         let isEmoji = candidate.isEmojiRecord || containsEmojiSurrogatePair(candidate.word)
