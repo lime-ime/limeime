@@ -209,5 +209,9 @@ ios-unit DataSafetyTest/testExportThatFailsLeavesNoFile
 # Not LD/QP: a page that was open before a restore changes only its own row
 android-search DataSafetyTest/openPage_changesOnlyItsOwnPair
 android-search DataSafetyTest/openPage_changesOnlyItsOwnWord
+android-search DataSafetyTest/openPage_keepsANewScoreAndDeletesAPairThatIsThereTwice
+android-search DataSafetyTest/openSheet_savesTheEntryAfterATurnOfThePhone
+android-search DataSafetyTest/add_saysIfNothingWasSaved
 ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnPair
 ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnWord
+ios-unit DataSafetyTest/testOpenPageKeepsAScoreThatGrew

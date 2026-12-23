@@ -294,7 +294,7 @@
     <string name="error_no_file_name">匯入失敗，無法取得檔名</string>
     <string name="error_file_format">匯入失敗，檔案格式不支援</string>
     <string name="error_backup_user_records">備份輸入法選字喜好失敗</string>
-    <string name="error_export_table">匯出失敗，沒有產生檔案。請確認資料表有內容，而且儲存空間足夠，再試一次。</string>
+    <string name="error_export_table">匯出失敗，沒有產生檔案。請確認資料表有內容、儲存空間足夠，而且沒有正在匯入或還原，再試一次。</string>
 
 
 

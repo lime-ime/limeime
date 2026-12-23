@@ -36,17 +36,26 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.fragment.app.Fragment;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 
 /**
- * Shared keyboard-inset handling for manage add/edit bottom sheets.
+ * Shared parts of the manage add/edit bottom sheets: the keyboard insets, and the page behind the sheet.
  */
 final class ImeAwareBottomSheet {
 
     private ImeAwareBottomSheet() {
+    }
+
+    /** The page that shows the sheet. After a turn of the phone Android makes both again, without `setFragment`. */
+    static <T extends Fragment> T page(@NonNull Fragment sheet, Class<T> type) {
+        for (Fragment fragment : sheet.getParentFragmentManager().getFragments()) {
+            if (type.isInstance(fragment)) return type.cast(fragment);
+        }
+        return null;
     }
 
     static void applyInsets(@NonNull View contentView) {

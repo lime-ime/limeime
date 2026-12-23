@@ -68,6 +68,7 @@ public class ManageImAddSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageImFragment.class);
 
         TextInputEditText edtCode = view.findViewById(R.id.edt_code);
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);

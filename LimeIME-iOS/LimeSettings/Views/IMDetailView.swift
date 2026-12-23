@@ -337,7 +337,7 @@ struct IMDetailView: View {
         .alert("匯出失敗", isPresented: $showExportFailure) {
             Button("確定", role: .cancel) {}
         } message: {
-            Text("沒有匯出任何檔案。請確認資料表有內容，而且儲存空間足夠，再試一次。")
+            Text("沒有匯出任何檔案。請確認資料表有內容、儲存空間足夠，而且沒有正在匯入或還原，再試一次。")
         }
         .sheet(isPresented: $showShareSheet, onDismiss: { shareURL = nil }) {
             if let url = shareURL {
