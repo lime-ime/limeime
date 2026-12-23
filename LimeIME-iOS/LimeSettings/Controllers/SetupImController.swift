@@ -102,7 +102,7 @@ final class SetupImController: BaseController {
                 try server.publishPendingEditorChanges()
                 return .success(lastCount)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
@@ -151,7 +151,7 @@ final class SetupImController: BaseController {
                                        restoreLearning: restoreLearning)
                 return .success(safeTable)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
@@ -169,7 +169,7 @@ final class SetupImController: BaseController {
                 try publishRestoredCold(server: server)
                 return .success("已還原預設資料庫")
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
@@ -212,7 +212,7 @@ final class SetupImController: BaseController {
             do {
                 return .success(try requestKeyboardBackup(server: server))
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -233,7 +233,7 @@ final class SetupImController: BaseController {
                 try FileManager.default.copyItem(at: backupURL, to: destinationURL)
                 return .success(destinationURL)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -258,7 +258,7 @@ final class SetupImController: BaseController {
                 try server.publishPendingEditorChanges()
                 return .success(())
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -572,7 +572,7 @@ private func reregisterKnownIMs(server: DBServer) {
 }
 
 private func mapSetupImError(_ error: Error) -> Error {
-    return error
+    DBServerError.forUser(error)
 }
 
 private func fileSizeBytes(at url: URL) -> Int64 {
