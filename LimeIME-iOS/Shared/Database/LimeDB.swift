@@ -4345,7 +4345,10 @@ final class LimeDB {
             config.readonly = true
             let bundled = try DatabaseQueue(path: bundledURL.path, configuration: config)
             try bundled.read { bundledDB in
-                let rows = try Row.fetchCursor(bundledDB, sql: "SELECT pword, cword, base_score FROM related")
+                let columns = try String.fetchAll(bundledDB, sql: "SELECT lower(name) FROM pragma_table_info('related')")
+                let rows = try Row.fetchCursor(bundledDB, sql: """
+                    SELECT pword, cword, \(DatabaseFile.relatedScores(Set(columns)).supplied) FROM related
+                    """)
                 while let row = try rows.next() {
                     let number = row[2] as Int? ?? 0
                     present[key(row[0], row[1])]?.ownNumbers.removeAll { $0 == number }
