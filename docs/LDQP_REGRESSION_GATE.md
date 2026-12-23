@@ -85,8 +85,8 @@ Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 giv
 `s83`, `so3` and `u.3`, and the related table knows 那個人 but only the tail 個人 of the other two.
 With the same table and every tone typed, 台灣大學 gives 臺灣大學 and 台中港 gives 臺中港.
 
-Input without tones follows the same order: a phrase that the related table knows as a whole comes before one with only
-a known tail.
+Among the phrases that LIME builds, input without tones follows the same order: a phrase that the related table knows as
+a whole comes before one with only a known tail. LIME does not build every phrase: `ej/d9n9` gives 公開思.
 
 ## Order of the candidates
 
