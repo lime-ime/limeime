@@ -130,6 +130,15 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    /// LIME for Android gave names with a slash at the start from 2015 to 2025.
+    func testRestoreAcceptsTheNamesOfAllVersionsOfLime() async throws {
+        for name in ["lime.db", "databases/lime.db", "/databases/lime.db"] {
+            let result = await makeController().restoreDB(from: try zip("\(UUID()).zip", [(name, try otherLimeDatabase())]))
+            if case .failure(let error) = result { XCTFail("\(name): \(error)") }
+            XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], name)
+        }
+    }
+
     // MARK: - Failed move: fault 3
 
     func testFault3RestoreWithFailedMoveKeepsTheOldData() async throws {

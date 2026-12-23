@@ -1107,13 +1107,13 @@ final class DBServer {
                 throw DBServerError.invalidRestoreArchive(srcFilePath)
             }
             // Extract the DB plus preference sidecars — skip directory entries and unknown files.
-            // We look for lime.db at any depth (handles both iOS layout "lime.db"
-            // and Android layout "databases/lime.db"). Keep scanning after the DB
+            // The database is "lime.db" on iOS and "databases/lime.db" on Android. Keep scanning after the DB
             // because iOS backups append preferences/lime_prefs.json after lime.db.
             var dbExtracted = false
             for entry in archive {
                 guard entry.type == .file else { continue }
-                if entry.path == DBServer.preferenceManifestPath {
+                let name = DBServer.backupEntryName(entry.path)
+                if name == DBServer.preferenceManifestPath {
                     try? FileManager.default.createDirectory(
                         at: preferenceManifest.deletingLastPathComponent(),
                         withIntermediateDirectories: true)
@@ -1121,20 +1121,20 @@ final class DBServer {
                     _ = try archive.extract(entry, to: preferenceManifest, skipCRC32: false)
                     continue
                 }
-                if URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.sharedPrefsBackupName {
+                if name == DBServer.sharedPrefsBackupName {
                     try? FileManager.default.removeItem(at: sharedPrefBackup)
                     _ = try archive.extract(entry, to: sharedPrefBackup, skipCRC32: false)
                     continue
                 }
-                let name = URL(fileURLWithPath: entry.path).lastPathComponent
-                if name == DBServer.databaseJournal {
+                if [DBServer.databaseJournal, "databases/" + DBServer.databaseJournal].contains(name) {
                     // SQLite finds the journal of an old backup only under this name.
                     let journal = URL(fileURLWithPath: tempDBPath.path + "-journal")
                     try? FileManager.default.removeItem(at: journal)
                     _ = try archive.extract(entry, to: journal, skipCRC32: false)
                     continue
                 }
-                guard !dbExtracted, name == DBServer.databaseName else { continue }
+                guard !dbExtracted, [DBServer.databaseName, "databases/" + DBServer.databaseName].contains(name)
+                else { continue }
                 _ = try archive.extract(entry, to: tempDBPath, skipCRC32: false)
                 try? FileManager.default.setAttributes(
                     [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
@@ -1159,6 +1159,11 @@ final class DBServer {
             restoreDefaultSharedPreference(file: sharedPrefBackup)
         }
         markDatabaseReplaced()
+    }
+
+    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025.
+    static func backupEntryName(_ path: String) -> String {
+        path.hasPrefix("/") ? String(path.dropFirst()) : path
     }
 
     /// Brings a checked database to the present version and puts it in the place of the live one.
