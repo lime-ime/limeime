@@ -850,6 +850,53 @@ final class DataSafetyTest: XCTestCase {
                        "the open connection must still find the word", line: line)
     }
 
+    // MARK: - Pages that were open before the data changed
+
+    /// After a restore or a reset, the number of a row on an open page can belong to another pair or word.
+    func testOpenPageChangesOnlyItsOwnPair() throws {
+        let id = try XCTUnwrap(Int64(strings("SELECT CAST(_id AS TEXT) FROM related WHERE cword = '姆'", in: coldURL)[0]))
+        let old = LimeIME.Related(id: id, parentWord: "萊", childWord: "姆", score: 9, baseScore: 0)
+        try swapNumbers("related", "cword = '姆'", "cword = '加'")
+
+        _ = try server.performEditorMutation(.updateRelated(id: id, old: old, parentWord: "萊", childWord: "塢", score: 7))
+        XCTAssertEqual(try relatedRows(coldURL), ["萊加|0", "萊塢|7"])
+
+        assertUnchanged(try server.performEditorMutation(.updateRelated(id: id, old: old, parentWord: "萊", childWord: "茵", score: 8)))
+        assertUnchanged(try server.performEditorMutation(.deleteRelated(id: id, old: old)))
+        XCTAssertEqual(try relatedRows(coldURL), ["萊加|0", "萊塢|7"])
+    }
+
+    func testOpenPageChangesOnlyItsOwnWord() throws {
+        try execute("INSERT INTO custom (code, word, score) VALUES ('abc', '新', 3)", in: coldURL)
+        let id = try strings("SELECT CAST(_id AS TEXT) FROM custom WHERE word = '新'", in: coldURL)[0]
+        let old = LimeIME.LimeRecord(id: id, code: "abc", word: "新", score: 3)
+        try swapNumbers("custom", "word = '新'", "word = '測試'")
+
+        _ = try server.performEditorMutation(.updateMapping(table: "custom", id: id, old: old, code: "xyz", word: "別", score: 4))
+        XCTAssertEqual(try tableRows(coldURL), ["xyz|別|4"] + userTable)
+
+        assertUnchanged(try server.performEditorMutation(.updateMapping(table: "custom", id: id, old: old, code: "xyz", word: "新", score: 5)))
+        assertUnchanged(try server.performEditorMutation(.deleteMapping(table: "custom", id: id, old: old)))
+        XCTAssertEqual(try tableRows(coldURL), ["xyz|別|4"] + userTable)
+    }
+
+    private func assertUnchanged(_ change: @autoclosure () throws -> Any, line: UInt = #line) {
+        XCTAssertThrowsError(try change(), "the user must know that nothing was saved", line: line) {
+            guard case LimeIME.DBServerError.recordNotFound = $0 else { return XCTFail("\($0)", line: line) }
+        }
+    }
+
+    /// As in a restored database: both rows are there, with other numbers.
+    private func swapNumbers(_ table: String, _ one: String, _ other: String) throws {
+        let first = try strings("SELECT CAST(_id AS TEXT) FROM \(table) WHERE \(one)", in: coldURL)[0]
+        let second = try strings("SELECT CAST(_id AS TEXT) FROM \(table) WHERE \(other)", in: coldURL)[0]
+        try execute("""
+            UPDATE \(table) SET _id = -1 WHERE _id = \(first);
+            UPDATE \(table) SET _id = \(first) WHERE _id = \(second);
+            UPDATE \(table) SET _id = \(second) WHERE _id = -1;
+            """, in: coldURL)
+    }
+
     // MARK: - Export
 
     /// SQLite does not detach a file inside a transaction. Then every later export of the same run failed.

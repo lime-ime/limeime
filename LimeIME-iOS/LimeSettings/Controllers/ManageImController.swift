@@ -127,7 +127,7 @@ final class ManageImController: BaseController {
 
     // MARK: - Update record
 
-    func updateRecord(table: String, id: String, code: String, word: String,
+    func updateRecord(table: String, id: String, old: LimeRecord? = nil, code: String, word: String,
                       score: Int) async -> Result<Void, Error> {
         guard !code.isEmpty, !word.isEmpty else {
             return .failure(ControllerError.validation("字根和文字不能為空"))
@@ -137,6 +137,7 @@ final class ManageImController: BaseController {
             do {
                 let result = try server.performEditorMutation(.updateMapping(table: table,
                                                                              id: id,
+                                                                             old: old,
                                                                              code: code,
                                                                              word: word,
                                                                              score: score))
@@ -156,11 +157,11 @@ final class ManageImController: BaseController {
 
     // MARK: - Delete record
 
-    func deleteRecord(table: String, id: String) async -> Result<Void, Error> {
+    func deleteRecord(table: String, id: String, old: LimeRecord? = nil) async -> Result<Void, Error> {
         let server = self.dbServer
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let result = try server.performEditorMutation(.deleteMapping(table: table, id: id))
+                let result = try server.performEditorMutation(.deleteMapping(table: table, id: id, old: old))
                 guard result.affectedRows > 0 else {
                     return .failure(ControllerError.operation("刪除失敗"))
                 }
@@ -323,7 +324,7 @@ final class ManageImController: BaseController {
         }
     }
 
-    func updateRecord(table: String, id: String, code: String, word: String,
+    func updateRecord(table: String, id: String, old: LimeRecord? = nil, code: String, word: String,
                       score: Int, view: (any ManageImView)?) {
         guard !code.isEmpty, !word.isEmpty else {
             view?.onError("字根和文字不能為空"); return
@@ -334,6 +335,7 @@ final class ManageImController: BaseController {
             do {
                 let mutation = try server.performEditorMutation(.updateMapping(table: table,
                                                                                id: id,
+                                                                               old: old,
                                                                                code: code,
                                                                                word: word,
                                                                                score: score))
@@ -357,12 +359,12 @@ final class ManageImController: BaseController {
         }
     }
 
-    func deleteRecord(table: String, id: String, view: (any ManageImView)?) {
+    func deleteRecord(table: String, id: String, old: LimeRecord? = nil, view: (any ManageImView)?) {
         let server = self.dbServer
         Task.detached(priority: .userInitiated) {
             let result: Result<Void, Error>
             do {
-                let mutation = try server.performEditorMutation(.deleteMapping(table: table, id: id))
+                let mutation = try server.performEditorMutation(.deleteMapping(table: table, id: id, old: old))
                 if mutation.affectedRows > 0 {
                     ManageImController.markKeyboardCacheDirty()
                     result = .success(())

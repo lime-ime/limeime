@@ -477,6 +477,7 @@ struct DBManagerView: View {
             case .success(let msg):
                 statusMessage = msg
                 manageImController.invalidate()
+                manageRelatedController.invalidate()
                 pushRestoredPrefsToInbox()
                 triggerSyncProbe()
             case .failure(let error):

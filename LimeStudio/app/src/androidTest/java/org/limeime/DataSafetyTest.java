@@ -33,6 +33,8 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.limeime.data.Mapping;
+import org.limeime.data.Record;
+import org.limeime.data.Related;
 import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
@@ -41,6 +43,8 @@ import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.view.LIMESettingsView;
+import org.limeime.ui.view.ManageImView;
+import org.limeime.ui.view.ManageRelatedView;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -49,6 +53,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -1317,6 +1322,90 @@ public class DataSafetyTest {
     private void assertNoSuccessMessage() {
         String success = context.getString(R.string.setup_im_import_complete);
         assertFalse("no success message after a refusal", view.messages.contains(success));
+    }
+
+    // ---------------------------------------------------------------- pages that were open before the data changed
+
+    /** After a restore or a reset, the number of a row on an open page can belong to another pair or word. */
+    @Test
+    public void openPage_changesOnlyItsOwnPair() {
+        SearchServer search = new SearchServer(context);
+        ManageImController page = new ManageImController(search);
+        boolean[] unchanged = new boolean[1];
+        page.setManageRelatedView(viewThatNotes(ManageRelatedView.class, unchanged));
+        Related old = null;
+        for (Related pair : search.searchRelatedForManagement("萊", 100, 0)) if ("姆".equals(pair.getCword())) old = pair;
+        assertNotNull(old);
+        swapNumbers(RELATED, "pword='萊' and cword='姆'", "pword='萊' and cword='加'");
+
+        page.updateRelatedPhrase(old, "萊", "甲乙", 7);
+        assertFalse(unchanged[0]);
+        assertEquals(Arrays.asList("加|0|0", "甲乙|9|7"), pairsOfTheTest());
+
+        page.updateRelatedPhrase(old, "萊", "丙丁", 8);
+        assertTrue("the user must know that nothing was saved", unchanged[0]);
+        unchanged[0] = false;
+        page.deleteRelatedPhrase(old);
+        assertTrue(unchanged[0]);
+        assertEquals(Arrays.asList("加|0|0", "甲乙|9|7"), pairsOfTheTest());
+
+        unchanged[0] = false;
+        old.setCword("甲乙");
+        page.deleteRelatedPhrase(old);
+        assertFalse(unchanged[0]);
+        assertEquals(Collections.singletonList("加|0|0"), pairsOfTheTest());
+    }
+
+    private List<String> pairsOfTheTest() {
+        return rows("select cword || '|' || score || '|' || basescore from related"
+                + " where pword='萊' and cword in ('姆', '加', '甲乙', '丙丁') order by cword");
+    }
+
+    @Test
+    public void openPage_changesOnlyItsOwnWord() {
+        // The page shows this code in lower case.
+        datasource.addOrUpdateMappingRecord(TABLE, "ABC", "大寫", 3);
+        SearchServer search = new SearchServer(context);
+        ManageImController page = new ManageImController(search);
+        boolean[] unchanged = new boolean[1];
+        page.setManageImView(viewThatNotes(ManageImView.class, unchanged));
+        Record old = search.getRecords(TABLE, "大寫", false, 0, 0).get(0);
+        swapNumbers(TABLE, "word='大寫'", "word='測試'");
+
+        page.updateRecord(TABLE, old, "xyz", "小寫", 4);
+        assertFalse(unchanged[0]);
+        assertEquals(Arrays.asList("xyz|小寫|4", "zzq|測試|7"), words());
+
+        page.updateRecord(TABLE, old, "xyz", "別", 5);
+        assertTrue("the user must know that nothing was saved", unchanged[0]);
+        unchanged[0] = false;
+        page.deleteRecord(TABLE, old);
+        assertTrue(unchanged[0]);
+        assertEquals(Arrays.asList("xyz|小寫|4", "zzq|測試|7"), words());
+
+        unchanged[0] = false;
+        page.deleteRecord(TABLE, search.getRecords(TABLE, "小寫", false, 0, 0).get(0));
+        page.addRecord(TABLE, "new", "新", 1);
+        assertFalse(unchanged[0]);
+        assertEquals(Arrays.asList("new|新|1", "zzq|測試|7"), words());
+    }
+
+    private static <T> T viewThatNotes(Class<T> type, boolean[] unchanged) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (view, method, arguments) -> {
+            if (method.getName().equals("onUnchanged")) unchanged[0] = true;
+            return null;
+        }));
+    }
+
+    /** As in a restored database: both rows are there, with other numbers. */
+    private void swapNumbers(String table, String one, String other) {
+        String first = rows("select _id from " + table + " where " + one).get(0);
+        String second = rows("select _id from " + table + " where " + other).get(0);
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("update " + table + " set _id=-1 where _id=" + first);
+            db.execSQL("update " + table + " set _id=" + first + " where _id=" + second);
+            db.execSQL("update " + table + " set _id=" + second + " where _id=-1");
+        }
     }
 
     // ---------------------------------------------------------------- export

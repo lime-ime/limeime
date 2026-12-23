@@ -99,7 +99,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_delete_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.removeRelated(related.getIdAsInt());
+                        hostFragment.removeRelated(related);
                     }
                     dismiss();
                 })
@@ -120,7 +120,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_update_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.updateRelated(related.getIdAsInt(), pword, cword, score);
+                        hostFragment.updateRelated(related, pword, cword, score);
                     }
                     dismiss();
                 })

@@ -1001,6 +1001,10 @@ Form
 
 Validation on Save: code and word must not be empty.
 
+An edit or a delete finds its row by the words that the page shows, not by the row number: a restore can give the
+number to another row while the page is open. If the words are gone, nothing changes and the user sees a message.
+The same is true for related words (§6.2), and both lists load again after a restore or a reset.
+
 Android `ManageImEditSheet` mirrors the same content with title/subtitle
 `編輯資料列`, prefilled `字根`/`文字`, directly editable numeric score, framed
 rectangular `刪除`, and framed rectangular `儲存`.

@@ -139,6 +139,8 @@ public class ManageImController extends BaseController {
         
         try {
             searchServer.addOrUpdateMappingRecord(table, code, word, score);
+            // It cannot save the word while another task uses the database.
+            if (searchServer.countRecordsByWordOrCode(table, word, false) == 0) reportUnchangedRecord();
             searchServer.initialCache();
 
             if (manageImView != null) {
@@ -150,16 +152,32 @@ public class ManageImController extends BaseController {
     }
 
     
+    /** The row of a word, found in the same way as {@link #SAME_RELATED}. */
+    private static String sameRecord(String table) {
+        return LIME.DB_COLUMN_ID + " = (SELECT " + LIME.DB_COLUMN_ID + " FROM " + table + " WHERE coalesce("
+                + LIME.DB_COLUMN_CODE + ", '') = ? AND coalesce(" + LIME.DB_COLUMN_WORD + ", '') = ? ORDER BY "
+                + LIME.DB_COLUMN_ID + " = ? DESC LIMIT 1)";
+    }
+
+    private static String[] wordAndId(Record old) {
+        return new String[]{old.getCodeorig() == null ? "" : old.getCodeorig(), old.getWord() == null ? "" : old.getWord(), old.getId()};
+    }
+
+    private void reportUnchangedRecord() {
+        Log.e(TAG, "The record is not saved");
+        if (manageImView != null) manageImView.onUnchanged();
+    }
+
     /**
      * Updates an existing record.
      * 
      * @param table The table name
-     * @param id The record ID
+     * @param old The record as the page shows it
      * @param code The new code
      * @param word The new word
      * @param score The new score
      */
-    public void updateRecord(String table, long id, String code, String word, int score) {
+    public void updateRecord(String table, Record old, String code, String word, int score) {
         if (!searchServer.isValidTableName(table)) {
             handleError(manageImView, "Invalid table name: " + table, null);
             return;
@@ -170,7 +188,7 @@ public class ManageImController extends BaseController {
             cv.put(LIME.DB_COLUMN_CODE, code);
             cv.put(LIME.DB_COLUMN_WORD, word);
             cv.put(LIME.DB_COLUMN_SCORE, score);
-            searchServer.updateRecord(table, cv, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            if (searchServer.updateRecord(table, cv, sameRecord(table), wordAndId(old)) <= 0) reportUnchangedRecord();
             searchServer.initialCache();
 
             if (manageImView != null) {
@@ -186,16 +204,16 @@ public class ManageImController extends BaseController {
      * Deletes a record.
      * 
      * @param table The table name
-     * @param id The record ID
+     * @param old The record as the page shows it
      */
-    public void deleteRecord(String table, long id) {
+    public void deleteRecord(String table, Record old) {
         if (!searchServer.isValidTableName(table)) {
             handleError(manageImView, "Invalid table name: " + table, null);
             return;
         }
         
         try {
-            searchServer.deleteRecord(table, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            if (searchServer.deleteRecord(table, sameRecord(table), wordAndId(old)) <= 0) reportUnchangedRecord();
             searchServer.initialCache();
 
             if (manageImView != null) {
@@ -207,6 +225,23 @@ public class ManageImController extends BaseController {
     }
     
     // ========== Related Phrase Operations ==========
+
+    /**
+     * The row of a pair. A restore or a reset can give its number to another pair while the page is open,
+     * so the words decide. The number only selects one of two rows with the same words.
+     */
+    private static final String SAME_RELATED = LIME.DB_COLUMN_ID + " = (SELECT " + LIME.DB_COLUMN_ID + " FROM "
+            + LIME.DB_TABLE_RELATED + " WHERE " + LIME.DB_RELATED_COLUMN_PWORD + " = ? AND coalesce("
+            + LIME.DB_RELATED_COLUMN_CWORD + ", '') = ? ORDER BY " + LIME.DB_COLUMN_ID + " = ? DESC LIMIT 1)";
+
+    private static String[] wordsAndId(Related old) {
+        return new String[]{String.valueOf(old.getPword()), old.getCword() == null ? "" : old.getCword(), old.getId()};
+    }
+
+    private void reportUnchangedRelated() {
+        Log.e(TAG, "The related phrase is not saved");
+        if (manageRelatedView != null) manageRelatedView.onUnchanged();
+    }
     
     /**
      * Loads related phrases.
@@ -239,17 +274,19 @@ public class ManageImController extends BaseController {
      */
     public void addRelatedPhrase(String pWord, String cWord, int score) {
         try {
+            long result = 0;
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
             if (searchServer.hasRelated(pWord, cWord)) {
-                searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND "
+                result = searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND "
                         + LIME.DB_RELATED_COLUMN_CWORD + " = ? AND " + LIME.DB_RELATED_COLUMN_USERSCORE + " < ?",
                         new String[]{pWord, cWord, String.valueOf(score)});
             } else {
-                searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
+                result = searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
             }
+            if (result == -1) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();
@@ -262,18 +299,18 @@ public class ManageImController extends BaseController {
     /**
      * Updates a related phrase.
      * 
-     * @param id The phrase ID
+     * @param old The phrase as the page shows it
      * @param pWord The new parent word
      * @param cWord The new child word
      * @param score The new score
      */
-    public void updateRelatedPhrase(long id, String pWord, String cWord, int score) {
+    public void updateRelatedPhrase(Related old, String pWord, String cWord, int score) {
         try {
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
             cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, score);
-            searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            if (searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, SAME_RELATED, wordsAndId(old)) <= 0) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();
@@ -286,11 +323,11 @@ public class ManageImController extends BaseController {
     /**
      * Deletes a related phrase.
      * 
-     * @param id The phrase ID
+     * @param old The phrase as the page shows it
      */
-    public void deleteRelatedPhrase(long id) {
+    public void deleteRelatedPhrase(Related old) {
         try {
-            searchServer.deleteRecord(LIME.DB_TABLE_RELATED, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            if (searchServer.deleteRecord(LIME.DB_TABLE_RELATED, SAME_RELATED, wordsAndId(old)) <= 0) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();

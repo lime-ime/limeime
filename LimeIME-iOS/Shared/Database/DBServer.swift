@@ -1979,7 +1979,7 @@ extension DBServerError: LocalizedError {
         case .duplicateLogicalKey:
             return "資料已存在"
         case .recordNotFound:
-            return "找不到資料"
+            return "這筆資料已被更動，所以沒有儲存。請確認清單後再試一次。"
         case .invalidStagingDatabase:
             return "匯入檔格式不正確"
         case .retryableEditorBaseline(let message):

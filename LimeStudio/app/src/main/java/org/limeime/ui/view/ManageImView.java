@@ -47,5 +47,9 @@ public interface ManageImView extends ViewUpdateListener {
      * Refreshes the record list display.
      */
     void refreshRecordList();
+
+    /** The last change is not saved: the word is gone, or the database is in use. */
+    default void onUnchanged() {
+    }
 }
 
