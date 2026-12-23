@@ -744,6 +744,39 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertGreaterThan(score, 0, "the pick is lost")
     }
 
+    /// The keyboard opens while a large table is taken over. Without the check before the write it had no input methods.
+    func testFault11KeyboardOpensWhileAnotherConnectionWritesForALongTime() throws {
+        let hotServer = try makeHotCopy()
+        _ = try hotServer.prepareKeyboardRuntimeDatabase()
+        let other = try DatabaseQueue(path: hotURL.path)
+        let locked = expectation(description: "locked"), done = expectation(description: "done")
+        let goOn = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? other.writeWithoutTransaction { db in
+                try db.inTransaction(.immediate) {
+                    try db.execute(sql: "UPDATE custom SET score = score")
+                    locked.fulfill()
+                    _ = goOn.wait(timeout: .now() + 20)
+                    return .commit
+                }
+            }
+            done.fulfill()
+        }
+        wait(for: [locked], timeout: 5)
+        defer {
+            goOn.signal()
+            wait(for: [done], timeout: 5)
+        }
+
+        let start = Date()
+        let keyboard = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        XCTAssertNoThrow(try keyboard.prepareKeyboardRuntimeDatabase())
+        // Every write that is not needed would wait 1 second.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.9)
+        XCTAssertEqual(try XCTUnwrap(keyboard._datasourceForTesting).getMappingByCode("zzq", tableName: "custom")
+            .map(\.word), ["測試"])
+    }
+
     /// Import over an installed table with "keep learning", for words only the keyboard knows.
     func testFault14bImportOverInstalledTableKeepsWordsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()
