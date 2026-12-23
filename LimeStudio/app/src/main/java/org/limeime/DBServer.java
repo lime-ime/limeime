@@ -46,6 +46,7 @@ import net.lingala.zip4j.model.FileHeader;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -60,6 +61,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.DataFormatException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -630,7 +632,8 @@ public class  DBServer {
 			restoreSucceeded = true;
 		} catch (Exception e) {
 			Log.e(TAG, "Error restoring the database, the old one stays", e);
-			int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId : R.string.error_restore_failed;
+			int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId
+					: isDamagedZip(e) ? R.string.error_restore_file : R.string.error_restore_failed;
 			showNotificationMessage(appContext.getString(message));
 			throw new IOException(appContext.getString(message), e);
 		} finally {
@@ -651,6 +654,12 @@ public class  DBServer {
 		// Check and upgrade the database table
 		datasource.checkAndUpdateRelatedTable();
 		datasource.ensureCurrentDatabase();
+	}
+
+	/** Errors of reading the ZIP. A failed write, for example on a full disk, is a plain IOException. */
+	private static boolean isDamagedZip(Exception e) {
+		return e instanceof net.lingala.zip4j.exception.ZipException || e instanceof EOFException
+				|| e.getCause() instanceof DataFormatException;
 	}
 
 	private void deleteRestoreFiles(File copy, File sharedPref, File preferenceManifest) {
