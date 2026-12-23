@@ -341,6 +341,26 @@ public class LDQPDictionaryTest {
         });
     }
 
+    /** A rare character has no score. The character of the full code comes before a built phrase: 㬈, not 昌月. */
+    @Test
+    public void characterWithoutScoreComesFirst() throws Exception {
+        File file = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir(), "ldqp-dictionary-cj.db");
+        unzipDictionary("cj.zip", file);
+        sql.execSQL("ATTACH DATABASE '" + file.getPath() + "' AS changjie");
+        sql.execSQL("CREATE TEMP VIEW cj AS SELECT * FROM changjie.cj");
+        try {
+            withServer(server -> {
+                server.setTableName("cj", false, false);
+                assertEquals("㬈", typeKeys(server, "aabt", "").get(0).getWord());
+            });
+        } finally {
+            db.setTableName("phonetic");
+            sql.execSQL("DROP VIEW temp.cj");
+            sql.execSQL("DETACH DATABASE changjie");
+            assertTrue(file.delete());
+        }
+    }
+
     private interface ServerTest { void run(SearchServer server) throws Exception; }
 
     /** Database/phonetic.zip has no phrases. */

@@ -2784,7 +2784,8 @@ final class LimeDBTest: XCTestCase {
 
     /// The real 注音連打 dictionary, which has thousands of rows for one input. The small fixtures of the
     /// other tests cannot show what such a list pushes out.
-    private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000) throws -> (LimeDB, SearchServer) {
+    private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000,
+                                  table: String = "phonetic") throws -> (LimeDB, SearchServer) {
         let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Database")
         // Start as a new installation does: with the shipped database, which has the phonetic table and the
@@ -2794,12 +2795,12 @@ final class LimeDBTest: XCTestCase {
         addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
         try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
         let db = try makeLimeDB()
-        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent(name), tableName: "phonetic")
-        XCTAssertGreaterThan(db.countRecords("phonetic", nil, nil), rows)
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent(name), tableName: table)
+        XCTAssertGreaterThan(db.countRecords(table, nil, nil), rows)
         XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
         let ss = SearchServer(db: db)
         ss.initialCache()
-        ss.setTableName("phonetic")
+        ss.setTableName(table)
         ss.smartChineseInput = false
         return (db, ss)
     }
@@ -3039,6 +3040,15 @@ final class LimeDBTest: XCTestCase {
             for end in 1...input.count { words = ss.getMappingByCode(String(input.prefix(end))).map(\.word) }
             XCTAssertEqual(words.dropFirst().first, phrase, input)
         }
+    }
+
+    /// A rare character has no score either. The character of the full code comes before a built phrase: 㬈, not 昌月.
+    func testDictionaryCharacterWithoutScoreComesFirst() throws {
+        let (_, ss) = try dictionaryServer("cj.zip", rows: 25_000, table: "cj")
+        ss.smartChineseInput = true
+        var words: [String] = []
+        for end in 1...4 { words = ss.getMappingByCode(String("aabt".prefix(end))).map(\.word) }
+        XCTAssertEqual(words.dropFirst().first, "㬈")
     }
 
     /// Fifth review: a space that is a first tone belongs to its own character, also if fast typing skips its search.
