@@ -82,6 +82,10 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
 `s83`, `so3` and `u.3`, and the related table knows 那個人 but only the tail 個人 of the other two.
+With the same table and every tone typed, 台灣大學 gives 臺灣大學 and 台中港 gives 臺中港.
+
+Input without tones follows the same order: a phrase that the related table knows as a whole comes before one with only
+a known tail.
 
 ## Order of the candidates
 
