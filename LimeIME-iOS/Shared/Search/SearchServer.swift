@@ -470,7 +470,9 @@ final class SearchServer {
         } else if !suggestionLoL.isEmpty {
             // Stage B: remaining-code search (mirrors Android lines 473-582)
             var highestScore = 0
-            var highestRelatedScore = 0
+            // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
+            var bestKnown = 0
+            var highestRelatedScores = [0, 0, 0]
             // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
             // Otherwise the order depends on how many searches fast typing skipped.
             var highestScoreIndex = -1
@@ -529,6 +531,7 @@ final class SearchServer {
 
                     // Check related table for suffix pairs (k=3..1)
                     var relatedMapping: Mapping? = nil
+                    var known = 0
                     let checkLen = min(phraseLen - 1, 3)
                     for k in stride(from: checkLen, through: 1, by: -1) {
                         let pIdx = phrase.index(phrase.startIndex, offsetBy: phraseLen - k - 1)
@@ -537,17 +540,22 @@ final class SearchServer {
                         let cword = String(phrase[cIdx...])
                         if let rm = db.isRelatedPhraseExist(pword, cword) {
                             relatedMapping = rm
+                            known = k == phraseLen - 1 ? 2 : 1
                             break
                         }
                     }
 
+                    // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
+                    if known == 1, bestKnown == 2 { continue }
                     if let rm = relatedMapping,
-                       rm.baseScore >= highestRelatedScore,
-                       isBetter(averageScore + scoreAdjustmentIncrement) {
-                        highestRelatedScore = rm.baseScore
+                       (known == 2 && bestKnown == 1)
+                        || (rm.baseScore >= highestRelatedScores[known]
+                            && isBetter(averageScore + scoreAdjustmentIncrement)) {
+                        bestKnown = known
+                        highestRelatedScores[known] = rm.baseScore
                         highestScore = averageScore + scoreAdjustmentIncrement
                         let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
-                                              score: highestRelatedScore,
+                                              score: rm.baseScore,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
                         var newList = seedSuggestionList
@@ -556,6 +564,7 @@ final class SearchServer {
                         highestScoreIndex = suggestionLoL.count - 1
                         tieWins = false
                     } else if isBetter(averageScore) {
+                        bestKnown = known
                         highestScore = averageScore
                         let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: 0,

@@ -3057,6 +3057,19 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// Owner decision: a phrase that the related table knows comes before a phrase of which it knows only the tail.
+    func testDictionaryKnownPhraseComesBeforeKnownTail() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        for (input, phrase) in [("ej/ d9 n94", "公開賽"), ("zo c;6mp6", "飛行員"), ("ej/ ej/40 fm06", "公共安全")] {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for end in 1...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+            XCTAssertEqual(list.dropFirst().first?.word, phrase, input)
+            XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list), 1, "\(input) is highlighted")
+        }
+    }
+
     /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
     func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
         let (db, ss) = try dictionaryServer()
