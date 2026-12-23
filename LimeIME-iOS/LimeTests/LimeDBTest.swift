@@ -2969,7 +2969,7 @@ final class LimeDBTest: XCTestCase {
             inputs = try String.fetchAll(raw, sql: "SELECT DISTINCT code3r FROM phonetic WHERE length(word) = 2"
                                          + " AND _id % 10 = 0 AND code3r IS NOT NULL")
         }
-        inputs = inputs.filter { LimeDB.firstSyllable($0) != $0 }
+        inputs = inputs.filter { $0.range(of: "^[1qaz2wsxedcrfv5tgbyhn]?[ujm]?[8ik,9ol.0p;/-]?$", options: .regularExpression) == nil }
         XCTAssertGreaterThan(inputs.count, 1000)
         let wrong = inputs.filter { words($0, false) != words($0 + " ", false) }
         XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(inputs.count): \(wrong.prefix(10))")
