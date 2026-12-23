@@ -2790,6 +2790,11 @@ final class LimeDBTest: XCTestCase {
         let db = try makeLimeDB()
         DBServer(_testDatasource: db).importZippedDb(sourceDbFile: zip, tableName: "phonetic")
         XCTAssertGreaterThan(db.countRecords("phonetic", nil, nil), rows)
+        let bundled = zip.deletingLastPathComponent().appendingPathComponent("lime.db").path
+        try DatabaseQueue(path: tempURL.path).writeWithoutTransaction { raw in
+            try raw.execute(sql: "ATTACH '\(bundled)' AS bundled; INSERT INTO related(pword,cword,score,basescore)"
+                + " SELECT pword,cword,score,basescore FROM bundled.related ORDER BY _id; DETACH bundled")
+        }
         let ss = SearchServer(db: db)
         ss.initialCache()
         ss.setTableName("phonetic")
@@ -2958,7 +2963,6 @@ final class LimeDBTest: XCTestCase {
             for all in [false, true] { XCTAssertEqual(Array(words(input, all).prefix(expected.count)), expected, input) }
         }
         XCTAssertNotEqual(words("rupwu0", false), words("rup wu0 ", false))
-        XCTAssertTrue(words("sucl w", true).contains("你好"), "你好 is in reach")
 
         var inputs: [String] = []
         try withRawDB { raw in

@@ -420,6 +420,8 @@ final class LDQPHostUITest: XCTestCase {
     func testSpaceKeepsRuntimePhrase() throws {
         for fast in [false, true] {
             try importDictionary("phonetic.zip", rows: 30000, smart: true)
+            try execute("INSERT INTO related(pword,cword,score,basescore) VALUES('公','開',0,204),('開','賽',0,141),('公','開賽',0,85),"
+                + "('行','員',0,96),('飛','行員',0,66)")
             startSession()
             for (input, word, learned) in [("sucl", "你好", "sucl"), ("eji6cj84", "國華", "ejicj8")] {
                 let before = text()

@@ -423,8 +423,11 @@ public class LDQPHostTest {
                 tapKey(LIMEService.KEYCODE_SWITCH_TO_IM_MODE);
                 settle();
             }
-            String before = text();
-            type("wu0");
+            // Back closes the candidates but leaves the keys in the field until the next key.
+            String before = exit.equals("back") ? "你" : text();
+            tapKey('w');
+            waitFor("key w after " + exit, () -> (before + "w").equals(text()));
+            type("u0");
             pick("天");
             assertEquals(exit, before + "天", text());
             endInput();
@@ -597,6 +600,9 @@ public class LDQPHostTest {
         configure("phonetic", true);
         for (boolean fast : new boolean[]{false, true}) {
             importDictionary("phonetic.zip", 30000);
+            for (Object[] row : new Object[][]{{"公", "開", 204}, {"開", "賽", 141}, {"公", "開賽", 85}, {"行", "員", 96}, {"飛", "行員", 66}}) {
+                db.execSQL("INSERT INTO related(pword,cword,score,basescore) VALUES(?,?,0,?)", row);
+            }
             startSession();
             for (String[] input : new String[][]{{"sucl", "你好", "sucl"}, {"eji6cj84", "國華", "ejicj8"}}) {
                 String before = text();
@@ -670,21 +676,22 @@ public class LDQPHostTest {
         configure("phonetic", false);
         importDictionary();
         startSession();
-        type("56j4");
-        reveal("植");
+        type("su3cl3");
+        // One swipe away: the old scroll position is still inside the next list.
+        reveal("柅");
         assertTrue("the strip did not scroll", onMain(() -> candidateView().getScrollX()) > 0);
-        pick("植");
-        assertEquals("植j4", text());
+        pick("柅");
+        assertEquals("柅cl3", text());
         String first = candidates().get(0);
         // Index 0 is the typed code.
         assertEquals("highlighted candidate", 1, (int) get(candidateView(), CandidateView.class, "mSelectedIndex", Integer.class));
         tapKey('\n');
-        waitFor("Enter", () -> !text().endsWith("j4"));
-        assertEquals("植" + first, text());
+        waitFor("Enter", () -> !text().endsWith("cl3"));
+        assertEquals("柅" + first, text());
         endInput();
-        waitForScore("j4", first, 1);
+        waitForScore("cl3", first, 1);
         List<String> scored = new ArrayList<>();
-        try (Cursor cursor = db.rawQuery("SELECT word FROM phonetic WHERE score > 0 AND length(word) = 1", null)) {
+        try (Cursor cursor = db.rawQuery("SELECT DISTINCT word FROM phonetic WHERE score > 0 AND length(word) = 1", null)) {
             while (cursor.moveToNext()) scored.add(cursor.getString(0));
         }
         assertEquals(Collections.singletonList(first), scored);
