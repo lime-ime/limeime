@@ -1094,6 +1094,24 @@ public class DataSafetyTest {
         assertUserDataComplete();
     }
 
+    /** Another app opens a file with LIME, and the user chooses the input method in a dialog. */
+    @Test
+    public void task_fileOfAnotherAppIsImportedInTheBackground() throws Exception {
+        File good = zip("good.limedb", "custom.db", goodMappingDatabase());
+        controller.setFileToImport(good);
+        datasource.holdDBConnection(); // On the main thread the import would fail at once.
+        try {
+            onMain(() -> controller.onImportDialogImSelected(TABLE, false));
+            SystemClock.sleep(300);
+            assertTrue(DataTask.isRunning());
+        } finally {
+            datasource.unHoldDBConnection();
+            waitForTask();
+        }
+        assertNoError();
+        assertTrue("the new table: " + words(), words().toString().contains("新"));
+    }
+
     @Test
     public void task_failedResetSaysWhy() throws Exception {
         File blocker = new File(liveFile().getPath() + ".default_tmp/x");

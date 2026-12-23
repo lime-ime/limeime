@@ -136,8 +136,9 @@ file as `lime.db.damaged` beside it. A busy database, or one that cannot be read
 ## One Task at a Time (Android)
 
 An import, restore, reset or backup is a `DataTask`. In the whole app only one runs, a second one is refused with a
-message. Restore, reset and all imports from the install page run in the background and belong to no screen: they go
-on when the user turns the phone or leaves the page, and the next screen shows the progress and the result.
+message. Restore, reset and all imports, also of a file that another app opens with LIME, run in the background and
+belong to no screen: they go on when the user turns the phone or leaves the page, and the next screen shows the
+progress and the result.
 
 ## Alignment Plan
 

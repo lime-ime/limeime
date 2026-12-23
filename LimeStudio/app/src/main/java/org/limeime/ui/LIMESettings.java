@@ -242,7 +242,8 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         }
         // Don't process intent in onCreate during tests to avoid blocking startActivitySync()
         if (!isRunningInTestMode()) {
-            intentHandler.processIntent(getIntent());
+            // After a turn of the phone the dialog of the import is still there, or the import runs already.
+            if (savedInstanceState == null) intentHandler.processIntent(getIntent());
             showDamageNotice();
         }
 

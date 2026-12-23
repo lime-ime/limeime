@@ -135,11 +135,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
             handleError(settingsView, "No file selected for import", null);
             return;
         }
-        if (isZippedImportFile(fileToImport.getName())) {
-            importZippedDb(fileToImport, tableName, restoreUserRecords);
-        } else {
-            importTxtTable(fileToImport, tableName, restoreUserRecords);
-        }
+        File file = fileToImport;
+        startImport(() -> file, tableName, restoreUserRecords, !isZippedImportFile(file.getName()), () -> { });
     }
 
     public static boolean isZippedImportFile(String fileName) {
@@ -413,12 +410,17 @@ public class SetupImController extends BaseController implements ImportDialog.On
     /** Copies the chosen file and imports it, in the background. */
     public void startImport(Uri uri, Supplier<String> name, String tableName, boolean restoreUserRecords,
                             boolean isText, Runnable onSuccess) {
+        startImport(() -> copyChosenFile(uri, name.get()), tableName, restoreUserRecords, isText, onSuccess);
+    }
+
+    protected void startImport(Supplier<File> source, String tableName, boolean restoreUserRecords,
+                               boolean isText, Runnable onSuccess) {
         DataTask task = begin(isText ? R.string.setup_im_import_standard : R.string.setup_im_dialog_import_confirm_title);
         if (task == null) return;
         new Thread(() -> {
             boolean goesOn = false;
             try {
-                File file = copyChosenFile(uri, name.get());
+                File file = source.get();
                 if (file == null) return;
                 if (isText) {
                     importTextFile(task, file, tableName, restoreUserRecords, onSuccess);

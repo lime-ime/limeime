@@ -129,16 +129,9 @@ public class SetupImControllerFlowsTest {
         }
 
         @Override
-        public boolean importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
-            lastMode = "db";
-            lastTableName = tableName;
-            lastRestoreUserRecords = restoreUserRecords;
-            return true;
-        }
-
-        @Override
-        public void importTxtTable(File file, String tableName, boolean restoreUserRecords) {
-            lastMode = "txt";
+        protected void startImport(androidx.core.util.Supplier<File> source, String tableName,
+                                   boolean restoreUserRecords, boolean isText, Runnable onSuccess) {
+            lastMode = isText ? "txt" : "db";
             lastTableName = tableName;
             lastRestoreUserRecords = restoreUserRecords;
         }

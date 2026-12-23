@@ -45,8 +45,10 @@ import org.limeime.data.ImConfig;
 import org.limeime.global.LIME;
 import org.limeime.R;
 import org.limeime.ui.controller.ManageImController;
+import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.LIMESettings;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -167,6 +169,11 @@ public class ImportDialog extends DialogFragment {
         activity = getActivity();
 		if (activity instanceof LIMESettings) {
 			manageImController = ((LIMESettings) activity).getManageImController();
+			if (listener == null && importMode == IMPORT_MODE_FILE) { // The user turned the phone.
+				SetupImController controller = ((LIMESettings) activity).getSetupImController();
+				controller.setFileToImport(new File(filePath));
+				listener = controller;
+			}
 		}
 		getDialog().getWindow().setTitle(getResources().getString(R.string.import_dialog_title));
 
