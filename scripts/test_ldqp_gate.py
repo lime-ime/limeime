@@ -2,6 +2,7 @@
 """The LD/QP gate must fail closed. Run: python3 scripts/test_ldqp_gate.py"""
 import io
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -87,6 +88,30 @@ class GateTest(unittest.TestCase):
         with mock.patch.object(gate, "check"), redirect_stdout(io.StringIO()):
             self.assertIn("status 1", gate.run_and_check("android-unit", [], ["false"]))
             self.assertIsNone(gate.run_and_check("android-unit", [], ["true"]))
+
+    def test_xcode_results_are_printed_and_the_log_is_complete(self):
+        lines = ["Test Case '-[T.A one]' started.", "    t = 1.00s Tap",
+                 "/x/A.swift:3: error: -[T.A one] : XCTAssertEqual failed", "Test Case '-[T.A one]' failed (2.0 seconds)."]
+        log = self.folder / "tests.log"
+        for status in (0, 65):
+            command = ["sh", "-c", 'printf "%s\\n" "$@"; exit ' + str(status), "sh", *lines]
+            printed = io.StringIO()
+            with self.subTest(status), mock.patch.object(gate, "check"), redirect_stdout(printed):
+                problem = gate.run_and_check("ios-host", [], command, log=log)
+                self.assertEqual(problem, f"ios-host: the test command failed with status {status}" if status else None)
+            self.assertEqual(printed.getvalue().splitlines()[-2:], lines[2:])
+            self.assertEqual(log.read_text().splitlines(), lines)
+
+    def test_a_stop_request_ends_the_test_command(self):
+        def stop(*_):
+            raise SystemExit(143)
+        before = gate.signal.signal(gate.signal.SIGALRM, stop)
+        self.addCleanup(gate.signal.signal, gate.signal.SIGALRM, before)
+        start = time.monotonic()
+        gate.signal.setitimer(gate.signal.ITIMER_REAL, 0.5)
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            gate.run_xcode_tests("sleep", "20", log=self.folder / "tests.log")
+        self.assertLess(time.monotonic() - start, 10)
 
 
 if __name__ == "__main__":

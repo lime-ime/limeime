@@ -13,11 +13,13 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -26,6 +28,7 @@ REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
 SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
 CLIENT = "org.limeime.ldqphost"
 KEYBOARD = "org.limeime.keyboard"
+XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[")
 
 
 class GateError(Exception):
@@ -107,16 +110,41 @@ def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, **options)
 
 
+def run_xcode_tests(*command, log):
+    """The complete output goes to the log file. The result of each test is also printed when it ends."""
+    print("+", " ".join(map(str, command)), flush=True)
+    # Not a pipe: a helper process that outlives xcodebuild would keep it open.
+    with log.open("w") as file, log.open(encoding="utf-8", errors="replace") as reader, \
+            subprocess.Popen([str(part) for part in command], stdout=file) as process:
+        try:
+            rest, ended = "", False
+            while not ended:
+                ended = process.poll() is not None
+                *lines, rest = (rest + reader.read()).split("\n")
+                for line in filter(XCODE_RESULT.match, lines):
+                    print(line, flush=True)
+                if not ended:
+                    time.sleep(0.5)
+        except BaseException:
+            process.kill()  # Like subprocess.run, so that a stop request does not wait for the tests.
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+
+
 def output(*command):
     return subprocess.run([str(part) for part in command], check=True, text=True,
                           stdout=subprocess.PIPE).stdout.strip()
 
 
-def run_and_check(suite, reports, command, **options):
+def run_and_check(suite, reports, command, log=None):
     """Reports even when the test command failed, so that the log names the broken tests."""
     failure = None
     try:
-        run(*command, **options)
+        if log:
+            run_xcode_tests(*command, log=log)
+        else:
+            run(*command)
     except subprocess.CalledProcessError as error:
         failure = f"{suite}: the test command failed with status {error.returncode}"
     try:
@@ -197,7 +225,7 @@ def ios(args):
             result = out / f"{suite}.xcresult"
             problems.append(run_and_check(suite, [result],
                                           xcodebuild("test-without-building", scheme, "-resultBundlePath", result, *only),
-                                          stdout=(out / f"{suite}.log").open("w")))
+                                          log=out / f"{suite}.log"))
     finally:
         # Only the device that this run created, also after a failure or a signal.
         if device and not args.device:
