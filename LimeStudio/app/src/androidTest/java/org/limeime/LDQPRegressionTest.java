@@ -385,6 +385,17 @@ public class LDQPRegressionTest {
         assertEquals("注", last("ab"));
     }
 
+    /** Fifth review: the phrases of the old input method end with it. */
+    @Test(timeout = 10000)
+    public void tableSwitchDropsRuntimePhrases() throws Exception {
+        db.rows.put("phonetic:su", Collections.singletonList(row("你", "su3", 43541)));
+        search("su");
+        server.setTableName("phonetic", false, false);
+        assertFalse("the same table keeps them", ((List<?>) field("suggestionLoL").get(null)).isEmpty());
+        server.setTableName("cj", false, false);
+        assertTrue(((List<?>) field("suggestionLoL").get(null)).isEmpty());
+    }
+
     /** Review 9: searches for the old input that end after the pick must not bring the old front back. */
     @Test(timeout = 10000)
     public void lateSearchDoesNotBringOldFrontBack() throws Exception {

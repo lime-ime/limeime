@@ -71,6 +71,8 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | S4 | A search during a cache reset could keep old rows | `testLDResetDuringSearchDropsItsRows` | `resetDuringSearchDropsItsRows` |
 | T1 | A space that is no first tone changed the list: `56 j4` began with 列, `ej/ru` and a space with 功績, `su` and a space with 農業 | Host `testFastSpacesPickHighlightedCandidate`, `testDictionarySpaceThatIsNoToneKeepsTheList` | Host `fastSpacesPickHighlightedCandidate`, `spaceThatIsNoToneKeepsTheList` |
 | U1 | With smart input a space that is no first tone changed the phrase that LIME builds: `sucl` gave 你蒿, `eji6cj84` gave 國和阿 | Host `testSpaceKeepsRuntimePhrase`, `testDictionarySpaceKeepsTheRuntimePhrase` | Host `spaceKeepsRuntimePhrase`, `spaceKeepsTheRuntimePhrase` |
+| U2 | A first tone in the phrase that LIME builds: `wk4fm` and a space gave 特去, `w9 vu84` gave 大下. The released code has both right, a first fix of U1 broke them | Host `testSpaceKeepsRuntimePhrase`, `testDictionaryFirstToneBuildsTheRuntimePhrase` | Host `spaceKeepsRuntimePhrase`, `firstToneBuildsTheRuntimePhrase` |
+| U3 | The phrases of the old input method could survive a change of the method | Not affected | `tableSwitchDropsRuntimePhrases` |
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch` | Not affected: the methods are synchronized |
 
@@ -92,7 +94,8 @@ first tone:
   `su` has none, so `su` and a space keeps 你 first.
 - After several syllables it is the first tone only if every earlier syllable has a typed tone or a space, and a phrase
   has it there: `rup wu0` and a space. Input without tones keeps its list: `ej/ru` and a space keeps 攻擊 first.
-- The phrase that LIME builds with smart input follows the same decision.
+- The phrase that LIME builds with smart input follows the same decision, with one difference: a character with the
+  first tone is enough, because the table can have no phrases. `wk4fm` and a space builds 特區.
 - Between two syllables that would join without it, it always stays: `5 ul4` is 只要, `5ul4` is one syllable.
 
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.

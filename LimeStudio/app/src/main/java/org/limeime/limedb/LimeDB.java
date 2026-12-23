@@ -2072,7 +2072,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     boolean tonesRemoved = false;
                     if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
                         String keys = code.trim();
-                        code = withoutPickingSpace(code);
+                        code = withoutPickingSpace(code, true);
                         tonesRemoved = !code.trim().equals(keys);
                     }
                     final String typed = code;
@@ -2185,12 +2185,15 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return code.substring(0, end);
     }
 
-    /** The typed keys that say something: the lookup and the runtime phrase use the same ones. */
+    /**
+     * The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
+     * with the first tone is enough. Every other decision is the one of the lookup.
+     */
     public String searchKeys(String typed) {
         if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
         String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
         if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = withoutPickingSpace(standard);
+        String kept = withoutPickingSpace(standard, false);
         StringBuilder keys = new StringBuilder();
         for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
             if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));
@@ -2204,7 +2207,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
      * A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
      */
-    private String withoutPickingSpace(String code) {
+    private String withoutPickingSpace(String code, boolean needsPhrase) {
         if (code.indexOf(' ') < 0) return code;
         StringBuilder kept = new StringBuilder();
         boolean tonesTyped = true;
@@ -2224,7 +2227,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             String keys = syllable.substring(0, syllable.length() - 1), next = rest.replaceAll("^ +", "");
             boolean firstTone = firstSyllable(keys + next).replaceAll("[3467 ]+$", "").length() > keys.length();
             if (!firstTone && tonesTyped) {
-                if (kept.length() == 0) {
+                if (kept.length() == 0 || !needsPhrase) {
                     firstTone = !lookUp("where " + FIELD_CODE + " = ? and length(word) = 1 limit 1", keys).isEmpty();
                 } else {
                     List<String> syllables = new ArrayList<>();

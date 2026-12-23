@@ -351,6 +351,25 @@ final class SearchServer {
     private func makeRunTimeSuggestion(typed: String, code: String, completeCodeResultList: [Mapping]) {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
+        extendChains(typed: typed, code: code, completeCodeResultList: completeCodeResultList)
+    }
+
+    /// Must be called with suggestionLock held.
+    private func extendChains(typed: String, code: String, completeCodeResultList: [Mapping]) {
+        // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
+        var start = Substring(code)
+        while start.last == " " { start.removeLast() }
+        while let key = start.last, key != " " { start.removeLast() }
+        if !start.isEmpty, suggestionLoL.allSatisfy({ $0.allSatisfy { $0.code.count < start.count } }),
+           db.searchKeys(String(start)).hasSuffix(" ") {
+            var typedStart = "", rest = start
+            for key in typed where !rest.isEmpty {
+                typedStart.append(key)
+                if key == rest.first { rest = rest.dropFirst() }
+            }
+            extendChains(typed: typedStart, code: String(start),
+                         completeCodeResultList: getMappingByCodeFromCacheOrDB(String(start), getAllRecords: false))
+        }
         // Only such a space came or went, so the phrases stay.
         let sameKeys = code == lastCode && typed != lastTyped && !suggestionLoL.isEmpty
         lastTyped = typed
@@ -477,8 +496,11 @@ final class SearchServer {
                     guard pCode.count < code.count,
                           code.hasPrefix(pCode) else { continue }
 
-                    // A space is a tone, not one of the keys of a syllable. At the start it belongs to the word before.
-                    let remainingCode = String(code.dropFirst(pCode.count).drop { $0 == " " })
+                    let rest = code.dropFirst(pCode.count)
+                    // A first tone here belongs to the word before, so only the chain that has it goes on.
+                    if rest.first == " ", db.searchKeys(pCode + " ").hasSuffix(" ") { continue }
+                    // A space is not one of the keys of a syllable.
+                    let remainingCode = String(rest.drop { $0 == " " })
                     let remainingLength = remainingCode.trimmingCharacters(in: .whitespaces).count
                     guard remainingLength > 0, remainingLength <= maxCodeLength else { continue }
                     let resultList = getMappingByCodeFromCacheOrDB(remainingCode, getAllRecords: false)

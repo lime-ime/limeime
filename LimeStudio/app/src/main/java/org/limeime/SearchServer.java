@@ -238,7 +238,8 @@ public class SearchServer {
             Log.e(TAG, "setTableName(): Invalid table name: " + table);
             throw new IllegalArgumentException("Invalid table name: " + table);
         }
-        if (!table.equals(tablename)) endPhrasesOfTable(tablename);
+        boolean changed = !table.equals(tablename);
+        if (changed) endPhrasesOfTable(tablename);
         // A query that sees the new database table under the old name must not keep its result.
         synchronized (CACHE_LOCK) {
             tableSwitches++;
@@ -252,6 +253,7 @@ public class SearchServer {
                 cacheGeneration++;
             }
         }
+        if (changed && suggestionLoL != null) clearRunTimeSuggestion(false);
         hasNumberMapping = numberMapping;
         hasSymbolMapping = symbolMapping;
 
@@ -501,6 +503,17 @@ public class SearchServer {
 
     /** The chains use {@code code}, the keys without the spaces that are no first tone. A phrase carries the typed keys. */
     private synchronized void makeRunTimeSuggestion(String typed, String code, List<Mapping> completeCodeResultList) {
+        // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
+        int end = code.replaceAll(" +$", "").lastIndexOf(' ') + 1;
+        if (end > 0 && suggestionLoL != null
+                && suggestionLoL.stream().allMatch(chain -> chain.stream().allMatch(p -> p.second.length() < end))) {
+            String start = code.substring(0, end);
+            if (dbadapter.searchKeys(start).endsWith(" ")) {
+                int typedEnd = 0;
+                for (int i = 0; i < end; typedEnd++) if (typed.charAt(typedEnd) == start.charAt(i)) i++;
+                makeRunTimeSuggestion(typed.substring(0, typedEnd), start, getMappingByCodeFromCacheOrDB(start, false));
+            }
+        }
         // Only such a space came or went, so the phrases stay.
         boolean sameKeys = code.equals(lastCode) && !typed.equals(lastTyped) && suggestionLoL != null && !suggestionLoL.isEmpty();
         lastTyped = typed;
@@ -656,8 +669,11 @@ public class SearchServer {
                     for (Pair<Mapping, String> p : suggestionList) {
                         String pCode = p.second;
                         if (pCode.length() < code.length() && code.startsWith(pCode)) {
-                            // A space is a tone, not one of the keys of a syllable. At the start it belongs to the word before.
-                            String remainingCode = code.substring(pCode.length()).replaceAll("^ +", "");
+                            String remainingCode = code.substring(pCode.length());
+                            // A first tone here belongs to the word before, so only the chain that has it goes on.
+                            if (remainingCode.startsWith(" ") && dbadapter.searchKeys(pCode + " ").endsWith(" ")) continue;
+                            // A space is not one of the keys of a syllable.
+                            remainingCode = remainingCode.replaceAll("^ +", "");
                             int remainingLength = remainingCode.trim().length();
                             if (remainingLength == 0 || remainingLength > maxCodeLength) continue;
                             if (DEBUG || dumpRunTimeSuggestion)

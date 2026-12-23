@@ -288,15 +288,43 @@ public class LDQPDictionaryTest {
     /** Fourth review: a space that is no first tone keeps the phrase that LIME builds with smart input. */
     @Test(timeout = 120000)
     public void spaceKeepsTheRuntimePhrase() throws Exception {
-        checkRuntimePhrases("suclcl", "你好好", "ej/ru", "攻擊", "rup wu0", "今天", "su3cl3wu0", "你好天");
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        File small = new File(context.getCacheDir(), "ldqp-dictionary-small.db");
+        withServer(server -> checkRuntimePhrases(server, "suclcl", "你好好", "ej/ru", "攻擊", "rup wu0", "今天", "su3cl3wu0", "你好天"));
+        withStandardTable(server -> checkRuntimePhrases(server, "sucl", "你好", "eji6cj84", "國華", "1j4nj04", "不算", "su3cl3", "你好", "su3 cl3", "你好"));
+    }
+
+    /** Fifth review: a space that is a first tone belongs to its own character, also if fast typing skips its search. */
+    @Test(timeout = 120000)
+    public void firstToneBuildsTheRuntimePhrase() throws Exception {
+        withStandardTable(server -> {
+            for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}, {"rup wu0 ", "今天"}}) {
+                List<Mapping> slow = typeKeys(server, input[0], "");
+                assertEquals(input[0], input[1], slow.get(0).getWord());
+                assertEquals(input[0] + " is taken", input[0].length(), PhraseLearning.consumed(slow.get(0).getCode(), input[0]));
+                server.initialCache();
+                List<Mapping> fast = null;
+                for (int end = 1; end <= input[0].length(); end++) {
+                    if (end < input[0].length() && input[0].charAt(end - 1) == ' ') continue;
+                    fast = server.getMappingByCode(input[0].substring(0, end), true, false);
+                }
+                assertEquals(input[0] + " typed fast", words(slow), words(fast.subList(1, fast.size())));
+            }
+            assertEquals("space and Backspace", "特去", typeKeys(server, "wk4fm", "").get(0).getWord());
+            typeKeys(server, "wk4fm ", "wk4fm");
+            assertEquals("space and Backspace", "特去", typeKeys(server, "wk4fm", "wk4f").get(0).getWord());
+        });
+    }
+
+    private interface ServerTest { void run(SearchServer server) throws Exception; }
+
+    /** Database/phonetic.zip has no phrases. */
+    private static void withStandardTable(ServerTest test) throws Exception {
+        File small = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir(), "ldqp-dictionary-small.db");
         unzipDictionary("phonetic.zip", small);
         sql.execSQL("ATTACH DATABASE '" + small.getPath() + "' AS small");
         sql.execSQL("DROP VIEW temp.phonetic");
         sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM small.phonetic");
         try {
-            checkRuntimePhrases("sucl", "你好", "eji6cj84", "國華", "1j4nj04", "不算", "su3cl3", "你好", "su3 cl3", "你好");
+            withServer(test);
         } finally {
             sql.execSQL("DROP VIEW temp.phonetic");
             sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM dictionary.phonetic");
@@ -305,7 +333,8 @@ public class LDQPDictionaryTest {
         }
     }
 
-    private static void checkRuntimePhrases(String... inputs) throws Exception {
+    /** A search server with smart input on the table of this test. */
+    private static void withServer(ServerTest test) throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Field adapter = SearchServer.class.getDeclaredField("dbadapter");
         adapter.setAccessible(true);
@@ -317,29 +346,33 @@ public class LDQPDictionaryTest {
         try {
             server.setTableName("cj", false, false);
             server.setTableName("phonetic", false, false);
-            for (int i = 0; i < inputs.length; i += 2) {
-                String input = inputs[i], phrase = inputs[i + 1];
-                List<String> plain = words(typeKeys(server, input, ""));
-                assertEquals(input, phrase, plain.get(0));
-                assertEquals(input + " and a space", plain, words(typeKeys(server, input + " ", input)));
-                assertEquals(input + " after Backspace", plain, words(typeKeys(server, input, input.substring(0, input.length() - 1))));
-                assertEquals(input + " after Backspace and a space", plain, words(typeKeys(server, input + " ", input)));
-                List<String> next = words(typeKeys(server, input + "w", input));
-                typeKeys(server, input + " ", "");
-                assertEquals(input + ", a space and w", next, words(typeKeys(server, input + " w", input + " ")));
-                // Fast typing skips the search for the input without the space.
-                typeKeys(server, input.substring(0, input.length() - 1), "");
-                List<Mapping> fast = server.getMappingByCode(input + " ", true, false);
-                assertEquals(input + " and a fast space", plain, words(fast.subList(1, fast.size())));
-                // The phrase takes its keys, and a key after them stays.
-                String code = fast.get(1).getCode();
-                assertFalse(input, PhraseLearning.hasRemainder(input + " ", PhraseLearning.consumed(code, input + " ")));
-                assertEquals(input, "w", (input + " w").substring(PhraseLearning.consumed(code, input + " w")).trim());
-            }
+            test.run(server);
         } finally {
             server.initialCache();
             adapter.set(null, original);
             assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
+        }
+    }
+
+    private static void checkRuntimePhrases(SearchServer server, String... inputs) throws Exception {
+        for (int i = 0; i < inputs.length; i += 2) {
+            String input = inputs[i], phrase = inputs[i + 1];
+            List<String> plain = words(typeKeys(server, input, ""));
+            assertEquals(input, phrase, plain.get(0));
+            assertEquals(input + " and a space", plain, words(typeKeys(server, input + " ", input)));
+            assertEquals(input + " after Backspace", plain, words(typeKeys(server, input, input.substring(0, input.length() - 1))));
+            assertEquals(input + " after Backspace and a space", plain, words(typeKeys(server, input + " ", input)));
+            List<String> next = words(typeKeys(server, input + "w", input));
+            typeKeys(server, input + " ", "");
+            assertEquals(input + ", a space and w", next, words(typeKeys(server, input + " w", input + " ")));
+            // Fast typing skips the search for the input without the space.
+            typeKeys(server, input.substring(0, input.length() - 1), "");
+            List<Mapping> fast = server.getMappingByCode(input + " ", true, false);
+            assertEquals(input + " and a fast space", plain, words(fast.subList(1, fast.size())));
+            // The phrase takes its keys, and a key after them stays.
+            String code = fast.get(1).getCode();
+            assertFalse(input, PhraseLearning.hasRemainder(input + " ", PhraseLearning.consumed(code, input + " ")));
+            assertEquals(input, "w", (input + " w").substring(PhraseLearning.consumed(code, input + " w")).trim());
         }
     }
 
