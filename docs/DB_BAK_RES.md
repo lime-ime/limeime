@@ -80,7 +80,7 @@ lime.db-journal
 shared_prefs.bak
 ```
 
-Both apps restore this layout, because they search for `lime.db` by the last path component.
+Both apps restore this layout too.
 
 On iOS the keyboard has the current data, so it makes the backup. It first applies the changes that wait in the app, for
 example a restore. If it cannot, the user sees an error and there is no backup file. The list of input methods in the
@@ -97,14 +97,11 @@ databases/lime.db
 lime.db
 ```
 
-Recommended behavior:
+The same two forms are accepted for `lime.db-journal`. `shared_prefs.bak` and `preferences/lime_prefs.json` have only
+this one name. LIME for Android wrote all names with a slash at the start from 2015 to 2025 (`/databases/lime.db`), so
+one slash at the start is ignored.
 
-| Platform | Restore rule |
-|---|---|
-| Android | Search the archive for a file whose last path component is `lime.db`, then restore it to `ctx.getDatabasePath("lime.db")`. Keep support for `shared_prefs.bak` at the archive root. |
-| iOS | Continue searching by last path component `lime.db`, then restore into the app group database path. |
-
-This allows Android to restore iOS backups that contain bare `lime.db`.
+An archive without an accepted `lime.db` is refused.
 
 ## A Restore Never Loses The Present Data
 
@@ -118,18 +115,30 @@ Both apps work in this order:
    in one step, so there is always one complete `lime.db`.
 
 If a step fails, `lime.db` is unchanged, the temporary files are deleted and the user sees an error. "回復原始設定"
-replaces the file in the same way.
+replaces the file in the same way. If LIME is stopped, the next start deletes the temporary files. LIME deletes only
+files with names that it gives itself.
 
-If the live `lime.db` on Android is damaged when LIME starts, LIME moves it to `no_backup/lime.db.damaged` and starts with
-the default database. There is never more than one such file. LIME must never use Android's default error handler for a
-database: it deletes `lime.db`, also if only an attached import file is damaged.
+On iOS, the restored copy gets a new `epoch_uuid` before it is put in place. The keyboard takes over the whole database
+when it sees a new one. If the app is stopped or the disk is full before the database is published to the keyboard, the
+app publishes it at the next start, when it goes to the background, and before a backup.
+
+## A Damaged Database
+
+On Android, if the live `lime.db` is damaged or cut off when LIME starts, LIME moves it to `no_backup/lime.db.damaged`,
+starts with the default database and shows a message in the settings. This first file always stays, because it has the
+words of the user. A later damaged file goes to `no_backup/lime.db.damaged2`, where only the newest one is kept. LIME must
+never use Android's default error handler for a database: it deletes `lime.db`, also if only an attached import file is
+damaged.
+
+On iOS, the keyboard makes its database again from the one of the app if it is really damaged. It keeps the first damaged
+file as `lime.db.damaged` beside it. A busy database, or one that cannot be read at the moment, is never replaced.
 
 ## Alignment Plan
 
 1. Keep `.limedb` exports as bare `<tableName>.db` entries on both platforms.
 2. Change iOS full backup export to use `databases/lime.db` and `databases/lime.db-journal`.
 3. Keep iOS restore tolerant of both `lime.db` and `databases/lime.db`.
-4. Done: Android restore searches for `lime.db` by last path component and restores it into the Android database folder.
+4. Done: Android restore accepts bare `lime.db` and restores it into the Android database folder.
 5. Add regression tests for:
    - Android restore of `databases/lime.db`.
    - Android restore of bare `lime.db`.

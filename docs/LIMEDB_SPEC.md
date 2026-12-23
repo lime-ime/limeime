@@ -151,6 +151,11 @@ For a single input-method import:
 7. Do not import `keyboard`.
 8. Reset runtime search/cache state after import.
 
+If the user keeps the learned words, they are part of the same transaction: words with `score` above 0 are saved in
+`<tableName>_user`, and after the import they are put back with their scores. The same table keeps the words of an input
+method that was removed with "刪除時備份已學習記錄". A saved copy is deleted only after its words are back in the table. If
+there is already a saved copy, both are joined.
+
 For a related-phrase import:
 
 1. Unzip the `.limedb`.
@@ -173,6 +178,10 @@ another scale than the one before it, so:
 
 `res/raw/related_released.bin` has the numbers of the table that LIME released since 2015. It must stay in the app when
 `lime.db` gets a new table.
+
+### Known limits
+
+- The supplied table has 12 pairs two times, with different numbers. An import leaves one row of each.
 
 ## Export Algorithm
 
@@ -212,6 +221,9 @@ Consumers should:
 ## Relationship To `.lime` / `.cin`
 
 `.lime` and `.cin` are text table formats. `.limedb` is a zipped SQLite format.
+
+**Known limit:** LIME cannot see that a text file is cut off, if at least one word is left. `.lime` has no mark for its end.
+A `.cin` should end with `%chardef end`, but real complete tables exist without this line, so LIME accepts them.
 
 Use `.lime` / `.cin` when a table should be human-readable or editable as text. Use `.limedb` when preserving SQLite fields such as `score`, `basescore`, `code3r`, and related metadata matters.
 
