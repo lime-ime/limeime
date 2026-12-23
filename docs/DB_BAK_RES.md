@@ -133,6 +133,16 @@ damaged.
 On iOS, the keyboard makes its database again from the one of the app if it is really damaged. It keeps the first damaged
 file as `lime.db.damaged` beside it. A busy database, or one that cannot be read at the moment, is never replaced.
 
+### The Database of Another App
+
+LIME until 6.1.38 accepted the database of another app in a restore. LIME now looks at each start whether the tables are
+there that every version of LIME had, with the same check as in a restore. If not:
+
+- Android moves the file to `no_backup/lime.db.foreign` (then `.foreign2` and so on, all of them stay), starts with the
+  default database and shows the same message as for a damaged one. The words were lost in the restore already.
+- On iOS, 6.1.38 could not publish such a database, so the last snapshot (`cold.limedb`) and the keyboard still have the
+  words. The app puts the snapshot back before it publishes anything, and keeps the other file as `lime.db.foreign`.
+
 ## One Task at a Time (Android)
 
 An import, restore, reset or backup is a `DataTask`. In the whole app only one runs, a second one is refused with a
