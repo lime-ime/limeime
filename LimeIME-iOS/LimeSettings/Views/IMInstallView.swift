@@ -428,7 +428,7 @@ struct IMInstallView: View {
                     }.value
                     statusMessage = "關聯字庫匯入完成"
                 } catch {
-                    statusMessage = "匯入失敗：\(error.localizedDescription)"
+                    statusMessage = "匯入失敗：\(DBServerError.forUser(error).localizedDescription)"
                 }
                 manageRelatedController.invalidate()
             } else if ext == "limedb" || ext == "zip" {

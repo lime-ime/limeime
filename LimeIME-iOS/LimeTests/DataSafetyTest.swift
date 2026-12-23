@@ -72,9 +72,29 @@ final class DataSafetyTest: XCTestCase {
         try await assertRestoreRefused(backup)
     }
 
+    func testFault1RestoreOfDamagedPackedDataKeepsTheOldData() async throws {
+        let backup = root.appendingPathComponent("packed.zip")
+        try server.backupDatabase(uri: backup)
+        var packed = try Data(contentsOf: backup)
+        packed.replaceSubrange(200..<2_200, with: noise(2_000))
+        try await assertRestoreRefused(file("packed-damaged.zip", packed))
+    }
+
     func testFault1RestoreOfCutOffZipKeepsTheOldData() async throws {
         let whole = try Data(contentsOf: zip("whole.zip", [("lime.db", try otherLimeDatabase())]))
         try await assertRestoreRefused(file("cut.zip", whole.prefix(whole.count / 2)))
+    }
+
+    func testErrorsOfTheZipLibraryAndOfAFullDiskHaveAClearText() {
+        let full = DBServerError.writeFailed.localizedDescription
+        let damaged = DBServerError.damagedArchive.localizedDescription
+        let noSpace = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+        XCTAssertEqual(DBServerError.forUser(Data.DataError.unwritableFile).localizedDescription, full)
+        XCTAssertEqual(DBServerError.forUser(noSpace).localizedDescription, full)
+        XCTAssertEqual(DBServerError.forUser(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))).localizedDescription, full)
+        XCTAssertEqual(DBServerError.forUser(Archive.ArchiveError.unreadableArchive).localizedDescription, damaged)
+        XCTAssertEqual(DBServerError.forUser(DBServerError.databaseBusy).localizedDescription,
+                       DBServerError.databaseBusy.localizedDescription)
     }
 
     func testFault2RestoreOfZipWithoutDatabaseKeepsTheOldData() async throws {
@@ -748,7 +768,7 @@ final class DataSafetyTest: XCTestCase {
         guard case .failure(let error) = result else {
             return XCTFail("the user must see an error, not a success", line: line)
         }
-        XCTAssertFalse(error.localizedDescription.isEmpty, line: line)
+        XCTAssertNotNil((error as? LocalizedError)?.errorDescription, "the user must see a text of LIME: \(error)", line: line)
     }
 
     private func assertUserDataComplete(line: UInt = #line) throws {

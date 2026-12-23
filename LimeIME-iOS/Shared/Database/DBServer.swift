@@ -1902,7 +1902,15 @@ final class DBServer {
 extension Archive {
     /// `extract` of the library returns the checksum, but does not compare it.
     func extractChecked(_ entry: Entry, to url: URL) throws {
-        guard try extract(entry, to: url) == entry.checksum else { throw DBServerError.damagedArchive }
+        let checksum: CRC32
+        do {
+            checksum = try extract(entry, to: url)
+        } catch let error where error is CocoaError || error is Data.DataError {
+            throw DBServerError.forUser(error)
+        } catch { // The error of damaged packed data is internal in the library.
+            throw DBServerError.damagedArchive
+        }
+        guard checksum == entry.checksum else { throw DBServerError.damagedArchive }
     }
 }
 
@@ -1932,6 +1940,20 @@ enum DBServerError: Error {
     case recordNotFound(String)
     case invalidStagingDatabase(String)
     case retryableEditorBaseline(String)
+}
+
+extension DBServerError {
+    /// The errors of the ZIP library and of a full disk have no text that helps the user.
+    static func forUser(_ error: Error) -> Error {
+        switch error {
+        case Data.DataError.unwritableFile, CocoaError.fileWriteOutOfSpace, POSIXError.ENOSPC:
+            return DBServerError.writeFailed
+        case is Data.DataError, is Archive.ArchiveError:
+            return DBServerError.damagedArchive
+        default:
+            return error
+        }
+    }
 }
 
 extension DBServerError: LocalizedError {
