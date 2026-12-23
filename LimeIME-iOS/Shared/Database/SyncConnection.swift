@@ -32,6 +32,10 @@ final class SyncDatabaseConnection {
         try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         var config = Configuration()
+        // A transaction that reads first and writes later does not wait for another writer:
+        // SQLite ends it at once with "database is locked". Taking the write lock at the start
+        // makes it wait for up to busy_timeout.
+        config.defaultTransactionKind = .immediate
         config.prepareDatabase { db in
             try db.execute(sql: "PRAGMA busy_timeout = \(busyTimeoutMilliseconds)")
         }
@@ -159,6 +163,8 @@ final class SyncMetaStore {
     }
 
     private func ensureTable() throws {
+        // Only opening the store must not wait for another writer.
+        guard try !connection.read({ try $0.tableExists("sync_meta") }) else { return }
         try connection.write { db in
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS sync_meta (
