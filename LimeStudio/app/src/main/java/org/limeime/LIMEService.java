@@ -1869,6 +1869,13 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "commitTyped()");
         if (selectedCandidate == null) return;
+        // Fast typing can pick from the list of an older input. The typed keys are then the whole present input.
+        if (!mEnglishOnly && selectedCandidate.isComposingCodeRecord() && mComposing.length() > 0
+                && !mComposing.toString().equals(selectedCandidate.getWord())) {
+            selectedCandidate = new Mapping(selectedCandidate);
+            selectedCandidate.setCode(mComposing.toString());
+            selectedCandidate.setWord(mComposing.toString());
+        }
         try {
             if ((mComposing.length() > 0   //denotes composing just finished
                     || !selectedCandidate.isComposingCodeRecord()) // commit selected candidate if it is not the composing text. '15,6,4 Jeremy  (like related phrase or English suggestions)
