@@ -668,7 +668,6 @@ final class LimeDB {
         let word: String
         let score: Int
         let baseScore: Int
-        let code3r: String?
     }
 
     private struct StagedIMRow {
@@ -778,6 +777,11 @@ final class LimeDB {
         return EditorMutationResult(rowID: rowID, affectedRows: 1)
     }
 
+    /// Input without tones is searched with this code (column code3r of the phonetic table).
+    static func tonelessCode(_ code: String) -> String {
+        code.replacingOccurrences(of: "[3467 ]", with: "", options: .regularExpression)
+    }
+
     private func updateMapping(table: String, id: String, code: String, word: String, score: Int,
                                db: Database) throws -> EditorMutationResult {
         try validateMappingKey(table: table, code: code, word: word)
@@ -810,6 +814,11 @@ final class LimeDB {
                 SET score = ?
                 WHERE code = ? AND word = ? AND word IS NOT NULL
                 """, arguments: [score, code, word])
+        }
+
+        if table == "phonetic" {
+            try db.execute(sql: "UPDATE phonetic SET code3r = ? WHERE code = ? AND word = ?",
+                           arguments: [LimeDB.tonelessCode(code), code, word])
         }
 
         let revision = try bumpTableRevision(table, db: db)
@@ -937,13 +946,10 @@ final class LimeDB {
         try db.execute(sql: "DELETE FROM \(table)")
         for row in payload.rows {
             if table == "phonetic" {
-                let noTone = row.code3r ?? row.code.replacingOccurrences(of: "[3467 ]",
-                                                                          with: "",
-                                                                          options: .regularExpression)
                 try db.execute(sql: """
                     INSERT INTO \(table) (code, word, score, basescore, code3r)
                     VALUES (?, ?, ?, ?, ?)
-                    """, arguments: [row.code, row.word, row.score, row.baseScore, noTone])
+                    """, arguments: [row.code, row.word, row.score, row.baseScore, LimeDB.tonelessCode(row.code)])
             } else {
                 try db.execute(sql: """
                     INSERT INTO \(table) (code, word, score, basescore)
@@ -1017,9 +1023,8 @@ final class LimeDB {
             }
             let scoreExpr = columns.contains("score") ? "COALESCE(score, 0)" : "0"
             let baseScoreExpr = columns.contains("basescore") ? "COALESCE(basescore, 0)" : "0"
-            let code3rExpr = columns.contains("code3r") ? "code3r" : "NULL"
             let rows = try Row.fetchAll(db, sql: """
-                SELECT code, word, \(scoreExpr) AS score, \(baseScoreExpr) AS basescore, \(code3rExpr) AS code3r
+                SELECT code, word, \(scoreExpr) AS score, \(baseScoreExpr) AS basescore
                 FROM \(sourceTable)
                 WHERE code IS NOT NULL AND code <> ''
                   AND word IS NOT NULL AND word <> ''
@@ -1027,8 +1032,7 @@ final class LimeDB {
                 StagedMappingRow(code: $0["code"] as String? ?? "",
                                  word: $0["word"] as String? ?? "",
                                  score: $0["score"] as Int? ?? 0,
-                                 baseScore: $0["basescore"] as Int? ?? 0,
-                                 code3r: $0["code3r"] as String?)
+                                 baseScore: $0["basescore"] as Int? ?? 0)
             }
             guard !rows.isEmpty else { throw DBServerError.invalidStagingDatabase(table) }
 
