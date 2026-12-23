@@ -3607,14 +3607,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             if (tableNames != null && !tableNames.isEmpty()) {
                 for (String tableName : tableNames) {
                     // Copy table data to sourceDB.custom (backup format)
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_CUSTOM + " select * from " + tableName);
+                    copyRowsToAttachedTarget(tableName, LIME.DB_TABLE_CUSTOM, "");
                 }
                 
                 // Copy IM information for all tables
                 if (tableNames.size() == 1) {
                     // Single table: copy specific IM info
                     String tableName = tableNames.get(0);
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_IM + " select * from " + LIME.DB_TABLE_IM + " WHERE " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
+                    copyRowsToAttachedTarget(LIME.DB_TABLE_IM, LIME.DB_TABLE_IM, " WHERE " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
                     db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
                 } else {
                     // Multiple tables: copy all IM info for these tables
@@ -3624,13 +3624,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         whereClause.append("'").append(tableNames.get(i)).append("'");
                     }
                     whereClause.append(")");
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_IM + " select * from " + LIME.DB_TABLE_IM + " WHERE " + whereClause);
+                    copyRowsToAttachedTarget(LIME.DB_TABLE_IM, LIME.DB_TABLE_IM, " WHERE " + whereClause);
                 }
             }
 
             // Backup related table if requested
             if (includeRelated) {
-                db.execSQL("insert into sourceDB." + LIME.DB_TABLE_RELATED + " select * from " + LIME.DB_TABLE_RELATED);
+                copyRowsToAttachedTarget(LIME.DB_TABLE_RELATED, LIME.DB_TABLE_RELATED, "");
             }
 
             db.execSQL("detach database sourceDB");
@@ -3683,6 +3683,18 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
+     * Copies rows into the attached export file by the names of the columns. Their order is not the same
+     * in every database: a restored iOS backup has the two scores of {@code related} the other way round.
+     */
+    private void copyRowsToAttachedTarget(String source, String target, String where) {
+        Set<String> columns = LimeDatabaseFile.columns(db, "sourceDB", target);
+        columns.retainAll(LimeDatabaseFile.columns(db, source));
+        columns.remove(FIELD_ID);
+        String list = joinSqlList(new ArrayList<>(columns));
+        db.execSQL("insert into sourceDB." + target + " (" + list + ") select " + list + " from " + source + where);
+    }
+
+    /**
      * Imports database tables from a backup database file.
      * 
      * <p>This is the unified method for importing database backups. It can import:
@@ -3698,11 +3710,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * @param sourceFile The backup database file to import from
      * @param tableNames List of table names to import (null or empty for none)
-     * @param includeRelated If true, also import the related phrase table
+     * @param includeRelated If true, also import the related phrase table. Pairs that the user learned or
+     *                       added always stay.
      * @param overwriteExisting If true, the new data replaces the existing data
      * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDb(File sourceFile, List<String> tableNames, boolean includeRelated, boolean overwriteExisting) {
+        importDb(sourceFile, tableNames, includeRelated, overwriteExisting, !overwriteExisting);
+    }
+
+    private void importDb(File sourceFile, List<String> tableNames, boolean includeRelated,
+                          boolean overwriteExisting, boolean keepUnusedRelated) {
         // Validate table names and filter out invalid ones
         List<String> validTableNames = new ArrayList<>();
         if (tableNames != null) {
@@ -3746,16 +3764,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     importImRowsFromAttachedSource(validTableNames);
                 }
                 if (includeRelated) {
-                    if (overwriteExisting) {
-                        db.delete(LIME.DB_TABLE_RELATED, null, null);
-                    }
-                    db.execSQL("insert into " + LIME.DB_TABLE_RELATED + " select * from sourceDB." + LIME.DB_TABLE_RELATED);
+                    RelatedImport.run(db, mContext, keepUnusedRelated);
                 }
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
             }
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             throw new LimeFileException(R.string.error_import_db, "the import failed", e);
         } finally {
             if (attached) {
@@ -3890,24 +3905,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
-     * Imports related phrase data from a backup database file.
-     * 
-     * <p>This method:
-     * <ul>
-     *   <li>Deletes all existing related phrase records</li>
-     *   <li>Attaches the backup database</li>
-     *   <li>Copies all records from the backup</li>
-     *   <li>Detaches the backup database</li>
-     * </ul>
-     * 
-     * <p>The database connection is held during the operation.
-     * 
-     * @param sourcedbfile The backup database file to import from
-     * <p>This is a convenience wrapper for {@link #importDb(File, List, boolean, boolean)}
-     * with includeRelated=true and overwriteExisting=true.
+     * Imports the default related words into the present ones. Every present pair stays. A pair that is in
+     * both gets the number of the file and keeps its learned score.
+     *
+     * @param sourcedbfile A database with the default related words
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDbRelated(File sourcedbfile) {
-        importDb(sourcedbfile, null, true, true);
+        importDb(sourcedbfile, null, true, true, true);
     }
 
 

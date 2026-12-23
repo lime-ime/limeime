@@ -296,10 +296,8 @@ public class  DBServer {
 	}
 
 	/**
-	 * Imports a related database file into the related table.
-	 *
-	 * <p>This method acts as a convenience wrapper for {@link LimeDB#importDbRelated(File)}
-	 * to import related phrase data from a source database file.
+	 * Imports the default related words. See {@link LimeDB#importDbRelated(File)}. For a file of the user,
+	 * use {@link #importZippedDbRelated(File)}.
 	 *
 	 * @param sourcedb The source database file to import
 	 */
@@ -312,7 +310,7 @@ public class  DBServer {
 	 * 
 	 * <p>This method unzips the compressed database file and then imports it into
 	 * the related table. It handles the file operations (unzip) and delegates the
-	 * actual database import to {@link LimeDB#importDbRelated(File)}.
+	 * actual database import to {@link LimeDB#importDb(File, List, boolean, boolean)}.
 	 * 
 	 * <p>This method:
 	 * <ul>
@@ -325,7 +323,7 @@ public class  DBServer {
 	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDbRelated(File compressedSourceDB) {
-		importDbRelated(unzipSingleFile(compressedSourceDB));
+		datasource.importDb(unzipSingleFile(compressedSourceDB), null, true, true);
 	}
 
 	/**

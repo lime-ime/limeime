@@ -120,17 +120,26 @@ final class LimeDatabaseFile {
     /**
      * Before 2015 the scores had other names: score or base_score for the supplied number, and
      * user_score for the learned one.
+     *
+     * @return the SQL for the learned score and for the supplied number
      */
+    static String[] relatedScores(Set<String> columns) {
+        boolean score = columns.contains("score");
+        boolean userScore = columns.contains("user_score");
+        if (columns.contains("basescore")) {
+            return new String[]{score ? "score" : userScore ? "user_score" : "0", "basescore"};
+        }
+        return new String[]{userScore ? "user_score" : score ? "score" : "0",
+                columns.contains("base_score") ? "base_score" : userScore && score ? "score" : "0"};
+    }
+
     private static void renameOldRelatedColumns(SQLiteDatabase db) {
         Set<String> columns = columns(db, LIME.DB_TABLE_RELATED);
-        boolean hasScore = columns.contains("score");
-        if (columns.contains("basescore") && hasScore) return;
-        String base = columns.contains("basescore") ? "basescore" : columns.contains("base_score") ? "base_score"
-                : columns.contains("user_score") && hasScore ? "score" : "0";
-        String learned = columns.contains("user_score") ? "user_score" : hasScore ? "score" : "0";
+        if (columns.contains("basescore") && columns.contains("score")) return;
+        String[] scores = relatedScores(columns);
         if (!columns.contains("basescore")) db.execSQL("ALTER TABLE related ADD basescore INTEGER DEFAULT 0");
-        if (!hasScore) db.execSQL("ALTER TABLE related ADD score INTEGER DEFAULT 0");
-        db.execSQL("UPDATE related SET score=COALESCE(" + learned + ",0), basescore=COALESCE(" + base + ",0)");
+        if (!columns.contains("score")) db.execSQL("ALTER TABLE related ADD score INTEGER DEFAULT 0");
+        db.execSQL("UPDATE related SET score=COALESCE(" + scores[0] + ",0), basescore=COALESCE(" + scores[1] + ",0)");
     }
 
     private static boolean hasMappingTable(SQLiteDatabase db) {
@@ -186,14 +195,18 @@ final class LimeDatabaseFile {
         try {
             try (InputStream input = context.getResources().openRawResource(R.raw.lime);
                  OutputStream output = new FileOutputStream(copy)) {
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
-                int count;
-                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                copy(input, output);
             }
             replace(copy, live);
         } finally {
             delete(copy);
         }
+    }
+
+    static void copy(InputStream input, OutputStream output) throws IOException {
+        byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
+        int count;
+        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
     }
 
     /** Deletes a database with its journal files. */
