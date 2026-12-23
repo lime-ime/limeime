@@ -605,10 +605,8 @@ private func isZipArchive(at url: URL) -> Bool {
 
 private func extractImportDatabase(from zipURL: URL) throws -> (databaseURL: URL, tempDir: URL) {
     let archive = try Archive(url: zipURL, accessMode: .read)
-    guard let entry = archive.first(where: {
-        let lower = $0.path.lowercased()
-        return lower.hasSuffix(".db") || lower.hasSuffix(".limedb")
-    }) else {
+    let path = try DBServer.singleImportDatabase(in: archive.filter { $0.type == .file }.map(\.path))
+    guard let entry = archive[path] else {
         throw DBServerError.invalidRestoreSource("匯入檔格式不正確")
     }
     let tempDir = FileManager.default.temporaryDirectory

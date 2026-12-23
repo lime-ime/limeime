@@ -202,10 +202,13 @@ final class DataSafetyTest: XCTestCase {
     func testFault6ZipWithSeveralDatabasesIsRefused() throws {
         let several = try zip("several.limedb", [("first.db", try mappingDatabase()),
                                                  ("second.db", try mappingDatabase())])
-        XCTAssertThrowsError(try importDatabaseFile(server: server, url: several, tableName: "custom"))
-        try assertUserDataComplete()
-        XCTAssertThrowsError(try server.importFromZip(at: several, tableName: "custom"))
-        try assertUserDataComplete()
+        let backup = try zip("backup.zip", [("lime.db", try otherLimeDatabase()), ("shared_prefs.bak", Data("x".utf8))])
+        for source in [several, backup] {
+            XCTAssertThrowsError(try importDatabaseFile(server: server, url: source, tableName: "custom"))
+            try assertUserDataComplete()
+            XCTAssertThrowsError(try server.importFromZip(at: source, tableName: "custom"))
+            try assertUserDataComplete()
+        }
     }
 
     // MARK: - Backup: faults 7 and 12

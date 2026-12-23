@@ -1758,18 +1758,25 @@ final class DBServer {
         datasource?.tableHasData(name) ?? false
     }
 
+    /// The database of an import archive. With several, or in a full backup, nobody knows which one is meant.
+    static func singleImportDatabase(in paths: [String]) throws -> String {
+        let files = paths.filter { !($0 as NSString).lastPathComponent.hasPrefix("._") } // written by macOS
+        let databases = files.filter { ["db", "limedb"].contains(($0 as NSString).pathExtension.lowercased()) }
+        let isBackup = files.contains {
+            ($0 as NSString).lastPathComponent == sharedPrefsBackupName || $0.hasSuffix(preferenceManifestPath)
+        }
+        guard databases.count == 1, !isBackup else { throw DBServerError.notOneImportDatabase }
+        return databases[0]
+    }
+
     func importFromZip(at zipURL: URL, tableName: String) throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lime-import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { removeTemporaryItem(at: tempDir) }
         let files = try unzipReturningFiles(source: zipURL, targetDir: tempDir)
-        guard let dbURL = files.first(where: {
-            let lower = $0.path.lowercased()
-            return lower.hasSuffix(".db") || lower.hasSuffix(".limedb")
-        }) else {
-            throw DBServerError.invalidStagingDatabase(tableName)
-        }
+        let path = try Self.singleImportDatabase(in: files.map(\.path))
+        let dbURL = URL(fileURLWithPath: path)
         try performTableLifecycleMutation(.replaceFromStaging(table: tableName,
                                                               stagingDatabaseURL: dbURL,
                                                               sourceTable: nil,
@@ -1840,6 +1847,7 @@ enum DBServerError: Error {
     case backupIsNewer
     case writeFailed
     case invalidRelatedFile
+    case notOneImportDatabase
     case databaseBusy
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
@@ -1874,6 +1882,8 @@ extension DBServerError: LocalizedError {
             return "檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。"
         case .backupIsNewer:
             return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
+        case .notOneImportDatabase:
+            return "壓縮檔內必須只有一個字根資料庫。如果是備份檔，請使用「還原」。原有資料沒有變更。"
         case .invalidRelatedFile:
             return "檔案毀損，或不是關聯字庫。原有資料沒有變更。"
         case .writeFailed:
