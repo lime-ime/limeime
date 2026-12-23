@@ -504,7 +504,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             return;
         }
 
-        DataTask task = begin(R.string.setup_load_download);
+        DataTask task = begin(R.string.setup_load_download, true);
         if (task == null) return;
         final ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
@@ -516,13 +516,16 @@ public class SetupImController extends BaseController implements ImportDialog.On
                             url,
                             null,
                             context.getCacheDir(),
-                            percent -> updateProgress(settingsView, percent, context.getString(R.string.setup_load_download)),
-                            null
+                            percent -> {
+                                if (!task.hasEnded()) updateProgress(settingsView, percent, context.getString(R.string.setup_load_download));
+                            },
+                            task::hasEnded
                     );
 
                     final int minFileSizeBytes = 100000;
                     boolean imported;
                     try {
+                        if (!task.commit()) return; // The user has cancelled.
                         if (tempfile == null || tempfile.length() < minFileSizeBytes) {
                             hideProgress(settingsView);
                             handleError(settingsView, context.getString(R.string.error_import_db), null);
@@ -591,7 +594,11 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
     /** @return null if another task runs. The user has then seen that. */
     private DataTask begin(int progress) {
-        DataTask task = DataTask.begin(context.getString(progress));
+        return begin(progress, false);
+    }
+
+    private DataTask begin(int progress, boolean cancellable) {
+        DataTask task = DataTask.begin(context.getString(progress), cancellable);
         if (task == null) handleError(settingsView, context.getString(R.string.error_data_task_running), null);
         return task;
     }

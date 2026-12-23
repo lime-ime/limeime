@@ -17,10 +17,13 @@ public final class DataTask {
     public static final class State {
         /** The text of the running task, or null if none runs */
         @Nullable public final String progress;
+        /** True while the user can stop it with {@link #cancel} */
+        public final boolean cancellable;
         final int finished;
 
-        private State(@Nullable String progress, int finished) {
+        private State(@Nullable String progress, boolean cancellable, int finished) {
             this.progress = progress;
+            this.cancellable = cancellable;
             this.finished = finished;
         }
     }
@@ -30,17 +33,46 @@ public final class DataTask {
     private static int finished;
     private static String result;
 
-    private DataTask() { }
+    private final String progress;
+    private boolean cancellable;
+
+    private DataTask(String progress, boolean cancellable) {
+        this.progress = progress;
+        this.cancellable = cancellable;
+    }
 
     /** @return null if another task runs. Otherwise the caller must call {@link #end} in every case. */
     @Nullable
-    static DataTask begin(String progress) {
+    static DataTask begin(String progress, boolean cancellable) {
         synchronized (DataTask.class) {
             if (running != null) return null;
-            running = new DataTask();
+            running = new DataTask(progress, cancellable);
             result = null;
-            state.postValue(new State(progress, finished));
+            state.postValue(new State(progress, cancellable, finished));
             return running;
+        }
+    }
+
+    /** Ends the task at once if nothing has changed yet. Its thread finds out with {@link #hasEnded} or {@link #commit}. */
+    public static void cancel() {
+        synchronized (DataTask.class) {
+            if (running != null && running.cancellable) running.end();
+        }
+    }
+
+    boolean hasEnded() {
+        synchronized (DataTask.class) {
+            return running != this;
+        }
+    }
+
+    /** From now on the user cannot cancel. @return false if that has happened already */
+    boolean commit() {
+        synchronized (DataTask.class) {
+            if (running != this) return false;
+            cancellable = false;
+            state.postValue(new State(progress, false, finished));
+            return true;
         }
     }
 
@@ -54,7 +86,7 @@ public final class DataTask {
             if (running != this) return; // It has ended already.
             running = null;
             result = text;
-            state.postValue(new State(null, ++finished));
+            state.postValue(new State(null, false, ++finished));
         }
     }
 
