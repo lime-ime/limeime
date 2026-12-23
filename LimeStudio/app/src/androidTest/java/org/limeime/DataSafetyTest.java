@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
+import android.os.FileObserver;
 import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
@@ -212,6 +213,33 @@ public class DataSafetyTest {
             db.setVersion(106);
         }
         assertRestoreRefused(zip("newer.zip", "databases/lime.db", readFile(newer)));
+    }
+
+    /** If lime.db is deleted before the new file is in place, a stop in between loses everything. */
+    @Test
+    @SuppressWarnings("deprecation") // The new constructor needs API 29.
+    public void fault3_newDatabaseComesInOneStep() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        List<Integer> events = Collections.synchronizedList(new ArrayList<>());
+        FileObserver observer = new FileObserver(liveFile().getParent()) {
+            @Override public void onEvent(int event, String path) {
+                if ("lime.db".equals(path)) events.add(event & FileObserver.ALL_EVENTS);
+            }
+        };
+        observer.startWatching();
+        try {
+            controller.performRestore(Uri.fromFile(backup));
+            long end = SystemClock.elapsedRealtime() + 5_000;
+            while (!events.contains(FileObserver.MOVED_TO) && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
+        } finally {
+            observer.stopWatching();
+        }
+        assertTrue("the new file is moved in: " + events, events.contains(FileObserver.MOVED_TO));
+        for (int gone : new int[]{FileObserver.DELETE, FileObserver.MOVED_FROM, FileObserver.CREATE}) {
+            assertFalse("the place must never be empty: " + events, events.contains(gone));
+        }
+        assertUserDataComplete();
     }
 
     @Test
@@ -442,6 +470,32 @@ public class DataSafetyTest {
     public void fault5_importWithoutTheTableKeepsTheOldTable() throws Exception {
         File foreign = database("foreign.db", 1, "create table notes (_id integer primary key, body text)");
         assertImportRefused(zip("foreign.limedb", "custom.db", readFile(foreign)), TABLE);
+    }
+
+    /** Such a table loses a few words without any error. Only the check of the whole file sees it. */
+    @Test
+    public void fault5_importOfDamagedTableThatStillHasWordsKeepsTheOldTable() throws Exception {
+        byte[] bytes = readFile(database("cells.db", 105, "create table custom " + MAPPING_COLUMNS,
+                "with recursive n(i) as (select 1 union all select i + 1 from n where i < 3000)"
+                        + " insert into custom (code, word) select 'a' || i, '字' || i from n"));
+        int pageSize = number(bytes, 16);
+        int page = 0;
+        for (int offset = pageSize; offset < bytes.length; offset += pageSize) {
+            if (bytes[offset] == 13 && number(bytes, offset + 3) > 50) page = offset;
+        }
+        assertTrue(page > 0);
+        int fewer = number(bytes, page + 3) - 5;
+        bytes[page + 3] = (byte) (fewer >> 8);
+        bytes[page + 4] = (byte) fewer;
+        File damaged = file("read.db", bytes);
+        assertEquals("the words can still be read", Collections.singletonList("2995"),
+                rows(damaged, "select count(*) from custom"));
+
+        assertImportRefused(zip("cells.limedb", "custom.db", bytes), TABLE);
+    }
+
+    private static int number(byte[] bytes, int offset) {
+        return (bytes[offset] & 0xff) << 8 | bytes[offset + 1] & 0xff;
     }
 
     @Test
