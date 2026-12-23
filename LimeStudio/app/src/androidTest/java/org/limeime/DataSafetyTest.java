@@ -211,6 +211,26 @@ public class DataSafetyTest {
         assertRestoreRefused(zip("newer.zip", "databases/lime.db", readFile(newer)));
     }
 
+    @Test
+    public void failedResetToTheDefaultKeepsTheOldDataAndIsNoSuccess() throws Exception {
+        // A folder that is not empty is in the way of the new file.
+        File inTheWay = new File(liveFile().getPath() + ".default_tmp");
+        File content = new File(inTheWay, "x");
+        assertTrue(inTheWay.mkdir() && content.createNewFile());
+        try {
+            assertFalse(controller.restoredToDefault());
+            settle();
+            assertUserDataComplete();
+            assertFalse("the user must see an error", view.errors.isEmpty());
+            assertEquals("no success message", Collections.emptyList(), view.messages);
+        } finally {
+            assertTrue(content.delete());
+            inTheWay.delete();
+        }
+        assertTrue(controller.restoredToDefault());
+        assertEquals(Collections.emptyList(), words());
+    }
+
     // ---------------------------------------------------------------- import: faults 5 and 6
 
     @Test

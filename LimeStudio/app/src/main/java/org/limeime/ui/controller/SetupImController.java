@@ -18,6 +18,7 @@ import org.limeime.SearchServer;
 import org.limeime.ui.NavigationManager;
 import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
+import org.limeime.limedb.LimeFileException;
 import org.limeime.R;
 
 import org.limeime.ui.dialog.ImportDialog;
@@ -389,13 +390,17 @@ public class SetupImController extends BaseController implements ImportDialog.On
         }
     }
 
-    public void restoredToDefault() {
+    /** @return true if the default database is in place. If not, the user has seen an error. */
+    public boolean restoredToDefault() {
         try {
             searchServer.restoredToDefault();
             showToast(settingsView, "Settings reset to defaults", android.widget.Toast.LENGTH_SHORT);
             refreshNavigationMenu();
+            return true;
         } catch (Exception e) {
-            handleError(settingsView, context.getString(R.string.error_restore_failed), e);
+            int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId : R.string.error_restore_failed;
+            handleError(settingsView, context.getString(message), e);
+            return false;
         }
     }
 
