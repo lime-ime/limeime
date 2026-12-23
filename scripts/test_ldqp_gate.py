@@ -90,7 +90,7 @@ class GateTest(unittest.TestCase):
             self.assertIsNone(gate.run_and_check("android-unit", [], ["true"]))
 
     def test_xcode_results_are_printed_and_the_log_is_complete(self):
-        lines = ["Test Case '-[T.A one]' started.", "    t = 1.00s Tap",
+        lines = ["Test Case '-[T.A one]' started.", "    t = 1.00s Tap", "    t = 1.50s LDQP note: again",
                  "/x/A.swift:3: error: -[T.A one] : XCTAssertEqual failed", "Test Case '-[T.A one]' failed (2.0 seconds)."]
         log = self.folder / "tests.log"
         for status in (0, 65):
@@ -99,7 +99,7 @@ class GateTest(unittest.TestCase):
             with self.subTest(status), mock.patch.object(gate, "check"), redirect_stdout(printed):
                 problem = gate.run_and_check("ios-host", [], command, log=log)
                 self.assertEqual(problem, f"ios-host: the test command failed with status {status}" if status else None)
-            self.assertEqual(printed.getvalue().splitlines()[-2:], lines[2:])
+            self.assertEqual(printed.getvalue().splitlines()[-3:], lines[2:])
             self.assertEqual(log.read_text().splitlines(), lines)
 
     def test_a_stop_request_ends_the_test_command(self):

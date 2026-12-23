@@ -580,31 +580,47 @@ final class LDQPHostUITest: XCTestCase {
     }
 
     /// Starts a new client and a new keyboard process, so no memory cache can supply a result.
+    /// Returns only when LIME alone is visible. Until then nothing has been typed, so the keyboard can be opened again.
     private func startSession() {
+        var doubled = false
         for attempt in 1...4 {
             if attempt == 3 {
                 let other = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
                 other.launch()
                 other.terminate()
             }
-            if attempt == 2 {
+            if attempt == 2, !doubled {
                 host.buttons["ldqp_end"].tap()
                 Thread.sleep(forTimeInterval: 1)
             } else {
                 host.terminate()
-                killKeyboard()
+                // A keyboard that started too slowly has no input yet. It stays, so that it is ready in time now.
+                if !doubled { killKeyboard() }
                 host.launch()
             }
             let field = host.textFields["ldqp_field"]
             XCTAssertTrue(field.waitForExistence(timeout: 20))
             // A simulator with a hardware keyboard hides the software keyboard until a touch.
             if !waitUntil(2, isKeyboardVisible) { field.tap() }
-            if waitUntil(8, isKeyboardVisible) { break }
-            // On iOS 27 LIME is sometimes drawn while XCUITest does not see its keys. Nothing has been typed
-            // yet, so open it again: first in place, then with new processes after another app.
-            record("no keyboard elements, attempt \(attempt)")
-            XCTAssertLessThan(attempt, 4, "no keyboard elements:\n\(host.debugDescription)")
+            guard waitUntil(8, isKeyboardVisible) else {
+                // On iOS 27 LIME is sometimes drawn while XCUITest does not see its keys.
+                doubled = false
+                note("no keyboard elements, attempt \(attempt)")
+                XCTAssertLessThan(attempt, 4, "no keyboard elements:\n\(host.debugDescription)")
+                continue
+            }
+            selectLIME()
+            doubled = isAppleKeyboardUnderLIME()
+            if !doubled { break }
+            note("Apple's keyboard stays under LIME, attempt \(attempt)")
+            XCTAssertLessThan(attempt, 4, "Apple's keyboard stays under LIME:\n\(host.debugDescription)")
         }
+        XCTAssertTrue(key("s").exists, "LIME phonetic keyboard is not visible:\n\(host.debugDescription)")
+        // Wait for the first appearance to finish loading its table.
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    private func selectLIME() {
         keys = [:]
         for _ in 0..<4 {
             // A new device covers its first keyboard with a tip.
@@ -615,17 +631,31 @@ final class LDQPHostUITest: XCTestCase {
                 format: "label ==[c] 'Next keyboard' OR label == 'Emoji'")).firstMatch
             if globe.exists { globe.tap() }
         }
-        XCTAssertTrue(key("s").exists, "LIME phonetic keyboard is not visible:\n\(host.debugDescription)")
-        // Wait for the first appearance to finish loading its table.
-        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// iOS 27 draws a keyboard of its own while LIME starts. If LIME needs more than about five seconds, that keyboard
+    /// can stay under the keys of LIME. Both have a key "s", so a touch would go to the wrong place.
+    private func isAppleKeyboardUnderLIME() -> Bool {
+        host.otherElements["UIKeyboardLayoutStar Preview"].exists
     }
 
     /// The next input in the same keyboard process, with every cache as the last input left it.
     private func openField() {
-        host.textFields["ldqp_field"].tap()
-        XCTAssertTrue(waitUntil(8, isKeyboardVisible), "no keyboard:\n\(host.debugDescription)")
-        Thread.sleep(forTimeInterval: 1)
-        keys = [:]
+        for attempt in 1...3 {
+            host.textFields["ldqp_field"].tap()
+            XCTAssertTrue(waitUntil(8, isKeyboardVisible), "no keyboard:\n\(host.debugDescription)")
+            Thread.sleep(forTimeInterval: 1)
+            keys = [:]
+            if !isAppleKeyboardUnderLIME() { return }
+            note("Apple's keyboard stays under LIME in the open field, attempt \(attempt)")
+            XCTAssertLessThan(attempt, 3, "Apple's keyboard stays under LIME:\n\(host.debugDescription)")
+            endInput()
+        }
+    }
+
+    /// The gate prints these lines in its own log.
+    private func note(_ text: String) {
+        XCTContext.runActivity(named: "LDQP note: \(text)") { _ in record(text) }
     }
 
     /// Scrolls the strip like a user until the word is visible. The first scroll loads the full list.

@@ -28,7 +28,7 @@ REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
 SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
 CLIENT = "org.limeime.ldqphost"
 KEYBOARD = "org.limeime.keyboard"
-XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[")
+XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[|.*LDQP note: ")
 
 
 class GateError(Exception):
