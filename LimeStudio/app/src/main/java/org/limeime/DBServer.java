@@ -28,7 +28,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Build;
 import android.os.RemoteException;
 import android.util.Log;
 
@@ -531,7 +530,7 @@ public class  DBServer {
 
         } catch (IOException e) {
             Log.e(TAG, "Error restoring database", e);
-            showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
+            showNotificationMessage(e.getMessage() != null ? e.getMessage() : appContext.getString(R.string.l3_initial_restore_error));
             throw e;
         } catch (Exception e) {
             Log.e(TAG, "Error restoring database", e);
@@ -557,39 +556,25 @@ public class  DBServer {
 			throw new FileNotFoundException("Restore source file not found: " + srcFilePath);
 		}
 
-		// Validate the archive contains a lime.db entry before touching the live database.
-		// Prevents wiping the running DB when the user picks an unrelated/corrupted zip.
-		if (!zipContainsLimeDbEntry(check)) {
-			showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-			throw new IOException("Restore failed: backup archive does not contain a lime.db entry");
-		}
-
-		datasource.holdDBConnection(); //Jeremy '15,5,23
-		closeDatabase();
 		//restore shared preference
 		File sharedPref = new File(dataDir, LIME.SHARED_PREFS_BACKUP_NAME);
 		File preferenceManifest = new File(dataDir, PreferenceBackupAdapter.MANIFEST_PATH);
 
+		// Everything that can fail happens with a copy beside the live database.
+		File copy = new File(ctx.getDatabasePath(LIME.DATABASE_NAME).getPath() + ".restore_tmp");
 		boolean restoreSucceeded = false;
-		IOException restoreError = null;
 		try {
-			restoreFullBackupEntries(check, sharedPref, preferenceManifest);
-			if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) {
-				LimeDB.sanitizeRestoredEmojiFts(ctx.getDatabasePath(LIME.DATABASE_NAME));
-			}
+			deleteRestoreFiles(copy, sharedPref, preferenceManifest);
+			restoreFullBackupEntries(check, copy, sharedPref, preferenceManifest);
+			datasource.restoreFrom(copy);
 			restoreSucceeded = true;
 		} catch (Exception e) {
-			Log.e(TAG, "Error extracting restore file", e);
-			showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-			restoreError = new IOException("Restore failed: unable to extract backup archive", e);
-		}
-
-		datasource.unHoldDBConnection(); //Jeremy '15,5,23
-		datasource.openDBConnection(true);
-		datasource.ensureCurrentDatabase();
-
-		if (!restoreSucceeded) {
-			throw restoreError;
+			Log.e(TAG, "Error restoring the database, the old one stays", e);
+			int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId : R.string.error_restore_failed;
+			showNotificationMessage(appContext.getString(message));
+			throw new IOException(appContext.getString(message), e);
+		} finally {
+			if (!restoreSucceeded) deleteRestoreFiles(copy, sharedPref, preferenceManifest);
 		}
 
 		showNotificationMessage(appContext.getText(R.string.l3_initial_restore_end) + "");
@@ -608,9 +593,16 @@ public class  DBServer {
 		datasource.ensureCurrentDatabase();
 	}
 
-	private void restoreFullBackupEntries(File zipFile, File sharedPref, File preferenceManifest) throws IOException {
-		File databaseFile = ctx.getDatabasePath(LIME.DATABASE_NAME);
-		File journalFile = ctx.getDatabasePath(LIME.DATABASE_JOURNAL);
+	private void deleteRestoreFiles(File copy, File sharedPref, File preferenceManifest) {
+		for (File file : new File[]{copy, new File(copy.getPath() + "-journal"), new File(copy.getPath() + "-wal"),
+				new File(copy.getPath() + "-shm"), sharedPref, preferenceManifest}) {
+			if (file.exists() && !file.delete()) Log.w(TAG, "Failed to delete " + file);
+		}
+	}
+
+	private void restoreFullBackupEntries(File zipFile, File databaseFile, File sharedPref, File preferenceManifest) throws IOException {
+		// SQLite finds the journal of an old backup only under this name.
+		File journalFile = new File(databaseFile.getPath() + "-journal");
 		boolean restoredDatabase = false;
 
 		try (net.lingala.zip4j.ZipFile zip4jFile = new net.lingala.zip4j.ZipFile(zipFile)) {
@@ -644,7 +636,7 @@ public class  DBServer {
 		}
 
 		if (!restoredDatabase) {
-			throw new IOException("Restore failed: backup archive does not contain a restorable lime.db entry");
+			throw new LimeFileException(R.string.error_restore_file, "no lime.db in the archive");
 		}
 	}
 
@@ -676,18 +668,6 @@ public class  DBServer {
 				output.write(buffer, 0, read);
 			}
 		}
-	}
-
-	private boolean zipContainsLimeDbEntry(File zipFile) throws IOException {
-		try (net.lingala.zip4j.ZipFile zip4jFile = new net.lingala.zip4j.ZipFile(zipFile)) {
-			for (FileHeader fileHeader : zip4jFile.getFileHeaders()) {
-				String name = fileHeader.getFileName();
-				if (name != null && !fileHeader.isDirectory() && normalizeBackupEntryName(name).endsWith("lime.db")) {
-					return true;
-				}
-			}
-		}
-		return false;
 	}
 
     private void backupPreferenceCompatibilityManifest(File manifestFile) {

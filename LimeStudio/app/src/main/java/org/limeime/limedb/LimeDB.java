@@ -6386,8 +6386,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     public static void sanitizeRestoredEmojiFts(File databaseFile) {
-        try (SQLiteDatabase restoredDb = SQLiteDatabase.openDatabase(
-                databaseFile.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+        try (SQLiteDatabase restoredDb = LimeDatabaseFile.open(databaseFile);
              Cursor cursor = restoredDb.rawQuery(
                      "SELECT sql FROM sqlite_master WHERE name = ?", new String[]{EMOJI_TABLE_FTS})) {
             if (cursor.moveToFirst() && cursor.getString(0) != null
@@ -7744,11 +7743,53 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 //    }
 
     /**
+     * Replaces the whole database with a restored file. The file is checked first and brought to the
+     * present version. It must be in the folder of the database, and it is gone afterwards.
+     *
+     * @throws LimeFileException if the file cannot be used. The present database is then untouched.
+     * @throws IOException if the file cannot be put in place. The present database is then still complete.
+     */
+    public void restoreFrom(File copy) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.N_MR1) {
+            try {
+                sanitizeRestoredEmojiFts(copy);
+            } catch (RuntimeException e) {
+                throw new LimeFileException(R.string.error_restore_file, "not a usable database", e);
+            }
+        }
+        LimeDatabaseFile.prepareRestore(copy, DATABASE_VERSION, this::onUpgrade);
+        replaceDatabase(live -> LimeDatabaseFile.replace(copy, live));
+    }
+
+    private interface Replacement {
+        void run(File live) throws IOException;
+    }
+
+    private void replaceDatabase(Replacement replacement) throws IOException {
+        waitForTextImport();
+        // The hold stays until the new file is open, so that the keyboard does not open it in between.
+        boolean opened = false;
+        holdDBConnection();
+        try {
+            close();
+            replacement.run(mContext.getDatabasePath(LIME.DATABASE_NAME));
+        } finally {
+            try {
+                opened = openDBConnection(true);
+            } finally {
+                unHoldDBConnection();
+            }
+        }
+        if (!opened) throw new IOException("cannot open the new database");
+        ensureCurrentDatabase();
+    }
+
+    /**
      * Resets all LIME settings to factory defaults.
      * 
      * <p>This method:
      * <ul>
-     *   <li>Closes and deletes the main database, then restores from raw resource</li>
+     *   <li>Replaces the main database with the one from the raw resource</li>
      *   <li>Refreshes integrated emoji tables from raw resource</li>
      *   <li>Closes and deletes the han converter database, then restores from raw resource</li>
      *   <li>Reopens database connections</li>
@@ -7761,14 +7802,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if(DEBUG)
             Log.i(TAG,"restoredToDefault");
 
-        if(db != null)
-            db.close();
-
-        File dbFile= mContext.getDatabasePath(LIME.DATABASE_NAME);
-        if(dbFile.exists() && !dbFile.delete()) Log.w(TAG, "Failed to delete database file");
-        LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.lime), dbFile);
-        openDBConnection(true);
-        ensureCurrentDatabase();
+        try {
+            replaceDatabase(live -> LimeDatabaseFile.installDefault(mContext, live));
+        } catch (IOException e) {
+            throw new LimeFileException(R.string.error_restore_failed, "cannot install the default database", e);
+        }
 
         if(hanConverter != null)
             hanConverter.close();
