@@ -178,6 +178,73 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(words.map(\.word), ["測試"], "the keyboard must still find the word")
     }
 
+    // MARK: - A stop or a full disk between the restore and the keyboard
+
+    /// LIME is stopped after the database is in place and before it is published.
+    func testRestoreThatWasStoppedIsPublishedAtTheNextStart() throws {
+        let hotServer = try makeHotCopy()
+        try server.restoreDatabase(srcFilePath: zip("good.zip", [("lime.db", try otherLimeDatabase())]).path)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), userTable, "not published yet")
+
+        // The same call as at the start of the app and before a backup.
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try tableRows(hotURL), ["other|別|1"], "the keyboard must get the restored data")
+        let generation = try SyncMetaStore(databaseURL: coldURL).generation()
+        try server.publishPendingEditorChanges()
+        XCTAssertEqual(try SyncMetaStore(databaseURL: coldURL).generation(), generation, "only once")
+    }
+
+    /// Only publishing fails. The message must not say that the old data is unchanged.
+    func testRestoreThatCannotBePublishedSaysSoAndIsPublishedLater() async throws {
+        let hotServer = try makeHotCopy()
+        let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
+        // A folder in the place of the snapshot.
+        let snapshot = SyncPaths.coldDB(coldDir)
+        let saved = root.appendingPathComponent("saved-snapshot")
+        try FileManager.default.moveItem(at: snapshot, to: saved)
+        try FileManager.default.createDirectory(at: snapshot.appendingPathComponent("x"), withIntermediateDirectories: true)
+
+        for reset in [false, true] {
+            let controller = await makeController()
+            let failure: Error?
+            if reset {
+                if case .failure(let error) = await controller.restoreBundledDatabase() { failure = error } else { failure = nil }
+            } else {
+                if case .failure(let error) = await controller.restoreDB(from: backup) { failure = error } else { failure = nil }
+                XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], "the restore itself worked")
+            }
+            guard case LimeIME.DBServerError.restoredButNotPublished? = failure else {
+                XCTFail("wrong message: \(String(describing: failure))")
+                continue
+            }
+        }
+
+        try FileManager.default.removeItem(at: snapshot)
+        try FileManager.default.moveItem(at: saved, to: snapshot)
+        try execute("INSERT INTO custom (code, word, score) VALUES ('later', '後', 2)", in: coldURL)
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["later|後|2"])
+    }
+
+    /// The tables of an Android backup can have more columns than those that this app has published.
+    func testRestoreOfABackupWithOtherColumnsReachesTheKeyboard() async throws {
+        let hotServer = try makeHotCopy()
+        let other = try file("columns.db", otherLimeDatabase())
+        try execute("ALTER TABLE custom ADD COLUMN related TEXT", in: other)
+        let backup = try zip("columns.zip", [("databases/lime.db", Data(contentsOf: other))])
+
+        let result = await makeController().restoreDB(from: backup)
+
+        if case .failure(let error) = result { XCTFail("restore must work: \(error)") }
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["other|別|1"])
+    }
+
     // MARK: - Import: faults 5 and 6
 
     func testImportOfGoodTableReplacesTheTable() throws {

@@ -480,10 +480,21 @@ struct DBManagerView: View {
                 pushRestoredPrefsToInbox()
                 triggerSyncProbe()
             case .failure(let error):
-                statusMessage = "還原失敗：\(error.localizedDescription)"
+                showRestoreFailure(error)
             }
             isWorking = false
         }
+    }
+
+    private func showRestoreFailure(_ error: Error) {
+        guard case DBServerError.restoredButNotPublished = error else {
+            statusMessage = "還原失敗：\(error.localizedDescription)"
+            return
+        }
+        statusMessage = error.localizedDescription
+        manageImController.invalidate()
+        manageRelatedController.invalidate()
+        pushRestoredPrefsToInbox()
     }
 
     // MARK: - Restore
@@ -501,7 +512,7 @@ struct DBManagerView: View {
                 pushRestoredPrefsToInbox()
                 triggerSyncProbe()
             case .failure(let error):
-                statusMessage = "還原失敗：\(error.localizedDescription)"
+                showRestoreFailure(error)
             }
             isWorking = false
         }

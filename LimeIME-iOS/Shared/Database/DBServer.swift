@@ -238,6 +238,8 @@ final class DBServer {
             guard let self else { return }
             do {
                 try self.publishPendingEditorChanges()
+                // LIME may have been stopped after the snapshot and before the list of input methods.
+                self.publishImJson()
             } catch {
                 NSLog("DBServer pending editor publication recovery failed: \(error)")
             }
@@ -462,7 +464,10 @@ final class DBServer {
             return !(try Self.protocolMarker(in: snapshotURL))
         }
 
-        guard FileManager.default.fileExists(atPath: snapshotURL.path) else {
+        // After a restore the keyboard takes over everything, so the old snapshot does not matter. An Android
+        // backup can also have other columns.
+        guard FileManager.default.fileExists(atPath: snapshotURL.path),
+              !(try Self.isRestored(liveURL, since: snapshotURL)) else {
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
             try connection.write { db in
                 try Self.ensureColdIntentTables(in: db)
@@ -500,6 +505,17 @@ final class DBServer {
             try Self.upsertMeta("editor_fence_protocol", value: "1", in: db)
         }
         return true
+    }
+
+    /// True if the database was restored and the keyboard cannot see it yet.
+    private static func isRestored(_ liveURL: URL, since snapshotURL: URL) throws -> Bool {
+        func epoch(_ url: URL) throws -> String? {
+            let queue = try readOnlyQueue(url)
+            defer { closeQueue(queue, label: url.path) }
+            return try queue.read(SyncMetaStore.epochUUID)
+        }
+        guard let live = try epoch(liveURL) else { return false }
+        return try live != epoch(snapshotURL)
     }
 
     private struct EditorBaselineComparison {
@@ -1170,6 +1186,9 @@ final class DBServer {
     private func installRestoredDatabase(_ newFile: URL) throws {
         do {
             try database.makeLimeDB(path: newFile.path).closeForReplacement()
+            // It tells the keyboard to take over the whole database. It goes in place together with the data,
+            // so that LIME publishes the data later, also if it is stopped now.
+            _ = try SyncMetaStore(databaseURL: newFile).replaceEpochUUID()
         } catch let error as DatabaseError {
             throw DatabaseFile.backupError(error)
         }
@@ -1882,6 +1901,7 @@ enum DBServerError: Error {
     case invalidRelatedFile
     case notOneImportDatabase
     case databaseBusy
+    case restoredButNotPublished
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
     case securityScopedAccessDenied   // SEC: couldn't start security-scoped resource
@@ -1923,6 +1943,8 @@ extension DBServerError: LocalizedError {
             return "請確認儲存空間足夠後再試一次。原有資料沒有變更。"
         case .databaseBusy:
             return "資料庫使用中，請稍後再試。原有資料沒有變更。"
+        case .restoredButNotPublished:
+            return "資料已還原，但還無法交給鍵盤。請確認儲存空間足夠，再重新開啟萊姆。"
         case .unsafeZipEntry:
             return "備份檔包含不安全的路徑"
         case .zipBombDetected:
