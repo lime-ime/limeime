@@ -2785,16 +2785,18 @@ final class LimeDBTest: XCTestCase {
     /// The real 注音連打 dictionary, which has thousands of rows for one input. The small fixtures of the
     /// other tests cannot show what such a list pushes out.
     private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000) throws -> (LimeDB, SearchServer) {
-        let zip = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database/" + name)
+        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Database")
+        // Start as a new installation does: with the shipped database, which has the phonetic table and the
+        // related phrases.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        tempURL = copy
+        addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
+        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
         let db = try makeLimeDB()
-        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: zip, tableName: "phonetic")
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent(name), tableName: "phonetic")
         XCTAssertGreaterThan(db.countRecords("phonetic", nil, nil), rows)
-        let bundled = zip.deletingLastPathComponent().appendingPathComponent("lime.db").path
-        try DatabaseQueue(path: tempURL.path).writeWithoutTransaction { raw in
-            try raw.execute(sql: "ATTACH '\(bundled)' AS bundled; INSERT INTO related(pword,cword,score,basescore)"
-                + " SELECT pword,cword,score,basescore FROM bundled.related ORDER BY _id; DETACH bundled")
-        }
+        XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
         let ss = SearchServer(db: db)
         ss.initialCache()
         ss.setTableName("phonetic")

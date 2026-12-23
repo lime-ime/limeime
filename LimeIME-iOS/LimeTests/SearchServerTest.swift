@@ -3169,6 +3169,9 @@ final class SearchServerTest: XCTestCase {
             spy.getMappingByCodeResponses[code] = [Mapping(id: 1, code: code, word: word, score: 0, baseScore: 40000,
                                                            recordType: Mapping.RecordType.exactMatchToCode)]
         }
+        // The database keeps the front character in the list.
+        spy.getMappingByCodeResponses["sucl"] = [Mapping(id: 1, code: "su", word: "你", score: 0, baseScore: 40000,
+                                                         recordType: Mapping.RecordType.partialMatchToCode)]
         let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
         ss.smartChineseInput = true
         _ = ss.getMappingByCode("su")
