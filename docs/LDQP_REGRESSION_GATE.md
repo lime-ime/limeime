@@ -124,6 +124,9 @@ first tone:
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
 - A key that is no root, such as `?`, commits the word, and on iOS its related words do not appear after that key. The
   fix of T4 cancels their search, because they would not fit after the `?`. Android does not cancel it, so they can still appear there.
+- iOS 27.2 draws a keyboard of its own while LIME starts. If LIME needs more than about five seconds, that keyboard can stay
+  visible under the keys of LIME. The released code `1ec43469` shows it too. The iOS keyboard tests open the keyboard again before they
+  type, and the log of the gate says so each time (`LDQP note`).
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.
