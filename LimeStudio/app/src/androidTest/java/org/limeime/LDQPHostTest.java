@@ -714,6 +714,7 @@ public class LDQPHostTest {
     public void dictionaryMainScenarios() throws Exception {
         configure("phonetic", false);
         importDictionary();
+        db.execSQL("INSERT INTO related(pword,cword,score,basescore) VALUES('好','像',0,200),('好','處',0,100)");
         startSession();
         type("su3cl3");
         assertEquals("你好", candidates().get(0));
@@ -721,13 +722,16 @@ public class LDQPHostTest {
         assertEquals("你cl3", text());
         pick("好");
         assertEquals("你好", text());
+        expectFirst("像");
         type("smc9");
         pick("女");
         assertEquals("你好女c9", text());
+        expectFirst("還");
         backspace(2);
         type("sm3c96");
         pick("女");
         assertEquals("你好女女c96", text());
+        expectFirst("還");
         pick("孩");
         endInput();
         // The erased rest closed its phrase, so 女孩 is learned once.
@@ -974,6 +978,10 @@ public class LDQPHostTest {
         }
         if (words.isEmpty()) words.add("<no candidates>");
         return words;
+    }
+
+    private static void expectFirst(String word) throws Exception {
+        waitFor(word + " is first", () -> candidates().get(0).equals(word));
     }
 
     private static void pick(String word) throws Exception {
