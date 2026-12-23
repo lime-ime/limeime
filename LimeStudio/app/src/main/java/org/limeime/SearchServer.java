@@ -1198,14 +1198,17 @@ public class SearchServer {
             //Jeremy '15,7,16 check english suggestion if code length > maxCodeLength
             Mapping englishSuggestion = null;
             boolean english = false;
-            if(keys.length() > maxCodeLength) {
-                List<Mapping> englishSuggestions = getEnglishSuggestions(keys);
+            boolean phonetic = tablename.equals(LIME.DB_TABLE_PHONETIC);
+            // In 注音 a last space can stay, because it can be a tone. It is no part of an English word.
+            String letters = keys.trim();
+            if (letters.length() > maxCodeLength) {
+                List<Mapping> englishSuggestions = getEnglishSuggestions(letters);
                 if(englishSuggestions!=null && !englishSuggestions.isEmpty()) {
                     englishSuggestion = englishSuggestions.get(0);
                     englishSuggestion.setRuntimeBuiltPhraseRecord();
                     englishSuggestion.setCode(code);
                 }
-                english = englishSuggestion != null || !prefetchCache && isEnglishWord(keys);
+                english = englishSuggestion != null || !prefetchCache && isEnglishWord(phonetic ? letters : withoutEndMark(letters));
             }
 
 
@@ -1251,8 +1254,9 @@ public class SearchServer {
 
             // The guess of issue 235: what Space, Enter, a symbol key and the end key write.
             // The typed keys are the first record for mixed input. They carry the mark if they are the choice.
-            boolean strongPhrase = averageScore > MAX_SCORE_THRESHOLD;
-            boolean phonetic = tablename.equals(LIME.DB_TABLE_PHONETIC);
+            // Three common characters with short codes have an average of exactly 200.
+            boolean strongPhrase = averageScore >= MAX_SCORE_THRESHOLD;
+            boolean strongerThanEnglish = averageScore > MAX_SCORE_THRESHOLD;
             // Every syllable of 注音 is a word, so a phrase of 連打 needs no other proof.
             boolean goodPhrase = bestSuggestion != null
                     && (strongPhrase || phonetic || bestSuggestion.isKnownPhrase());
@@ -1261,7 +1265,7 @@ public class SearchServer {
             if (hasRows && (row.isExactMatchToCodeRecord() || code.equalsIgnoreCase(row.getCode()))) {
                 chooseRow = true;
             } else if (row == null || prefetchCache
-                    || english && !(takesEveryKey && strongPhrase)
+                    || english && !(takesEveryKey && strongerThanEnglish)
                     || takesEveryKey && goodPhrase) {
                 chooseRow = false;
             } else if (phonetic) {
@@ -1270,9 +1274,9 @@ public class SearchServer {
                 chooseRow = true; // The user has only begun this code.
             } else {
                 chooseRow = bestSuggestion == null && codeLength(row) < keys.length()
-                        && beginsCode(keys.substring(codeLength(row)));
+                        && beginsCode(withoutEndMark(keys.substring(codeLength(row))));
             }
-            boolean choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongPhrase);
+            boolean choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongerThanEnglish);
 
             result.add(self);
             result.addAll(resultlist);
@@ -1325,9 +1329,14 @@ public class SearchServer {
 
     /** These keys are a code, or a longer code begins with them. */
     private boolean beginsCode(String keys) {
-        List<Mapping> rows = getMappingByCodeFromCacheOrDB(keys, false);
+        List<Mapping> rows = dbadapter.keepLastCode(() -> getMappingByCodeFromCacheOrDB(keys, false));
         return rows != null && !rows.isEmpty()
                 && (rows.get(0).isExactMatchToCodeRecord() || codeLength(rows.get(0)) >= keys.length());
+    }
+
+    /** A comma or a full stop after the keys belongs to the sentence. A longer code with it begins with the other keys. */
+    private static String withoutEndMark(String keys) {
+        return keys.length() > 1 && (keys.endsWith(",") || keys.endsWith(".")) ? keys.substring(0, keys.length() - 1) : keys;
     }
 
     private static int codeLength(Mapping mapping) {

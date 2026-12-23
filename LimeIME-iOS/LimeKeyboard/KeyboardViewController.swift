@@ -1437,14 +1437,18 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return true
     }
 
-    /// Apple's completions and its spelling check answer for English words.
-    static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer) {
+    /// Apple's completions and its spelling check answer for English words. Without an English dictionary the check
+    /// finds no fault in anything, so then no input counts as a word.
+    static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer,
+                              languages: [String] = UITextChecker.availableLanguages) {
+        let knowsEnglish = languages.contains { $0.hasPrefix("en") }
         searchServer.englishCompletionProvider = { word in
             guard !word.isEmpty else { return [] }
             let range = NSRange(location: 0, length: (word as NSString).length)
             return checker.completions(forPartialWordRange: range, in: word, language: "en_US") ?? []
         }
         searchServer.englishWordProvider = { word in
+            guard knowsEnglish else { return false }
             let range = NSRange(location: 0, length: (word as NSString).length)
             return checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false,
                                                  language: "en_US").location == NSNotFound

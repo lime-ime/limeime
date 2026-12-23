@@ -289,15 +289,17 @@ final class SearchServer {
     private func assembleResultList(echo: Mapping, keys: String, dbResults: [Mapping]) -> [Mapping] {
         var englishSuggestion: Mapping? = nil
         var english = false
-        if keys.count > maxCodeLength {
-            let suggestions = getEnglishSuggestions(keys)
+        // In 注音 a last space can stay, because it can be a tone. It is no part of an English word.
+        let letters = keys.trimmingCharacters(in: .whitespaces)
+        if letters.count > maxCodeLength {
+            let suggestions = getEnglishSuggestions(letters)
             // Apple's list can have the typed word itself.
-            if let es = suggestions.first(where: { $0.word.lowercased() != keys.lowercased() }) {
+            if let es = suggestions.first(where: { $0.word.lowercased() != letters.lowercased() }) {
                 englishSuggestion = Mapping(id: es.id, code: echo.code, word: es.word,
                                             score: es.score, baseScore: es.baseScore,
                                             recordType: Mapping.RecordType.englishSuggestion)
             }
-            english = !suggestions.isEmpty || isEnglishWord(keys)
+            english = !suggestions.isEmpty || isEnglishWord(isPhoneticTable ? letters : withoutEndMark(letters))
         }
 
         suggestionLock.lock()
@@ -326,24 +328,26 @@ final class SearchServer {
             englishSuggestion = nil
         }
 
-        let strongPhrase = averageScore > maxScoreThreshold
+        // Three common characters with short codes have an average of exactly 200.
+        let strongPhrase = averageScore >= maxScoreThreshold
+        let strongerThanEnglish = averageScore > maxScoreThreshold
         // Every syllable of 注音 is a word, so a phrase of 連打 needs no other proof.
         let goodPhrase = phrase.map { strongPhrase || isPhoneticTable || $0.isKnownPhrase } ?? false
         var chooseRow = false
         if let row = dbResults.first {
             if row.isExactMatchToCodeRecord || row.code.lowercased() == echo.code.lowercased() {
                 chooseRow = true
-            } else if (english && !(takesEveryKey && strongPhrase)) || (takesEveryKey && goodPhrase) {
+            } else if (english && !(takesEveryKey && strongerThanEnglish)) || (takesEveryKey && goodPhrase) {
                 chooseRow = false
             } else if isPhoneticTable {
                 chooseRow = phrase == nil   // The first syllable stays on offer.
             } else if row.code.count >= keys.count {
                 chooseRow = true   // The user has only begun this code.
             } else {
-                chooseRow = phrase == nil && beginsCode(String(keys.dropFirst(row.code.count)))
+                chooseRow = phrase == nil && beginsCode(withoutEndMark(String(keys.dropFirst(row.code.count))))
             }
         }
-        let choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongPhrase)
+        let choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongerThanEnglish)
 
         var result = [echo] + dbResults
         if let suggestion = phrase ?? englishSuggestion {
@@ -359,6 +363,11 @@ final class SearchServer {
     private func isEnglishWord(_ keys: String) -> Bool {
         guard keys.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
         return englishWordProvider?(keys.lowercased()) ?? false
+    }
+
+    /// A comma or a full stop after the keys belongs to the sentence. A longer code with it begins with the other keys.
+    private func withoutEndMark(_ keys: String) -> String {
+        keys.count > 1 && (keys.hasSuffix(",") || keys.hasSuffix(".")) ? String(keys.dropLast()) : keys
     }
 
     /// These keys are a code, or a longer code begins with them.
