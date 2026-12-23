@@ -398,6 +398,10 @@ public class IntegrationTestBackupRestore {
                 }
                 try { Thread.sleep(500); } catch (InterruptedException ignored) {}
             }
+            // The words are there a moment before the import has ended.
+            while (org.limeime.ui.controller.DataTask.isRunning() && System.currentTimeMillis() - start < timeoutMs) {
+                try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+            }
             Log.i("Integrated Test", "Restored from txtTable: " + restoredCount + " / expected: " + exportedLineCount);
             java.util.List<org.limeime.data.Record> restoredRecords = queryRecords(testTableName, null, true);
             java.util.Map<String, java.util.Set<String>> restoredMap = new java.util.HashMap<>();

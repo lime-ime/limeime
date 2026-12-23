@@ -30,6 +30,7 @@ import org.limeime.ui.dialog.NewsDialog;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.navigationrail.NavigationRailView;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.view.LIMESettingsView;
 
 /*
@@ -198,6 +199,12 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         progressManager = new ProgressManager(this);
         shareManager = new ShareManager(this, setupImController, progressManager);
         navigationManager = new NavigationManager(this);
+
+        // An import or restore may run already, started before the user turned the phone.
+        DataTask.state().observe(this, state -> {
+            if (state.progress != null) showProgress(state.progress);
+            else hideProgress();
+        });
 
         // Set navigation callbacks to NavigationManager
         setupImController.setNavigationManager(navigationManager);
