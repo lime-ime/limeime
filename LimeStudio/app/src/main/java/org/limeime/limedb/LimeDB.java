@@ -68,6 +68,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Main database helper class for LIME Input Method Engine.
@@ -2183,6 +2184,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         if (end > 0 && end < code.length() && TONES.indexOf(code.charAt(end)) >= 0) end++;
         return code.substring(0, end);
+    }
+
+    /** Another search in between. The reading line still belongs to the code before it, so it needs no new search. */
+    public <T> T keepLastCode(Supplier<T> search) {
+        String code = lastCode, dualCodes = lastValidDualCodeList;
+        try {
+            return search.get();
+        } finally {
+            lastCode = code;
+            lastValidDualCodeList = dualCodes;
+        }
     }
 
     /**

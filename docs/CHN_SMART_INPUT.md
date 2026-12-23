@@ -61,7 +61,15 @@ The runtime suggestion has three stages:
 | Exact-match tracking | When the current code has exact matches, the best exact candidates are stored in `suggestionLoL` and `bestSuggestionStack`. |
 | Remaining-code search | When the current full code is not an exact phrase, the engine checks whether a previous exact candidate plus an exact candidate from the remaining code can form a phrase. |
 | Candidate assembly | The best runtime-built phrase may be inserted after the composing-code echo and before DB candidates. |
-| Default choice | Space, Enter, a symbol key and the end key write the highlighted candidate. The typed keys are the choice if they are an English word or its beginning, or if the only offer is a short code with a rest that is no code. A runtime phrase is the choice if the related table knows it, if its average score is above 200, or in 注音. A weak phrase is listed behind the rows of the table. The mark is `isDefaultChoice` on the composing-code echo. |
+| Default choice | Space, Enter, a symbol key and the end key write the highlighted candidate. The typed keys are the choice if they are an English word or its beginning, or if the only offer is a short code with a rest that is no code. One comma or full stop at the end is ignored for both questions. A runtime phrase is the choice if the related table knows it, if its average score is 200 or more, or in 注音. Against an English word it needs more than 200. A weak phrase is listed behind the rows of the table. The mark is `isDefaultChoice` on the composing-code echo. |
+
+Known limits of the default choice (issue #235):
+
+- In 注音 a comma is a key of the table (ㄝ). `hello,` is therefore no English word there, and Space writes a Chinese character.
+- In 注音 the first space can be a tone, so it belongs to the input. If Space picks the typed keys, they end with this space.
+- A weak phrase stands behind the rows of the table, up to 20 places later. The selection keys of a physical keyboard reach only the first ten candidates.
+- With 智慧組詞 off, the codes of three or more characters look like a number or a word, so LIME writes the typed keys. 注音 is the exception.
+- If Space comes before the search for the last key has ended, the choice belongs to the older input. Typed keys are then written completely. A character or a phrase of the older input is written, and the last key stays in the input.
 
 Runtime phrase suggestion only controls whether runtime phrase candidates are built and shown. It does not by itself write the phrase to the main IM table. A runtime-built phrase is written only if the user selects it and `learn_phrase` is also on.
 
