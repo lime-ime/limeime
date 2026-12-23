@@ -2,6 +2,8 @@ package org.limeime;
 
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
+import static androidx.test.espresso.matcher.RootMatchers.withDecorView;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -1496,10 +1498,23 @@ public class DataSafetyTest {
                 DialogFragment again = (DialogFragment) activity.getSupportFragmentManager().findFragmentByTag("sheet");
                 assertNotNull(again);
                 assertNotSame(sheet, again);
+                giveDatabaseTo(activity.getManageImController());
                 assertTrue(again.requireDialog().findViewById(R.id.btn_save).performClick());
             });
-            if (asks) onView(withText(R.string.dialog_confirm)).perform(click());
+            // The sheet is a window too, so name the window of the question.
+            if (asks) onView(withText(R.string.dialog_confirm)).inRoot(withDecorView(hasDescendant(withText(R.string.dialog_confirm)))).perform(click());
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
+    }
+
+    /** The settings have no database while a test runs. See LIMESettings.isRunningInTestMode. */
+    private void giveDatabaseTo(ManageImController controller) {
+        try {
+            java.lang.reflect.Field server = ManageImController.class.getDeclaredField("searchServer");
+            server.setAccessible(true);
+            server.set(controller, new SearchServer(context));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 
