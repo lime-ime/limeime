@@ -798,9 +798,14 @@ public class  DBServer {
 	{
         try (ObjectInputStream inputStream = new LegacyPreferenceObjectInputStream(new FileInputStream(sharePrefs))) {
             try {
-                SharedPreferences.Editor prefEdit = appContext.getSharedPreferences(appContext.getPackageName() + "_preferences", Context.MODE_PRIVATE).edit();
+                SharedPreferences present = appContext.getSharedPreferences(appContext.getPackageName() + "_preferences", Context.MODE_PRIVATE);
+                SharedPreferences.Editor prefEdit = present.edit();
                 prefEdit.clear();
                 Map<String, ?> entries = (Map<String, ?>) inputStream.readObject();
+                // An old backup may lack them. Then the present ones stay.
+                for (String key : new String[]{"keyboard_list", "keyboard_state"}) {
+                    if (!entries.containsKey(key) && present.contains(key)) prefEdit.putString(key, present.getString(key, null));
+                }
                 for (Map.Entry<String, ?> entry : entries.entrySet()) {
                     Object v = entry.getValue();
                     String key = entry.getKey();

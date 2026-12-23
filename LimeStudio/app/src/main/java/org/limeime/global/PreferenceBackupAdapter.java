@@ -40,6 +40,7 @@ public final class PreferenceBackupAdapter {
     private static final Map<String, Spec> SPECS = new LinkedHashMap<>();
 
     static {
+        add("keyboard_list", Type.STRING); // The input method that is in use, in spite of the name
         add("keyboard_theme", Type.INTEGER_AS_STRING);
         add("keyboard_size", Type.STRING);
         add("font_size", Type.STRING);
@@ -139,6 +140,7 @@ public final class PreferenceBackupAdapter {
         SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
         for (Spec spec : SPECS.values()) {
             if (!values.has(spec.key)) continue;
+            if ("keyboard_list".equals(spec.key) && values.optString(spec.key).trim().isEmpty()) continue;
             restoreValue(editor, spec.key, spec.type, values.get(spec.key));
         }
         java.util.Iterator<String> keys = values.keys();
