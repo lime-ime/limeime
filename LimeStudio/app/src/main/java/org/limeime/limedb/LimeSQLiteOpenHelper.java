@@ -31,14 +31,11 @@ import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
 
 import org.limeime.global.LIME;
-import org.limeime.R;
 import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEUtilities;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 
 //import android.database.DatabaseErrorHandler;
 
@@ -114,22 +111,8 @@ public abstract class LimeSQLiteOpenHelper {
         final int minDatabaseSizeBytes = 10000; // Minimum valid database file size
         if (!dbPath.exists() || dbPath.length() < minDatabaseSizeBytes) {
 
-            InputStream from =  mContext.getResources().openRawResource( R.raw.lime);
-            
-
             try {
-                FileOutputStream to = new FileOutputStream(dbPath);
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_4KB];
-                int bytes_read;
-                if (from != null) {
-                    while ((bytes_read = from.read(buffer)) != -1) {
-                        to.write(buffer, 0, bytes_read);
-                    }
-                }
-                if (from != null) {
-                    from.close();
-                }
-                to.close();
+                LimeDatabaseFile.installDefault(mContext, dbPath);
 
                 // The preloaded database has new column user_score in the table related
 

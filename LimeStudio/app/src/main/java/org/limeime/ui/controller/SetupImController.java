@@ -217,7 +217,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             refreshNavigationMenu();
             refreshSetupImButtonStates();
         } catch (Exception e) {
-            handleError(settingsView, "Failed to restore database", e);
+            handleError(settingsView, e.getMessage() != null ? e.getMessage() : context.getString(R.string.error_restore_failed), e);
             hideProgress(settingsView);
             throw e;
         }
@@ -413,7 +413,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             showToast(settingsView, "Settings reset to defaults", android.widget.Toast.LENGTH_SHORT);
             refreshNavigationMenu();
         } catch (Exception e) {
-            handleError(settingsView, "Failed to reset settings", e);
+            handleError(settingsView, context.getString(R.string.error_restore_failed), e);
         }
     }
 

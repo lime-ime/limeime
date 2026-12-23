@@ -1,13 +1,24 @@
 package org.limeime.limedb;
 
+import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 
 import org.limeime.R;
 import org.limeime.global.LIME;
 
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -44,7 +55,7 @@ final class LimeDatabaseFile {
             throw new LimeFileException(R.string.error_import_db, "no file to import");
         }
         try (SQLiteDatabase db = open(file)) {
-            checkIntact(db);
+            checkIntact(db, R.string.error_import_db);
             for (String table : tables) {
                 String source = columns(db, LIME.DB_TABLE_CUSTOM).isEmpty() ? table : LIME.DB_TABLE_CUSTOM;
                 checkHasRows(db, source, LIME.DB_COLUMN_CODE, LIME.DB_COLUMN_WORD);
@@ -60,12 +71,156 @@ final class LimeDatabaseFile {
         }
     }
 
-    private static void checkIntact(SQLiteDatabase db) {
-        try (Cursor cursor = db.rawQuery("PRAGMA quick_check(1)", null)) {
-            if (!cursor.moveToFirst() || !"ok".equalsIgnoreCase(cursor.getString(0))) {
-                throw new LimeFileException(R.string.error_import_db, "the database is damaged");
+    /**
+     * Checks a copy of a restored database and brings it to the present version. After this it is one
+     * complete file without a journal. If it fails, nothing but the copy was touched.
+     *
+     * @throws LimeFileException if this is not a complete backup of LIME, or one of a newer LIME
+     */
+    static void prepareRestore(File copy, int version, Upgrade upgrade) {
+        try (SQLiteDatabase db = open(copy)) {
+            checkIntact(db, R.string.error_restore_file);
+            if (db.getVersion() > version) {
+                throw new LimeFileException(R.string.error_restore_newer, "version " + db.getVersion());
+            }
+            // Only what every version of LIME had, so that no old backup is refused.
+            needColumns(db, LIME.DB_TABLE_RELATED, LIME.DB_RELATED_COLUMN_PWORD, LIME.DB_RELATED_COLUMN_CWORD);
+            needColumns(db, LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE, LIME.DB_IM_COLUMN_TITLE, LIME.DB_IM_COLUMN_DESC);
+            needColumns(db, LIME.DB_TABLE_KEYBOARD, LIME.DB_KEYBOARD_COLUMN_CODE);
+            if (!hasMappingTable(db)) {
+                throw new LimeFileException(R.string.error_restore_file, "no table of an input method");
+            }
+
+            db.beginTransaction();
+            try {
+                renameOldRelatedColumns(db);
+                if (db.getVersion() != version) {
+                    upgrade.run(db, db.getVersion(), version);
+                    db.setVersion(version);
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (LimeFileException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new LimeFileException(R.string.error_restore_file, "not a usable database", e);
+        }
+        if (new File(copy.getPath() + "-wal").length() > 0) {
+            throw new LimeFileException(R.string.error_restore_failed, "the copy is not complete in one file");
+        }
+        deleteSideFiles(copy);
+    }
+
+    interface Upgrade {
+        void run(SQLiteDatabase db, int oldVersion, int newVersion);
+    }
+
+    /**
+     * Before 2015 the scores had other names: score or base_score for the supplied number, and
+     * user_score for the learned one.
+     */
+    private static void renameOldRelatedColumns(SQLiteDatabase db) {
+        Set<String> columns = columns(db, LIME.DB_TABLE_RELATED);
+        boolean hasScore = columns.contains("score");
+        if (columns.contains("basescore") && hasScore) return;
+        String base = columns.contains("basescore") ? "basescore" : columns.contains("base_score") ? "base_score"
+                : columns.contains("user_score") && hasScore ? "score" : "0";
+        String learned = columns.contains("user_score") ? "user_score" : hasScore ? "score" : "0";
+        if (!columns.contains("basescore")) db.execSQL("ALTER TABLE related ADD basescore INTEGER DEFAULT 0");
+        if (!hasScore) db.execSQL("ALTER TABLE related ADD score INTEGER DEFAULT 0");
+        db.execSQL("UPDATE related SET score=COALESCE(" + learned + ",0), basescore=COALESCE(" + base + ",0)");
+    }
+
+    private static boolean hasMappingTable(SQLiteDatabase db) {
+        try (Cursor cursor = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)) {
+            while (cursor.moveToNext()) {
+                Set<String> columns = columns(db, cursor.getString(0));
+                if (columns.contains(LIME.DB_COLUMN_CODE) && columns.contains(LIME.DB_COLUMN_WORD)) return true;
             }
         }
+        return false;
+    }
+
+    private static void needColumns(SQLiteDatabase db, String table, String... names) {
+        if (!columns(db, table).containsAll(Arrays.asList(names))) {
+            throw new LimeFileException(R.string.error_restore_file, "no usable table " + table);
+        }
+    }
+
+    /**
+     * Puts a complete file in the place of the closed {@code lime.db}. A rename replaces a file in one
+     * step, so at every moment either the old or the new file is there, also if the phone dies.
+     */
+    static void replace(File newFile, File live) throws IOException {
+        // Without this, the rename can survive a power cut and the content not.
+        try (RandomAccessFile file = new RandomAccessFile(newFile, "rw")) {
+            file.getFD().sync();
+        }
+        if (live.exists() && new File(live.getPath() + "-wal").length() > 0) {
+            throw new IOException("the old database is still in use");
+        }
+        // Left over from the closed old file, and they must not be used for the new one.
+        deleteSideFiles(live);
+        if (!newFile.renameTo(live)) {
+            throw new IOException("cannot replace " + live);
+        }
+        File folder = live.getParentFile();
+        if (folder == null) return;
+        try {
+            FileDescriptor descriptor = Os.open(folder.getPath(), OsConstants.O_RDONLY, 0);
+            try {
+                Os.fsync(descriptor);
+            } finally {
+                Os.close(descriptor);
+            }
+        } catch (ErrnoException e) {
+            Log.w(TAG, "Cannot sync " + folder, e); // The new file is in place already.
+        }
+    }
+
+    /** Puts the default database in the place of the closed or missing {@code lime.db}. */
+    static void installDefault(Context context, File live) throws IOException {
+        File copy = new File(live.getPath() + ".default_tmp");
+        try {
+            try (InputStream input = context.getResources().openRawResource(R.raw.lime);
+                 OutputStream output = new FileOutputStream(copy)) {
+                byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            }
+            replace(copy, live);
+        } finally {
+            delete(copy);
+        }
+    }
+
+    /** Deletes a database with its journal files. */
+    static void delete(File file) {
+        if (file.exists() && !file.delete()) Log.w(TAG, "Cannot delete " + file);
+        deleteSideFiles(file);
+    }
+
+    private static void deleteSideFiles(File database) {
+        for (String suffix : new String[]{"-journal", "-wal", "-shm"}) {
+            File file = new File(database.getPath() + suffix);
+            if (file.exists() && !file.delete()) Log.w(TAG, "Cannot delete " + file);
+        }
+    }
+
+    private static void checkIntact(SQLiteDatabase db, int messageId) {
+        boolean checked = false;
+        try (Cursor cursor = db.rawQuery("PRAGMA quick_check", null)) {
+            while (cursor.moveToNext()) {
+                checked = true;
+                String result = cursor.getString(0);
+                // LIME builds the search index of the emoji again. It is no data of the user.
+                if ("ok".equalsIgnoreCase(result) || result.contains("inverted index for FTS")) continue;
+                throw new LimeFileException(messageId, "damaged: " + result);
+            }
+        }
+        if (!checked) throw new LimeFileException(messageId, "cannot check the database");
     }
 
     private static void checkHasRows(SQLiteDatabase db, String table, String first, String second) {
