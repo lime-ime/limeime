@@ -199,19 +199,8 @@ ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBack
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
 
-# Not LD/QP: an export must be complete, or it must say that it failed
-android-search DataSafetyTest/export_oneAfterTheOtherIsComplete
-android-search DataSafetyTest/export_thatFailsLeavesNoFileAndSaysSo
+# Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
+# The number is the least number of tests that the class must have. Raise it when tests are added.
+android-search DataSafetyTest/* 78
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/testExportsOneAfterTheOtherAreComplete
-ios-unit DataSafetyTest/testExportThatFailsLeavesNoFile
-
-# Not LD/QP: a page that was open before a restore changes only its own row
-android-search DataSafetyTest/openPage_changesOnlyItsOwnPair
-android-search DataSafetyTest/openPage_changesOnlyItsOwnWord
-android-search DataSafetyTest/openPage_keepsANewScoreAndDeletesAPairThatIsThereTwice
-android-search DataSafetyTest/openSheet_savesTheEntryAfterATurnOfThePhone
-android-search DataSafetyTest/add_saysIfNothingWasSaved
-ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnPair
-ios-unit DataSafetyTest/testOpenPageChangesOnlyItsOwnWord
-ios-unit DataSafetyTest/testOpenPageKeepsAScoreThatGrew
+ios-unit DataSafetyTest/* 67
