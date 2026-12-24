@@ -17,7 +17,7 @@ This document maps every runtime path that writes learned data, which preference
 
 | Path | Entry point | Writes | Gate status |
 |---|---|---|---|
-| Candidate score update | `LIMEService.commitTyped()` -> `SearchServer.learnRelatedPhraseAndUpdateScore()` -> `updateScoreCache()` | Mapping score via `dbadapter.addScore(cachedMapping)` | Not gated by `learn_phrase`; comments say scores are always learned and only sorted by preference. |
+| Candidate score update | `LIMEService.commitTyped()` -> `SearchServer.learnRelatedPhraseAndUpdateScore()` -> `updateScoreCache()` | Mapping score via `dbadapter.addScore(cachedMapping)` | Not gated by `learn_phrase`; comments say scores are always learned and only sorted by preference. A picked suggestion raises the shown pair in the related table, also without `candidate_suggestion`. |
 | Related phrase learning | `postFinishInput()` -> `learnRelatedPhrase(scorelistSnapshot)` | Related table via `dbadapter.addOrUpdateRelatedPhraseRecord(unit, unit2)` | Gated by `candidate_suggestion` through `mLIMEPref.getLearnRelatedWord()`. DB layer has the same guard. |
 | RP-triggered LD phrase learning | `learnRelatedPhrase()` when RP score is greater than 20 | Main IM table via `learnLDPhrase()` / `addOrUpdateMappingRecord()` | Gated by `learn_phrase` through `mLIMEPref.getLearnPhrase()`. |
 | Continuous LD phrase learning | `LIMEService.commitTyped()` calls `SearchSrv.addLDPhrase(...)`; later `postFinishInput()` drains `LDPhraseListArray` into `learnLDPhrase()` | Main IM table via `addOrUpdateMappingRecord()` | Gated by `learn_phrase` inside `SearchServer.addLDPhrase()`. |
@@ -38,7 +38,7 @@ This document maps every runtime path that writes learned data, which preference
 
 | Path | Entry point | Writes | Gate status |
 |---|---|---|---|
-| Candidate score update | `KeyboardViewController.commitTyped()` -> `SearchServer.learnRelatedPhraseAndUpdateScore()` | Mapping score via `db.updateScore(...)` | Not gated by `learn_phrase`; aligned with Android's always-learn-score behavior. |
+| Candidate score update | `KeyboardViewController.commitTyped()` -> `SearchServer.learnRelatedPhraseAndUpdateScore()` | Mapping score via `db.updateScore(...)` | Not gated by `learn_phrase`; aligned with Android's always-learn-score behavior. A picked suggestion raises the shown pair in the related table, as on Android. |
 | Related phrase learning | `postFinishInput()` -> `learnRelatedPhrase(snapshot)` | Related table via `db.addOrUpdateRelatedPhraseRecord(unit, unit2)` | Gated by `candidateSuggestion`. DB layer also no-ops when `learnRelatedWords` is false. |
 | RP-triggered LD phrase learning | `learnRelatedPhrase()` when RP score is greater than 20 | Main IM table via `learnLDPhraseList()` / `addOrUpdateMappingRecord()` | Gated by `learnPhrasePref`. |
 | Continuous LD phrase learning | `KeyboardViewController.commitTyped()` calls `addLDPhrase(...)`; later `postFinishInput()` drains `ldPhraseListArray` into `learnLDPhraseList()` | Main IM table via `addOrUpdateMappingRecord()` | Gated by `learnPhrase` at the controller call sites and defensively gated by `learnPhrasePref` inside `SearchServer.addLDPhrase()`. |

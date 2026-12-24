@@ -51,6 +51,30 @@ struct LimeImConfigRow {
 
 // MARK: - LimeDB
 
+/// A value that the keyboard, the candidate search, the cache and the learning use at the same time. Without a lock, two
+/// threads that change a dictionary at once can crash the keyboard. The lock is held only while the value itself is read or
+/// changed, so no other lock and no query can come in between.
+@propertyWrapper
+final class Locked<Value> {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(wrappedValue: Value) { value = wrappedValue }
+
+    var wrappedValue: Value {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+        _modify {
+            lock.lock()
+            defer { lock.unlock() }
+            yield &value
+        }
+    }
+}
+
 final class LimeDB {
 
     // MARK: - GRDB connection
@@ -59,23 +83,23 @@ final class LimeDB {
     private let tracksHotLearning: Bool
 
     // MARK: - State (mirroring Android's instance fields)
-    private var currentTableName: String = "custom"
+    @Locked private var currentTableName: String = "custom"
     private static var _databaseOnHold: Bool = false
     private var _finishFlag: Bool = false
     private var _countImported: Int = 0
     private var _progressPercentageDone: Int = 0
-    private static var _codeDualMapped: Bool = false
+    @Locked private static var _codeDualMapped: Bool = false
 
     // Key mapping caches (mirrors Android's keysDefMap, keysReMap, keysDualMap)
-    private var keysDefMap: [String: [String: String]] = [:]
+    @Locked private var keysDefMap: [String: [String: String]] = [:]
 
     // Dual-code map cache (mirrors Android's keysDualMap)
-    private var keysDualMap: [String: [Character: Character]] = [:]
+    @Locked private var keysDualMap: [String: [Character: Character]] = [:]
 
     // Last code processed (used by dual-code expansion to detect changes)
-    private var lastCode: String = ""
+    @Locked private var lastCode: String = ""
     /// Validated dual-code string after getMappingByCode; readable by SearchServer for composing hints.
-    private(set) var lastValidDualCodeList: String? = nil
+    @Locked private(set) var lastValidDualCodeList: String? = nil
 
     // MARK: - Preference-driven behaviour knobs (mirrors Android LIMEPref fields read by LimeDB)
 
@@ -90,9 +114,6 @@ final class LimeDB {
     /// iOS is always soft-keyboard so this mirrors the softKeyboard=true path in Android.
     var sortSuggestions: Bool = true
 
-    // Thread safety for blackListCache
-    private let blackListLock = NSLock()
-
     // Chinese punctuation set to filter from related-phrase learning (mirrors ChineseSymbol.chineseSymbols)
     private static let chineseSymbolsToFilter: Set<String> = [
         "，", "。", "、", "；", "：", "？", "！",
@@ -103,16 +124,16 @@ final class LimeDB {
     ]
 
     // Blacklist cache: maps tableName_code → true for codes that return no DB results
-    private var blackListCache: [String: Bool] = [:]
+    @Locked private var blackListCache: [String: Bool] = [:]
 
     // MARK: - Phonetic Keyboard Type (spec §5 preProcessingRemappingCode)
     // Remap cache: key = tableName + "|" + phoneticKeyboardType, value = char→char map
-    private var remapCacheInitial: [String: [Character: Character]] = [:]
-    private var remapCacheFinal:   [String: [Character: Character]] = [:]
+    @Locked private var remapCacheInitial: [String: [Character: Character]] = [:]
+    @Locked private var remapCacheFinal:   [String: [Character: Character]] = [:]
 
     /// Which physical/virtual keyboard variant the user has selected.
     /// Values: "phonetic" (standard), "et_41" (ETEN 41-key), "et26" (ETEN 26-key), "hsu" (HSU).
-    var phoneticKeyboardType: String = "phonetic" {
+    @Locked var phoneticKeyboardType: String = "phonetic" {
         didSet {
             if phoneticKeyboardType != oldValue {
                 remapCacheInitial.removeAll()
@@ -770,6 +791,7 @@ final class LimeDB {
         }
         var config = Configuration()
         config.readonly = true
+        config.busyMode = .timeout(5) // The keyboard locks the snapshot while it saves what it took over.
         let snapshotQueue = try DatabaseQueue(path: snapshotURL.path, configuration: config)
         defer { closeQueue(snapshotQueue, label: snapshotURL.path) }
         let (snapshotRevisions, snapshotEpoch) = try snapshotQueue.read { db in
@@ -1810,6 +1832,8 @@ final class LimeDB {
     // MARK: - Related Phrases
 
     /// Returns related Mapping objects (for SearchServer). Throws version.
+    /// A word that follows both the full word and its last character is listed once, in its first place. That is the
+    /// pair of the full word.
     func getRelatedMappings(parentWord: String, limit: Int = 10) throws -> [Mapping] {
         try dbQueue.read { db in
             let hasMultipleCharacters = parentWord.unicodeScalars.count > 1
@@ -1821,23 +1845,22 @@ final class LimeDB {
                 SELECT pword, cword, COALESCE(score,0) AS score, COALESCE(basescore,0) AS basescore,
                        length(pword) AS parent_length
                 FROM related WHERE \(predicate) AND cword IS NOT NULL
-                ORDER BY parent_length DESC, score DESC, basescore DESC LIMIT ?
+                ORDER BY parent_length DESC, score DESC, basescore DESC
             """
-            let rows: [Row]
-            if hasMultipleCharacters {
-                let fallbackParent = String(parentWord.unicodeScalars.last!)
-                rows = try Row.fetchAll(db, sql: sql,
-                                        arguments: [parentWord, fallbackParent, limit])
-            } else {
-                rows = try Row.fetchAll(db, sql: sql, arguments: [parentWord, limit])
+            var parents = [parentWord]
+            if hasMultipleCharacters { parents.append(String(parentWord.unicodeScalars.last!)) }
+            let rows = try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(parents))
+            var words = Set<String>(), result: [Mapping] = []
+            // The limit counts different words, so it is not in the query.
+            while result.count < limit, let row = try rows.next() {
+                guard let word = row.optString("cword"), !word.isEmpty, words.insert(word).inserted else { continue }
+                result.append(Mapping(id: 0, code: "", word: word,
+                                      score: (row.optInt("score") ?? 0),
+                                      baseScore: (row.optInt("basescore") ?? 0),
+                                      recordType: Mapping.RecordType.relatedPhrase,
+                                      pword: (row.optString("pword") ?? parentWord)))
             }
-            return rows.map { row in
-                Mapping(id: 0, code: "", word: (row.optString("cword") ?? ""),
-                        score: (row.optInt("score") ?? 0),
-                        baseScore: (row.optInt("basescore") ?? 0),
-                        recordType: Mapping.RecordType.relatedPhrase,
-                        pword: (row.optString("pword") ?? parentWord))
-            }
+            return result
         }
     }
 
@@ -2023,6 +2046,7 @@ final class LimeDB {
     /// Raises the saved score of a picked word. A sync can have replaced the table since the candidate was read, and then
     /// its row number belongs to another word. So the code and the word decide, and the row number only between equal rows.
     func updateScore(_ candidate: Mapping, tableName: String) throws {
+        if candidate.isRelatedPhraseRecord { return try raisePickedPair(candidate) }
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
         guard !candidate.code.isEmpty, !candidate.word.isEmpty else { return }
         try dbQueue.write { db in
@@ -2032,6 +2056,20 @@ final class LimeDB {
                 """, arguments: [candidate.code, candidate.word, candidate.id])
             guard db.changesCount > 0 else { return }
             try journalHotLearning(db, table: tableName, k1: candidate.code, k2: candidate.word)
+        }
+    }
+
+    /// Android does the same in addScore. If the table has the pair twice, the shown one is the one that comes first.
+    private func raisePickedPair(_ picked: Mapping) throws {
+        guard let pword = picked.pword, !pword.isEmpty, !picked.word.isEmpty else { return }
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE related SET score = COALESCE(score, 0) + 1
+                WHERE _id = (SELECT _id FROM related WHERE pword = ? AND cword = ?
+                             ORDER BY COALESCE(score, 0) DESC, COALESCE(basescore, 0) DESC, _id LIMIT 1)
+                """, arguments: [pword, picked.word])
+            guard db.changesCount > 0 else { return }
+            try journalHotLearning(db, table: "related", k1: pword, k2: picked.word)
         }
     }
 
@@ -2712,7 +2750,9 @@ final class LimeDB {
         }
 
         // Load key map if not cached
-        if keysDefMap[keyTable] == nil || keysDefMap[keyTable]!.isEmpty {
+        var keyMap = keysDefMap[keyTable] ?? [:]
+        var finalMap = keysDefMap["final_" + keyTable]
+        if keyMap.isEmpty {
             let keyString: String
             let keynameString: String
             var finalKeynameString: String? = nil
@@ -2761,10 +2801,11 @@ final class LimeDB {
                     }
                     km["|"] = "|"
                     keysDefMap[keyTable] = km
+                    keyMap = km
                 }
                 // Passthrough if no map found
-                if keysDefMap[keyTable] == nil { return code }
-                return buildKeyName(code: code, keyMap: keysDefMap[keyTable]!)
+                if keyMap.isEmpty { return code }
+                return buildKeyName(code: code, keyMap: keyMap)
             }
             var km: [String: String] = [:]
             let chars = Array(keyString)
@@ -2773,8 +2814,7 @@ final class LimeDB {
                 if i < names.count { km[String(c)] = names[i] }
             }
             km["|"] = "|"
-            keysDefMap[keyTable] = km
-            // Build and cache final map for dual-map keyboards
+            // Build and cache final map for dual-map keyboards. It comes first: who finds the other map needs both.
             if let fns = finalKeynameString {
                 var fkm: [String: String] = [:]
                 let fnames = fns.components(separatedBy: "|")
@@ -2783,10 +2823,12 @@ final class LimeDB {
                 }
                 fkm["|"] = "|"
                 keysDefMap["final_" + keyTable] = fkm
+                finalMap = fkm
             }
+            keysDefMap[keyTable] = km
+            keyMap = km
         }
-        guard let keyMap = keysDefMap[keyTable], !keyMap.isEmpty else { return code }
-        if let finalMap = keysDefMap["final_" + keyTable] {
+        if let finalMap {
             return buildKeyNameDual(code: code, initialMap: keyMap, finalMap: finalMap, kbType: kbType)
         }
         return buildKeyName(code: code, keyMap: keyMap)
@@ -2931,11 +2973,11 @@ final class LimeDB {
             let initMap  = buildOrGetDualMap(cacheKey: cacheKey + "|I",
                                               keys: LimeDB.ETEN26_KEY,
                                               remap: LimeDB.ETEN26_REMAP_INITIAL,
-                                              cache: &remapCacheInitial)
+                                              cache: \.remapCacheInitial)
             let finalMap = buildOrGetDualMap(cacheKey: cacheKey + "|F",
                                               keys: LimeDB.ETEN26_KEY,
                                               remap: LimeDB.ETEN26_REMAP_FINAL,
-                                              cache: &remapCacheFinal)
+                                              cache: \.remapCacheFinal)
             return applyDualRemap(shiftedCode,
                                   initial: initMap, final: finalMap,
                                   alwaysInitial: LimeDB.ETEN26_ALWAYS_INITIAL_CHARS,
@@ -2945,11 +2987,11 @@ final class LimeDB {
             let initMap  = buildOrGetDualMap(cacheKey: cacheKey + "|I",
                                               keys: LimeDB.HSU_KEY,
                                               remap: LimeDB.HSU_REMAP_INITIAL,
-                                              cache: &remapCacheInitial)
+                                              cache: \.remapCacheInitial)
             let finalMap = buildOrGetDualMap(cacheKey: cacheKey + "|F",
                                               keys: LimeDB.HSU_KEY,
                                               remap: LimeDB.HSU_REMAP_FINAL,
-                                              cache: &remapCacheFinal)
+                                              cache: \.remapCacheFinal)
             return applyDualRemap(shiftedCode,
                                   initial: initMap, final: finalMap,
                                   alwaysInitial: LimeDB.HSU_ALWAYS_INITIAL_CHARS,
@@ -3003,15 +3045,15 @@ final class LimeDB {
     }
 
     private func buildOrGetDualMap(cacheKey: String, keys: String, remap: String,
-                                    cache: inout [String: [Character: Character]]) -> [Character: Character] {
-        if let cached = cache[cacheKey] { return cached }
+                                    cache: ReferenceWritableKeyPath<LimeDB, [String: [Character: Character]]>) -> [Character: Character] {
+        if let cached = self[keyPath: cache][cacheKey] { return cached }
         var map: [Character: Character] = [:]
         let ks = Array(keys)
         let rs = Array(remap)
         for (i, k) in ks.enumerated() where i < rs.count {
             map[k] = rs[i]
         }
-        cache[cacheKey] = map
+        self[keyPath: cache][cacheKey] = map
         return map
     }
 
@@ -3053,7 +3095,7 @@ final class LimeDB {
     /// Clears all in-memory caches (remap, dual-code, blacklist, key-name).
     /// Call when the user switches IM tables or phonetic keyboard type.
     func resetCache() {
-        blackListLock.lock(); blackListCache.removeAll(); blackListLock.unlock()
+        blackListCache.removeAll()
         remapCacheInitial.removeAll()
         remapCacheFinal.removeAll()
         keysDefMap.removeAll()
@@ -3071,7 +3113,6 @@ final class LimeDB {
     /// Returns true if code (or any of its prefixes + "%") is blacklisted. Thread-safe.
     private func checkBlackList(_ code: String) -> Bool {
         guard code.count >= LimeDB.DUALCODE_NO_CHECK_LIMIT else { return false }
-        blackListLock.lock(); defer { blackListLock.unlock() }
         if blackListCache[cacheKey(code)] != nil { return true }
         for i in (LimeDB.DUALCODE_NO_CHECK_LIMIT - 1)..<code.count {
             let prefix = String(code.prefix(i + 1)) + "%"
@@ -3082,7 +3123,6 @@ final class LimeDB {
 
     /// Removes code and its prefix wildcards from the blacklist cache. Thread-safe.
     private func removeFromBlackList(_ code: String) {
-        blackListLock.lock(); defer { blackListLock.unlock() }
         blackListCache.removeValue(forKey: cacheKey(code))
         for i in (LimeDB.DUALCODE_NO_CHECK_LIMIT - 1)..<code.count {
             let prefix = String(code.prefix(i + 1)) + "%"
@@ -3102,7 +3142,10 @@ final class LimeDB {
         // Build dual map if not cached. Match Android's startsWith-based routing so
         // `eten26_symbol` / `hsu_symbol` receive the same dual-code expansion as
         // `eten26` / `hsu`.
-        if keysDualMap[mapCacheKey] == nil {
+        let dualMap: [Character: Character]
+        if let cached = keysDualMap[mapCacheKey] {
+            dualMap = cached
+        } else {
             var dualKey = ""
             var dualKeyRemap = ""
             if table == "phonetic" {
@@ -3122,9 +3165,10 @@ final class LimeDB {
                 map[rs[i]] = rs[i]   // value also maps to itself (mirrors Java reMap.put(value, value))
             }
             keysDualMap[mapCacheKey] = map
+            dualMap = map
         }
 
-        guard let dualMap = keysDualMap[mapCacheKey], !dualMap.isEmpty else {
+        guard !dualMap.isEmpty else {
             LimeDB._codeDualMapped = false
             return nil
         }
@@ -3141,16 +3185,14 @@ final class LimeDB {
         let hasMidTone = (table == "phonetic") &&
                          code.range(of: ".+[ 3467].+", options: .regularExpression) != nil
         if dualcodeChars != code || code != lastCode || hasMidTone {
-            return expandDualCode(code, mapCacheKey: mapCacheKey)
+            return expandDualCode(code, dualMap: dualMap)
         }
         return nil
     }
 
     /// Builds all dual-code variants for the given code using a level-by-level tree walk.
     /// Mirrors Android buildDualCodeList().
-    private func buildDualCodeList(_ code: String, mapCacheKey: String) -> Set<String> {
-        guard let dualMap = keysDualMap[mapCacheKey], !dualMap.isEmpty else { return [] }
-
+    private func buildDualCodeList(_ code: String, dualMap: [Character: Character]) -> Set<String> {
         var treeDualCodeList = Set<String>()
         var treemap: [[String]] = Array(repeating: [], count: code.count)
         let table = currentTableName
@@ -3223,8 +3265,8 @@ final class LimeDB {
     }
 
     /// Generates OR SQL clauses for all dual-code variants. Mirrors Android expandDualCode().
-    private func expandDualCode(_ code: String, mapCacheKey: String) -> (String, String) {
-        let dualCodeList = buildDualCodeList(code, mapCacheKey: mapCacheKey)
+    private func expandDualCode(_ code: String, dualMap: [Character: Character]) -> (String, String) {
+        let dualCodeList = buildDualCodeList(code, dualMap: dualMap)
         var selectClauses: [String] = []
         var exactMatchClauses: [String] = []
         var validCodes: [String] = []
@@ -3290,13 +3332,11 @@ final class LimeDB {
                             arguments: [queryCode, nextCode]) != nil
                     }) ?? false
 
-                    blackListLock.lock()
                     if hasExtension {
                         blackListCache[cacheKey(dualcode)] = true
                     } else {
                         blackListCache[cacheKey(dualcode + "%")] = true
                     }
-                    blackListLock.unlock()
                 }
             }
         }

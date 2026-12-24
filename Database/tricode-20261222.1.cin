@@ -1,13 +1,11 @@
-encode=UTF-8
-name=三碼中文輸入法_次常用字版
+#三碼中文輸入法《一字最多碼，取決按鍵字元，符號輸入容易，速度潛力無限。》
 #授權宣告：CC BY-NC-SA 4.0（免費分享、禁止商用）
 #作者：無書自通（改編）源自王堯世先生創作之象形王碼輸入法（收錄BIG5碼13060個漢字&Unicode碼29092個漢字）
-#版本：v.20260816.2
 #網址：https://3code-type.github.io/
 %ename 3code
 %cname 三碼輸入法
 %sname 三碼
-%version v.20260816.2
+%version v.20261222.1
 %selkey 1234567890
 %keyname begin
 '	〃
@@ -44,11 +42,8 @@ z	Ｚ
 %keyname end
 %chardef begin
 #自建
-cs	§
-/d	的
 sc	ㄛ
 sy	ㄚ
-sa	ㄝ
 sn	ㄋ
 sf	ㄏ
 st	ㄒ
@@ -64,6 +59,7 @@ lnl	～^_<～
 lxl	～>_<～
 qeq	@_@
 #emoji
+em	👍
 em	😊
 em	😄
 em	😂
@@ -72,8 +68,17 @@ em	😢
 em	😲
 em	🙏
 em	👌
-em	👍
 em	❤️
+em	😍
+em	😎
+em	😁
+em	😭
+em	😜
+em	😱
+em	🤔
+em	😡
+em	💪
+em	👏
 #一碼字元
 '	八
 '	九
@@ -101,6 +106,7 @@ em	❤️
 /	ㄔ
 /	ㄟ
 /	彳
+/	㇒
 /	丿
 /	㇏
 /	爫
@@ -130,6 +136,7 @@ b	耳
 b	ㄋ
 b	阝
 b	⻏
+b	㠯
 c	四
 c	西
 c	皿
@@ -158,6 +165,7 @@ e	ㄧ
 e	礻
 e	衤
 e	⺬
+e	㇀
 f	虎
 f	ㄏ
 f	虍
@@ -283,6 +291,7 @@ t	ㄒ
 t	𰀁
 t	𠀆
 t	㐄
+t	𡕒
 t	丅
 t	丯
 u	山
@@ -290,6 +299,7 @@ u	臼
 u	ㄩ
 u	屮
 u	凵
+u	𦥑
 u	⺽
 v	羊
 v	ˇ
@@ -353,9 +363,17 @@ oq	●
 rr	（
 tt	）
 ff	「
+ff	‵
+ff	‘
 gg	」
+gg	′
+gg	’
 cc	『
+cc	〝
+cc	“
 vv	』
+vv	〞
+vv	”
 s,	，
 s.	、
 s.	。
@@ -370,10 +388,19 @@ si	！
 se	－
 se	–
 se	─
+se	—
 sl	～
 sx	※
 sg	【
 sg	】
+sg	〈
+sg	〉
+sg	《
+sg	》	
+sg	〔
+sg	〕
+sg	｛
+sg	｝
 sv	ˇ
 sv	☑
 sq	①
@@ -610,6 +637,7 @@ sb	⿸
 sb	⿹
 sb	⿺
 sb	⿻
+sb	⬚
 oe	㊀
 oe	㊁
 oe	㊂
@@ -686,6 +714,44 @@ is	₋
 is	₌
 is	₍
 is	₎
+bn	１
+bn	２
+bn	３
+bn	４
+bn	５
+bn	６
+bn	７
+bn	８
+bn	９
+bn	０
+sa	ａ
+sa	ｂ
+sa	ｃ
+sa	ｄ
+sa	ｅ
+sa	ｆ
+sa	ｇ
+sa	ｈ
+sa	ｉ
+sa	ｊ
+sa	ｋ
+sa	ｌ
+sa	ｍ
+sa	ｎ
+sa	ｏ
+sa	ｐ
+sa	ｑ
+sa	ｒ
+sa	ｓ
+sa	ｔ
+sa	ｕ
+sa	ｖ
+sa	ｗ
+sa	ｘ
+sa	ｙ
+sa	ｚ
+sa	ㄝ
+cs	§
 #常用字
 ''	仇
 '';	佻
@@ -722,8 +788,8 @@ is	₎
 '.m	雋
 '.o	售
 '.w	焦
-'.x	雙
 '.x	隻
+'.x	雙
 '.y	集
 '/'	傀
 '/,	風
@@ -831,6 +897,7 @@ is	₎
 'ex	便
 'ex	優
 'ex	佞
+'f/	仗
 'fi	佐
 'fj	俯
 'fl	低
@@ -838,6 +905,7 @@ is	₎
 'fm	侑
 'fo	佑
 'ft	佈
+'gb	倌
 'gi	倥
 'gj	佇
 'gl	佗
@@ -853,6 +921,7 @@ is	₎
 'hq	借
 'i	伍
 'i	仆
+'i.	仆
 'ia	似
 'io	佔
 'ir	偵
@@ -864,6 +933,7 @@ is	₎
 'kd	傷
 'ke	作
 'ko	侮
+'kx	做
 'l	代
 'l	伐
 'l/	化
@@ -940,6 +1010,7 @@ is	₎
 'sr	頌
 'sx	俊
 't	什
+'t/	仗
 'te	值
 'tj	傳
 'tj	傅
@@ -970,6 +1041,7 @@ is	₎
 'x.	悠
 'x/	修
 'xa	倏
+'xf	斧
 'xl	爸
 'xm	脩
 'xq	偺
@@ -1139,6 +1211,7 @@ is	₎
 ,gl	蛇
 ,gl	詫
 ,gl	蜿
+,gm	膏
 ,gt	帝
 ,h'	謊
 ,ha	蟆
@@ -1187,12 +1260,14 @@ is	₎
 ,ko	蜘
 ,ko	誨
 ,kt	許
+,kx	效
 ,l	亡
 ,l	曳
 ,l'	贏
 ,l'	嬴
 ,l'	羸
 ,l.	忘
+,lb	譴
 ,ld	誠
 ,le	誕
 ,lh	誡
@@ -1211,10 +1286,12 @@ is	₎
 ,m'	贏
 ,m'	嬴
 ,m'	羸
+,m;	謂
 ,ma	訥
 ,mb	鄗
 ,me	蛆
 ,me	詛
+,mi	離
 ,mm	蝸
 ,mo	調
 ,mo	商
@@ -1292,6 +1369,7 @@ is	₎
 ,qk	衰
 ,qo	竭
 ,qo	謁
+,qt	章
 ,s	玄
 ,s'	充
 ,sa	亥
@@ -1327,8 +1405,8 @@ is	₎
 ,vo	啻
 ,vq	音
 ,vq	譜
-,vt	章
 ,vt	辛
+,vt	章
 ,vt	帝
 ,vw	謙
 ,vx	妾
@@ -1358,6 +1436,7 @@ is	₎
 ,y'	親
 ,yc	諫
 ,yf	新
+,yi	雜
 ,yo	辣
 ,yt	蜥
 ,z'	孰
@@ -1400,6 +1479,7 @@ is	₎
 .ao	恰
 .ao	愴
 .bb	懾
+.c'	慨
 .ca	愜
 .cd	愣
 .cy	慄
@@ -1521,9 +1601,12 @@ is	₎
 /,x	皎
 /./	秘
 /.i	往
+/.j	術
+/.l	我
 /.q	稽
 /.u	嵇
 /.w	然
+/.x	愛
 /.z	乏
 //	多
 //'	魏
@@ -1564,6 +1647,8 @@ is	₎
 /aw	灸
 /aw	忝
 /ay	徐
+/bt	帥
+/bt	阜
 /c	血
 /c'	旣
 /c'	兜
@@ -1573,6 +1658,7 @@ is	₎
 /cp	卹
 /ct	釋
 /cz	衆
+/d	的
 /d.	的
 /d/	物
 /d/	穋
@@ -1639,7 +1725,9 @@ is	₎
 /io	釉
 /ir	順
 /iu	岳
+/ix	徵
 /j	手
+/j/	身
 /jd	躬
 /jd	鵝
 /jj	射
@@ -1657,13 +1745,15 @@ is	₎
 /l	毛
 /l.	怨
 /l/	牝
-/ld	牠
 /ld	鵝
+/ld	牠
 /ld	鴛
 /le	牝
 /ln	艇
 /lp	卽
 /lt	毽
+/lw	鴛
+/lx	役
 /m,	舟
 /m.	舟
 /ma	秧
@@ -1699,18 +1789,21 @@ is	₎
 /ob	鄱
 /od	烏
 /od	甥
+/od	粵
 /od	鵠
 /oj	刮
 /on	程
 /oo	徊
 /ot	卑
-/ot	阜
 /ot	帥
+/ot	阜
 /ox	囪
 /ox	稷
 /oy	稞
 /pd	爲
 /pe	禦
+/pt	阜
+/pw	爲
 /q	白
 /q	自
 /q'	覓
@@ -1783,6 +1876,7 @@ is	₎
 /x	妥
 /x.	懲
 /xn	徑
+/xo	各
 /xt	稀
 /y	禾
 /y	朱
@@ -1806,6 +1900,7 @@ is	₎
 /yy	秣
 /yz	季
 /z	孚
+/z/	久
 /zc	艋
 /zl	乳
 ;'.	汍
@@ -1814,6 +1909,7 @@ is	₎
 ;'a	濮
 ;'c	溢
 ;'d	汾
+;'g	沈
 ;'i	准
 ;'i	淮
 ;'o	沿
@@ -1854,10 +1950,13 @@ is	₎
 ;,z	淳
 ;,z	濠
 ;.	沁
+;.'	演
 ;./	泌
 ;.;	泳
 ;.i	注
 ;.i	洲
+;.i	准
+;.i	淮
 ;.k	浪
 ;.t	準
 ;/	汐
@@ -1923,8 +2022,8 @@ is	₎
 ;di	濯
 ;dj	潯
 ;dk	漲
-;dl	池
 ;dl	泡
+;dl	池
 ;dl	氾
 ;dm	瀰
 ;do	溜
@@ -2196,6 +2295,7 @@ a,x	餃
 a,x	鏤
 a.	太
 a.	犬
+a..	念
 a./	鉍
 a.d	鴒
 a.m	鐫
@@ -2278,10 +2378,12 @@ aec	麵
 aed	鈣
 aed	夸
 aei	鋞
+aej	拿
 aem	鎘
 aeo	鐳
 aeq	奭
 aes	套
+aex	鍛
 af/	瓠
 afc	鑪
 aft	鈽
@@ -2293,6 +2395,7 @@ afx	鈹
 afx	鈑
 afx	鈸
 aga	錠
+agb	館
 ago	館
 ago	鎔
 agx	銨
@@ -2317,12 +2420,14 @@ akd	飭
 akj	鏘
 akt	飾
 al'	鎭
+alb	鎚
 ald	鵪
 all	錢
 all	餞
 alo	鎚
 alt	鍵
 alt	鏈
+alx	鍛
 am	脊
 am'	覦
 am.	愈
@@ -2345,7 +2450,9 @@ ana	欽
 ana	歙
 and	銬
 anj	鑄
+anj	錚
 ank	錶
+anl	鐵
 ann	奎
 anq	奢
 anr	鑽
@@ -2386,8 +2493,8 @@ aql	錕
 aql	餛
 aqo	倉
 aqt	銲
-aqx	鏝
 aqx	饅
+aqx	鏝
 ar	鋇
 as'	飢
 as,	蝕
@@ -2423,6 +2530,7 @@ awm	銷
 awn	鏜
 awo	鐺
 awr	鎖
+awx	鍰
 ax.	釵
 axa	麩
 axm	餚
@@ -2434,8 +2542,8 @@ ay	余
 ayc	鍊
 ayx	敘
 az	今
-az.	令
 az.	念
+az.	令
 azc	錳
 azj	舒
 azo	含
@@ -2473,6 +2581,7 @@ bbx	陬
 bdu	陷
 bdu	陶
 be'	阮
+be.	隱
 bei	陘
 bel	陋
 bem	隔
@@ -2487,6 +2596,7 @@ bg'	耽
 bgl	陀
 bhh	阱
 bhn	陞
+bi.	隱
 bid	聘
 bjo	阿
 blm	隨
@@ -2509,11 +2619,11 @@ bsh	聯
 bsp	聊
 bt.	聽
 btt	陣
-bva	聯
 bvc	隘
 bvn	墜
 bvz	隊
 bw	耿
+bw.	隱
 bww	隙
 bx	取
 bxa	聚
@@ -2662,6 +2772,7 @@ d/l	戮
 d/o	君
 d/u	韜
 d/v	羣
+d;	勻
 db	弭
 dcd	觸
 dd'	翼
@@ -2684,7 +2795,6 @@ dec	盡
 ded	弼
 dee	疆
 dee	彊
-dee	勻
 dej	劃
 dek	張
 dem	彌
@@ -2732,6 +2842,7 @@ doy	架
 dq	旬
 dq'	免
 dq'	兔
+dq.	兔
 dql	色
 dqz	象
 dr	負
@@ -2770,6 +2881,7 @@ e,x	駛
 e,x	褸
 e./	祕
 e.i	駐
+e.l	武
 e.w	礁
 e/	歹
 e/'	魂
@@ -2801,6 +2913,7 @@ e/r	鬢
 e/s	鬆
 e/t	碑
 e/t	裨
+e/w	舔
 e/x	夏
 e/x	耍
 e/x	憂
@@ -2864,19 +2977,23 @@ ees	云
 eet	輩
 eet	砰
 eew	碼
+eew	舔
 eex	政
 eex	硬
 eex	斐
 eex	霞
 ef'	礦
 efc	驢
+efe	靂
 eff	褫
 efj	褥
+efk	震
 efk	祳
 efl	祇
 efl	砥
 efl	祗
 efl	衹
+efl	舐
 efm	礪
 efo	祐
 eft	祈
@@ -3011,6 +3128,7 @@ eot	禪
 eot	霹
 eov	豆
 eow	騾
+eox	破
 eoy	裸
 ep	印
 epk	碾
@@ -3051,6 +3169,7 @@ evh	駢
 evi	磋
 evr	頭
 evs	磁
+evx	豉
 ew	不
 ew	馬
 ew/	砂
@@ -3091,6 +3210,7 @@ f'm	膺
 f'r	贗
 f'x	廢
 f'x	疫
+f'x	段
 f,;	瘀
 f,b	廓
 f,l	龐
@@ -3098,6 +3218,7 @@ f,t	瘁
 f,t	瘴
 f,x	虔
 f.b	廊
+f/	丈
 f/.	愿
 f//	彪
 f/a	疚
@@ -3110,6 +3231,7 @@ f/w	原
 f/x	癥
 f/x	痿
 f/x	瘢
+f;x	疫
 fa	仄
 fa.	癒
 fa/	疹
@@ -3146,6 +3268,7 @@ fdr	賡
 fdx	慶
 fdy	麋
 fe	虐
+fe'	兵
 fe'	覷
 fe,	蜃
 feb	邱
@@ -3158,6 +3281,7 @@ fej	辱
 fek	辰
 fem	病
 feo	痞
+feu	岳
 fev	痘
 fex	廈
 ffc	廬
@@ -3181,8 +3305,10 @@ fht	廝
 fhw	庶
 fhx	度
 fi	左
+fi	斤
 fi	斥
 fi'	兵
+fi.	斥
 fi/	爪
 fie	丘
 fil	疵
@@ -3205,12 +3331,14 @@ fll	庇
 fln	庭
 flq	昏
 flr	癲
+flx	疫
 fm	有
 fma	獻
 fmb	郁
 fmb	鄘
 fmd	勵
 fme	疽
+fml	龐
 fmm	癇
 fn	庄
 fn.	痣
@@ -3267,6 +3395,7 @@ fua	庾
 fux	瘦
 fv	庠
 fva	厥
+fvj	廚
 fvj	厨
 fvk	癢
 fvl	戲
@@ -3279,6 +3408,7 @@ fwd	鷓
 fwm	瘠
 fwr	願
 fwt	麟
+fwv	癬
 fww	痰
 fwx	廠
 fx	反
@@ -3300,6 +3430,7 @@ fyy	麻
 fyy	痲
 fyy	痳
 fyy	糜
+fzb	廓
 fzj	序
 fzj	劇
 fzm	痛
@@ -3330,6 +3461,7 @@ ga,	蛋
 ga.	突
 gaj	寄
 gaw	寮
+gb	官
 gbn	窿
 gcd	宦
 gcj	穿
@@ -3382,19 +3514,23 @@ gkx	寢
 gky	寐
 gl/	它
 glj	剜
+gll	竄
 gme	宜
 gml	寵
 gmm	窩
 gn'	冤
 gno	害
 gnr	竇
+go'	額
 goj	割
 gom	寓
-goo	官
 goo	宮
+goo	官
 gor	實
 gor	額
+gox	窗
 goy	窠
+gpo	官
 gpu	窟
 gq'	冥
 gqx	宴
@@ -3417,6 +3553,7 @@ gz	字
 gz	家
 gz	冢
 gz.	冢
+gzj	字
 h'	共
 h'	其
 h'a	葵
@@ -3503,6 +3640,7 @@ hay	荼
 hb	茸
 hbn	薩
 hbs	蔭
+hbt	薛
 hbx	叢
 hbx	蕞
 hc	茜
@@ -3547,6 +3685,7 @@ hek	萇
 hel	甚
 hen	基
 heo	蕾
+heq	昔
 hes	芸
 het	華
 hev	荳
@@ -3566,6 +3705,7 @@ hft	蓆
 hfw	蔗
 hfz	荐
 hg'	莞
+hgb	菅
 hge	萱
 hgj	苧
 hgo	蓉
@@ -3644,6 +3784,7 @@ hpt	薜
 hpx	葭
 hq	昔
 hq	苜
+hq	鼎
 hq'	觀
 hq'	覲
 hq'	莧
@@ -3700,6 +3841,7 @@ hy	茉
 hya	萊
 hyb	鄴
 hye	苯
+hyf	薪
 hyj	莉
 hym	藕
 hyq	藉
@@ -3722,14 +3864,16 @@ i,l	瓏
 i,m	璃
 i,t	璋
 i,x	玟
-i.	惡
 i.	玉
+i.	惡
+i..	惡
 i.a	以
 i.b	瑯
 i.i	班
 i.k	琅
 i/'	瑰
 i/a	玖
+i/e	些
 i/i	班
 i/j	琍
 i/m	齲
@@ -3773,6 +3917,7 @@ if	琥
 ifo	瑭
 ifx	玻
 ifz	璩
+igb	琯
 ige	瑄
 ige	琮
 igo	琯
@@ -3789,7 +3934,6 @@ ihn	瑾
 ii	玨
 ii.	瑟
 ii/	步
-il/	此
 iie	止
 iii	川
 iil	琵
@@ -3803,6 +3947,8 @@ iiq	璿
 iir	順
 iiu	齒
 iiz	琴
+ikx	玫
+il/	此
 ile	此
 ile	些
 ili	雌
@@ -3954,6 +4100,7 @@ jdo	拘
 jdq	摺
 jdt	掃
 jdu	掏
+jdx	撥
 jdy	掬
 jee	排
 jel	挑
@@ -3994,6 +4141,7 @@ jh'	拱
 jha	摸
 jha	撲
 jhe	拑
+jhf	撕
 jhi	攤
 jhm	搆
 jho	描
@@ -4011,10 +4159,12 @@ jio	拈
 jio	捂
 jit	掉
 jj	打
+jja	歌
 jjo	哥
 jk'	攬
 jkl	拖
 jkw	撫
+jkx	撤
 jl	找
 jl	扎
 jl.	撼
@@ -4082,8 +4232,10 @@ jt;	抖
 jta	捷
 jtj	搏
 jtm	捕
+jto	哲
 jtt	擀
 jtx	技
+jtx	撤
 ju'	攪
 jui	摧
 jum	攜
@@ -4146,6 +4298,7 @@ kal	籤
 kam	籥
 kao	知
 kao	答
+kbt	篩
 kcc	籃
 kcd	矩
 kci	筐
@@ -4170,10 +4323,12 @@ kev	短
 kew	篤
 kfw	簾
 kfx	版
+kgb	管
 kgo	管
 kh'	箕
 kh'	簧
 khi	罐
+khq	籍
 kht	舞
 khw	無
 khy	牒
@@ -4182,8 +4337,10 @@ kia	筮
 kio	笛
 kiy	築
 kjh	箝
+kjj	特
 kjo	籀
 kke	笮
+kko	答
 kl	乞
 kl	戕
 kl	气
@@ -4241,6 +4398,7 @@ kq'	筧
 kqh	算
 kqk	鼎
 kql	笆
+kqp	節
 kqs	篡
 kqw	纂
 kso	笞
@@ -4266,10 +4424,12 @@ l'i	進
 l'j	遵
 l'r	顚
 l,,	蝨
+l,b	遣
 l,m	適
 l,o	這
 l,o	遣
 l,r	遺
+l,t	避
 l,z	遊
 l.	戍
 l.a	以
@@ -4277,6 +4437,7 @@ l/	匕
 l/,	虱
 l/a	迭
 l/b	透
+l/b	追
 l/d	邊
 l/d	鳶
 l/e	延
@@ -4329,6 +4490,7 @@ lev	逗
 lex	威
 lf	戎
 lff	遞
+lfi	斷
 lfo	逅
 lfq	遁
 lft	近
@@ -4346,11 +4508,13 @@ lhq	遭
 lht	蓮
 li	式
 li.	慼
+lia	蹙
 lij	划
 lio	迪
 liw	戚
 lix	收
 lj	划
+ljf	逝
 ljt	逝
 lkl	迄
 lkl	迤
@@ -4375,6 +4539,7 @@ lnx	遨
 lo'	選
 lo.	感
 lo.	惑
+loa	蹙
 loe	或
 lom	遇
 lon	逞
@@ -4403,6 +4568,7 @@ lvq	道
 lvt	逆
 lvu	逆
 lvz	遂
+lw.	慼
 lwa	蹙
 lwm	逍
 lwt	遴
@@ -4524,7 +4690,6 @@ mle	閾
 mlk	腿
 mlm	髓
 mlq	脂
-mlr	膩
 mlt	腱
 mm	朋
 mm	閒
@@ -4551,8 +4716,8 @@ mo/	彫
 moa	胭
 moi	胛
 moi	閘
-moo	閭
 moo	闆
+moo	閭
 mot	闡
 moy	髁
 mp;	脲
@@ -4639,6 +4804,8 @@ n,x	墩
 n,x	鮫
 n,z	壕
 n.	志
+n..	志
+n/	久
 n/'	塊
 n/d	考
 n/d	塢
@@ -4709,7 +4876,7 @@ nft	圻
 nft	坼
 nfx	坡
 nga	靛
-ngi	壺
+nge	壺
 ngj	壽
 ngv	壹
 ngw	燾
@@ -4789,6 +4956,7 @@ npx	圾
 npx	赧
 nq'	免
 nq'	兔
+nq.	兔
 nqa	堤
 nqb	都
 nqc	塭
@@ -4810,7 +4978,6 @@ ns	去
 nsa	埃
 nsc	盍
 nsd	劫
-nsp	卻
 nsw	素
 nt'	執
 nt'	填
@@ -4828,6 +4995,7 @@ nv/	彭
 nvo	鱔
 nvq	增
 nvt	幸
+nvx	鼓
 nw	赤
 nw'	魷
 nwb	郝
@@ -5097,6 +5265,7 @@ ooa	哭
 ooa	咽
 ooa	獸
 oob	鄙
+ood	男
 ooe	疊
 ooi	呷
 ook	喂
@@ -5149,6 +5318,7 @@ osy	礫
 ot	毋
 ot	吊
 ota	嚏
+otd	男
 otj	團
 otj	囀
 otl	戰
@@ -5247,6 +5417,9 @@ pee	扉
 pej	尉
 pel	屍
 pen	屋
+pet	歸
+pfi	所
+pfi	所
 pft	所
 phk	展
 pir	顧
@@ -5283,6 +5456,7 @@ pzz	孱
 q'	見
 q'	典
 q';	眺
+q';	晁
 q'a	睽
 q'd	盼
 q'i	睢
@@ -5444,6 +5618,7 @@ rj/	財
 rkl	贓
 rlc	贓
 rll	賤
+rlr	膩
 rlt	賊
 rno	贍
 rnq	賭
@@ -5475,6 +5650,7 @@ s,x	紋
 s,x	絞
 s,x	縷
 s.b	鄉
+s.l	絨
 s.p	卿
 s/.	總
 s/;	線
@@ -5534,6 +5710,7 @@ sfx	紱
 sfx	皴
 sg'	縯
 sga	綻
+sgb	綰
 sge	綜
 sgo	綰
 sgq	縮
@@ -5543,6 +5720,7 @@ sh	弁
 shl	紲
 sht	緙
 sit	綽
+sjo	綺
 sk'	纜
 ska	矣
 skl	紇
@@ -5554,8 +5732,8 @@ sll	能
 sll	紕
 slo	緘
 sls	繼
-slt	絨
 slt	縫
+slt	絨
 slw	熊
 sma	納
 sme	組
@@ -5564,7 +5742,7 @@ smo	綢
 smu	綱
 sn'	繞
 sn'	纔
-snl	絕
+snl	絶
 sno	結
 snq	緒
 snr	續
@@ -5656,6 +5834,9 @@ t,x	較
 t,x	吏
 t,x	轍
 t.	下
+t.;	求
+t.j	博
+t/	丈
 t/a	軼
 t/m	轎
 t/o	幡
@@ -5692,8 +5873,8 @@ tei	輕
 tek	帳
 tem	輛
 ten	輊
-teo	輻
 teo	幅
+teo	輻
 tes	轉
 tet	軒
 tfa	鏨
@@ -5759,6 +5940,7 @@ ttl	軋
 ttl	戟
 ttm	朝
 ttm	輔
+tto	輻
 ttt	轟
 tul	屯
 twt	轔
@@ -5798,7 +5980,6 @@ uem	耑
 ueo	岩
 uev	豈
 uev	豐
-utf	嶄
 ufn	崖
 uft	岸
 ufw	炭
@@ -5847,6 +6028,7 @@ uql	崑
 uss	幽
 usx	峻
 ut'	輿
+utf	嶄
 utt	嶄
 utx	岐
 uu	出
@@ -5910,6 +6092,7 @@ vmw	煎
 vna	歉
 vo'	兑
 vpd	為
+vpw	為
 vqo	羯
 vs.	慈
 vsz	孳
@@ -5918,6 +6101,7 @@ vw	羔
 vwa	羹
 vx	姜
 w'd	粉
+w'i	雀
 w'v	燈
 w,'	炕
 w,l	熾
@@ -6242,6 +6426,7 @@ yaq	檜
 yat	棒
 yau	樁
 yay	榛
+yb	耜
 ybb	椰
 ybc	楹
 ybm	橢
@@ -6290,6 +6475,7 @@ yft	柝
 yfx	板
 yg'	枕
 yg'	梡
+ygb	棺
 yge	棕
 yge	榨
 ygi	榷
@@ -6304,6 +6490,7 @@ yh'	棋
 yha	模
 yha	樸
 yhe	柑
+yhh	耕
 yhi	權
 yhm	構
 yho	楛
@@ -6329,6 +6516,7 @@ yko	梅
 ykp	櫛
 ykt	杵
 yl	札
+ylb	槌
 ylh	械
 yll	枇
 yll	棧
@@ -6368,8 +6556,8 @@ yoj	剌
 yom	耦
 yoo	耜
 yox	敕
-yoy	梱
 yoy	棵
+yoy	梱
 yoy	橾
 ypq	楣
 yq	相
@@ -6381,9 +6569,9 @@ yqd	楊
 yqd	榻
 yqe	查
 yqk	根
+yql	棍
 yql	杷
 yql	耙
-yql	棍
 yqt	桿
 yrx	櫻
 ysl	機
@@ -6688,6 +6876,7 @@ zzc	猛
 'ax	傸
 'ay	俆
 'az	仱
+'b	佀
 'b	佴
 'bb	倻
 'by	尮
@@ -6785,7 +6974,6 @@ zzc	猛
 'eq	凬
 'eq	凮
 'er	頄
-'es	会
 'es	伝
 'es	凨
 'et	仠
@@ -6822,6 +7010,7 @@ zzc	猛
 'fx	佊
 'fx	颰
 'fz	侟
+'g	冘
 'g'	伔
 'g'	俒
 'g'	傧
@@ -6901,6 +7090,7 @@ zzc	猛
 'l'	侥
 'l'	傎
 'l.	怹
+'lb	儙
 'lh	伳
 'li	侙
 'll	俴
@@ -6908,6 +7098,7 @@ zzc	猛
 'ln	垈
 'ln	侹
 'ln	垡
+'lo	𠯒
 'lo	儙
 'lr	货
 'lr	贷
@@ -6996,9 +7187,11 @@ zzc	猛
 'p/	伬
 'p/	侭
 'pd	傓
+'pd	佀
 'ph	偋
 'pl	伲
 'pn	偓
+'po	佀
 'pz	僝
 'q	旮
 'q'	俔
@@ -7151,7 +7344,7 @@ zzc	猛
 'zd	飏
 'zi	俇
 'zj	伃
-'zm	僪	
+'zm	僪
 ,'	虮
 ,''	兖
 ,'.	蚘
@@ -7524,6 +7717,7 @@ zzc	猛
 ,g.	䘆
 ,ga	蝊
 ,ga	諚
+,gb	䗆
 ,ge	蚂
 ,ge	竩
 ,ge	蝖
@@ -7850,8 +8044,8 @@ zzc	猛
 ,qq	蝐
 ,qq	誯
 ,qw	亰
-,qx	蟃
 ,qx	謾
+,qx	蟃
 ,qx	蠼
 ,r	蛽
 ,rx	蠳
@@ -8213,6 +8407,7 @@ zzc	猛
 .fx	怶
 .fz	懅
 .g'	慏
+.gb	悺
 .ge	悰
 .ge	愃
 .gi	悾
@@ -8429,6 +8624,7 @@ zzc	猛
 /'w	穛
 /'w	馦
 /'w	魐
+/'x	艭
 /'x	媻
 /'x	飖
 /'x	魃
@@ -8508,6 +8704,7 @@ zzc	猛
 //o	皤
 //p	卶
 //q	稲
+//q	㿟
 //r	须
 //t	牪
 //t	犐
@@ -8580,7 +8777,10 @@ zzc	猛
 /ay	艅
 /ay	鵌
 /b	邜
+/b	𠂤
+/bd	鴭
 /br	頺
+/br	頧
 /by	躱
 /c	徆
 /cb	衈
@@ -8759,6 +8959,7 @@ zzc	猛
 /i	玍
 /i	彺
 /i/	徏
+/ib	佀
 /il	夞
 /il	皉
 /io	毡
@@ -8772,7 +8973,6 @@ zzc	猛
 /ir	頿
 /ix	敮
 /ix	敽
-/ix	艭
 /j	牜
 /j.	寽
 /j.	悡
@@ -8961,6 +9161,7 @@ zzc	猛
 /pd	岛
 /pd	枭
 /pd	袅
+/pd	𠂤
 /pk	袅
 /pl	屔
 /pl	秜
@@ -8970,6 +9171,7 @@ zzc	猛
 /pm	犏
 /pm	稨
 /pm	艑
+/po	𠂤
 /po	艍
 /po	噕
 /pt	徲
@@ -8991,6 +9193,7 @@ zzc	猛
 /q'	覣
 /q'	皩
 /q'	覶
+/q/	㣎
 /q;	犦
 /q;	忁
 /q;	鸔
@@ -9550,6 +9753,7 @@ zzc	猛
 ;ga	淀
 ;ga	湥
 ;ga	瀽
+;gb	涫
 ;gd	泻
 ;ge	冯
 ;gi	涳
@@ -10325,6 +10529,7 @@ ab	邞
 ab	耷
 ab	铒
 ab	鉺
+ab	鈻
 abb	鎁
 abd	鐊
 abj	锕
@@ -10407,8 +10612,8 @@ ads	钩
 adt	銉
 adt	鍏
 adu	鋾
-adx	锓
 adx	鋟
+adx	锓
 ae	仺
 ae	佘
 ae'	鈨
@@ -10458,6 +10663,7 @@ aeo	镭
 aeo	鐂
 aeq	銆
 aer	顉
+aes	会
 aes	夽
 aet	釬
 aet	飦
@@ -10531,6 +10737,8 @@ ag'	鑧
 ag,	镩
 aga	锭
 aga	鑳
+agb	舘
+agb	錧
 age	錝
 age	鍹
 age	镲
@@ -10687,6 +10895,7 @@ al/	仑
 ala	鉯
 ala	鎹
 ala	餸
+alb	鑓
 ald	鸧
 ald	铖
 ald	鹌
@@ -11254,6 +11463,7 @@ bkl	阣
 bkl	陁
 bl	耴
 bl	聀
+bl	𦔮
 bld	阤
 ble	聝
 bll	阰
@@ -11386,7 +11596,6 @@ c;;	眔
 c;t	酙
 c;t	斣
 ca	罖
-ca	酜
 ca.	𦊓
 caa	匧
 caa	匳
@@ -11431,6 +11640,7 @@ cdz	巪
 ce'	酛
 ce'	飘
 ce/	彯
+cea	酜
 ced	勡
 cee	罡
 cef	酽
@@ -11699,6 +11909,7 @@ ddi	羾
 ddl	毣
 ddl	艴
 ddl	翴
+ddl	䎎
 ddm	脋
 ddm	翯
 ddm	鬻
@@ -12248,6 +12459,7 @@ edx	駸
 edx	夓
 edy	磲
 ee	祘
+ee	＝
 ee'	矹
 ee,	蜚
 ee,	蝅
@@ -12260,6 +12472,7 @@ eeb	邳
 eeb	郉
 eed	亏
 eed	鴊
+eed	戼
 eee	亖
 eee	裶
 eee	駓
@@ -12312,6 +12525,7 @@ eeo	袥
 eeo	褔
 eeo	礌
 eeo	驑
+eep	戼
 eeq	瓸
 eeq	皕
 eeq	袹
@@ -12427,6 +12641,7 @@ egt	禈
 egt	褌
 egv	雴
 egv	霯
+egv	霻
 egv	靊
 egx	雭
 egx	霋
@@ -12593,17 +12808,18 @@ em;	霡
 ema	两
 ema	衲
 ema	駚
+ema	𮦆
 emb	邴
 emb	郦
 emb	鄁
-emd	鸸
-emd	鹂
+emd	鴯
 emd	禢
 emd	鹝
 emd	褟
-emd	鴯
 emd	鷊
 emd	鸍
+emd	鹂
+emd	鸸
 eme	殂
 eme	衻
 eme	袓
@@ -12810,7 +13026,6 @@ eqo	騔
 eqq	裮
 eqr	禵
 eqt	駻
-eqv	霻
 eqw	礘
 eqx	襊
 eqx	騴
@@ -13234,6 +13449,7 @@ ffx	废
 ffx	㿭
 ffx	瞂
 ffx	皻
+fgb	痯
 fgo	痯
 fgt	瘒
 fgt	皹
@@ -13592,6 +13808,7 @@ gae	验
 gaj	骑
 gar	顁
 gaw	竂
+gb.	悹
 gbp	窷
 gbx	冣
 gce	骠
@@ -13885,6 +14102,7 @@ h,y	藳
 h,z	鞟
 h..	戁
 h./	苾
+h.h	丼
 h.i	黈
 h.k	莨
 h.k	蘹
@@ -14055,6 +14273,7 @@ haz	靲
 haz	黅
 hb	艿
 hb	邺
+hb	苢
 hb.	蘟
 hba	藂
 hbc	萾
@@ -14064,6 +14283,7 @@ hbl	蘵
 hbm	荫
 hbn	蕯
 hbr	藬
+hbt	蒒
 hbx	菆
 hby	蒢
 hby	蔯
@@ -14151,9 +14371,9 @@ he.	蕶
 heb	邯
 heb	邺
 hec	蕴
+hed	药
 hed	芌
 hed	莇
-hed	药
 hed	蔫
 hee	苤
 hee	荁
@@ -14296,6 +14516,7 @@ hgw	藔
 hgx	荌
 hgy	荣
 hgz	茡
+hh	丼
 hh'	萁
 hh.	丼
 hh;	汬
@@ -14521,10 +14742,10 @@ hob	葺
 hob	蔀
 hoc	蒕
 hoc	鞰
-hod	莮
-hod	鹋
-hod	蕚
 hod	鶓
+hod	莮
+hod	蕚
+hod	鹋
 hoe	蔮
 hoi	蓶
 hoi	雚
@@ -15027,6 +15248,7 @@ iel	珷
 iel	歳
 iem	歬
 iem	瓀
+iem	𢀪
 ieo	璢
 ieq	瑨
 ier	项
@@ -15036,6 +15258,7 @@ iet	讦
 iet	玕
 iet	评
 iet	玶
+iet	师
 iet	颦
 ieu	歯
 iew	尗
@@ -15156,6 +15379,7 @@ il'	齻
 il/	龀
 il/	齔
 ila	鈭
+ilb	谴
 ild	诚
 ild	珹
 ild	鴜
@@ -15700,6 +15924,7 @@ jg/	𢱑
 jga	掟
 jga	揬
 jga	攓
+jgb	捾
 jge	揎
 jgi	搉
 jgj	拧
@@ -15766,6 +15991,7 @@ jl	扥
 jl'	挠
 jla	挞
 jla	𢱤
+jlb	搥
 jld	扡
 jle	挻
 jle	掝
@@ -16537,6 +16763,7 @@ lfm	遀
 lft	断
 lft	逓
 lg.	𰻞
+lgb	逭
 lgl	迱
 lgo	逭
 lhe	甙
@@ -16628,6 +16855,7 @@ ls/	遪
 lsa	逘
 lsb	郻
 lso	匘
+lss	㡭
 lsx	逡
 lt	丮
 lt;	逑
@@ -16957,6 +17185,7 @@ ml	肊
 ml	𨳍
 ml.	脦
 mla	闼
+mlb	膇
 mld	肔
 mle	阈
 mle	脠
@@ -17300,6 +17529,7 @@ n,y	壈
 n,z	埻
 n,z	鯙
 n.	圡
+n.	々
 n.'	垅
 n./	鮅
 n.d	𪂺
@@ -17320,6 +17550,7 @@ n/;	鰁
 n/a	饫
 n/a	趃
 n/a	墺
+n/b	垖
 n/d	坞
 n/d	耇
 n/d	耉
@@ -17434,7 +17665,6 @@ nay	馀
 nay	鮽
 naz	坅
 naz	赺
-nb	饵
 nb/	场
 nbh	壣
 nbl	鮿
@@ -17641,6 +17871,7 @@ ng'	鯇
 ng.	悫
 nga	埞
 nga	堗
+ngb	馆
 nge	壶
 nge	壸
 nge	塇
@@ -17750,6 +17981,7 @@ njt	幇
 njt	犎
 njt	鞤
 nka	垁
+nkb	鳤
 nkc	壏
 nkd	饬
 nkd	觞
@@ -17781,6 +18013,9 @@ nl.	饯
 nl.	鳡
 nl.	鱤
 nla	垯
+nlb	塠
+nlb	𩺬
+nlb	饵
 nlc	墭
 nld	鯎
 nle	埏
@@ -18341,6 +18576,7 @@ o.k	哴
 o.k	踉
 o.r	顋
 o.w	噍
+o.x	図
 o.y	㗱
 o/'	跣
 o/'	嘅
@@ -18764,6 +19000,7 @@ oi.	噁
 oi/	踄
 oia	哫
 oid	鸭
+oie	𧾷
 oif	斲
 oih	哢
 oii	咔
@@ -19129,6 +19366,7 @@ ox	㘝
 ox	叹
 ox	囡
 ox	呚
+ox.	図
 ox/	𠴕
 ox;	図
 ox;	图
@@ -19281,6 +19519,7 @@ pul	𣮈
 pwt	𡳞
 pww	扊
 pwx	屡
+px	𠬝
 pxq	晵
 pxq	暋
 pxq	睯
@@ -19291,7 +19530,6 @@ q'	旯
 q'/	昽
 q'/	眬
 q';	晀
-q';	晁
 q'a	暌
 q'a	睺
 q'd	昐
@@ -19750,6 +19988,7 @@ rhl	贜
 rhm	贎
 rij	则
 rio	贴
+rj	则
 rj/	财
 rk	账
 rl	贱
@@ -19865,6 +20104,7 @@ s.e	縆
 s.i	紸
 s.i	絒
 s.i	雝
+s.l	绒
 s/;	缐
 s/a	紩
 s/a	縘
@@ -19983,6 +20223,7 @@ see	缰
 see	繮
 sef	纩
 sei	红
+sei	𢇍
 sej	纡
 sel	线
 sel	瓵
@@ -20026,6 +20267,7 @@ sg'	綄
 sg'	缤
 sg;	𫟂
 sga	绽
+sgb	绾
 sge	纻
 sge	综
 sge	縇
@@ -20072,6 +20314,9 @@ sl	乣
 sl'	绕
 sl,	螚
 sl.	线
+slb	縋
+slb	繾
+slb	缱
 sld	絾
 sle	綖
 sle	緎
@@ -20088,8 +20333,8 @@ slo	缒
 slo	縋
 slo	缱
 slo	繾
-slt	绒
 slt	缝
+slt	绒
 slt	縺
 slt	繨
 slw	熋
@@ -20118,7 +20363,6 @@ sn.	綕
 sna	欸
 snd	绉
 snl	绝
-snl	絶
 snl	繊
 snl	纎
 snm	綪
@@ -20494,6 +20738,7 @@ tg'	輐
 tg.	幰
 tga	卖
 tga	疐
+tgb	輨
 tgl	帵
 tgo	辖
 tgo	輨
@@ -20631,6 +20876,7 @@ tql	帊
 tql	辊
 tqo	幆
 tqo	輵
+tqt	𠦝
 tqw	幜
 ts	ㄊ
 ts'	𨋍
@@ -20667,6 +20913,7 @@ ttl	軘
 ttm	辅
 ttm	麱
 tto	轱
+tto	軲
 ttp	帏
 ttp	转
 ttp	韩
@@ -20753,6 +21000,7 @@ u'x	峳
 u'x	毁
 u'x	毇
 u'x	夓
+u'x	㚇
 u,,	蠥
 u,/	嵃
 u,a	峐
@@ -20851,6 +21099,7 @@ ub	屷
 ub	邖
 ubl	嶯
 ubn	嶐
+ubt	嶭
 ucb	峫
 ucd	岠
 uce	嶵
@@ -21157,6 +21406,7 @@ v/o	羳
 v/u	齹
 v/w	鮺
 v;a	羡
+va	关
 vaa	羷
 vab	郑
 vad	羠
@@ -21967,6 +22217,7 @@ xg'	嫇
 xg'	嫔
 xg,	婶
 xga	婝
+xgb	婠
 xge	妈
 xge	婃
 xge	媗
@@ -21998,6 +22249,7 @@ xht	嬅
 xhw	嬿
 xhx	嬳
 xhy	媟
+xi	处
 xi	妅
 xi	婭
 xia	媫
@@ -22299,6 +22551,7 @@ y/a	杦
 y/a	枖
 y/a	柣
 y/a	榽
+y/b	桘
 y/b	桞
 y/c	桖
 y/d	槝
@@ -23188,6 +23441,7 @@ zel	狣
 zem	骊
 zem	獮
 zem	獳
+zep	戼
 zeq	骦
 zet	犴
 zet	豻
