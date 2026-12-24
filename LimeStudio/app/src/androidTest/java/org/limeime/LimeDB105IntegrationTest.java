@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.limeime.global.LIME;
 import org.limeime.limedb.LimeDB;
 
+import org.limeime.data.Mapping;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -28,11 +29,20 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 @RunWith(AndroidJUnit4.class)
 public class LimeDB105IntegrationTest {
+
+    /** The emoji that LIME 6.1.38 had. It left out the others with U+FE0F, for example ❤️. */
+    private static final String OLD_EMOJI = "(instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0)";
 
     private Context appContext;
     private File appDb;
@@ -252,6 +262,117 @@ public class LimeDB105IntegrationTest {
         assertEquals(emojiDataRowsAfterFirstOpen, queryInt("SELECT COUNT(*) FROM emoji_data"));
     }
 
+    /** LimeDBTest.testEmojiFileHasEveryEmoji has the same numbers on the iPhone. */
+    @Test
+    public void emojiFileHasEveryEmoji() throws Exception {
+        new LimeDB(appContext).close();
+        assertEquals(1914, queryInt("SELECT COUNT(*) FROM emoji_data"));
+        assertEquals("the same emoji with and without U+FE0F", 1914,
+                queryInt("SELECT COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"));
+
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        List<String> rows = queryStrings("SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw" +
+                "||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data WHERE " + OLD_EMOJI + " ORDER BY sort_order");
+        assertEquals(1707, rows.size());
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest(String.join("\n", rows).getBytes(StandardCharsets.UTF_8))) hex.append(String.format("%02x", b));
+        assertEquals("a row of LIME 6.1.38 changed", "542556c39cabbc3e2b0149c563e2c76236f8c59d69d301bfc2ae2d5692ccea7c", hex.toString());
+    }
+
+    @Test
+    public void searchAndPanelShowEmojiWithVariationSelector() {
+        LimeDB db = new LimeDB(appContext);
+        String[][] expected = {{"愛心", "❤️"}, {"太陽", "☀️"}, {"飛機", "✈️"}, {"heart", "❤️"}, {"sun", "☀️"}};
+        for (String[] pair : expected) {
+            List<String> found = words(db.searchEmoji(pair[0], LimeDB.EmojiLocale.TW, 80));
+            assertTrue(pair[0] + " gives " + found, found.contains(pair[1]));
+        }
+        assertEquals("✈️", db.findEmojiForCandidate("airplane", LimeDB.EmojiLocale.EN, 8).get(0).getWord());
+
+        List<String> panel = new ArrayList<>();
+        for (List<String> page : db.loadEmojiCategoryPages()) panel.addAll(page);
+        assertEquals(1914, panel.size());
+        assertEquals("an emoji appears two times", 1914, new HashSet<>(panel).size());
+        assertTrue(panel.containsAll(Arrays.asList("❤️", "☀️", "✈️", "☎️", "✏️")));
+        db.close();
+    }
+
+    /** ❤️ could be used before from the first page of the panel. LIME counted it, but never showed it as recent. */
+    @Test
+    public void updateBringsTheNewEmojiAndKeepsTheCounts() throws Exception {
+        makeEmojiOfLime6138();
+
+        LimeDB db = new LimeDB(appContext);
+        assertEquals(Arrays.asList("❤️", "😀"), words(db.loadRecentEmoji(8)));
+        db.close();
+        assertNewEmojiAndOldCounts();
+    }
+
+    @Test
+    public void restoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts() throws Exception {
+        makeEmojiOfLime6138();
+        File backup = new File(appContext.getCacheDir(), "lime_emoji_6138.zip");
+        createDatabaseRestoreZip(appDb, backup);
+        deleteAppDatabaseFiles();
+
+        DBServer.getInstance(appContext).restoreDatabase(backup.getPath());
+
+        assertTrue(backup.delete());
+        assertNewEmojiAndOldCounts();
+    }
+
+    @Test
+    public void licensesOfTheEmojiAreInTheApp() throws Exception {
+        StringBuilder text = new StringBuilder();
+        try (InputStream input = appContext.getAssets().open("licenses/emoji.txt")) {
+            java.io.Reader reader = new java.io.InputStreamReader(input, StandardCharsets.UTF_8);
+            for (int c = reader.read(); c >= 0; c = reader.read()) text.append((char) c);
+        }
+        for (String part : new String[]{"UNICODE LICENSE V3", "Copyright © 1991-2026 Unicode, Inc.", "authorization of the copyright holder.",
+                "MIT License", "Copyright (c) 2017-2019 Miles Johnson", "OUT OF OR IN CONNECTION WITH THE SOFTWARE"}) {
+            assertTrue(part, text.indexOf(part) >= 0);
+        }
+    }
+
+    /** The database of LIME 6.1.38, closed, with two used emoji. */
+    private void makeEmojiOfLime6138() {
+        new LimeDB(appContext).close();
+        SQLiteDatabase old = SQLiteDatabase.openDatabase(appDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+        try {
+            old.execSQL("DELETE FROM emoji_data WHERE NOT " + OLD_EMOJI);
+            old.execSQL("INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')");
+            old.execSQL("UPDATE im SET desc = '17.0' WHERE code = 'emoji' AND title = 'version'");
+            old.execSQL("INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES('😀', 7, 1000), ('❤️', 3, 2000)");
+        } finally {
+            old.close();
+        }
+        assertEquals(1707, queryInt("SELECT COUNT(*) FROM emoji_data"));
+    }
+
+    private void assertNewEmojiAndOldCounts() {
+        assertEquals(1914, queryInt("SELECT COUNT(*) FROM emoji_data"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM im WHERE code = 'emoji' AND title = 'version'"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM emoji_user WHERE value = '😀' AND use_count = 7 AND last_used = 1000"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM emoji_user WHERE value = '❤️' AND use_count = 3 AND last_used = 2000"));
+    }
+
+    private static List<String> words(List<Mapping> mappings) {
+        List<String> words = new ArrayList<>();
+        for (Mapping mapping : mappings) words.add(mapping.getWord());
+        return words;
+    }
+
+    private List<String> queryStrings(String sql) {
+        List<String> values = new ArrayList<>();
+        SQLiteDatabase db = SQLiteDatabase.openDatabase(appDb.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+        try (Cursor cursor = db.rawQuery(sql, null)) {
+            while (cursor.moveToNext()) values.add(cursor.getString(0));
+        } finally {
+            db.close();
+        }
+        return values;
+    }
+
     private void assertEmojiSchemaExists() {
         assertEquals(1, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_data"));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_user"));
@@ -323,6 +444,12 @@ public class LimeDB105IntegrationTest {
                             "lime_cj", "lime_cj_shift", "lime_abc", "lime_abc_shift",
                             "symbols", "symbols_shift", "lime", "lime_shift", "lime", "lime_shift", ""
                     });
+            // Every version of LIME had these. A restore refuses a file without them.
+            db.execSQL("CREATE TABLE related (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT, score INTEGER)");
+            db.execSQL("CREATE TABLE custom (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT, " +
+                    "related TEXT, score INTEGER)");
             insertStaleEmojiFtsSchema(db);
             db.setVersion(userVersion);
         } finally {

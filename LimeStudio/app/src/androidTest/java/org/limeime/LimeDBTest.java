@@ -550,7 +550,7 @@ public class LimeDBTest {
                         "flag: Japan", "東洋旗", "flag|Japan", "國旗|國|旗|日|本", 0.6),
                 new LimeDB.EmojiDataRow("😢", "1F622", "Smileys & Emotion", "face-concerned", 2,
                         "crying face", "哭臉", "cry|crying|face", "哭臉|哭|臉", 1.0)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Panel search keeps bare ASCII", "c*", LimeDB.buildEmojiPanelSearchQueryForTest("c"));
         assertEquals("Panel search keeps two-char ASCII", "cr*", LimeDB.buildEmojiPanelSearchQueryForTest("cr"));
@@ -583,7 +583,7 @@ public class LimeDBTest {
         limeDB.replaceEmojiDataForTest(Arrays.asList(
                 new LimeDB.EmojiDataRow("🇯🇵", "1F1EF,1F1F5", "Flags", "country-flag", 1,
                         "flag: Japan", "日本國旗", "flag|Japan", "國旗|日本|國|旗|日|本", 0.6)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Existing emoji user record should survive refresh", 1, limeDB.getEmojiUseCountForTest("🇯🇵"));
         assertEquals("Missing emoji user records should be absent", 0, limeDB.getEmojiUseCountForTest("😢"));
@@ -4926,6 +4926,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -4987,6 +4988,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5186,6 +5188,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5308,6 +5311,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -7114,6 +7118,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             tableNames.add("cj");
             
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             assertTrue("Backup file should exist", backupFile.exists());
@@ -7167,9 +7172,7 @@ public class LimeDBTest {
             limeDB.addOrUpdateRelatedPhraseRecord("測試", "詞彙2");
             
             // Prepare backup with includeRelated=true
-            List<String> tableNames = new ArrayList<>();
-            tableNames.add("custom");
-            limeDB.prepareBackup(backupFile, tableNames, true);
+            limeDB.prepareBackup(backupFile, null, true);
             
             assertTrue("Backup file should exist", backupFile.exists());
             
@@ -7179,9 +7182,7 @@ public class LimeDBTest {
             assertEquals("Related table should be empty", 0, countBefore);
             
             // Import with includeRelated=true
-            List<String> importTables = new ArrayList<>();
-            importTables.add("custom");
-            limeDB.importDb(backupFile, importTables, true, true);
+            limeDB.importDb(backupFile, null, true, true);
             
             // Verify related records were imported
             int countAfter = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);

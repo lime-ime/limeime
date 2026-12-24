@@ -22,6 +22,7 @@
  */
 
 import XCTest
+import CryptoKit
 import GRDB
 import ZIPFoundation
 @testable import LimeIME
@@ -1369,13 +1370,13 @@ final class LimeDBTest: XCTestCase {
     // MARK: - 10b. fix#176 base-score parity (bundled hanconvertv2.db)
 
     /// getBaseScore must read real frequencies from the bundled hanconvertv2.db,
-    /// mirroring Android LimeHanConverter. Values are the Android oracle from
-    /// docs/#176_ISSUE.md. Empty input is 0.
+    /// mirroring Android LimeHanConverter. HanTableTest checks the same numbers
+    /// on Android. Empty input is 0.
     func testGetBaseScoreReadsBundledHanConvertFrequencies() throws {
         let db = try makeLimeDB()
-        XCTAssertEqual(db.getBaseScore("我"), 123003)
-        XCTAssertEqual(db.getBaseScore("也"), 33788)
-        XCTAssertEqual(db.getBaseScore("是"), 152789)
+        XCTAssertEqual(db.getBaseScore("我"), 91696)
+        XCTAssertEqual(db.getBaseScore("也"), 38855)
+        XCTAssertEqual(db.getBaseScore("是"), 140405)
         XCTAssertEqual(db.getBaseScore(""), 0)
     }
 
@@ -1404,14 +1405,36 @@ final class LimeDBTest: XCTestCase {
         let wo = db.getMappingByCode("i", softKeyboard: true, getAllRecords: true)?.first { $0.word == "我" }
         let ye = db.getMappingByCode("xal", softKeyboard: true, getAllRecords: true)?.first { $0.word == "也" }
         let shi = db.getMappingByCode("jn", softKeyboard: true, getAllRecords: true)?.first { $0.word == "是" }
-        XCTAssertEqual(wo?.baseScore, 123003)
-        XCTAssertEqual(ye?.baseScore, 33788)
-        XCTAssertEqual(shi?.baseScore, 152789)
+        XCTAssertEqual(wo?.baseScore, 91696)
+        XCTAssertEqual(ye?.baseScore, 38855)
+        XCTAssertEqual(shi?.baseScore, 140405)
+    }
+
+    /// The licenses of the table must go with the app.
+    func testLicenseOfTheHanTableIsInTheApp() throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "hanconvert_license", withExtension: "txt"))
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for part in ["OpenCC 1.4.2", "END OF TERMS AND CONDITIONS", "DIME 智慧選字詞庫", "CC BY 4.0"] {
+            XCTAssertTrue(text.contains(part), part)
+        }
+    }
+
+    /// HanTableTest.importWithoutScoresTakesTheScoresOfTheTable has the same numbers on Android.
+    func testImportWithoutScoresGivesTheScoresOfAndroid() throws {
+        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692, "我們": 1, "ㄅ": 0]
+        let db = try makeLimeDB()
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cin")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try ("%chardef begin\n" + expected.keys.sorted().map { "hx \($0)\n" }.joined() + "%chardef end\n")
+            .write(to: source, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: source.path, tableName: LIME.DB_TABLE_CUSTOM)
+        let found = db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map { ($0.word, $0.baseScore) }
+        XCTAssertEqual(Dictionary(found, uniquingKeysWith: { first, _ in first }), expected)
     }
 
     /// Spec §2.5.1: a PRESENT basescore field is authoritative — an explicit `0` means
     /// "low priority" and is preserved, NOT re-scored, even for a word with a real
-    /// frequency (我 = 123003). Presence, not value, gates the frequency fallback.
+    /// frequency (我 = 91696). Presence, not value, gates the frequency fallback.
     func testExplicitZeroBasescoreIsPreservedOnImport() throws {
         let db = try makeLimeDB()
         db.setTableName(LIME.DB_TABLE_CUSTOM)
@@ -1440,7 +1463,7 @@ final class LimeDBTest: XCTestCase {
         try db.importTxtFile(at: importURL.path, tableName: LIME.DB_TABLE_CUSTOM)
 
         let wo = db.getMappingByCode("aa", softKeyboard: true, getAllRecords: true)?.first { $0.word == "我" }
-        XCTAssertEqual(wo?.baseScore, 123003, "an absent basescore field must be filled from the frequency table")
+        XCTAssertEqual(wo?.baseScore, 91696, "an absent basescore field must be filled from the frequency table")
     }
 
     func testImKeysForTableUsesStoredImkeysWhenNamesPresent() throws {
@@ -2452,7 +2475,7 @@ final class LimeDBTest: XCTestCase {
         let backupURL = FileManager.default.temporaryDirectory.appendingPathComponent("rel_import_backup.db")
         defer { try? FileManager.default.removeItem(at: backupURL) }
         db.prepareBackupRelatedDb(backupURL.path)
-        db.importDbRelated(backupURL)
+        try db.importDbRelated(backupURL)
         XCTAssertTrue(true)
     }
 
@@ -2472,7 +2495,7 @@ final class LimeDBTest: XCTestCase {
         let backupURL = FileManager.default.temporaryDirectory.appendingPathComponent("rel_delegate_backup.db")
         defer { try? FileManager.default.removeItem(at: backupURL) }
         db.prepareBackupRelatedDb(backupURL.path)
-        db.importDbRelated(backupURL)
+        try db.importDbRelated(backupURL)
         XCTAssertTrue(true)
     }
 
@@ -2821,6 +2844,33 @@ final class LimeDBTest: XCTestCase {
             db.setTableName(table)
             let result = db.preProcessingRemappingCode("test")
             XCTAssertEqual(result, "test")
+        }
+    }
+
+    /// The setting of the 注音 keyboard changes the keys of 注音 and of no other table.
+    func testOnlyPhoneticUsesThePhoneticKeyboardSetting() throws {
+        let db = try makeLimeDB()
+        let keys = (33...126).map { String(UnicodeScalar(UInt8($0))) }
+        // In a longer code the place of a key counts.
+        let codes = keys + keys.map { "a" + $0 } + keys.map { "ad" + $0 }
+        for table in ["phonetic", "ez", "dayi", "array", "array10", "cj", "cj4", "cj5", "scj", "ecj", "hs", "wb",
+                      "pinyin", "tricode", "custom", "imtable2", "imtable10"] {
+            db.setTableName(table)
+            db.phoneticKeyboardType = "standard"
+            let standard = codes.map { db.preProcessingRemappingCode($0) }
+            let names = codes.map { db.keyToKeyName($0, table, true) }
+            let imKeys = db.imKeysForTable(table)
+            for type in ["et_41", "eten", "eten26", "eten26_symbol", "et26", "hsu", "hsu_symbol"] {
+                db.phoneticKeyboardType = type
+                let changed = zip(codes, standard).filter { db.preProcessingRemappingCode($0) != $1 }.map(\.0)
+                if table == "phonetic" {
+                    XCTAssertFalse(changed.isEmpty, "\(type) must change the keys of 注音")
+                } else {
+                    XCTAssertEqual(changed, [], "\(table) with \(type)")
+                    XCTAssertEqual(codes.map { db.keyToKeyName($0, table, true) }, names, "\(table) with \(type)")
+                    XCTAssertEqual(db.imKeysForTable(table), imKeys, "\(table) with \(type)")
+                }
+            }
         }
     }
 
@@ -3997,7 +4047,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "😢", cp: "1F622", groupName: "Smileys & Emotion", subgroup: "face-concerned",
                   sortOrder: 1, nameEn: "crying face", nameTw: "哭臉",
                   tagsEn: "cry|crying|face", tagsTw: "哭臉|哭|臉", version: 1.0)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertTrue(db.findEmojiForCandidate("c", locale: .en, limit: 8).isEmpty)
         XCTAssertEqual(db.searchEmoji("c", locale: .en, limit: 8).map(\.word), ["😢"])
@@ -4011,7 +4061,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 1, nameEn: "flag: Japan", nameTw: "東洋旗",
                   tagsEn: "flag|Japan", tagsTw: "日|本", version: 0.6)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertEqual(db.findEmojiForCandidate("日本", locale: .tw, limit: 8).map(\.word), ["🇯🇵"])
     }
@@ -4025,7 +4075,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 2, nameEn: "flag: Japan", nameTw: "日本國旗",
                   tagsEn: "flag|Japan", tagsTw: "國旗|日本|國|旗|日|本", version: 0.6)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertEqual(db.loadEmojiPanelItems(limit: 2).map(\.word), ["😢", "🇯🇵"])
         db.recordEmojiUsage("🇯🇵", timestampSeconds: 1000)
@@ -4044,7 +4094,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "😀", cp: "1F600", groupName: "Smileys & Emotion", subgroup: "face-smiling",
                   sortOrder: 3, nameEn: "grinning face", nameTw: "笑臉",
                   tagsEn: "grin|smile|face", tagsTw: "笑臉|笑|臉", version: 1.0),
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertTrue(db.loadRecentEmoji(limit: 8).isEmpty)
         db.recordEmojiUsage("😢", timestampSeconds: 1000)
@@ -4086,7 +4136,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 90, nameEn: "flag: Japan", nameTw: "日本國旗",
                   tagsEn: "flag|Japan", tagsTw: "國旗|日本", version: 0.6),
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         db.recordEmojiUsage("😀", timestampSeconds: 3000)
         let pages = db.loadEmojiCategoryPages()
@@ -4110,7 +4160,7 @@ final class LimeDBTest: XCTestCase {
         let db = try makeLimeDB()
         // fix#176: getBaseScore reads frequencies from the bundled hanconvertv2.db
         // (mirrors Android LimeHanConverter), replacing the old always-0 stub.
-        XCTAssertEqual(db.getBaseScore("愛"), 12411)   // known char → TCSC.score
+        XCTAssertEqual(db.getBaseScore("愛"), 6692)   // known char → TCSC.score
         XCTAssertEqual(db.getBaseScore(""), 0)          // empty → 0
         // Multi-char code absent from TCSC → Android phrase default of 1, not 0.
         XCTAssertEqual(db.getBaseScore(String(repeating: "測", count: 1000)), 1)
@@ -4566,6 +4616,104 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(try db.emojiImRowCountForTest(), firstEmojiImRows)
     }
 
+    /// LimeDB105IntegrationTest.emojiFileHasEveryEmoji has the same numbers on Android.
+    func testEmojiFileHasEveryEmoji() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        _ = try makeLimeDB()
+        try DatabaseQueue(path: tempURL.path).read { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1914)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"), 1914,
+                           "the same emoji with and without U+FE0F")
+            let rows = try String.fetchAll(db, sql: """
+                SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
+                    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER)
+                FROM emoji_data WHERE \(LimeDBTest.oldEmoji) ORDER BY sort_order
+            """)
+            XCTAssertEqual(rows.count, 1707)
+            let digest = SHA256.hash(data: Data(rows.joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(digest, "542556c39cabbc3e2b0149c563e2c76236f8c59d69d301bfc2ae2d5692ccea7c", "a row of LIME 6.1.38 changed")
+        }
+    }
+
+    func testSearchAndPanelShowEmojiWithVariationSelector() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        for (query, emoji) in [("愛心", "❤️"), ("太陽", "☀️"), ("飛機", "✈️"), ("heart", "❤️"), ("sun", "☀️")] {
+            let found = db.searchEmoji(query, locale: .tw, limit: 80).map(\.word)
+            XCTAssertTrue(found.contains(emoji), "\(query) gives \(found)")
+        }
+        XCTAssertEqual(db.findEmojiForCandidate("airplane", locale: .en, limit: 8).first?.word, "✈️")
+
+        let panel = db.loadEmojiCategoryPages().flatMap { $0.map(\.word) }
+        XCTAssertEqual(panel.count, 1914)
+        XCTAssertEqual(Set(panel).count, 1914, "an emoji appears two times")
+        XCTAssertTrue(Set(panel).isSuperset(of: ["❤️", "☀️", "✈️", "☎️", "✏️"]))
+    }
+
+    func testUpdateBringsTheNewEmojiAndKeepsTheCounts() throws {
+        try makeEmojiOfLime6138(at: tempURL)
+        let db = try makeLimeDB()
+        XCTAssertEqual(db.loadRecentEmoji(limit: 8).map(\.word), ["⭐", "😀"])
+        db.recordEmojiUsage("❤️", timestampSeconds: 3000)
+        XCTAssertEqual(db.loadRecentEmoji(limit: 8).map(\.word), ["❤️", "⭐", "😀"])
+        try assertNewEmojiAndOldCounts(in: tempURL)
+    }
+
+    func testRestoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts() throws {
+        try makeEmojiOfLime6138(at: tempURL)
+        let zip = FileManager.default.temporaryDirectory.appendingPathComponent("lime_emoji_6138_\(UUID().uuidString).zip")
+        try createRestoreZip(databaseURL: tempURL, zipURL: zip)
+        defer { try? FileManager.default.removeItem(at: zip) }
+        let liveDB = dbServerLiveDatabaseURLForTest()
+        let backup = try backupLiveDBForTest(liveDB)
+        defer { restoreLiveDBForTest(liveDB, backup: backup) }
+
+        try DBServer().restoreDatabase(srcFilePath: zip.path)
+
+        try assertNewEmojiAndOldCounts(in: liveDB)
+    }
+
+    /// The licenses go with both parts that carry emoji.db: the app and the keyboard.
+    func testLicensesOfTheEmojiAreInTheApp() throws {
+        let app = Bundle.main.bundleURL
+        for file in ["emoji_license.txt", "PlugIns/LimeKeyboard.appex/emoji_license.txt"] {
+            let text = try String(contentsOf: app.appendingPathComponent(file), encoding: .utf8)
+            for part in ["UNICODE LICENSE V3", "Copyright © 1991-2026 Unicode, Inc.", "authorization of the copyright holder.",
+                         "MIT License", "Copyright (c) 2017-2019 Miles Johnson", "OUT OF OR IN CONNECTION WITH THE SOFTWARE"] {
+                XCTAssertTrue(text.contains(part), "\(file): \(part)")
+            }
+        }
+    }
+
+    /// The emoji that LIME 6.1.38 had. It left out the others with U+FE0F, for example ❤️.
+    private static let oldEmoji = "(instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0)"
+
+    /// The database of LIME 6.1.38 with two used emoji.
+    private func makeEmojiOfLime6138(at url: URL) throws {
+        try copyBundledLimeSeed(to: url)
+        try LimeDB(path: url.path).closeForReplacement()
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.write { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES('😀', 7, 1000), ('⭐', 3, 2000)")
+            try db.execute(sql: "DELETE FROM emoji_data WHERE NOT \(LimeDBTest.oldEmoji)")
+            try db.execute(sql: "INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')")
+            try db.execute(sql: "UPDATE im SET desc = '17.0' WHERE code = 'emoji' AND title = 'version'")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1707)
+        }
+        try queue.close()
+    }
+
+    private func assertNewEmojiAndOldCounts(in url: URL) throws {
+        try DatabaseQueue(path: url.path).read { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1914)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM im WHERE code = 'emoji' AND title = 'version'"), 1)
+            for (emoji, count, time) in [("😀", 7, 1000), ("⭐", 3, 2000)] {
+                XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_user WHERE value = ? AND use_count = ? AND last_used = ?",
+                                                arguments: [emoji, count, time]), 1, emoji)
+            }
+        }
+    }
+
     func testDB103DBServerRestoreOldBackupRunsUpgradeRepairAndEmojiRefresh() throws {
         let oldDb = try makeDB103SeedVariant(name: "lime_ios_restore_102_no_emoji.db",
                                              userVersion: 102,
@@ -4719,7 +4867,7 @@ final class LimeDBTest: XCTestCase {
             if insertCurrentEmojiVersion {
                 try db.execute(sql: """
                     INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
-                    VALUES ('emoji', 'version', '17.0', '', 0, '', '', '')
+                    VALUES ('emoji', 'version', '\(LimeDB.EMOJI_DATA_VERSION)', '', 0, '', '', '')
                 """)
             }
             try db.execute(sql: "PRAGMA user_version = \(userVersion)")

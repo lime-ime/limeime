@@ -57,7 +57,7 @@ struct IMInstallView: View {
     @StateObject private var downloadManager = IMDownloadManager()
     @State private var expandedFamilies: Set<String> = []
     @State private var searchText = ""
-    @State private var relatedInstalled: Bool = false
+    @State private var asksBeforeRelatedImport = false
     @State private var hasPendingExternalImport: Bool = false
     @State private var pendingExternalChoice: PendingExternalImportChoice?
     @State private var showExternalImportChoiceDialog = false
@@ -165,30 +165,29 @@ struct IMInstallView: View {
 
                 DisclosureGroup(
                     isExpanded: Binding(
-                        get: { !relatedInstalled && expandedFamilies.contains("related") },
+                        get: { expandedFamilies.contains("related") },
                         set: { expanded in
-                            guard !relatedInstalled else { return }
                             if expanded { expandedFamilies.insert("related") }
                             else { expandedFamilies.remove("related") }
                         }
                     )
                 ) {
                     Button {
-                        beginImport(for: "related", requestedType: .relatedDb)
+                        asksBeforeRelatedImport = true
                     } label: {
                         Label("匯入 .limedb", systemImage: "archivebox")
                             .foregroundColor(.accentColor)
                     }
-                } label: {
-                    HStack {
-                        Label("關聯字庫", systemImage: "text.bubble")
-                        if relatedInstalled {
-                            Spacer()
-                            Text("已安裝")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                    .accessibilityIdentifier("import_related")
+                    .alert("匯入關聯字庫", isPresented: $asksBeforeRelatedImport) {
+                        Button("繼續") { beginImport(for: "related", requestedType: .relatedDb) }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("檔案裡的關聯字會取代萊姆內建的關聯字。您學習過和自己加入的關聯字會保留。")
                     }
+                } label: {
+                    // LIME always has related words, so unlike an input method this group is never locked.
+                    Label("關聯字庫", systemImage: "text.bubble")
                 }
             }
             .setupMatchedSectionBlock()
@@ -300,14 +299,7 @@ struct IMInstallView: View {
     private func refreshInstallStates() {
         downloadManager.refreshInstalledTables()
         // All families start expanded; isExpanded binding getter collapses installed ones.
-        expandedFamilies = Set(IMCatalog.families.map { $0.id }).union(["related"])
-        Task.detached(priority: .background) {
-            let hasData = DBServer.shared.tableHasData("related")
-            await MainActor.run {
-                relatedInstalled = hasData
-                if hasData { expandedFamilies.remove("related") }
-            }
-        }
+        expandedFamilies = Set(IMCatalog.families.map { $0.id })
     }
 
     private func beginImport(for tableName: String, requestedType: ImportType) {
@@ -422,10 +414,14 @@ struct IMInstallView: View {
             }
             if pickerType == .relatedDb {
                 let server = DBServer.shared
-                await Task.detached(priority: .userInitiated) {
-                    server.importDbRelated(sourcedb: importURL)
-                }.value
-                statusMessage = "關聯字庫匯入完成"
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try server.importDbRelated(sourcedb: importURL)
+                    }.value
+                    statusMessage = "關聯字庫匯入完成"
+                } catch {
+                    statusMessage = "匯入失敗：\(DBServerError.forUser(error).localizedDescription)"
+                }
                 manageRelatedController.invalidate()
             } else if ext == "limedb" || ext == "zip" {
                 let restoreLearning = LIMEPreferenceManager.shared.restoreOnImport(for: tableName)
