@@ -200,6 +200,21 @@ ios-host LDQPHostUITest/testPickedPhraseMovesUp
 android-unit ShiftedLayoutWidthsTest/shiftedLayoutsKeepTheKeyWidths
 ios-unit KeyboardViewControllerTest/testShiftedLayoutsKeepTheKeyWidths
 
+# Not LD/QP: every phonetic keyboard has a key for each symbol, on iPads too
+android-unit PhoneticLayoutSymbolsTest/phoneticLayoutsHaveAKeyForEverySymbol
+ios-unit KeyboardViewControllerTest/testPhoneticLayoutsHaveAKeyForEverySymbol
+ios-unit KeyboardViewControllerTest/testShiftedET41LayoutsKeepTheSymbolKeys
+
+# Not LD/QP: a key sends the character on it, and 輕鬆 has a key for each root
+android-unit LayoutKeyLabelsTest/keysSendTheCharacterOnTheirLabel
+android-unit LayoutKeyLabelsTest/easyInputShowsTheSameRootsWithShift
+ios-unit KeyboardViewControllerTest/testEasyInputLayoutsHaveAKeyForEveryRoot
+ios-unit KeyboardViewControllerTest/testKeysSendTheCharacterOnTheirLabel
+
+# Not LD/QP: 華象 has a key for each root
+android-unit HsLayoutRootsTest/everyRootHasAKey
+ios-unit KeyboardViewControllerTest/testHSLayoutsHaveAKeyForEveryRoot
+
 # Not LD/QP: an export and import as text keeps the order of the rows (#286)
 android-search LimeDBTest/textExportAndImportKeepTheRowOrder
 ios-unit LimeDBTest/testTextExportAndImportKeepTheRowOrder

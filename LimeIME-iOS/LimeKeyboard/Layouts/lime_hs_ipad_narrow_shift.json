@@ -487,8 +487,8 @@
           "longPressCode": 0
         },
         {
-          "code": 65307,
-          "label": "；",
+          "code": 58,
+          "label": ":",
           "sublabel": "",
           "widthPercent": 7.5,
           "icon": "",
@@ -500,8 +500,8 @@
           "longPressCode": 0
         },
         {
-          "code": 12290,
-          "label": "。",
+          "code": 34,
+          "label": "\"",
           "sublabel": "",
           "widthPercent": 7.5,
           "icon": "",
@@ -674,10 +674,23 @@
           "longPressCode": 0
         },
         {
+          "code": 12290,
+          "label": "。",
+          "sublabel": "",
+          "widthPercent": 7.5,
+          "icon": "",
+          "isModifier": false,
+          "isRepeatable": false,
+          "isSticky": false,
+          "popupKeyboard": "",
+          "popupCharacters": "",
+          "longPressCode": 0
+        },
+        {
           "code": -1,
           "label": "",
           "sublabel": "",
-          "widthPercent": 16.0,
+          "widthPercent": 8.5,
           "icon": "shift",
           "isModifier": true,
           "isRepeatable": false,

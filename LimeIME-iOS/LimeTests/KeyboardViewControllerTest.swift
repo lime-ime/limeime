@@ -461,6 +461,56 @@ final class KeyboardViewControllerTest: XCTestCase {
         }
     }
 
+    /// Each symbol of a phonetic keyboard has its key in every layout: iPhone, iPad and small iPad.
+    /// The halves of a split keyboard and the one-handed keyboard take their keys from the same files.
+    func testPhoneticLayoutsHaveAKeyForEverySymbol() throws {
+        // The key and the symbol on it, in the order of the tables BPMF_KEY and ETEN_KEY of LimeDB.
+        let standard = Array(zip("1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik,9ol.0p;/-",
+                                 "ㄅㄆㄇㄈㄉㄊㄋㄌˇㄍㄎㄏˋㄐㄑㄒㄓㄔㄕㄖˊㄗㄘㄙ˙ㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"))
+        let eten = Array(zip("abcdefghijklmnopqrstuvwxyz12347890-=;',./",
+                             "ㄚㄅㄒㄉㄧㄈㄐㄏㄞㄖㄎㄌㄇㄋㄛㄆㄟㄜㄙㄊㄩㄍㄝㄨㄡㄠ˙ˊˇˋㄑㄢㄣㄤㄥㄦㄗㄘㄓㄔㄕ"))
+        XCTAssertEqual(standard.count, 41)
+        XCTAssertEqual(eten.count, 41)
+
+        var missing: [String] = []
+        for suffix in ["", "_ipad", "_ipad_narrow"] {
+            for (base, table) in [("lime_phonetic", standard), ("lime_et_41", eten)] {
+                let keys = try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys)
+                for (key, symbol) in table {
+                    let code = Int(try XCTUnwrap(key.asciiValue))
+                    // Two layouts print ㄧ with the Chinese character 一.
+                    let printed = keys.first { $0.code == code }?.sublabel.replacingOccurrences(of: "一", with: "ㄧ")
+                    if printed != String(symbol) { missing.append("\(base + suffix): \(key) \(symbol)") }
+                }
+            }
+            // 倚天 26 and 許氏 use the letters only and print two or three symbols on some keys.
+            for base in ["lime_et26", "lime_hsu"] {
+                let keys = try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys)
+                let printed = keys.map { $0.label + $0.sublabel }.joined()
+                for (_, symbol) in standard where !printed.contains(symbol) {
+                    missing.append("\(base + suffix): \(symbol)")
+                }
+            }
+            for base in ["lime_et26", "lime_hsu", "lime", "lime_number"] {
+                let codes = Set(try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys).map(\.code))
+                for letter in "abcdefghijklmnopqrstuvwxyz" where !codes.contains(Int(letter.asciiValue ?? 0)) {
+                    missing.append("\(base + suffix): \(letter)")
+                }
+            }
+        }
+        XCTAssertEqual(missing, [])
+    }
+
+    /// The page with Shift of 倚天 41 types ㄦ, ㄗ, ㄘ, ㄓ, ㄔ and ㄕ too.
+    func testShiftedET41LayoutsKeepTheSymbolKeys() throws {
+        for suffix in ["_shift", "_ipad_shift", "_ipad_narrow_shift"] {
+            let codes = Set(try loadKeyboardLayoutFixture("lime_et_41" + suffix).rows.flatMap(\.keys).map(\.code))
+            for key in "+:\"<>?" {
+                XCTAssertTrue(codes.contains(Int(key.asciiValue ?? 0)), "lime_et_41\(suffix): \(key)")
+            }
+        }
+    }
+
     // MARK: - #231 Easy Input popup roots
 
     /// Android splits `popupCharacters` on newline: first half → key.codes, second → display.
@@ -479,6 +529,40 @@ final class KeyboardViewControllerTest: XCTestCase {
             XCTAssertEqual(decoded.count, 1, "key \(sourceKey.code): no stray separator keys")
             XCTAssertEqual(decoded.first?.code, wanted.code, "key \(sourceKey.code)")
             XCTAssertEqual(decoded.first?.label, wanted.label, "key \(sourceKey.code)")
+        }
+    }
+
+    /// 輕鬆 has roots on the keys up to `'`, and the page with Shift shows the same roots.
+    func testEasyInputLayoutsHaveAKeyForEveryRoot() throws {
+        for suffix in ["", "_ipad", "_ipad_narrow"] {
+            let keys = try loadKeyboardLayoutFixture("lime_ez" + suffix).rows.flatMap(\.keys)
+            let popups = keys.flatMap { PopupCharacterLayoutPolicy.keys(from: $0.popupCharacters ?? "") }
+            let codes = Set(keys.map(\.code) + popups.map(\.code))
+            for root in "',-./0123456789;=[\\]abcdefghijklmnopqrstuvwxyz" {
+                XCTAssertTrue(codes.contains(Int(root.asciiValue ?? 0)), "lime_ez\(suffix): \(root)")
+            }
+            let shifted = try loadKeyboardLayoutFixture("lime_ez" + suffix + "_shift").rows.flatMap(\.keys)
+            for key in keys where (97...122).contains(key.code) {
+                XCTAssertEqual(shifted.first { $0.code == key.code - 32 }?.sublabel, key.sublabel,
+                               "lime_ez\(suffix)_shift: \(key.label)")
+            }
+        }
+    }
+
+    /// A key with one character on it sends this character. The strokes of 筆順 are no ASCII.
+    func testKeysSendTheCharacterOnTheirLabel() throws {
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: projectFileURL("LimeKeyboard/Layouts"), includingPropertiesForKeys: nil)
+        let names = urls.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent }
+            .filter { $0.hasPrefix("lime") }.sorted()
+        XCTAssertTrue(names.contains("lime_ez_shift"))
+        for name in names {
+            for key in try loadKeyboardLayoutFixture(name).rows.flatMap(\.keys) where key.code > 32 {
+                // The second symbol of a key follows a tab, written as \t in the files.
+                let label = key.label.components(separatedBy: "\\t")[0].lowercased()
+                guard label.count == 1, let ascii = label.first?.asciiValue else { continue }
+                XCTAssertEqual(String(UnicodeScalar(ascii)), Character(try XCTUnwrap(UnicodeScalar(key.code))).lowercased(), name)
+            }
         }
     }
 
@@ -516,6 +600,20 @@ final class KeyboardViewControllerTest: XCTestCase {
         try assertLetterKeyCodes(in: "lime_hs_ipad", shouldBeUppercase: false)
         try assertLetterKeyCodes(in: "lime_hs_shift", shouldBeUppercase: true)
         try assertLetterKeyCodes(in: "lime_hs_ipad_shift", shouldBeUppercase: true)
+    }
+
+    /// The codes of 華象 use every character key of a standard keyboard but `.
+    func testHSLayoutsHaveAKeyForEveryRoot() throws {
+        for id in ["lime_hs", "lime_hs_ipad", "lime_hs_ipad_narrow"] {
+            let keys = try loadKeyboardLayoutFixture(id).rows.flatMap(\.keys)
+            let popups = keys.flatMap { PopupCharacterLayoutPolicy.keys(from: $0.popupCharacters ?? "") }
+            let codes = Set(keys.map(\.code) + popups.map(\.code))
+            for root in "',-./0123456789;=[\\]abcdefghijklmnopqrstuvwxyz" {
+                XCTAssertTrue(codes.contains(Int(root.asciiValue ?? 0)), "\(id): \(root)")
+            }
+            let quote = try XCTUnwrap(keys.first { $0.code == 39 }, id)
+            XCTAssertEqual(quote.label.last, "'", id)
+        }
     }
 
     func testIPadOptionsMenuKeysAreNotTreatedAsDualRowSecondaryGlyphKeys() {
