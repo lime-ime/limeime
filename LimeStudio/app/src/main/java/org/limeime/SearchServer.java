@@ -2858,6 +2858,12 @@ public class SearchServer {
         return dbadapter.countRecords(LIME.DB_TABLE_RELATED, whereBuilder.toString(), whereArgs);
     }
 
+    /** @return true if the table has this word with this code */
+    public boolean hasRecord(String table, String code, String word) {
+        return dbadapter != null && dbadapter.countRecords(table, LIME.DB_COLUMN_CODE + " = ? AND " + LIME.DB_COLUMN_WORD + " = ?",
+                new String[]{code, word}) > 0;
+    }
+
     /**
      * Checks if a related phrase exists.
      * 

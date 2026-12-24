@@ -257,7 +257,7 @@
     <string name="import_dialog_related_title">匯入文字至關聯資料庫</string>
 
     <string name="import_dialog_title">匯入文字至輸入法表格</string>
-    <string name="import_code_hint">\n\n請輸入字根檔案</string>
+    <string name="import_code_hint">\n\n請輸入字根</string>
     <string name="import_code_empty">您必需輸入字根</string>
 
     <string name="import_related_success">成功建立關聯資料庫</string>

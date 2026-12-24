@@ -130,7 +130,7 @@ public class ManageImController extends BaseController {
      * @param table The table name
      * @param code The code
      * @param word The word
-     * @param score The score
+     * @param score The score, or -1 to count one more use, as if the user had picked the word
      * @return true if the word is saved
      */
     public boolean addRecord(String table, String code, String word, int score) {
@@ -142,7 +142,7 @@ public class ManageImController extends BaseController {
         try {
             searchServer.addOrUpdateMappingRecord(table, code, word, score);
             // It cannot save the word while another task uses the database.
-            boolean saved = searchServer.countRecordsByWordOrCode(table, word, false) > 0;
+            boolean saved = searchServer.hasRecord(table, code, word);
             if (!saved) reportUnchangedRecord();
             searchServer.initialCache();
 

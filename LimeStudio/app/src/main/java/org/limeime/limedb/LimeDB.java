@@ -1576,7 +1576,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             if (keyword != null && !keyword.trim().isEmpty()) {
                 Cursor cursor;
-                cursor = db.query(table, null, FIELD_WORD + " = '" + keyword + "'", null, null,
+                cursor = db.query(table, null, FIELD_WORD + " = ?", new String[]{keyword}, null,
                         null, FIELD_SCORE + " DESC", null);
                 if (DEBUG)
                     Log.i(TAG, "getMappingByWord():table name:" + table + "  keyword:"
@@ -1640,7 +1640,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             if (keyword != null && !keyword.trim().isEmpty()) {
                 Cursor cursor;
-                cursor = db.query(table, null, FIELD_WORD + " = '" + keyword + "'", null, null,
+                cursor = db.query(table, null, FIELD_WORD + " = ?", new String[]{keyword}, null,
                         null, null, null);
                 if (DEBUG)
                     Log.i(TAG, "getCodeListStringByWord():table name:" + table + "  keyword:"
@@ -5058,15 +5058,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
 
             Cursor cursor;
-            // Process the escape characters of query
-            code = code.replaceAll("'", "''");
             if (word == null || word.trim().isEmpty()) {
-                cursor = db.query(table, null, FIELD_CODE + " = '"
-                        + code + "'", null, null, null, null, null);
+                cursor = db.query(table, null, FIELD_CODE + " = ?", new String[]{code}, null, null, null, null);
             } else {
-                cursor = db.query(table, null, FIELD_CODE + " = '"
-                        + code + "'" + " AND " + FIELD_WORD + " = '"
-                        + word + "'", null, null, null, null, null);
+                cursor = db.query(table, null, FIELD_CODE + " = ? AND " + FIELD_WORD + " = ?", new String[]{code, word},
+                        null, null, null, null);
             }
             if (cursor != null) {
                 if (cursor.moveToFirst()) {
