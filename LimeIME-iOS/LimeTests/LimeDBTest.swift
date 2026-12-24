@@ -3364,6 +3364,110 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(ss.getMappingByCode(rest).contains { $0.word == "好" })
     }
 
+    /// The shipped tables cj5, ecj and wb have no index. The app and an import create it, opening the database does not.
+    func testCodeIndexIsCreatedByImportAndByTheApp() throws {
+        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Database")
+        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
+        let db = try makeLimeDB()
+        func indexed() throws -> [String] {
+            try withRawDB { raw in
+                try String.fetchAll(raw, sql: """
+                    SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('cj5', 'ecj', 'wb') ORDER BY 1
+                    """)
+            }
+        }
+        XCTAssertEqual(try indexed(), [], "opening the database must not write an index")
+
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent("wb.zip"), tableName: "wb")
+        XCTAssertEqual(try indexed(), ["wb"])
+        let (plan, inputs) = try withRawDB { raw in
+            (try Row.fetchAll(raw, sql: """
+                EXPLAIN QUERY PLAN SELECT * FROM wb
+                WHERE word IS NOT NULL AND code = 'a' OR (code >= 'ab' AND code < 'ac')
+                """).map { String(describing: $0) }.joined(),
+             try String.fetchAll(raw, sql: "SELECT DISTINCT substr(code, 1, 2) FROM wb ORDER BY 1"))
+        }
+        XCTAssertTrue(plan.contains("wb_idx_code"), plan)
+
+        // Rows with equal scores keep the order of the table.
+        db.setTableName("wb")
+        func lists() -> [[String]] {
+            inputs.map { input in
+                (db.getMappingByCode(input, softKeyboard: true, getAllRecords: true) ?? []).map { $0.code + $0.word }
+            }
+        }
+        let withIndex = lists()
+        XCTAssertGreaterThan(withIndex.joined().count, 1000)
+        try withRawDB { try $0.execute(sql: "DROP INDEX wb_idx_code") }
+        XCTAssertEqual(lists(), withIndex)
+
+        db.createMissingCodeIndexes()
+        XCTAssertEqual(try indexed(), ["cj5", "ecj", "wb"])
+    }
+
+    /// An import stays when the storage has room for its words, but not for the index. The import after it creates the index.
+    func testImportStaysWithoutRoomForTheIndex() throws {
+        let count = 20_000
+        let text = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        defer { [text, staging].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try (0..<count).map { "zzq\(100_000 + $0)|測|0|0" }.joined(separator: "\n").write(to: text, atomically: true, encoding: .utf8)
+        try LimeDB(path: staging.path).importTxtFile(at: text.path, tableName: "custom")
+        let db = try makeLimeDB()
+        // The limit of SQLite belongs to one connection, so the test needs the one of LimeDB.
+        let queue = try XCTUnwrap(Mirror(reflecting: db).children.first { $0.label == "dbQueue" }?.value as? DatabaseQueue)
+        func indexes() throws -> [String] {
+            try queue.read { try String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'custom'") }
+        }
+        // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+        try db.importTxtFile(at: text.path, tableName: "custom")
+        XCTAssertEqual(db.countRecords("custom", nil, nil), count)
+        XCTAssertFalse(try indexes().isEmpty)
+        for index in try indexes() { try queue.write { try $0.execute(sql: "DROP INDEX \(index)") } }
+        try queue.writeWithoutTransaction { raw in
+            try raw.execute(sql: "VACUUM")
+            let pages = try XCTUnwrap(Int.fetchOne(raw, sql: "PRAGMA page_count"))
+            _ = try Int.fetchOne(raw, sql: "PRAGMA max_page_count = \(pages + 20)")
+        }
+
+        try db.importTxtFile(at: text.path, tableName: "custom")
+        XCTAssertEqual(db.countRecords("custom", nil, nil), count)
+        XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
+        try db.performTableLifecycleMutation(.replaceFromStaging(table: "custom", stagingDatabaseURL: staging,
+                                                                 sourceTable: "custom", preserveLearning: false,
+                                                                 publishImmediately: false))
+        XCTAssertEqual(db.countRecords("custom", nil, nil), count)
+        XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
+        try db.importFromAttachedDB(sourcePath: staging.path, tableName: "custom")
+        XCTAssertEqual(db.countRecords("custom", nil, nil), count)
+        XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
+
+        _ = try queue.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA max_page_count = 1000000") }
+        try db.importTxtFile(at: text.path, tableName: "custom")
+        XCTAssertEqual(try indexes(), ["custom_idx_code"])
+    }
+
+    /// The rows of the main query without the phrases or the characters of an extra query are no result to keep.
+    func testFailedExtraLookupIsNotCached() throws {
+        let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078), ("sucl","你好",1,0)])
+        // Reading the frequency of 你 fails. Only the query for the characters of the first syllable reads it.
+        try withRawDB { raw in
+            try raw.execute(sql: "ALTER TABLE phonetic DROP COLUMN basescore")
+            try raw.execute(sql: """
+                ALTER TABLE phonetic ADD COLUMN basescore INTEGER GENERATED ALWAYS AS
+                    (CASE WHEN code = 'su3' THEN abs(-9223372036854775807 - 1) ELSE 1 END) VIRTUAL
+                """)
+        }
+        XCTAssertFalse(ss.getMappingByCode("su3cl3").contains { $0.word == "你" })
+        try withRawDB { raw in
+            try raw.execute(sql: "ALTER TABLE phonetic DROP COLUMN basescore")
+            try raw.execute(sql: "ALTER TABLE phonetic ADD COLUMN basescore INTEGER DEFAULT 1")
+        }
+        let rows = ss.getMappingByCode("su3cl3").map(\.word)
+        XCTAssertTrue(rows.contains("你") && rows.contains("你好"), "the failed search stayed in the cache: \(rows)")
+    }
+
     func testLearnedPhraseExtendsHistory() throws {
         let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078),
                                      ("wu0","天",0,27164), ("sucl","你好",1,0)])

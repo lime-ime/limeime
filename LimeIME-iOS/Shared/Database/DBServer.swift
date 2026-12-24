@@ -268,6 +268,7 @@ final class DBServer {
         guard !SyncDatabaseLocator.isKeyboardExtension() else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
+            self.datasource?.createMissingCodeIndexes()
             do {
                 try self.publishPendingEditorChanges()
                 // LIME may have been stopped after the snapshot and before the list of input methods.
@@ -1265,6 +1266,7 @@ final class DBServer {
         clearForeignRestoreNotice()
         guard let datasource else { throw DBServerError.datasourceUnavailable }
         datasource.checkAndUpdateRelatedTable()
+        datasource.createMissingCodeIndexes()
     }
 
     // MARK: - After LIME 6.1.38 restored the database of another app

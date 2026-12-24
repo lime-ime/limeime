@@ -57,6 +57,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -2077,7 +2078,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     boolean tonesRemoved = false;
                     if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
                         String keys = code.trim();
-                        code = withoutPickingSpace(lastTones(code), true);
+                        code = withoutPickingSpace(typedTones(code), true);
                         tonesRemoved = !code.trim().equals(keys);
                     }
                     final String typed = code;
@@ -2165,10 +2166,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 } catch (SQLiteException e) {
                     Log.e(TAG, "Error in database operation", e);
+                    result = null; // An extra query failed. The caller would keep the incomplete list in its cache.
                 }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in database operation", e);
+            result = null;
         }
 
         if(DEBUG|| probePerformance){
@@ -2209,6 +2212,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
      */
     public String lastTones(String code) {
+        try {
+            return typedTones(code);
+        } catch (SQLiteException e) {
+            Log.e(TAG, "Error in database operation", e);
+            return code;
+        }
+    }
+
+    /** {@link #lastTones} for a search, which must not go on if the table could not be read. */
+    private String typedTones(String code) {
         if (!code.matches(".*[^3467 ][3467 ]+[3467].*") || !LIME.DB_TABLE_PHONETIC.equals(tableName)
                 || isCodeDualMapped() || checkDBConnection()) return code;
         StringBuilder kept = new StringBuilder();
@@ -2238,10 +2251,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (typed == null || !LIME.DB_TABLE_PHONETIC.equals(tableName)) return typed;
         String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
         if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = lastTones(standard);
-        if (kept.indexOf(' ') >= 0) {
-            if (checkDBConnection()) return typed;
-            kept = withoutPickingSpace(kept, false);
+        String kept;
+        try {
+            kept = typedTones(standard);
+            if (kept.indexOf(' ') >= 0) {
+                if (checkDBConnection()) return typed;
+                kept = withoutPickingSpace(kept, false);
+            }
+        } catch (SQLiteException e) {
+            Log.e(TAG, "Error in database operation", e);
+            return typed;
         }
         if (kept.length() == typed.length()) return typed;
         StringBuilder keys = new StringBuilder();
@@ -3804,10 +3823,51 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             }
             unHoldDBConnection();
         }
+        createCodeIndexes(validTableNames);
 
         relatedScore.clear();
         if (blackListCache != null) blackListCache.clear();
         org.limeime.SearchServer.resetCache(true);
+    }
+
+    /**
+     * Creates the index for a search by code if the table has none. The order of the candidates does not depend on it:
+     * every search ends its order with _id. The tables have indexes with different names, so this looks at the columns.
+     */
+    private static void ensureCodeIndex(SQLiteDatabase database, String table) {
+        if (LIME.DB_TABLE_RELATED.equals(table)) return;
+        try (Cursor indexes = database.rawQuery("PRAGMA main.index_list(\"" + table + "\")", null)) {
+            while (indexes.moveToNext()) {
+                String index = indexes.getString(indexes.getColumnIndexOrThrow("name"));
+                try (Cursor columns = database.rawQuery("PRAGMA main.index_info(\"" + index + "\")", null)) {
+                    if (columns.moveToFirst() && FIELD_CODE.equals(columns.getString(columns.getColumnIndexOrThrow("name")))) return;
+                }
+            }
+        }
+        database.execSQL("CREATE INDEX IF NOT EXISTS main.\"" + table + "_idx_code\" ON \"" + table + "\" (" + FIELD_CODE + ")");
+    }
+
+    /**
+     * For databases that exist already: the shipped one has these tables without an index, so every search read all
+     * their rows. It writes, so the keyboard must not call it when it opens.
+     */
+    public void createMissingCodeIndexes() {
+        if (checkDBConnection()) return;
+        createCodeIndexes(Arrays.asList(LIME.DB_TABLE_CJ5, LIME.DB_TABLE_ECJ, LIME.DB_TABLE_WB));
+    }
+
+    /**
+     * An import calls this after its rows are saved, never in its transaction: if the storage has no room for the index,
+     * SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+     */
+    private static void createCodeIndexes(List<String> tables) {
+        for (String table : tables) {
+            try {
+                ensureCodeIndex(db, table);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Creating the index of " + table + " failed", e);
+            }
+        }
     }
 
     private void importImRowsFromAttachedSource(List<String> tableNames) {
@@ -4696,6 +4756,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 // Only now the transaction is really written or taken back.
                 if (failure == null) {
+                    createCodeIndexes(Collections.singletonList(table));
                     if (blackListCache != null) blackListCache.clear();
                     importSucceeded = true;
                     mLIMEPref.resetStartupConfigVersion();

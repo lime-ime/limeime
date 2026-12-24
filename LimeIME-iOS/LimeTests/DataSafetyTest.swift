@@ -66,6 +66,18 @@ final class DataSafetyTest: XCTestCase {
         try assertUserDataComplete()
     }
 
+    /// The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either.
+    func testRestoreOfAnOldBackupCreatesTheMissingCodeIndexes() throws {
+        let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+        let indexes = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('cj5', 'ecj', 'wb') ORDER BY 1"
+        XCTAssertEqual(try strings(indexes, in: shipped), [])
+
+        try server.restoreDatabase(srcFilePath: zip("old.zip", [("lime.db", Data(contentsOf: shipped))]).path)
+
+        XCTAssertEqual(try strings(indexes, in: coldURL), ["cj5_idx_code", "ecj_idx_code", "wb_idx_code"])
+    }
+
     func testFault1RestoreWithWrongChecksumKeepsTheOldData() async throws {
         let backup = try zip("damaged.zip", [("lime.db", try otherLimeDatabase())])
         try flipByteInFirstEntry(of: backup, entry: "lime.db", offset: 20_000)

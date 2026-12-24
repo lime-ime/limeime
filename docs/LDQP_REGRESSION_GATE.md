@@ -100,6 +100,8 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | T6 | iOS 26 and later drew the candidates blurred: the system puts an effect on the edges of every scroll view | `testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects`, checks nothing before iOS 26 | Not affected |
 | V1 | A tone that was typed over took away every tone: `cl6` and then `3` gave 蒿, and 好 stood at about place 20. `cl33` gave 蒿 too. The released code has the fault, with 好 at place 5 for `cl63` | Host `testLastToneCounts`, `testDictionaryLastToneCounts` | Host `lastToneCounts`, dictionary `lastToneCounts`, `pickTakesReplacedTones` |
 | T7 | An edited 注音 row was still found under its old keys if the input had no tones, and not under the new ones. A `.limedb` file took such rows along, or rows without a toneless code. iOS also lost the toneless code of learned words that came back with a new table | `testEditOfCodeWritesTonelessCode`, `testImportWritesTonelessCode`, `testLearnedPhoneticRowsComeBackWithTonelessCode` | `editOfCodeWritesTonelessCode`, `importWritesTonelessCode` |
+| E1 | If only the query for the phrases or for the characters of the first syllable failed, for example because the database was busy, the incomplete list stayed in the cache. Now the search counts as failed: no candidates for this key, and the next search reads the table again | `testFailedExtraLookupIsNotCached` | `failedExtraLookupIsNotCached` |
+| E2 | The shipped tables `cj5`, `ecj` and `wb` have no index on the code, so every search read all rows. On iOS a table that the keyboard makes from the published one had none either. The index is created after the import is saved, so an import stays when the storage has no room for the index | `testCodeIndexIsCreatedByImportAndByTheApp`, `testScanAndApplyCreatesMissingCodeIndexes`, `testImportStaysWithoutRoomForTheIndex`, `testScanAndApplyKeepsTheTableWithoutItsIndex`, `testRestoreOfAnOldBackupCreatesTheMissingCodeIndexes` | `missingCodeIndexesAreCreatedByTheApp`, `importCreatesMissingCodeIndex`, `importStaysWithoutRoomForTheIndex`, `restoreOfAnOldBackupCreatesTheMissingCodeIndexes` |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
@@ -154,6 +156,8 @@ as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is 
 - The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
 - If the syllable has no character with the last tone, all typed tones stay, also in the learned code of a single character: a pick of
   the phrase that LIME builds for `su37cl3` can save 你 with `su37`. The released code does this for every double tone.
+- If the lookup of the last tone fails with a database error, the pick treats it like a syllable without a character: 好 out of
+  `cl63wu0` then takes `cl6` and leaves `3wu0`. It needs two tones in a row and an error in that moment. No wrong list is kept.
 - The last tone also counts if it was the slip: `cl36` gives 號, and 好 comes back with Backspace.
 - With smart input the parts of an input are searched on their own. If the last syllable has no character with its last tone, but
   its last keys have one, the phrase that LIME builds can use that one: `-4yj036` gives 二資完, before it was 二資灣.
@@ -172,6 +176,9 @@ as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is 
 - How a user can get T5: only if the related words of the keyboard are empty when it starts and a new table waits. Clearing them in the
   app and importing a table did not cause it on an iOS 27.2 simulator, because the keyboard fills them again within a second. iOS would have to
   end the keyboard in that second. The host tests empty them directly, so they meet the fault.
+- Who gets the index of E2: on Android every search uses it after the LIME app was opened once, or after an import. On iOS the keyboard
+  has its own tables. It gets the index with the next change that it takes over from the app, for example an import. Only updating LIME
+  changes nothing until then: the searches work as before, only slower. The keyboard never creates an index because it opens.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.
