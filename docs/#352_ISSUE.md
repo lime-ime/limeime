@@ -76,7 +76,7 @@ All are required by the gate. The first four and the sixth are in `DataSafetyTes
 
 ## Still open
 
-- [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
+- [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
 - [ ] The loss of a table in 6.1.38 was only read.
 - [ ] The same steps by hand with the repair.
 - [ ] Merge and release.
