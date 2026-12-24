@@ -26,11 +26,18 @@ package org.limeime.global;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.system.ErrnoException;
+import android.system.Os;
 import androidx.core.app.NotificationCompat;
 import android.util.Log;
 import android.view.inputmethod.InputMethodInfo;
@@ -48,6 +55,7 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
@@ -67,6 +75,85 @@ public class LIMEUtilities {
 	static final String TAG = "LIMEUtilities";
 	static final boolean DEBUG = false;
 
+	/**
+	 * Copies a file into the document that the user has just created or chosen. If that fails, the document is deleted: empty
+	 * or incomplete, it would look like a good one. An older file that the user chose stays if nothing was written.
+	 *
+	 * @param source null if there is nothing to write
+	 */
+	public static void writeDocument(ContentResolver resolver, File source, Uri target) throws IOException {
+		boolean started = false;
+		try {
+			if (source == null) throw new FileNotFoundException("nothing to write");
+			try (InputStream in = new FileInputStream(source); AssetFileDescriptor document = openEmpty(resolver, target)) {
+				started = true;
+				try (OutputStream out = document.createOutputStream()) {
+					byte[] buffer = new byte[8192];
+					int count;
+					while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+				}
+			}
+		} catch (IOException | RuntimeException e) {
+			if (started) deleteDocument(resolver, target); else deleteEmptyDocument(resolver, target);
+			throw e;
+		}
+	}
+
+	/**
+	 * Without "t", the end of an older and longer file stays behind the new content. A ZIP is read from its end, so it would
+	 * be damaged. Some apps that store files do not know "wt", or ignore the "t".
+	 */
+	private static AssetFileDescriptor openEmpty(ContentResolver resolver, Uri target) throws IOException {
+		AssetFileDescriptor document;
+		boolean emptied = true;
+		try {
+			document = resolver.openAssetFileDescriptor(target, "wt");
+		} catch (IOException | RuntimeException e) {
+			Log.w(TAG, "The document cannot be opened with wt", e);
+			emptied = isEmpty(resolver, target);
+			document = resolver.openAssetFileDescriptor(target, "w");
+		}
+		if (document == null) throw new FileNotFoundException("Unable to open " + target);
+		try {
+			long size = document.getParcelFileDescriptor().getStatSize(); // -1 if it is no file, but for example a pipe
+			if (size > 0) Os.ftruncate(document.getFileDescriptor(), 0);
+			if (size < 0 && !emptied) throw new IOException("The old content of the document could stay");
+			return document;
+		} catch (ErrnoException e) {
+			document.close();
+			throw new IOException("The old content of the document stays", e);
+		} catch (IOException | RuntimeException e) {
+			document.close();
+			throw e;
+		}
+	}
+
+	/** The file app creates the document before LIME writes into it. */
+	public static void deleteEmptyDocument(ContentResolver resolver, Uri document) {
+		if (isEmpty(resolver, document)) deleteDocument(resolver, document);
+	}
+
+	private static boolean isEmpty(ContentResolver resolver, Uri document) {
+		try (ParcelFileDescriptor file = resolver.openFileDescriptor(document, "r")) {
+			return file != null && file.getStatSize() == 0; // -1 if it is not known
+		} catch (IOException | RuntimeException e) {
+			return false;
+		}
+	}
+
+	private static void deleteDocument(ContentResolver resolver, Uri document) {
+		try {
+			// The folder Download on Android 10 and later is no document.
+			if (!DocumentsContract.deleteDocument(resolver, document)) Log.w(TAG, "The incomplete document is still there");
+		} catch (IOException | RuntimeException e) {
+			try {
+				if (resolver.delete(document, null, null) == 0) Log.w(TAG, "The incomplete document is still there", e);
+			} catch (RuntimeException e2) {
+				Log.w(TAG, "The incomplete document is still there", e2);
+			}
+		}
+	}
+
 	public static boolean isUnicodeSurrogate(String word){  // emoji icons are within these surrogate areas
 		if(word!=null && word.length()==2 ){
 			char[] chArray = word.toCharArray();
@@ -77,17 +164,8 @@ public class LIMEUtilities {
 	}
 
 	/**
-	 * Return the filepath if the file not exist in the target path
+	 * Returns the file if it exists, else null
 	 */
-	public static File isFileNotExist(String filepath){
-		
-		File mfile = new File(filepath);
-		if(mfile.exists())
-			return null;
-		else
-			return mfile;
-	}
-	
 	public static File isFileExist(String filepath){
 		
 		File mfile = new File(filepath);

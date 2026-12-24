@@ -36,6 +36,20 @@ final class LDQPHostUITest: XCTestCase {
         try enableKeyboardOnNewDevice()
     }
 
+    /// This test does not count. The gate runs it before the others, until it has passed twice in a row: on a new simulator
+    /// Settings, the import of the table and the first start of the keyboard are slow, and then XCUITest itself fails.
+    func testWarmUp() throws {
+        try configure()
+        try reset()
+        startSession()
+        type("s")
+        endInput()
+        host.terminate()
+        host.launch()
+        XCTAssertTrue(host.textFields["ldqp_field"].waitForExistence(timeout: 20), "the test app did not start again")
+        host.terminate()
+    }
+
     // MARK: Scenarios
 
     /// Bugs 3, 4, 10, 22 and paths LD/QP: the pick takes only its own keys and both codes are saved.
@@ -205,7 +219,7 @@ final class LDQPHostUITest: XCTestCase {
         try expectLearned([])
     }
 
-    /// Bugs 3 and 8 on ETEN 41, with the value that the layout picker stores.
+    /// Bugs 3 and 8 on ETEN 41, with the value that the layout picker stored until 6.1.38.
     func testEtenKeepsSuffixAndSavesStandardKeys() throws {
         try configure(type: "phoneticet41")
         try reset()
@@ -244,6 +258,40 @@ final class LDQPHostUITest: XCTestCase {
             self.type("xmf")
             XCTAssertEqual(candidates().first, "晚")
         }
+    }
+
+    /// The page of the layouts must not change how 許氏 is read, and the page of 注音 must not take the picked layout back.
+    func testHsuWithAnotherLayoutIsStillReadAsHsu() throws {
+        try configure(type: "hsu_symbol")
+        let settings = XCUIApplication(bundleIdentifier: "org.limeime")
+        settings.launch()
+        func open(_ label: String) {
+            let item = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), "\(label):\n\(settings.debugDescription)")
+            item.tap()
+        }
+        settings.tabBars.buttons["輸入法"].tap()
+        open("注音")
+        open("鍵盤佈局")
+        open("LIME 預設鍵盤")
+        let type = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '許氏 (英文)' OR value CONTAINS '許氏 (英文)'")).firstMatch
+        XCTAssertTrue(type.waitForExistence(timeout: 15), settings.debugDescription)
+        Thread.sleep(forTimeInterval: 2) // The page wrote its own layout only after it was visible again.
+        settings.terminate()
+
+        settings.launch()
+        settings.tabBars.buttons["輸入法"].tap()
+        open("注音")
+        let layout = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'LIME 預設鍵盤' OR value CONTAINS 'LIME 預設鍵盤'")).firstMatch
+        XCTAssertTrue(layout.waitForExistence(timeout: 15), settings.debugDescription)
+        settings.terminate()
+
+        try reset()
+        startSession()
+        self.type("nefhwf")
+        XCTAssertEqual(candidates().first, "你好", "\(candidates())")
+        backspace(6)
+        endInput()
     }
 
     /// Review 1: the phrase replaces the lists of the same input that this keyboard process already has.
@@ -565,7 +613,11 @@ final class LDQPHostUITest: XCTestCase {
         func isEnabled() -> Bool {
             (NSDictionary(contentsOfFile: global)?["AppleKeyboards"] as? [String])?.contains("org.limeime.keyboard") == true
         }
-        if isEnabled() { return }
+        // If XCUITest loses Settings on the way, LIME can be in the list without Full Access. The next test then goes on here.
+        let unfinished = try deviceData() + "/tmp/ldqp-settings-unfinished"
+        let isUnfinished = FileManager.default.fileExists(atPath: unfinished)
+        if isEnabled(), !isUnfinished { return }
+        XCTAssertTrue(FileManager.default.createFile(atPath: unfinished, contents: nil), "cannot write \(unfinished)")
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
         func open(_ label: String) {
@@ -582,19 +634,25 @@ final class LDQPHostUITest: XCTestCase {
             found.tap()
             Thread.sleep(forTimeInterval: 1)
         }
-        ["General", "Keyboard", "Keyboards", "Add New Keyboard", "萊姆輸入法"].forEach(open)
+        ["General", "Keyboard", "Keyboards"].forEach(open)
+        if !isUnfinished || !settings.cells["org.limeime.keyboard"].waitForExistence(timeout: 5) {
+            ["Add New Keyboard", "萊姆輸入法"].forEach(open)
+        }
         // The list shows the new keyboard at once. iOS writes the preference file later.
         XCTAssertTrue(settings.cells["org.limeime.keyboard"].waitForExistence(timeout: 20),
                       "LIME was not added:\n\(settings.debugDescription)")
         open("萊姆輸入法")
         let access = settings.switches.firstMatch
         XCTAssertTrue(access.waitForExistence(timeout: 10), settings.debugDescription)
-        access.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let allow = settings.alerts.buttons["Allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 10), settings.debugDescription)
-        allow.tap()
+        if access.value as? String != "1" {
+            access.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            let allow = settings.alerts.buttons["Allow"]
+            XCTAssertTrue(allow.waitForExistence(timeout: 10), settings.debugDescription)
+            allow.tap()
+        }
         XCTAssertTrue(waitUntil(10) { access.value as? String == "1" }, settings.debugDescription)
         XCTAssertTrue(waitUntil(60, isEnabled), "LIME is not in the stored keyboard list")
+        try FileManager.default.removeItem(atPath: unfinished)
         settings.terminate()
     }
 
@@ -911,7 +969,9 @@ final class LDQPHostUITest: XCTestCase {
 
     private func hasImportedTable() throws -> Bool {
         guard let path = try? databasePath(), FileManager.default.fileExists(atPath: path) else { return false }
+        // A test that ended early can leave the layout that it picked. A new import brings the usual one back.
         return (try? query("SELECT code, word, 0 FROM phonetic LIMIT 1").isEmpty) == false
+            && (try? query("SELECT keyboard, '', 0 FROM im WHERE code = 'phonetic' AND title = 'keyboard'").first?.code) == "phonetic"
     }
 
     private func sql<T>(at path: String? = nil, _ body: (OpaquePointer) throws -> T) throws -> T {

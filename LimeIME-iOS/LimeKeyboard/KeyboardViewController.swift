@@ -562,17 +562,39 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // internally. The dismiss flush is only a best-effort fast path, queued after that
         // completion so every learning write submitted by this session is visible first.
         let currentHasFullAccess = hasFullAccess
+        // iOS may pause or end the keyboard as soon as it is closed. This asks for the time to save. The request ends
+        // when all is saved or has failed, when iOS says so, and always after 30 seconds.
+        let saved = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "save learned words") { expired in
+            if expired {
+                NSLog("KeyboardViewController: iOS gives no more time to save learned words")
+                saved.signal()
+            } else {
+                _ = saved.wait(timeout: .now() + 30)
+            }
+        }
         guard let searchServer else {
-            flushPendingLearningOnDismiss(hasFullAccess: currentHasFullAccess)
+            Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
             return
         }
-        searchServer.postFinishInput { [weak self] in
-            self?.flushPendingLearningOnDismiss(hasFullAccess: currentHasFullAccess)
+        searchServer.postFinishInput { [syncQueue] in
+            Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
         }
     }
 
-    private func flushPendingLearningOnDismiss(hasFullAccess currentHasFullAccess: Bool) {
-        syncQueue.async {
+    /// A sync can replace the search server while the user types. The old one still has words to learn.
+    func useSearchServer(_ new: SearchServer) {
+        if let old = searchServer, old !== new {
+            old.addLDPhrase(nil, ending: true)
+            old.postFinishInput()
+        }
+        searchServer = new
+    }
+
+    private static func flushPendingLearning(on queue: DispatchQueue, hasFullAccess currentHasFullAccess: Bool,
+                                             completion: @escaping () -> Void) {
+        queue.async {
+            defer { completion() }
             do {
                 _ = try TableSyncEngine(locator: .production())
                     .flushPendingLearning(hasFullAccess: currentHasFullAccess)
@@ -1087,7 +1109,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let self else { return }
             guard setupToken > self.lastAppliedSetupToken else { return }
             self.lastAppliedSetupToken = setupToken
-            self.searchServer = ss
+            self.useSearchServer(ss)
             self.activatedIMs  = resolved
 
             // Wire the Chinese-IM-overflow English fallback to UITextChecker (the same
@@ -1243,7 +1265,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
-    // KeyboardPickerView stores keyboard.code, while the IM detail picker stores
+    // KeyboardPickerView stored keyboard.code until 6.1.38, while the IM detail picker stores
     // the remap type. Normalize existing preferences before both search and layout.
     static func phoneticPreferenceType(_ stored: String) -> String {
         stored == "phoneticet41" ? "et_41" : stored

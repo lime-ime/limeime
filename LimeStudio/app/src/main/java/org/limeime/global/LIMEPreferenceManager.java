@@ -520,7 +520,33 @@ public class LIMEPreferenceManager {
 	public String getPhoneticKeyboardType(){
 		
 		SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(ctx);
-		return sp.getString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
+		return phoneticKeyboardType(sp.getString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC));
+	}
+
+	/**
+	 * The name that Android has for a 注音 type of an iPhone. LIME until 6.1.38 stored the names of an iPhone backup unchanged,
+	 * so they can also be in the settings of this phone. PhoneticKeyboardType in Swift is the other direction.
+	 */
+	public static String phoneticKeyboardType(String stored) {
+		switch (stored) {
+			case "et_41":
+			case "et41":
+			case LIME.IM_PHONETIC_KEYBOARD_ETEN:
+				return LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN;
+			case LIME.IM_PHONETIC_KEYBOARD_ETEN26:
+				return LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26_SYMBOL;
+			case LIME.DB_TABLE_PHONETIC:
+			case LIME.IM_PHONETIC_STANDARD:
+			case LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN:
+			case LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26:
+			case LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26_SYMBOL:
+			case LIME.IM_PHONETIC_KEYBOARD_TYPE_HSU:
+			case "hsu_symbol":
+				return stored;
+			default:
+				// The iPhone stores the code of any other layout that the user picks for 注音, and types as with 標準.
+				return LIME.IM_PHONETIC_STANDARD;
+		}
 	}
 	
 	public boolean getAutoCaptalization(){

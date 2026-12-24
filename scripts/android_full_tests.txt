@@ -1,8 +1,8 @@
 # The complete Android test set, for android_full_tests.py. The tests themselves come from the source.
 
 # If the source has fewer tests, some were removed. Lower the number only if that was on purpose.
-least unit 59
-least device 1374
+least unit 70
+least device 1453
 
 # These tests do not run. A test that does not run and is not here fails the run, and so does one that is here and passes.
 not-run Cj4LimedbGenerationTest/generateCj4LimedbFromPreparedLimeFile needs a file that a person puts on the device first

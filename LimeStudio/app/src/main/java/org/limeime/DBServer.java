@@ -132,6 +132,11 @@ public class  DBServer {
 		return instance;
 	}
 
+	/** Starts the work on an existing database that can wait. It writes, so only the LIME app calls it, not the keyboard. */
+	public void prepareDatabaseInBackground() {
+		new Thread(() -> datasource.createMissingCodeIndexes(), "lime-indexes").start();
+	}
+
 	/**
 	 * Deletes copies that a restore, a backup or an import could not delete, because LIME was stopped. They
 	 * can be as big as the database. Only files with the names that LIME gives them.
@@ -526,8 +531,6 @@ public class  DBServer {
         //ready to zip backup file list
         File tempZip = new File(appContext.getCacheDir(), LIME.DATABASE_BACKUP_NAME);
         if(tempZip.exists() && !tempZip.delete()) Log.w(TAG, "Failed to delete existing temp zip file");
-        OutputStream outputStream = null;
-        FileInputStream inputStream = null;
         boolean backupSucceeded = false;
 
         try {
@@ -535,33 +538,16 @@ public class  DBServer {
             if (!tempZip.exists() || tempZip.length() == 0) {
                 throw new IOException("Backup archive was not created or is empty");
             }
-            //saveFileToDownloads(tempZip);
             // Copy temp zip to the User selected URI
-            inputStream = new FileInputStream(tempZip);
-            outputStream = appContext.getContentResolver().openOutputStream(uri);
-            if (outputStream == null) {
-                throw new FileNotFoundException("Could not open backup output stream for URI: " + uri);
-            }
-
-            byte[] buffer = new byte[LIME.BUFFER_SIZE_4KB];
-            int bytesRead;
-            while ((bytesRead = inputStream.read(buffer)) != -1) {
-                outputStream.write(buffer, 0, bytesRead);
-            }
-            outputStream.flush();
+            LIMEUtilities.writeDocument(appContext.getContentResolver(), tempZip, uri);
             backupSucceeded = true;
 
         } catch (Exception e) {
             Log.e(TAG, "Error backing up database", e);
+            LIMEUtilities.deleteEmptyDocument(appContext.getContentResolver(), uri);
             showNotificationMessage(appContext.getText(R.string.l3_initial_backup_error) + "");
-            throw new RemoteException("Error backing up database: " + e.getMessage());
+            throw new RemoteException(appContext.getString(R.string.error_backup_not_written));
         } finally {
-            try {
-                if (outputStream != null) outputStream.close();
-                if (inputStream != null) inputStream.close();
-            } catch (IOException e) {
-                Log.e(TAG, "Error closing streams during backup", e);
-            }
             // Reopen DB
             if (datasource != null) {
                 datasource.unHoldDBConnection(); //Jeremy '15,5,23
@@ -655,6 +641,7 @@ public class  DBServer {
 
 		// Check and upgrade the database table
 		datasource.checkAndUpdateRelatedTable();
+		datasource.createMissingCodeIndexes();
 		datasource.ensureCurrentDatabase();
 	}
 
@@ -671,43 +658,38 @@ public class  DBServer {
 		}
 	}
 
+	/** If the user packed the backup again, the folder of the backup comes first in the names. */
 	private void restoreFullBackupEntries(File zipFile, File databaseFile, File sharedPref, File preferenceManifest) throws IOException {
-		// SQLite finds the journal of an old backup only under this name.
-		File journalFile = new File(databaseFile.getPath() + "-journal");
-		boolean restoredDatabase = false;
-
 		try (net.lingala.zip4j.ZipFile zip4jFile = new net.lingala.zip4j.ZipFile(zipFile)) {
+			String database = null;
 			for (FileHeader fileHeader : zip4jFile.getFileHeaders()) {
-				if (fileHeader.isDirectory()) {
-					continue;
-				}
+				String name = normalizeBackupEntryName(fileHeader.getFileName());
+				if (fileHeader.isDirectory() || !LIME.DATABASE_NAME.equals(lastPathComponent(name))) continue;
+				if (database != null) throw new LimeFileException(R.string.error_restore_several, "more than one lime.db");
+				database = name;
+			}
+			if (database == null) throw new LimeFileException(R.string.error_restore_file, "no lime.db in the archive");
 
-				String normalizedName = normalizeBackupEntryName(fileHeader.getFileName());
-				String lastPathComponent = lastPathComponent(normalizedName);
-				File target = null;
-
-				if (LIME.DATABASE_NAME.equals(lastPathComponent)) {
+			for (FileHeader fileHeader : zip4jFile.getFileHeaders()) {
+				if (fileHeader.isDirectory()) continue;
+				String name = normalizeBackupEntryName(fileHeader.getFileName());
+				File target;
+				if (name.equals(database)) {
 					target = databaseFile;
-					restoredDatabase = true;
-				} else if (LIME.DATABASE_JOURNAL.equals(lastPathComponent)) {
-					target = journalFile;
-				} else if (LIME.SHARED_PREFS_BACKUP_NAME.equals(lastPathComponent)) {
+				} else if (name.equals(database + "-journal")) {
+					// SQLite finds the journal of an old backup only under this name.
+					target = new File(databaseFile.getPath() + "-journal");
+				} else if (LIME.SHARED_PREFS_BACKUP_NAME.equals(lastPathComponent(name))) {
 					target = sharedPref;
-				} else if (PreferenceBackupAdapter.MANIFEST_PATH.equals(normalizedName)) {
+				} else if (("/" + name).endsWith("/" + PreferenceBackupAdapter.MANIFEST_PATH)) {
 					target = preferenceManifest;
-				}
-
-				if (target == null) {
+				} else {
 					continue;
 				}
 				try (InputStream input = zip4jFile.getInputStream(fileHeader)) {
 					copyToFile(input, target);
 				}
 			}
-		}
-
-		if (!restoredDatabase) {
-			throw new LimeFileException(R.string.error_restore_file, "no lime.db in the archive");
 		}
 	}
 

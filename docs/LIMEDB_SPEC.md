@@ -176,8 +176,25 @@ another scale than the one before it, so:
 - A pair with a number of the user keeps its place among the pairs of the same `pword` and gets a new number for it. This
   number is never one that LIME supplied for the pair, because otherwise it no longer shows that the user changed it.
 
-`res/raw/related_released.bin` has the numbers of the table that LIME released since 2015. It must stay in the app when
-`lime.db` gets a new table.
+`res/raw/related_released.bin` has the numbers of all related tables that LIME releases: the table since 2015 and the
+DIME table of LIME 6. Both apps have it, and every import uses it to find the numbers of the user. Before a new table is
+published, its numbers must be in this file. Without them, LIME takes the pairs of that table for pairs of the user,
+and no import can remove them.
+
+### A new related table for existing users
+
+A database says which supplied table it has: `supplied_version` has a row with `name` `related` and the `version`. Without
+it, the table is number 1, from 2015. The DIME table of LIME 6 is number 2. The default `lime.db` has the row too. If its table is newer, the app updates the
+database one time, after an app update and also after the restore of an old backup:
+
+- The pairs that LIME supplied and the user never picked go. The pairs of the new table come.
+- Learned and added pairs stay, and a pair with a number of the user keeps its place, as above.
+- Android builds the new table beside the old one in short steps, so that the keyboard does not wait, and replaces it in
+  one transaction (`RelatedUpdate`). It waits for it before it closes the database. An empty table stays empty.
+- iOS updates the database of the app in one transaction (`updateSuppliedRelated`) when the app starts. The keyboard then
+  takes the table like after an import, and keeps the words that the app does not have yet.
+- After a stop in the middle the old table is unchanged, and the next start begins again.
+- A supplied pair that the user removed comes back if the new table has it.
 
 ### Known limits
 

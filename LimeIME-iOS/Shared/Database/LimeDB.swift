@@ -66,9 +66,6 @@ final class LimeDB {
     private var _progressPercentageDone: Int = 0
     private static var _codeDualMapped: Bool = false
 
-    // Related phrase score cache (mirrors Android's relatedScore HashMap)
-    private var relatedScore: [Int64: Int] = [:]
-
     // Key mapping caches (mirrors Android's keysDefMap, keysReMap, keysDualMap)
     private var keysDefMap: [String: [String: String]] = [:]
 
@@ -194,7 +191,10 @@ final class LimeDB {
 
     // Current schema version (mirrors Android DB_VERSION = 105).
     private static let CURRENT_DB_VERSION = DatabaseFile.currentVersion
-    private static let EMOJI_DATA_VERSION = "17.0"
+    /// The version row of emoji.db (DATA_VERSION in scripts/build_emoji_db.py). Only another text brings a new file into lime.db.
+    static let EMOJI_DATA_VERSION = "17.0-2"
+    /// emoji.db has it before each name that counts only as the complete word (NAME_MARK in scripts/build_emoji_db.py).
+    private static let EMOJI_NAME_MARK = "\u{E000}"
     private static let EMOJI_TABLE_DATA = "emoji_data"
     private static let EMOJI_TABLE_FTS = "emoji_fts"
     private static let EMOJI_TABLE_USER = "emoji_user"
@@ -482,7 +482,6 @@ final class LimeDB {
 
     func unHoldDBConnection() {
         LimeDB._databaseOnHold = false
-        relatedScore.removeAll()
     }
 
     func isDatabaseOnHold() -> Bool {
@@ -733,7 +732,8 @@ final class LimeDB {
         }
     }
 
-    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
+    /// - Parameter phoneticType: the type of 注音 that the user has chosen. An imported 注音 table gets a layout that fits it.
+    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation, phoneticType: String) throws {
         guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
         switch mutation {
         case let .replaceFromStaging(table, stagingDatabaseURL, sourceTable, preserveLearning, _):
@@ -746,7 +746,9 @@ final class LimeDB {
                                             payload: payload,
                                             preserveLearning: preserveLearning,
                                             db: db)
+                if table == "phonetic" { try fitPhoneticLayout(to: phoneticType, db: db) }
             }
+            createCodeIndexes([table])
         case let .delete(table, preserveLearning, _):
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
@@ -1013,6 +1015,46 @@ final class LimeDB {
         try deleteSupersededRowFences(table: table, revision: revision, db: db)
     }
 
+    /// Every released table of 注音 names the layout of 標準, and so does each text import. The keys must show what
+    /// the type of the user reads. Another layout in the file is there on purpose and stays.
+    private func fitPhoneticLayout(to type: String, db: Database) throws {
+        // The same order as in getAllImConfigs: another row counts only without a row of the keyboard.
+        let layout = try String.fetchOne(db, sql: """
+            SELECT keyboard FROM im WHERE code = 'phonetic' AND IFNULL(keyboard, '') <> ''
+            ORDER BY title = 'keyboard' DESC, _id LIMIT 1
+            """)
+        guard layout == nil || layout == "phonetic" || layout == "lime_phonetic" else { return }
+        let fitting = LimeDB.phoneticLayout(ofType: type)
+        guard fitting != layout else { return }
+        try db.execute(sql: "DELETE FROM im WHERE code = 'phonetic' AND title = 'keyboard'")
+        try db.execute(sql: """
+            INSERT INTO im (code, title, desc, keyboard)
+            VALUES ('phonetic', 'keyboard', IFNULL((SELECT desc FROM keyboard WHERE code = ?), ?), ?)
+            """, arguments: [fitting, fitting, fitting])
+    }
+
+    /// The layout that a type of 注音 gets. The same as resolvePhoneticKeyboardCode on Android.
+    /// LIME until 6.1.38 also stored the codes of layouts as the type.
+    static func phoneticLayout(ofType type: String) -> String {
+        switch type {
+        case "et_41", "eten", "phoneticet41": return "phoneticet41"
+        case "eten26", "hsu": return "limenum"
+        case "eten26_symbol", "et26": return "et26"
+        case "hsu_symbol": return "hsu"
+        default: return "phonetic"
+        }
+    }
+
+    /// The type for an imported layout with the symbols of 倚天 or 許氏: LIME must read the keys as they show.
+    static func phoneticType(_ present: String, forImportedLayout layout: String?) -> String {
+        switch layout {
+        case "phoneticet41": return ["et_41", "eten", "phoneticet41"].contains(present) ? present : "et_41"
+        case "et26": return ["eten26", "eten26_symbol", "et26"].contains(present) ? present : "eten26_symbol"
+        case "hsu": return ["hsu", "hsu_symbol"].contains(present) ? present : "hsu_symbol"
+        default: return present
+        }
+    }
+
     private func deleteLifecycleTable(table: String,
                                       preserveLearning: Bool,
                                       db: Database) throws {
@@ -1250,7 +1292,8 @@ final class LimeDB {
 
     // MARK: - Mapping Queries (spec §13 getMappingByCode)
 
-    /// Full port of Android getMappingByCode(). Returns nil on DB error.
+    /// Full port of Android getMappingByCode(). Returns nil on DB error, also when only an extra query fails: the
+    /// caller keeps every other list in its cache.
     func getMappingByCode(_ code: String?, softKeyboard: Bool, getAllRecords: Bool) -> [Mapping]? {
         // Jeremy '12,5,1 !checkDBConnection() when db is restoring or replaced.
         guard !checkDBConnection() else { return nil }
@@ -1278,7 +1321,8 @@ final class LimeDB {
         let extraExactClause  = extra?.1 ?? ""
 
         if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
-            queryCode = withoutPickingSpace(lastTones(queryCode), table: table, needsPhrase: true)
+            guard let kept = try? withoutPickingSpace(typedTones(queryCode), table: table, needsPhrase: true) else { return nil }
+            queryCode = kept
         }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
@@ -1430,8 +1474,8 @@ final class LimeDB {
         }
 
         guard !front.isEmpty, sLimit > 0 else { return result }
-        return withFrontCharacters(result, typed: typed, front: front, codeLength: codeLen, input: codeOrig,
-                                   table: table, getAllRecords: getAllRecords)
+        return try? withFrontCharacters(result, typed: typed, front: front, codeLength: codeLen, input: codeOrig,
+                                        table: table, getAllRecords: getAllRecords)
     }
 
     private static let tones: Set<Character> = ["3", "4", "6", "7", " "]
@@ -1451,7 +1495,10 @@ final class LimeDB {
     ///
     /// The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
     /// a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
-    func lastTones(_ code: String) -> String {
+    func lastTones(_ code: String) -> String { (try? typedTones(code)) ?? code }
+
+    /// `lastTones` for a search, which must not go on if the table could not be read.
+    private func typedTones(_ code: String) throws -> String {
         let table = currentTableName
         guard code.range(of: "[^3467 ][3467 ]+[3467]", options: .regularExpression) != nil, table == "phonetic",
               !LimeDB.isDualCodeKeyboard(phoneticKeyboardType), !checkDBConnection() else { return code }
@@ -1463,7 +1510,7 @@ final class LimeDB {
             rest = rest.dropFirst(syllable.count)
             if let last = tones.last, syllable.count > 1, LimeDB.tones.contains(syllable.last!) {
                 let toned = String(syllable.dropLast()) + String(last)
-                let known = !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
+                let known = try !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
                 syllable = known ? Substring(toned) : syllable + tones
                 rest = rest.dropFirst(tones.count)
             }
@@ -1479,11 +1526,11 @@ final class LimeDB {
         let table = currentTableName
         guard table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) else { return typed }
         let standard = preProcessingRemappingCode(typed).lowercased()
-        guard standard.count == typed.count else { return typed }
-        var said = lastTones(standard)
+        guard standard.count == typed.count, var said = try? typedTones(standard) else { return typed }
         if said.contains(" ") {
-            guard !checkDBConnection() else { return typed }
-            said = withoutPickingSpace(said, table: table, needsPhrase: false)
+            guard !checkDBConnection(),
+                  let kept = try? withoutPickingSpace(said, table: table, needsPhrase: false) else { return typed }
+            said = kept
         }
         guard said.count < typed.count else { return typed }
         var kept = Substring(said), keys = ""
@@ -1498,7 +1545,7 @@ final class LimeDB {
     /// other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
     /// space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
     /// A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
-    private func withoutPickingSpace(_ code: String, table: String, needsPhrase: Bool) -> String {
+    private func withoutPickingSpace(_ code: String, table: String, needsPhrase: Bool) throws -> String {
         guard code.contains(" ") else { return code }
         var kept = "", tonesTyped = true, rest = Substring(code)
         while let key = rest.first {
@@ -1520,8 +1567,8 @@ final class LimeDB {
             var firstTone = joined.count > keys.count
             if !firstTone, tonesTyped {
                 if kept.isEmpty || !needsPhrase {
-                    firstTone = !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
-                } else if let toned = tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
+                    firstTone = try !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
+                } else if let toned = try tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
                           let phrase = toned.phrases.first {
                     // At the end, only a phrase of this length can use the tone.
                     firstTone = !next.isEmpty || phrase.word.count == toned.syllables
@@ -1542,14 +1589,14 @@ final class LimeDB {
     /// the whole input, then the front characters, then the others. If more than three rows would still stand before
     /// the first front character, five of them follow the third row.
     private func withFrontCharacters(_ rows: [Mapping], typed: String, front: String, codeLength: Int, input: String,
-                                     table: String, getAllRecords: Bool) -> [Mapping] {
+                                     table: String, getAllRecords: Bool) throws -> [Mapping] {
         let limit = LimeDB.INITIAL_RESULT_LIMIT
         let order = sortSuggestions ? "score desc, basescore desc, _id" : "_id"
         let column = LimeDB.tones.contains(front.last!) ? "code" : "code3r"
-        var fronts = lookUp("where \(column) = ? and length(word) = 1 order by \(order)",
+        var fronts = try lookUp("where \(column) = ? and length(word) = 1 order by \(order)",
                             [front.trimmingCharacters(in: .whitespaces)], table: table, input: input)
-        let toned = tonedPhrases(typed, order: order, limit: getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : limit,
-                                 table: table, input: input)
+        let toned = try tonedPhrases(typed, order: order, limit: getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : limit,
+                                     table: table, input: input)
         if fronts.isEmpty, toned == nil { return rows }
         var known = Set(fronts.map(\.word))
         var more: Mapping?
@@ -1608,7 +1655,7 @@ final class LimeDB {
     /// the first syllable is often only a way to speak, so it fits every tone. A phrase must have the characters of all
     /// complete syllables that it covers: 56j4w first finds phrases of three characters, then 植物.
     private func tonedPhrases(_ typed: String, order: String, limit: Int, table: String,
-                              input: String) -> (phrases: [Mapping], syllables: Int)? {
+                              input: String) throws -> (phrases: [Mapping], syllables: Int)? {
         var conditions = "", readings: [String] = [], codes: [String] = [], all = "", rest = Substring(typed)
         while !rest.isEmpty {
             let syllable = LimeDB.firstSyllable(String(rest))
@@ -1634,7 +1681,7 @@ final class LimeDB {
             codeClause += " or (code3r = ? and length(word) = \(length))"
             arguments.append(codes[length - 1])
         }
-        var phrases = lookUp("where (\(codeClause))\(conditions) order by length(word) > \(count),"
+        var phrases = try lookUp("where (\(codeClause))\(conditions) order by length(word) > \(count),"
             + " min(length(code3r), \(all.count)) desc, code3r = ? desc, \(order) limit \(limit)",
             arguments + readings + [all], table: table, input: input)
         for index in phrases.indices where phrases[index].word.count == count && phrases[index].code3r == all {
@@ -1643,10 +1690,10 @@ final class LimeDB {
         return (phrases, count)
     }
 
-    /// Rows of the table as partial matches, each word once.
-    private func lookUp(_ clause: String, _ arguments: [String], table: String, input: String) -> [Mapping] {
+    /// Rows of the table as partial matches, each word once. An error is no empty result, so it is thrown.
+    private func lookUp(_ clause: String, _ arguments: [String], table: String, input: String) throws -> [Mapping] {
         let sql = "select _id, code, code3r, word, score, basescore from \(table) \(clause)"
-        let rows = (try? dbQueue.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(arguments)) }) ?? []
+        let rows = try dbQueue.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(arguments)) }
         var words = Set<String>()
         return rows.compactMap { row in
             guard let word = row.optString("word"), words.insert(word).inserted else { return nil }
@@ -1917,17 +1964,13 @@ final class LimeDB {
             }
         }
         var score = 1
-        var relatedScoreUpdate: (rowId: Int64, score: Int)?
         do {
             try dbQueue.write { db in
                 let munit = try isRelatedPhraseExist(pword, effectiveCword, db: db)
                 if let m = munit {
-                    let rowId = m.id
-                    let cached = relatedScore[rowId]
-                    score = (cached ?? m.score) + 1
+                    score = m.score + 1
                     try db.execute(sql: "UPDATE related SET score = ? WHERE _id = ?",
-                                   arguments: [score, rowId])
-                    relatedScoreUpdate = (rowId, score)
+                                   arguments: [score, m.id])
                 } else {
                     try db.execute(
                         sql: "INSERT INTO related (pword, cword, score) VALUES (?, ?, ?)",
@@ -1938,15 +1981,27 @@ final class LimeDB {
                 }
             }
         } catch {
+            NSLog("LimeDB: a learned pair of words was not saved: %@", "\(error)")
             return -1
-        }
-        if let update = relatedScoreUpdate {
-            relatedScore[update.rowId] = update.score
         }
         return score
     }
 
     // MARK: - Score Update
+
+    /// It waits with a connection of its own, so that the search for candidates goes on meanwhile.
+    @discardableResult
+    func waitForOtherWriter() -> Bool {
+        guard FileManager.default.fileExists(atPath: databasePath) else { return false }
+        do {
+            try SyncDatabaseConnection(databaseURL: URL(fileURLWithPath: databasePath),
+                                       busyTimeoutMilliseconds: 20_000).write { _ in }
+            return true
+        } catch {
+            NSLog("LimeDB: the database is still busy: %@", "\(error)")
+            return false
+        }
+    }
 
     /// Increment score for a mapping or related phrase record.
     func addScore(_ mapping: Mapping) {
@@ -1955,7 +2010,6 @@ final class LimeDB {
         try? dbQueue.write { db in
             if mapping.isRelatedPhraseRecord {
                 let newScore = mapping.score + 1
-                relatedScore[mapping.id] = newScore
                 try db.execute(sql: "UPDATE related SET score = ? WHERE _id = ?",
                                arguments: [newScore, mapping.id])
             } else {
@@ -1966,25 +2020,18 @@ final class LimeDB {
         }
     }
 
-    func score(id: Int64, tableName: String) throws -> Int? {
+    /// Raises the saved score of a picked word. A sync can have replaced the table since the candidate was read, and then
+    /// its row number belongs to another word. So the code and the word decide, and the row number only between equal rows.
+    func updateScore(_ candidate: Mapping, tableName: String) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
-        return try dbQueue.read { db in
-            try Int.fetchOne(db, sql: "SELECT score FROM \(tableName) WHERE _id = ?", arguments: [id])
-        }
-    }
-
-    /// Direct score update by record ID (for SearchServer).
-    func updateScore(id: Int64, score: Int, tableName: String) throws {
-        guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
+        guard !candidate.code.isEmpty, !candidate.word.isEmpty else { return }
         try dbQueue.write { db in
-            guard let row = try Row.fetchOne(db,
-                sql: "SELECT code, word FROM \(tableName) WHERE _id = ? LIMIT 1",
-                arguments: [id]) else { return }
-            guard let code = row.optString("code"), !code.isEmpty,
-                  let word = row.optString("word"), !word.isEmpty else { return }
-            try db.execute(sql: "UPDATE \(tableName) SET score = ? WHERE _id = ?",
-                           arguments: [score, id])
-            try journalHotLearning(db, table: tableName, k1: code, k2: word)
+            try db.execute(sql: """
+                UPDATE \(tableName) SET score = COALESCE(score, 0) + 1
+                WHERE _id = (SELECT _id FROM \(tableName) WHERE code = ? AND word = ? ORDER BY _id = ? DESC, _id LIMIT 1)
+                """, arguments: [candidate.code, candidate.word, candidate.id])
+            guard db.changesCount > 0 else { return }
+            try journalHotLearning(db, table: tableName, k1: candidate.code, k2: candidate.word)
         }
     }
 
@@ -3388,23 +3435,26 @@ final class LimeDB {
         }
     }
 
+    /// The emoji of the whole word come first, always. Those of its first character fill the rest.
     func findEmojiForCandidate(_ candidate: String, locale: EmojiLocale, limit: Int = 8) -> [Mapping] {
-        let query = LimeDB.buildEmojiCandidateQuery(candidate)
-        guard !query.isEmpty else { return [] }
-        return queryEmojiFTS(query: query, code: candidate, limit: limit)
+        let queries = LimeDB.buildEmojiCandidateQueries(candidate)
+        guard !queries.isEmpty else { return [] }
+        return queryEmojiFTS(queries: queries, code: candidate, limit: limit)
     }
 
     func searchEmoji(_ queryText: String, locale: EmojiLocale, limit: Int = 200) -> [Mapping] {
         let query = LimeDB.buildEmojiPanelSearchQuery(queryText)
         guard !query.isEmpty else { return [] }
-        return queryEmojiFTS(query: query, code: queryText, limit: limit)
+        return queryEmojiFTS(queries: [query], code: queryText, limit: limit)
     }
 
-    private func queryEmojiFTS(query: String, code: String, limit: Int) -> [Mapping] {
+    /// The results of the first query, then those of the next one, until there are enough. No emoji two times.
+    private func queryEmojiFTS(queries: [String], code: String, limit: Int) -> [Mapping] {
         refreshEmojiDataIfNeeded()
         let safeLimit = max(limit, 1)
+        // One read and one prepared statement for both queries: this runs for every key.
         let words: [String] = (try? dbQueue.read { db in
-            try String.fetchAll(db, sql: """
+            let statement = try db.cachedStatement(sql: """
                 SELECT d.value
                 FROM \(LimeDB.EMOJI_TABLE_FTS) f
                 JOIN \(LimeDB.EMOJI_TABLE_DATA) d ON d.rowid = f.rowid
@@ -3412,14 +3462,18 @@ final class LimeDB {
                 WHERE \(LimeDB.EMOJI_TABLE_FTS) MATCH ?
                 ORDER BY (u.last_used IS NULL), u.last_used DESC, d.sort_order ASC
                 LIMIT ?
-            """, arguments: [query, safeLimit])
+            """)
+            var words: [String] = []
+            var seen = Set<String>()
+            for query in queries where words.count < safeLimit {
+                words += try String.fetchAll(statement, arguments: [query, safeLimit]).filter { seen.insert($0).inserted }
+            }
+            return words
         }) ?? []
-        var seen = Set<String>()
-        return words.compactMap { word -> Mapping? in
-            guard seen.insert(word).inserted else { return nil }
-            return Mapping(id: 0, code: code, word: word,
-                           score: 0, baseScore: 0,
-                           recordType: Mapping.RecordType.emoji)
+        return words.prefix(safeLimit).map {
+            Mapping(id: 0, code: code, word: $0,
+                    score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.emoji)
         }
     }
 
@@ -3924,26 +3978,34 @@ final class LimeDB {
     }
 
     private static func buildEmojiPanelSearchQuery(_ input: String) -> String {
-        sanitizedEmojiTokens(input).map { "\($0)*" }.joined(separator: " ")
+        let tokens = sanitizedEmojiTokens(input)
+        // Two or more words must all match, and a list with OR has no place in that.
+        return tokens.count == 1 ? wholeEmojiWord(tokens[0]) : tokens.map { "\($0)*" }.joined(separator: " ")
     }
 
-    private static func buildEmojiCandidateQuery(_ input: String) -> String {
-        sanitizedEmojiTokens(input).flatMap { token -> [String] in
-            if isSingleASCIIAlphabeticToken(token) { return [] }
-            var terms = ["\(token)*"]
-            if let firstCJK = firstCJKCharacter(token), token != firstCJK {
-                terms.append("\(firstCJK)*")
-            }
-            return terms
-        }.joined(separator: " OR ")
+    /// The query for the whole word and, for a longer Chinese word, the one for its first character.
+    private static func buildEmojiCandidateQueries(_ input: String) -> [String] {
+        let tokens = sanitizedEmojiTokens(input).filter { !isSingleASCIIAlphabeticToken($0) }
+        let firstCharacters = tokens.compactMap { token in firstCJKCharacter(token).flatMap { $0 == token ? nil : $0 } }
+        return [tokens.map(wholeEmojiWord), firstCharacters.map { "\($0)*" }].filter { !$0.isEmpty }
+            .map { $0.joined(separator: " OR ") }
     }
 
+    /// The words that begin with the token and, for a longer Chinese word, the names that are exactly the token: 韓國
+    /// finds 🇰🇷, but 大 does not find it through 大韓民國.
+    private static func wholeEmojiWord(_ token: String) -> String {
+        guard let first = firstCJKCharacter(token), first != token else { return "\(token)*" }
+        return "\(token)* OR \(EMOJI_NAME_MARK)\(token)"
+    }
+
+    /// The words of the input. emoji.db writes only 台 and 秘, so 臺 and 祕 become those.
     private static func sanitizedEmojiTokens(_ input: String) -> [String] {
         input.split(whereSeparator: { $0.isWhitespace }).compactMap { part in
             let tokenScalars = part.unicodeScalars.filter {
                 CharacterSet.alphanumerics.contains($0) || $0.value == 95
             }
             let token = String(String.UnicodeScalarView(tokenScalars))
+                .replacingOccurrences(of: "臺", with: "台").replacingOccurrences(of: "祕", with: "秘")
             return token.isEmpty ? nil : token
         }
     }
@@ -4041,8 +4103,8 @@ final class LimeDB {
         return buildEmojiPanelSearchQuery(input)
     }
 
-    static func buildEmojiCandidateQueryForTest(_ input: String) -> String {
-        return buildEmojiCandidateQuery(input)
+    static func buildEmojiCandidateQueriesForTest(_ input: String) -> [String] {
+        return buildEmojiCandidateQueries(input)
     }
 
     private static func isSingleASCIIAlphabeticToken(_ token: String) -> Bool {
@@ -4273,6 +4335,7 @@ final class LimeDB {
                 return .commit
             }
         }
+        createCodeIndexes(valid)
     }
 
     private func importFromSourceDB(_ valid: [String], includeRelated: Bool, db: Database) throws {
@@ -4351,7 +4414,6 @@ final class LimeDB {
             if case .writeFailed = DatabaseFile.backupError(error) { throw DBServerError.writeFailed }
             throw DBServerError.invalidRelatedFile
         }
-        relatedScore.removeAll()
         resetCache()
     }
 
@@ -4363,12 +4425,21 @@ final class LimeDB {
         var numbers: [Int]
         /// Those of the numbers that LIME did not supply
         var ownNumbers: [Int]
+        /// The numbers that LIME released for the pair. Only `updateSuppliedRelated` fills it.
+        var released: [Int] = []
         var isInFile = false
+
+        var isIncomplete: Bool { second?.isEmpty != false }
+        /// The number of the user, or 0. The default table has a row without a second word: no edit.
+        var edited: Int { isIncomplete ? 0 : max(ownNumbers.max() ?? 0, 0) }
+        /// LIME gives 0 to a pair that it learned. For a pair with a released number, 0 is from the user.
+        var isSetToZero: Bool { !ownNumbers.isEmpty && edited == 0 && !released.isEmpty }
+        /// LIME supplied it, and the user never picked it.
+        var isUnused: Bool { learned <= 0 && (ownNumbers.isEmpty || isIncomplete) }
     }
 
-    private func replaceRelated(from sourceDB: Database, columns: Set<String>, db: Database) throws {
-        // GRDB stops the app if a value has an unexpected type, so everything from a file is cast.
-        let key = { (first: String?, second: String?) in "\(first ?? "")\t\(second ?? "")" }
+    /// The pairs of the present table by `relatedKey`, and their order
+    private func presentRelated(_ db: Database) throws -> (pairs: [String: PresentPair], order: [String]) {
         var present: [String: PresentPair] = [:]
         var order: [String] = []
         let rows = try Row.fetchCursor(db, sql: """
@@ -4378,7 +4449,7 @@ final class LimeDB {
         while let row = try rows.next() {
             let first = row[0] as String?, second = row[1] as String?
             let learned = row[2] as Int? ?? 0, number = row[3] as Int? ?? 0
-            let name = key(first, second)
+            let name = Self.relatedKey(first, second)
             if present[name] == nil {
                 present[name] = PresentPair(first: first, second: second, learned: learned,
                                             numbers: [], ownNumbers: [])
@@ -4388,6 +4459,179 @@ final class LimeDB {
             present[name]!.numbers.append(number)
             present[name]!.ownNumbers.append(number)
         }
+        return (present, order)
+    }
+
+    private static func relatedKey(_ first: String?, _ second: String?) -> String {
+        "\(first ?? "")\t\(second ?? "")"
+    }
+
+    /// Hands the new related words to the keyboard, which has its own copy of the default words and publishes nothing.
+    private func markRelatedReplaced(_ db: Database) throws {
+        guard !tracksHotLearning else { return }
+        try ensureColdIntentTables(db)
+        let revision = try bumpTableRevision("related", db: db)
+        try writeTableFence(table: "related", action: .replace, revision: revision, db: db)
+        try deleteSupersededRowFences(table: "related", revision: revision, db: db)
+    }
+
+    // MARK: The new table of related words for a database that exists already
+
+    /// The number of the supplied related table that a database has. Without one it is the first table, from 2015: a
+    /// restored old backup says that too, so it gets the update again.
+    static func suppliedRelatedVersion(_ db: Database) throws -> Int {
+        guard try db.tableExists("supplied_version") else { return 1 }
+        return try Int.fetchOne(db, sql: "SELECT version FROM supplied_version WHERE name = 'related'") ?? 1
+    }
+
+    static func setSuppliedRelatedVersion(_ version: Int, db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS supplied_version (name TEXT PRIMARY KEY, version INTEGER NOT NULL)
+            """)
+        try db.execute(sql: "INSERT OR REPLACE INTO supplied_version VALUES ('related', ?)", arguments: [version])
+    }
+
+    /// Gives the app's database the new table of related words, one time for each table that LIME releases (Android:
+    /// `RelatedUpdate`). The pairs that LIME supplied and the user never picked go. Learned and added pairs stay, and
+    /// a pair whose number the user changed keeps its place.
+    ///
+    /// It is one transaction, so a stop in the middle leaves the old table, and the next start begins again. The
+    /// keyboard has its own database: it does not wait, and later it takes the table together with the words that it
+    /// learned and the app does not have yet.
+    /// - Parameters:
+    ///   - source: a database with the new table and its number, usually the default database in the app
+    ///   - beforeCommit: for tests
+    /// - Returns: false if nothing was to do
+    func updateSuppliedRelated(from source: URL, beforeCommit: () throws -> Void = {}) throws -> Bool {
+        guard !tracksHotLearning, !checkDBConnection() else { return false }
+        var configuration = Configuration()
+        configuration.readonly = true
+        let supplied = try DatabaseQueue(path: source.path, configuration: configuration)
+        defer { try? supplied.close() }
+        let version = try supplied.read(Self.suppliedRelatedVersion)
+        guard try dbQueue.read(Self.suppliedRelatedVersion) < version else { return false }
+
+        let table: [(first: String, second: String?, number: Int)] = try supplied.read { db in
+            try Row.fetchAll(db, sql: "SELECT pword, cword, basescore FROM related WHERE pword IS NOT NULL ORDER BY rowid")
+                .map { ($0[0], $0[1], $0[2] as Int? ?? 0) }
+        }
+        let released = try Self.releasedRelated()
+
+        let isUpdated = try dbQueue.write { db in
+            // An empty table gets the default words in another way.
+            guard try Self.suppliedRelatedVersion(db) < version,
+                  try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM related)") == true else { return false }
+            let rows = try updatedRelated(table, released: released, db: db)
+            try db.execute(sql: "DELETE FROM related")
+            let insert = try db.makeStatement(sql: "INSERT INTO related (pword, cword, score, basescore) VALUES (?, ?, ?, ?)")
+            for row in rows { try insert.execute(arguments: [row.first, row.second, row.learned, row.number]) }
+            try Self.setSuppliedRelatedVersion(version, db: db)
+            try markRelatedReplaced(db)
+            try beforeCommit()
+            return true
+        }
+        if isUpdated {
+            resetCache()
+        }
+        return isUpdated
+    }
+
+    private typealias RelatedRow = (first: String?, second: String?, learned: Int, number: Int)
+
+    /// All present pairs with one first word, and all new ones
+    private struct RelatedGroup {
+        var edited: [String] = []
+        var old: [Int] = []
+        var table: [Int] = []
+        var others: [Int] = []
+        var changes = false
+    }
+
+    private func updatedRelated(_ table: [(first: String, second: String?, number: Int)],
+                                released: [(name: String, number: Int)], db: Database) throws -> [RelatedRow] {
+        var (present, order) = try presentRelated(db)
+        var newNumbers: [String: [Int]] = [:]
+        for row in table {
+            let name = Self.relatedKey(row.first, row.second)
+            newNumbers[name, default: []].append(row.number)
+            present[name]?.ownNumbers.removeAll { $0 == row.number }
+        }
+        for (name, number) in released {
+            guard let pair = present[name], !pair.ownNumbers.isEmpty else { continue }
+            // The list also has the numbers of the new table. They do not show what the user saw before.
+            if newNumbers[name]?.contains(number) != true, pair.numbers != [number] {
+                present[name]!.released.append(number)
+            }
+            present[name]!.ownNumbers.removeAll { $0 == number }
+        }
+
+        var groups: [String: RelatedGroup] = [:]
+        for name in order {
+            if let pair = present[name], pair.edited > 0 { groups[pair.first ?? "", default: .init()].edited.append(name) }
+        }
+        for name in order {
+            guard let pair = present[name], groups[pair.first ?? ""] != nil else { continue }
+            groups[pair.first ?? ""]!.old += pair.edited > 0 ? [pair.edited] : pair.numbers
+            if pair.edited == 0, newNumbers[name] == nil, !pair.isUnused {
+                groups[pair.first ?? ""]!.others += pair.numbers
+            }
+        }
+
+        var result: [RelatedRow] = []
+        for row in table {
+            let name = Self.relatedKey(row.first, row.second)
+            let pair = present[name]
+            if let pair, pair.edited > 0 || pair.isSetToZero { continue }
+            result.append((row.first, row.second, max(pair?.learned ?? 0, 0), row.number))
+            present[name]?.isInFile = true
+            guard groups[row.first] != nil else { continue }
+            groups[row.first]!.table.append(row.number)
+            // If no other pair changes, the number of the user already has the scale of this table.
+            if pair.map({ Set($0.numbers) }) != Set(newNumbers[name] ?? []) { groups[row.first]!.changes = true }
+        }
+        for group in groups.values {
+            let edits = group.edited.map { name in
+                RelatedPlaces.Edit(old: present[name]!.edited, released: present[name]!.released,
+                                   new: newNumbers[name] ?? [])
+            }
+            if group.changes {
+                RelatedPlaces.place(edits, old: group.old, table: group.table, others: group.others)
+            }
+            for (name, edit) in zip(group.edited, edits) {
+                let pair = present[name]!
+                result.append((pair.first, pair.second, pair.learned, group.changes ? edit.number : pair.edited))
+                present[name]!.isInFile = true
+            }
+        }
+        for name in order {
+            guard let pair = present[name], !pair.isInFile, !pair.isUnused else { continue }
+            for number in pair.numbers { result.append((pair.first, pair.second, pair.learned, number)) }
+        }
+        return result
+    }
+
+    /// The numbers of all related pairs that LIME released since 2015 (Android: `R.raw.related_released`). Each line
+    /// has the first word, the second word and the number. Only the app has this file.
+    static func releasedRelated() throws -> [(name: String, number: Int)] {
+        guard let url = Bundle.main.url(forResource: "related_released", withExtension: "bin") else { return [] }
+        let file = try Data(contentsOf: url)
+        // gzip without optional fields: 10 bytes before the data and 8 bytes behind it
+        guard file.count > 18, file.starts(with: [0x1f, 0x8b, 8, 0]) else { throw CocoaError(.fileReadCorruptFile) }
+        let lines = try (file.subdata(in: 10..<file.count - 8) as NSData).decompressed(using: .zlib) as Data
+        return lines.split(separator: UInt8(ascii: "\n")).compactMap { line in
+            guard let tab = line.lastIndex(of: UInt8(ascii: "\t")),
+                  let number = Int(String(decoding: line[(tab + 1)...], as: UTF8.self)) else { return nil }
+            return (String(decoding: line[..<tab], as: UTF8.self), number)
+        }
+    }
+
+    private func replaceRelated(from sourceDB: Database, columns: Set<String>, db: Database) throws {
+        // GRDB stops the app if a value has an unexpected type, so everything from a file is cast.
+        let key = Self.relatedKey
+        var (present, order) = try presentRelated(db)
+        // The default words say which table they are. A file of the user does not.
+        let version = try Self.suppliedRelatedVersion(sourceDB)
+        if present.isEmpty, version > 1 { try Self.setSuppliedRelatedVersion(version, db: db) }
 
         // The words that come with LIME. The keyboard imports only into an empty table and needs no list.
         if !present.isEmpty, let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
@@ -4405,6 +4649,9 @@ final class LimeDB {
                 }
             }
             try bundled.close()
+            for (name, number) in try Self.releasedRelated() {
+                present[name]?.ownNumbers.removeAll { $0 == number }
+            }
         }
 
         try db.execute(sql: "DELETE FROM related")
@@ -4430,12 +4677,7 @@ final class LimeDB {
             }
         }
 
-        // The keyboard has its own copy of the default words and publishes nothing.
-        guard !tracksHotLearning else { return }
-        try ensureColdIntentTables(db)
-        let revision = try bumpTableRevision("related", db: db)
-        try writeTableFence(table: "related", action: .replace, revision: revision, db: db)
-        try deleteSupersededRowFences(table: "related", revision: revision, db: db)
+        try markRelatedReplaced(db)
     }
 
     // MARK: - Ensure mapping table exists
@@ -4468,6 +4710,42 @@ final class LimeDB {
                 code3r    TEXT
             )
         """)
+    }
+
+    /// The shipped database has these tables without an index, so every search read all their rows.
+    static let tablesShippedWithoutIndex = ["cj5", "ecj", "wb"]
+
+    /// Creates the missing indexes for a search by code. The order of the candidates does not depend on them: every
+    /// search ends its order with `_id`. The tables have indexes with different names, so this looks at the columns.
+    static func ensureCodeIndexes(_ table: String, in db: Database) throws {
+        let columns = try Row.fetchAll(db, sql: "PRAGMA main.table_info(\"\(table)\")").compactMap { $0["name"] as String? }
+        let indexed = try Row.fetchAll(db, sql: "PRAGMA main.index_list(\"\(table)\")").compactMap { index -> String? in
+            guard let name = index["name"] as String? else { return nil }
+            return try Row.fetchOne(db, sql: "PRAGMA main.index_info(\"\(name)\")")?["name"]
+        }
+        // Only phonetic is searched without tones.
+        for column in table == "phonetic" ? ["code", "code3r"] : ["code"]
+        where columns.contains(column) && !indexed.contains(column) {
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS main.\"\(table)_idx_\(column)\" ON \"\(table)\" (\(column))")
+        }
+    }
+
+    /// For databases that exist already. It writes, so the keyboard must not call it when it opens.
+    func createMissingCodeIndexes() {
+        guard !checkDBConnection() else { return }
+        createCodeIndexes(LimeDB.tablesShippedWithoutIndex)
+    }
+
+    /// An import calls this after its rows are saved, never in its transaction: if the storage has no room for the
+    /// index, SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+    private func createCodeIndexes(_ tables: [String]) {
+        for table in tables {
+            do {
+                try dbQueue.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
+            } catch {
+                NSLog("LimeDB: creating the index of \(table) failed: \(error)")
+            }
+        }
     }
 
     // MARK: - Import: separate-connection copy (was ATTACH DATABASE)
@@ -4577,6 +4855,7 @@ final class LimeDB {
                 tableName,
             ])
         }
+        createCodeIndexes([tableName])
     }
 
     // MARK: - Export / Import Text
@@ -4695,13 +4974,14 @@ final class LimeDB {
     func importTxtFile(at path: String, tableName: String,
                        progress: ((Int) -> Void)? = nil) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
+        guard let reader = StreamReader(path: path) else { throw LimeDBError.fileNotFound(path) }
+        if let number = try StreamReader.firstLineThatIsNotUTF8(path) { throw DBServerError.notUTF8(line: number) }
         let isRelatedTable = tableName == "related"
         if !isRelatedTable { try ensureMappingTable(tableName) }
         // Mirror Android importTxtTable(): clear prior rows and IM config before
         // import so re-importing the same file replaces rather than duplicates.
         try dbQueue.write { db in try db.execute(sql: "DELETE FROM \(tableName)") }
         resetImConfig(tableName)
-        guard let reader = StreamReader(path: path) else { throw LimeDBError.fileNotFound(path) }
         importCancelled = false
 
         let sourceName = URL(fileURLWithPath: path).lastPathComponent
@@ -4728,6 +5008,7 @@ final class LimeDB {
         let batchSize = 500
         var totalInserted = 0
         var strippedBOM = false
+        var importScores = ImportScores()
         for line in reader {
             guard !importCancelled else { break }
             var raw = line
@@ -4867,9 +5148,10 @@ final class LimeDB {
                     // means "low base priority" and is preserved. Fill from the frequency table
                     // only when the field is ABSENT (a `.cin` `code word` line or a `.lime`
                     // `code|word`), i.e. the record never carried a base score. See CIN_LIME_SPEC §2.5.1.
-                    let baseScore = parts.count > 3
-                        ? (Int(parts[3].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
-                        : getBaseScore(word)
+                    let given = parts.count > 3
+                    let baseScore = importScores.next(
+                        code: code, word: word, given: given,
+                        score: given ? (Int(parts[3].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) : getBaseScore(word))
                     batch.append((code: code, word: word, score: score, baseScore: baseScore))
                 }
             }
@@ -4886,6 +5168,7 @@ final class LimeDB {
             totalInserted += try flushBatch(&batch, tableName: tableName)
             progress?(totalInserted)
         }
+        createCodeIndexes([tableName])
         if !importCancelled {
             setImConfig(tableName, "source", sourceName)
             setImConfig(tableName, "version", version.isEmpty ? sourceName : version)
@@ -5400,6 +5683,15 @@ private final class StreamReader: Sequence {
     }
     deinit { fileHandle.closeFile() }
 
+    /// The number of the first line that is not UTF-8 or contains a NUL, nil if the file is good. The iterator below
+    /// ends there like at the end of the file, and half a table would replace the good one. The lines of UTF-16 can be
+    /// valid UTF-8 by chance, but they contain NUL.
+    static func firstLineThatIsNotUTF8(_ path: String) throws -> Int? {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+        return lines.firstIndex { $0.contains(0) || String(data: $0, encoding: .utf8) == nil }.map { $0 + 1 }
+    }
+
     func makeIterator() -> AnyIterator<String> {
         AnyIterator {
             while true {
@@ -5447,5 +5739,36 @@ fileprivate extension Row {
     func optInt64(_ column: String) -> Int64? {
         let v: Int64? = self[column]
         return v
+    }
+}
+
+/// The base scores of a text import, for one file. A row without a base score gets the score of its word, but never more
+/// than a row before it with the same code: LIME sorts by the score, and the order of the file must stay (#91).
+/// CIN_LIME_SPEC 2.5.1; ImportScores.java must do the same.
+struct ImportScores {
+    /// Smart input uses no word below this score.
+    private static let lowestFirstScore = 2
+
+    private var lowest: [String: Int] = [:]
+    private var codesWithPhrase: Set<String> = []
+
+    /// To be called for each row, in the order of the file. A score that the file has (`given`) is never changed, also 0.
+    /// - Parameter score: the score in the file, or else the score of the word
+    mutating func next(code: String, word: String, given: Bool, score: Int) -> Int {
+        let limit = lowest[code]
+        // Counted like length() in SQLite, which decides what a single character is when LIME sorts.
+        let single = word.unicodeScalars.count == 1
+        var score = score
+        if !given {
+            if let limit {
+                // LIME shows single characters with a score before every phrase of the code.
+                score = single && codesWithPhrase.contains(code) ? 0 : min(score, limit)
+            } else {
+                score = max(score, Self.lowestFirstScore)
+            }
+        }
+        if limit == nil || score < limit! { lowest[code] = score }
+        if !single { codesWithPhrase.insert(code) }
+        return score
     }
 }

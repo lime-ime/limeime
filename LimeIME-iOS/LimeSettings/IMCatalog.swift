@@ -80,7 +80,7 @@ enum IMCatalog {
             description: "標準注音符號，適合台灣使用者",
             systemIcon: "character.phonetic",
             variants: [
-                .init(id: "phonetic",              name: "OpenVanilla 注音字根",          filename: "phonetic.zip",              tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 34_838,  compressedKB: 589),
+                .init(id: "phonetic",              name: "OpenVanilla 注音字根",          filename: "phonetic.limedb",           tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 97_925,  compressedKB: 1361),
                 .init(id: "phoneticbig5",          name: "OpenVanilla 注音字根 (BIG5字集)", filename: "phoneticbig5.zip",          tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 15_945,  compressedKB: 465),
                 .init(id: "phoneticcomplete",      name: "注音連打字根",                   filename: "phoneticcomplete.zip",      tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 95_029,  compressedKB: 2900),
                 .init(id: "phoneticcompletebig5",  name: "注音連打字根 (BIG5字集)",         filename: "phoneticcompletebig5.zip",  tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 76_122,  compressedKB: 2400),
@@ -93,9 +93,9 @@ enum IMCatalog {
             description: "倉頡輸入法，多種字集選擇",
             systemIcon: "square.grid.2x2",
             variants: [
-                .init(id: "cj",     name: "倉頡字根",           filename: "cj.zip",     tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 28_596, compressedKB: 830),
-                .init(id: "cjbig5", name: "倉頡字根 (BIG5字集)", filename: "cjbig5.zip", tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 13_859, compressedKB: 506),
-                .init(id: "cjhk",   name: "倉頡香港字字根",      filename: "cjhk.zip",   tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 30_278, compressedKB: 884),
+                .init(id: "cj",     name: "倉頡字根",           filename: "cj.limedb", tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 37_244, compressedKB: 618),
+                .init(id: "cjbig5", name: "倉頡字根 (BIG5字集)", filename: "cjbig5.limedb", tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 16_692, compressedKB: 286),
+                .init(id: "cjhk",   name: "倉頡香港字字根",      filename: "cjhk.limedb", tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 37_202, compressedKB: 617),
             ]
         ),
         .init(
@@ -115,7 +115,7 @@ enum IMCatalog {
             description: "倉頡五代輸入法",
             systemIcon: "square.grid.2x2",
             variants: [
-                .init(id: "cj5", name: "倉頡五代字根", filename: "cj5.zip", tableName: "cj5", imName: "cj5", label: "倉頡五代", keyboardId: "cjnum", recordCount: 24_004, compressedKB: 491),
+                .init(id: "cj5", name: "倉頡五代字根", filename: "cj5.limedb", tableName: "cj5", imName: "cj5", label: "倉頡五代", keyboardId: "cjnum", recordCount: 35_871, compressedKB: 592),
             ]
         ),
         .init(

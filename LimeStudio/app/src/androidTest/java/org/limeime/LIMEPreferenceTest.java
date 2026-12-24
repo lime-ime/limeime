@@ -179,6 +179,10 @@ public class LIMEPreferenceTest {
                             .putBoolean("number_row_in_english", false)
                             .apply();
                     ((LIMEPreference.PrefsFragment) fragment).onSharedPreferenceChanged(prefs, "phonetic_keyboard_type");
+
+                    // The next tests must not find the layout of 許氏.
+                    prefs.edit().putString("phonetic_keyboard_type", "standard").apply();
+                    ((LIMEPreference.PrefsFragment) fragment).onSharedPreferenceChanged(prefs, "phonetic_keyboard_type");
                 } catch (Exception e) {
                     throw new AssertionError("PrefsFragment phonetic mapping branches crashed", e);
                 }

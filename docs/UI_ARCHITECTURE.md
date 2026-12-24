@@ -488,18 +488,23 @@ There are two distinct import flows depending on how the user initiates the oper
 
 User shares file from another app or opens file with LimeIME. Two scenarios based on file type:
 
+A shared text (ACTION_SEND with `text/plain`) is a word that the user wants to add, not a file:
+`IntentHandler.handleSendText()` shows `ImportDialog.newInstance(text)`. The user picks an installed table or the related
+words, types the code and confirms. `ManageImController` saves it. A new word gets the score 1, a word that is there
+already counts one more use. Files are opened (ACTION_VIEW), not shared: a shared file is refused with a message.
+
 ##### Case 1a: Text File Import (.lime / .cin)
 
 User receives or opens .lime or .cin text file:
 
 ```
-External App (shares .lime/.cin file)
+External App (opens .lime/.cin file)
     ↓
 IntentHandler.processIntent() (validates intent/file)
     ├─ Extract URI and file info
     ├─ Validate file type and scheme
     ├─ Convert InputStream to File
-    └─ handleImportTxt()
+    └─ handleImportFile()
     ↓
 ImportDialog.newInstanceForFile() (shows dialog)
     ├─ Display available IM types

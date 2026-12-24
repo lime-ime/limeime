@@ -478,15 +478,15 @@
         },
         {
           "code": 93,
-          "label": "]",
+          "label": "] \\",
           "sublabel": "",
           "widthPercent": 10.0,
           "icon": "",
           "isModifier": false,
           "isRepeatable": false,
           "isSticky": false,
-          "popupKeyboard": "",
-          "popupCharacters": ""
+          "popupKeyboard": "@xml/popup_template",
+          "popupCharacters": "\\"
         },
         {
           "code": -5,
@@ -590,8 +590,8 @@
           "popupCharacters": ""
         },
         {
-          "code": 92,
-          "label": "\\",
+          "code": 39,
+          "label": "'",
           "sublabel": "",
           "widthPercent": 10.0,
           "icon": "",

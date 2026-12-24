@@ -45,10 +45,12 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.*;
 
+import android.database.Cursor;
 import android.util.Log;
 
 /**
@@ -550,15 +552,18 @@ public class LimeDBTest {
                         "flag: Japan", "東洋旗", "flag|Japan", "國旗|國|旗|日|本", 0.6),
                 new LimeDB.EmojiDataRow("😢", "1F622", "Smileys & Emotion", "face-concerned", 2,
                         "crying face", "哭臉", "cry|crying|face", "哭臉|哭|臉", 1.0)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Panel search keeps bare ASCII", "c*", LimeDB.buildEmojiPanelSearchQueryForTest("c"));
         assertEquals("Panel search keeps two-char ASCII", "cr*", LimeDB.buildEmojiPanelSearchQueryForTest("cr"));
         assertEquals("Panel search keeps CJK", "國*", LimeDB.buildEmojiPanelSearchQueryForTest("國"));
-        assertEquals("Candidate search drops bare ASCII", "", LimeDB.buildEmojiCandidateQueryForTest("c"));
-        assertEquals("Candidate search keeps two-char ASCII", "cr*", LimeDB.buildEmojiCandidateQueryForTest("cr"));
-        assertEquals("Candidate search broadens 國旗", "國旗* OR 國*", LimeDB.buildEmojiCandidateQueryForTest("國旗"));
-        assertEquals("Candidate search broadens 日本", "日本* OR 日*", LimeDB.buildEmojiCandidateQueryForTest("日本"));
+        assertEquals("Panel search looks for a name", "韓國* OR \uE000韓國", LimeDB.buildEmojiPanelSearchQueryForTest("韓國"));
+        assertEquals("Panel search needs both words", "國旗* 韓國*", LimeDB.buildEmojiPanelSearchQueryForTest("國旗 韓國"));
+        assertEquals("Nobody can type the mark", "韓*", LimeDB.buildEmojiPanelSearchQueryForTest("\uE000韓 \uE000"));
+        assertEquals("Candidate search drops bare ASCII", Collections.emptyList(), LimeDB.buildEmojiCandidateQueriesForTest("c"));
+        assertEquals("Candidate search keeps two-char ASCII", Arrays.asList("cr*"), LimeDB.buildEmojiCandidateQueriesForTest("cr"));
+        assertEquals("Candidate search broadens 國旗", Arrays.asList("國旗* OR \uE000國旗", "國*"), LimeDB.buildEmojiCandidateQueriesForTest("國旗"));
+        assertEquals("Candidate search broadens 日本", Arrays.asList("日本* OR \uE000日本", "日*"), LimeDB.buildEmojiCandidateQueriesForTest("日本"));
 
         List<Mapping> flags = limeDB.findEmojiForCandidate("國旗", LimeDB.EmojiLocale.TW, 8);
         assertFalse("國旗 should find emoji candidates", flags.isEmpty());
@@ -583,7 +588,7 @@ public class LimeDBTest {
         limeDB.replaceEmojiDataForTest(Arrays.asList(
                 new LimeDB.EmojiDataRow("🇯🇵", "1F1EF,1F1F5", "Flags", "country-flag", 1,
                         "flag: Japan", "日本國旗", "flag|Japan", "國旗|日本|國|旗|日|本", 0.6)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Existing emoji user record should survive refresh", 1, limeDB.getEmojiUseCountForTest("🇯🇵"));
         assertEquals("Missing emoji user records should be absent", 0, limeDB.getEmojiUseCountForTest("😢"));
@@ -1177,6 +1182,131 @@ public class LimeDBTest {
                 assertTrue("Score should increase or remain same", 
                           updatedMapping.getScore() >= originalScore);
             }
+        }
+    }
+
+    private static String codeIndexes(android.database.sqlite.SQLiteDatabase sql, String... tables) {
+        StringBuilder found = new StringBuilder();
+        for (String table : tables) {
+            try (Cursor plan = sql.rawQuery("EXPLAIN QUERY PLAN SELECT * FROM " + table
+                    + " WHERE word IS NOT NULL AND code = 'a' OR (code >= 'ab' AND code < 'ac')", null)) {
+                boolean used = false;
+                while (plan.moveToNext()) used |= plan.getString(plan.getColumnCount() - 1).contains(table + "_idx_code");
+                if (used) found.append(table).append(' ');
+            }
+        }
+        return found.toString();
+    }
+
+    /** The shipped tables cj5, ecj and wb have no index. The app creates it, opening the database does not. */
+    @Test(timeout = 60000)
+    public void missingCodeIndexesAreCreatedByTheApp() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        android.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        String[] tables = {"cj5", "ecj", "wb"};
+        String[][] rows = {{"zzqb", "乙"}, {"zzqa", "甲"}, {"zzqb", "丙"}};
+        for (String table : tables) sql.execSQL("DROP INDEX IF EXISTS " + table + "_idx_code");
+        limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
+        try {
+            for (String[] row : rows) sql.execSQL("INSERT INTO wb (code, word, score, basescore) VALUES (?, ?, 0, 0)", row);
+            assertTrue(limeDB.openDBConnection(true));
+            sql = limeDB.getWritableDatabase();
+            assertEquals("opening the database must not write an index", "", codeIndexes(sql, tables));
+            limeDB.setTableName("wb");
+            List<String> before = new ArrayList<>(), after = new ArrayList<>();
+            for (Mapping m : limeDB.getMappingByCode("zzq", true, true)) before.add(m.getWord());
+            assertEquals(Arrays.asList("乙", "甲", "丙"), before);
+
+            limeDB.createMissingCodeIndexes();
+
+            assertEquals("cj5 ecj wb ", codeIndexes(sql, tables));
+            for (Mapping m : limeDB.getMappingByCode("zzq", true, true)) after.add(m.getWord());
+            assertEquals("rows with equal scores keep the order of the table", before, after);
+        } finally {
+            limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void importCreatesMissingCodeIndex() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.getWritableDatabase().execSQL("DROP INDEX IF EXISTS custom_idx_code");
+        File file = new File(context.getCacheDir(), "index-import.db");
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (android.database.sqlite.SQLiteDatabase source = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES ('zzq', '測', 0, 0)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+        }
+        try {
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(1, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(limeDB.getWritableDatabase(), "custom"));
+        } finally {
+            limeDB.deleteRecord("custom", "code = ?", new String[]{"zzq"});
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        }
+    }
+
+    /** An import stays when the storage has room for its words, but not for the index. The import after it creates the index. */
+    @Test(timeout = 120000)
+    public void importStaysWithoutRoomForTheIndex() throws Exception {
+        final int count = 20000;
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        android.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        File text = new File(context.getCacheDir(), "no-room.lime"), file = new File(context.getCacheDir(), "no-room.db");
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (java.io.PrintWriter lines = new java.io.PrintWriter(text, "UTF-8");
+             android.database.sqlite.SQLiteDatabase source = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+            source.beginTransaction();
+            for (int i = 0; i < count; i++) {
+                String code = "zzq" + (100000 + i);
+                lines.println(code + "|測|0|0");
+                source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES (?, '測', 0, 0)", new Object[]{code});
+            }
+            source.setTransactionSuccessful();
+            source.endTransaction();
+        }
+        long before = sql.getMaximumSize();
+        try {
+            // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+            sql.execSQL("DROP INDEX custom_idx_code");
+            sql.execSQL("VACUUM");
+            long pages = android.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
+            sql.setMaximumSize((pages + 20) * sql.getPageSize());
+
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals("import of a database", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            limeDB.setFilename(text);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals("import of a text", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            sql.setMaximumSize(before);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+        } finally {
+            sql.setMaximumSize(before);
+            limeDB.deleteRecord("custom", "code like ?", new String[]{"zzq%"});
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            text.delete();
         }
     }
 
@@ -3884,6 +4014,83 @@ public class LimeDBTest {
             sql.endTransaction();
             prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
         }
+    }
+
+    /** The list of the layouts showed the keys of 許氏 or 倚天, and LIME still read them as 標準. */
+    @Test(timeout = 20000)
+    public void pickedLayoutIsReadAsItsKeysShow() {
+        String[][] ownTypes = {{"phonetic", "standard"}, {"phoneticet41", "eten"}, {"et26", "eten26"}, {"hsu", "hsu"}};
+        withPhoneticSetting((db, prefs) -> {
+            for (String type : new String[]{"standard", "eten", "eten26", "eten26_symbol", "hsu", "hsu_symbol"}) {
+                for (Keyboard layout : db.getKeyboardConfigList()) {
+                    String expected = type;
+                    for (String[] own : ownTypes) if (own[0].equals(layout.getCode())) expected = own[1];
+                    prefs.edit().putString("phonetic_keyboard_type", type).commit();
+                    db.setImConfigKeyboard(LIME.DB_TABLE_PHONETIC, layout);
+                    String after = prefs.getString("phonetic_keyboard_type", null);
+                    assertEquals(type + " with " + layout.getCode() + ": " + after,
+                            phoneticReading(db, prefs, expected), phoneticReading(db, prefs, after));
+                }
+            }
+            java.util.Set<List<String>> readings = new java.util.HashSet<>();
+            for (String[] own : ownTypes) readings.add(phoneticReading(db, prefs, own[1]));
+            assertEquals("the ways of reading differ", 4, readings.size());
+
+            prefs.edit().putString("phonetic_keyboard_type", "hsu_symbol").commit();
+            db.setImConfigKeyboard(LIME.DB_TABLE_CJ, db.getKeyboardConfig("lime"));
+            assertEquals("another input method", "hsu_symbol", prefs.getString("phonetic_keyboard_type", null));
+        });
+    }
+
+    /** The pair that LIME until 6.1.38 stored. The next start repairs it, if the layout leaves no doubt. */
+    @Test(timeout = 20000)
+    public void storedPairOfLayoutAndTypeIsRepairedAtTheStart() {
+        withPhoneticSetting((db, prefs) -> {
+            String[][] pairs = {{"standard", "hsu", "hsu_symbol"}, {"hsu", "phoneticet41", "eten"},
+                    {"phonetic", "et26", "eten26_symbol"}, {"hsu", "phonetic", "hsu"},
+                    {"hsu", "lime", "hsu"}, {"hsu", "hsu", "hsu"}};
+            for (String[] pair : pairs) {
+                db.setIMConfigKeyboard(LIME.DB_TABLE_PHONETIC, pair[1], pair[1]);
+                prefs.edit().putString("phonetic_keyboard_type", pair[0]).commit();
+                new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+                assertEquals(pair[0] + " with " + pair[1], pair[2], prefs.getString("phonetic_keyboard_type", null));
+                assertEquals(pair[1], db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD).get(0).getKeyboard());
+            }
+        });
+    }
+
+    private static List<String> phoneticReading(LimeDB db, android.content.SharedPreferences prefs, String type) {
+        prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        db.setTableName(LIME.DB_TABLE_PHONETIC);
+        List<String> result = new java.util.ArrayList<>();
+        result.add(db.getPhoneticImKeys(type));
+        for (String keys : new String[]{"nefhwf", "nejhzj", "ne3hz3", "su3cl3"}) {
+            result.add(db.preProcessingRemappingCode(keys));
+        }
+        return result;
+    }
+
+    /** Runs the body and puts the layout and the type of 注音 back. */
+    private void withPhoneticSetting(java.util.function.BiConsumer<LimeDB, android.content.SharedPreferences> body) {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String type = prefs.getString("phonetic_keyboard_type", null);
+        List<ImConfig> rows = db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+        List<ImConfig> cj = db.getImConfigList(LIME.DB_TABLE_CJ, LIME.DB_KEYBOARD);
+        try {
+            body.accept(db, prefs);
+        } finally {
+            putKeyboardBack(db, LIME.DB_TABLE_PHONETIC, rows);
+            putKeyboardBack(db, LIME.DB_TABLE_CJ, cj);
+            prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        }
+    }
+
+    private static void putKeyboardBack(LimeDB db, String im, List<ImConfig> rows) {
+        if (rows.isEmpty()) db.removeImConfig(im, LIME.DB_KEYBOARD);
+        else db.setIMConfigKeyboard(im, rows.get(0).getDesc(), rows.get(0).getKeyboard());
     }
 
     /** 你 moves from su3 to ru3 in the list of the app. Input without tones must find it there. */

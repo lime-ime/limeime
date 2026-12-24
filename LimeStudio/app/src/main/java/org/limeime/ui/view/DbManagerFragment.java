@@ -221,7 +221,8 @@ public class DbManagerFragment extends Fragment {
 
     private void performBackup(Uri uri) {
         try {
-            if (setupImController != null) setupImController.performBackup(uri);
+            if (setupImController == null) throw new IllegalStateException("controller unavailable");
+            setupImController.performBackup(uri);
             runOnUi(() -> setStatus(getString(R.string.db_status_backup_ok)));
         } catch (Exception e) {
             Log.e(TAG, "Failed to backup database", e);

@@ -46,7 +46,7 @@ Splitting this way:
 
 - Simplified Chinese (`cn`) tags — dropped per v1 scope.
 - Pinyin / bopomofo phonetic search columns — dropped per v1 scope.
-- New IM-specific emoji curation — the rebuild uses CLDR/emojibase data verbatim.
+- New IM-specific emoji curation — the rebuild uses CLDR/emojibase data verbatim. The one addition is the short list of names in `scripts/emoji_names.txt` (step 4 of the build).
 - Schema versioning beyond `BuildConfig.VERSION_CODE` on Android (no `PRAGMA user_version`, no `SQLiteOpenHelper.onUpgrade` migration).
 
 ## Sources
@@ -111,7 +111,7 @@ CREATE TABLE emoji_user (
 
 ```sql
 -- Rows baked into emoji.db at build time:
--- code='emoji', title='version',  desc='17.0'
+-- code='emoji', title='version',  desc='17.0-2'
 -- code='emoji', title='name',     desc='Emoji 17.0 Dataset'
 -- code='emoji', title='source',   desc='emoji.db'
 -- code='emoji', title='amount',   desc='<row count>'
@@ -127,18 +127,19 @@ New file: `scripts/build_emoji_db.py`.
 ```python
 #!/usr/bin/env python3
 # build_emoji_db.py — rebuild Database/emoji.db from CLDR/emojibase + emoji-test.txt
-# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db --version 17.0
+# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --names scripts/emoji_names.txt --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db
 # Locales: en + zh-Hant (TW). Simplified Chinese is dropped per v1 scope.
 ```
 
 Steps:
 
 1. Download or vendor pinned source inputs into `.Codex/txt/`: `emoji-test-17.0.txt`, `emojibase-en-17.0.json`, and `emojibase-zh-hant-17.0.json`. Use `emojibase-data@17.0.0` for the two locale JSON files and `https://unicode.org/Public/emoji/17.0/emoji-test.txt` for canonical order.
-2. Join by `hexcode` / codepoint sequence; resolve missing TW translations via CLDR `zh_Hant.xml` fallback.
+2. Join by `hexcode` / codepoint sequence. emojibase leaves U+FE0F out of many codes (❤️ is `2764` there and `2764 FE0F` in `emoji-test.txt`), so the script looks for the code without U+FE0F if the exact one is missing, and it stops if an emoji without skin tone has no record. Until LIME 6.1.38 it skipped 207 emoji without a message; resolve missing TW translations via CLDR `zh_Hant.xml` fallback.
 3. Expand Traditional Chinese search keywords before writing `tags_tw`: keep the full CLDR/emojibase keywords (`國旗`, `日本`, `美國`) and add unique single-Han-character tokens from those keywords (`國`, `旗`, `日`, `本`, `美`). This makes one-character candidate-bar searches work with both iOS FTS5 and Android FTS4, because SQLite `unicode61` prefix matching does not find characters in the middle of a multi-character CJK token unless that character is indexed as its own token.
-4. Write `Database/emoji.db` containing one table named `emoji_data` with the same columns as `emoji_data` above (no FTS, no views, no user table — those all live in lime.db at runtime). The shipped emoji.db is purely a data source for the runtime import.
-5. Bump `LimeDB.DATABASE_VERSION` and the new `EMOJI_DATA_VERSION` constant (see "Upgrade path" below) so the next app launch triggers schema/data migration.
-6. Run once per emoji-version bump; commit the resulting `Database/emoji.db` plus the corresponding `LimeStudio/app/src/main/res/raw/emoji.db`. If an iOS bundle copy is later added as a standalone file, pass another `--copy-to <path>` for that destination.
+4. Add the names of `scripts/emoji_names.txt` (a name and its emoji in each line) at the end of `tags_tw`, each with the mark U+E000 before it and without single characters. emojibase has 南韓 for 🇰🇷, but not 韓國. As a usual keyword, 大韓民國 would bring 🇰🇷 to each candidate that begins with 大; with the mark, a name counts only as the complete word. The names get 台 and 秘 for 臺 and 祕, as the typed text does.
+5. Write `Database/emoji.db` containing one table named `emoji_data` with the same columns as `emoji_data` above (no FTS, no views, no user table — those all live in lime.db at runtime). The shipped emoji.db is purely a data source for the runtime import.
+6. Bump `LimeDB.DATABASE_VERSION` and the new `EMOJI_DATA_VERSION` constant (see "Upgrade path" below) so the next app launch triggers schema/data migration.
+7. Run once per emoji-version bump; commit the resulting `Database/emoji.db` plus the corresponding `LimeStudio/app/src/main/res/raw/emoji.db`. If an iOS bundle copy is later added as a standalone file, pass another `--copy-to <path>` for that destination.
 
 ## Keyword matching
 
@@ -172,6 +173,8 @@ Query construction has two entry points. They share sanitization and FTS escapin
 
 - Trim whitespace and split ASCII whitespace into terms.
 - Escape or drop FTS control characters from user/candidate text before building `MATCH`.
+- Change 臺 to 台 and 祕 to 秘, because the data has only 台 and 秘. This is only for the emoji search.
+- For a Chinese word of two or more characters, also look for the mark U+E000 and the word, without a star: `韓國` builds `韓國* OR <U+E000>韓國`. Sanitization drops U+E000, so nobody can type it, and an older LIME never finds these names. In the panel this is only for one word, because two words must both match.
 - If sanitization leaves no searchable token, return an empty result instead of running a broad query.
 
 **Emoji panel search field** (`searchEmoji(query, locale)`) is explicit search, so it starts matching from a single character:
@@ -183,7 +186,7 @@ Query construction has two entry points. They share sanitization and FTS escapin
 
 - English in the Chinese IM candidate bar or English keyboard candidate path: drop one-character ASCII alphabetic tokens before building the query (`c` returns no inline emoji); start at two characters (`cr` → `cr*`, `cry` → `cry*`, `flag` → `flag*`).
 - Chinese IM candidates: keep one-character CJK tokens because they are real IM candidates (`國` → `國*`, `笑` → `笑*`).
-- For multi-character Chinese candidates, query both the full candidate and the first Chinese character. Example: candidate `國旗` builds `國旗* OR 國*`; candidate `日本` builds `日本* OR 日*`. This preserves exact/full-word relevance while still finding emoji through the first Chinese character expansion.
+- For multi-character Chinese candidates, query the full candidate first, and then the first Chinese character for the places that are left. Example: candidate `國旗` builds `國旗*` (with the name term above) and `國*`; candidate `日本` builds `日本*` and `日*`. The emoji of the whole word always come first, even if one of the first character was used more recently: ✈️ is there for `飛機` although 😘 (`飛吻`) was used. Inside each group the order is the one above. No emoji appears two times. The second query does not run if the first one fills the limit.
 
 ### Path 2 — Candidate-bar emoji injection (rewired in v1)
 
@@ -192,7 +195,7 @@ New API on both platforms:
 - iOS: `LimeDB.findEmojiForCandidate(_ candidate: String, locale: EmojiLocale, limit: Int = 8) -> [String]`
 - Android: `LimeDB.findEmojiForCandidate(String candidate, EmojiLocale locale, int limit)`
 
-Both run the same FTS query above (with the limit applied). Caller rewires:
+Both run the FTS query above once for the whole word and, if places are left, once for the first character. Caller rewires:
 
 - iOS: `SearchServer.injectEmoji` ([SearchServer.swift:722-754](LimeIME-iOS/Shared/Search/SearchServer.swift#L722-L754)) calls `findEmojiForCandidate` instead of `emojiConvert`.
 - Android: `LIMEService.java` candidate-bar emoji injection (around L2471-2530 + L2665-2720) calls `findEmojiForCandidate` instead of `EmojiConverter.convert`.
@@ -249,7 +252,7 @@ Android should also remove any stale standalone runtime copy at `context.getData
 
 ### Path 2 — emoji-data version refresh (first-time and future Emoji 18, 19, …)
 
-A constant `EMOJI_DATA_VERSION = "17.0"` is baked into the app at build time (Java constant on Android, Swift constant on iOS). At app start (early in `LIMEService.onCreate` on Android, equivalent init point on iOS), check the `im` table:
+A constant `EMOJI_DATA_VERSION = "17.0-2"` (`DATA_VERSION` in `scripts/build_emoji_db.py`: the Unicode version and the number of the file; every change of emoji.db needs a new text, or installed copies of LIME keep the old rows) is baked into the app at build time (Java constant on Android, Swift constant on iOS). At app start (early in `LIMEService.onCreate` on Android, equivalent init point on iOS), check the `im` table:
 
 ```sql
 SELECT desc FROM im WHERE code = 'emoji' AND title = 'version'
@@ -259,7 +262,7 @@ SELECT desc FROM im WHERE code = 'emoji' AND title = 'version'
 - If `desc` differs from `EMOJI_DATA_VERSION` (a new emoji.db shipped, e.g. Emoji 18 release) → run the import.
 - If equal → skip; nothing to do.
 
-The import reuses the existing IM user-record lifecycle: keep the `_user` table intact while the immutable base data is replaced, then reconcile it after import. For emoji, `emoji_user` is the persistent user-record table analogous to an IM table's `<table>_user` backup table; it is **not** cleared during refresh. The refresh still needs an emoji-specific ATTACH/copy method because `emoji_data` is not a normal IM mapping table and `emoji_user` has emoji-specific columns, but the preservation rule is the same as IM reloads: replace base data, preserve user records, drop only user rows whose base record no longer exists. Because emoji.db ships with an `im` table containing the metadata rows (including `title='version', desc='17.0'`), the refresh copies both the `emoji_data` rows and the `im` version row in the same transaction:
+The import reuses the existing IM user-record lifecycle: keep the `_user` table intact while the immutable base data is replaced, then reconcile it after import. For emoji, `emoji_user` is the persistent user-record table analogous to an IM table's `<table>_user` backup table; it is **not** cleared during refresh. The refresh still needs an emoji-specific ATTACH/copy method because `emoji_data` is not a normal IM mapping table and `emoji_user` has emoji-specific columns, but the preservation rule is the same as IM reloads: replace base data, preserve user records, drop only user rows whose base record no longer exists. Because emoji.db ships with an `im` table containing the metadata rows (including `title='version', desc='17.0-2'`), the refresh copies both the `emoji_data` rows and the `im` version row in the same transaction:
 
 ```sql
 BEGIN;
@@ -334,7 +337,7 @@ End-to-end manual test on **both** platforms (iOS bundles new build, Android ins
 10. On the **phonetic** or **Array** layout, type a sequence whose Chinese candidate is `國旗` → country flags 🇯🇵🇺🇸🇮🇹🇰🇷… appear among injected emoji candidates in the candidate bar (was 🎏 only). Repeat for `日本` → 🇯🇵, `美國` → 🇺🇸, `笑` → 😀😄😁🤣 family, `國` (single char) → country flags and any other upstream TW keywords expanded to `國` (broader-match validation).
 11. In English inline candidate paths (Chinese IM candidate bar and English keyboard candidate path), verify `cry` emoji are found by `cr` and `cry`, but not by bare `c`.
 12. In the emoji keyboard search box, verify prefix search starts from one English character: `c`, `cr`, and `cry` all search as `c*`, `cr*`, and `cry*`.
-13. In Chinese IM inline candidate injection, verify matching also runs on the first Chinese character of a longer candidate: `國旗` searches with both `國旗*` and `國*`; `日本` searches with both `日本*` and `日*`.
+13. In Chinese IM inline candidate injection, verify matching also runs on the first Chinese character of a longer candidate: `國旗` searches with `國旗*`, then `國*`; `日本` with `日本*`, then `日*`.
 14. Confirm `SearchServer.injectEmoji` (iOS) and the Android candidate-injection sites now call `findEmojiForCandidate` (grep for the new symbol).
 15. Mark issue #29 fixed in the PR description.
 
@@ -353,7 +356,7 @@ End-to-end manual test on **both** platforms (iOS bundles new build, Android ins
 6. **Candidate-bar broadening — both platforms**: rewired to `findEmojiForCandidate` (FTS-backed; iOS FTS5, Android FTS4) on iOS (`SearchServer.injectEmoji`) and Android (`LIMEService` injection sites L2471-2530 + L2665-2720).
 7. **Recents writeback**: `emoji_user` table inside lime.db, written on every emoji insertion. Reuses LimeIME's existing IM-table user-record lifecycle and `<table>_user` convention.
 8. **English matching thresholds**: inline candidate-bar emoji injection starts English prefix matching at two characters (`cr*`, `cry*`) and deliberately ignores bare one-character English (`c`). The emoji keyboard search box starts at one character (`c*`, `cr*`, `cry*`) because the user is explicitly searching.
-9. **Chinese candidate matching**: Chinese inline candidate injection keeps one-character CJK matching and also queries the first Chinese character of longer candidates (`國旗* OR 國*`, `日本* OR 日*`).
+9. **Chinese candidate matching**: Chinese inline candidate injection keeps one-character CJK matching and then queries the first Chinese character of longer candidates (`國旗*`, then `國*`). The emoji of the whole word come first.
 10. **Upgrade path 1**: emoji schema is created idempotently in the open-path `ensureCurrentDatabase()` → `refreshEmojiDataIfNeeded()` → `createEmojiTables(db, false)`, gated on actual schema state (not `PRAGMA user_version`), so it runs on every open/restore/factory-reset. The original version-gated `onUpgrade(oldVersion<103)` emoji line was removed (insufficient for restores that lie about their version — the #88 family). See the shared rule in [ENG_AUTO_COMPLETION.md](ENG_AUTO_COMPLETION.md) "Bundled-payload version principle".
 11. **Upgrade path 2**: emoji-data version refresh detected via `im` table (`code='emoji', title='version'`), triggered by mismatch with build-time constant `EMOJI_DATA_VERSION`. emoji.db ships with its own `im` metadata rows; the emoji-specific refresh method uses the existing ATTACH/copy pattern to copy them alongside `emoji_data`. Reuses LimeIME's existing IM-table user-record preservation approach by keeping `emoji_user` intact and reconciling it after import.
 

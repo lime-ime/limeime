@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/334
-- State: **confirmed defect; repaired with pull request #322, not in a release yet**
+- State: **confirmed defect; repaired with pull request #322 and the later corrections in commit `ccb9caa8`. Both are in pull request #349, not merged and not in a release yet**
 - Classification: wrong data, found while the tables for the next major version were compared
 - Affected release: LIME 6.1.38; the table is from 2010
 - Platforms: Android for the conversion; both platforms for the scores of an import (see Fix)
@@ -24,7 +24,7 @@ The same keys, typed with the 注音 keyboard on an Android 15 emulator:
 | 簡 to 繁 | 发现一个问题 | 髮現一箇問題 | 發現一個問題 |
 | 繁 to 簡 | 檔案重疊 | 檔案重迭 | 档案重叠 |
 
-Compared with the new table: from 簡 to 繁, 250 of 2,582 characters change and 340 are new. From 繁 to 簡, 94 of 6,729 change and 846 are new.
+Compared with the new table: from 簡 to 繁, 256 of 2,582 characters change and 339 are new. From 繁 to 簡, 71 of 6,729 change and 840 are new.
 
 ## Affected platforms
 
@@ -39,7 +39,7 @@ A second fault was found in the same place. LIME copied the file of the app over
 
 ## Fix
 
-- The table is built from OpenCC 1.4.2 (Apache License 2.0) with 41 corrections for single characters. `scripts/build_hanconvert_db.py` builds it from one text file, which is also the license notice in the apps.
+- The table is built from OpenCC 1.4.2 (Apache License 2.0) with 87 corrections for single characters. 46 of them came on 24 December 2026, after the pull request: common words such as 岳父, 吉凶 and 復甦 were still wrong. `scripts/build_hanconvert_db.py` builds it from one text file, which is also the license notice in the apps.
 - The same file has the scores that LIME gives to characters of an imported text table without scores. They are now calculated from a language model with a known license. Installed tables and learned words do not change.
 - `LimeDB.checkHanDB` deletes the old file with its `-wal` and `-journal` before the copy, once in each process.
 - After an error, `LimeHanConverter` gives the original text and never a part of it.
@@ -54,9 +54,10 @@ The setting and its three choices stay as they were.
 
 ## Regression tests now
 
-`HanTableTest` (Android) has ten tests, all in the list of required tests of the gate:
+`HanTableTest` (Android) has twelve tests, all in the list of required tests of the gate:
 
 - `simplifiedBecomesTheUsualTraditional`, `traditionalBecomesSimplified`, `traditionalTextStays`, `otherTextStays`
+- `commonWordsBecomeTraditional`, `commonWordsBecomeSimplified`: the words of the later corrections
 - `importWithoutScoresTakesTheScoresOfTheTable`; `LimeDBTest` has the same numbers on iOS
 - `updateReplacesTheOldTable`, `updateReplacesTheOldTableAndItsWal`, `updateReplacesTheOldTableAndItsJournal`
 - `openConnectionStillReadsAfterTheCopy`, `errorKeepsTheText`
@@ -69,8 +70,10 @@ The setting and its three choices stay as they were.
 - [x] iOS 18.1 simulator: 359 of 359 passed.
 - [x] Update from a debug build of 6.1.38 on the emulator: the new table was in place, and the setting and the learned scores stayed.
 - [x] The sentences above, typed in the real app before and after.
+- [x] The same tests with the 46 later corrections, on the Android 15 emulator and the iOS 18.1 simulator. The first two checks above ran with the table before them.
+- [x] With the table before the corrections, `commonWordsBecomeTraditional`, `commonWordsBecomeSimplified` and `importWithoutScoresTakesTheScoresOfTheTable` fail on Android and `testImportWithoutScoresGivesTheScoresOfAndroid` fails on iOS.
 - [ ] A real phone, and Android 9 itself. Tests make the files that it leaves behind.
-- [ ] Release.
+- [ ] Merge and release.
 
 ## Known limits
 
