@@ -337,11 +337,17 @@ final class DataSafetyTest: XCTestCase {
         let firstIOS = "CREATE TABLE related (_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT,"
             + " base_score INTEGER DEFAULT 0, user_score INTEGER DEFAULT 0);"
         _ = try makeHotCopy()
-        for (name, sql) in [("android", android), ("first iOS", firstIOS), ("made by LimeDB", "")] {
+        let bundled = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db")))
+        for (name, sql) in [("the file in the app", nil), ("android", android), ("first iOS", firstIOS), ("made by LimeDB", "")] {
             for version in [0, 77, 101, 102, 103, 104] {
                 try server._datasourceForTesting?.closeForReplacement()
                 discardLive()
-                try database("lime-\(UUID().uuidString).db", sql + "PRAGMA user_version = \(version)").write(to: coldURL)
+                if let sql {
+                    try database("lime-\(UUID().uuidString).db", sql + "PRAGMA user_version = \(version)").write(to: coldURL)
+                } else {
+                    try bundled.write(to: coldURL)
+                    if version > 0 { try execute("PRAGMA user_version = \(version)", in: coldURL) }
+                }
                 try LimeDB(path: coldURL.path).closeForReplacement()
                 try execute("INSERT INTO custom (code, word, score) VALUES ('old', '舊', 1)", in: coldURL)
                 _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
@@ -371,14 +377,190 @@ final class DataSafetyTest: XCTestCase {
         try assertUserDataComplete()
     }
 
+    func testFullStorageKeepsEverythingAndTheWordsComeBackLater() async throws {
+        let hotServer = try makeHotCopy()
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        for _ in 1...2 {
+            server = DBServer(_testDatabaseDirectory: coldDir)
+            let failed = await FailingMove.whileMoving(to: coldURL) { () -> Bool in
+                do { try self.server.publishPendingEditorChanges(); return false } catch { return true }
+            }
+            XCTAssertTrue(failed)
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            XCTAssertEqual(try tableRows(hotURL), userTable)
+            XCTAssertEqual(try strings("SELECT body FROM notes", in: coldURL), ["我的筆記"])
+        }
+
+        try server.publishPendingEditorChanges()
+        try assertUserDataComplete()
+        try assertKeptFiles(1)
+    }
+
+    /// LIME was stopped when the other file already had its second name.
+    func testStopAfterTheSecondNameMakesNoOtherOne() throws {
+        let hotServer = try makeHotCopy()
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        try FileManager.default.linkItem(atPath: coldURL.path, toPath: coldURL.path + ".foreign")
+
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        try assertUserDataComplete()
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        try assertKeptFiles(1)
+    }
+
+    /// It never reached the keyboard. It is not lost, and the message asks for it again.
+    func testInputMethodInstalledAfterTheWrongRestoreStaysInTheKeptFile() throws {
+        let hotServer = try makeHotCopy()
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS array (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER);
+            INSERT INTO array (code, word, score) VALUES ('a', '列', 1);
+            INSERT INTO im (code, title, desc) VALUES ('array', 'name', '行列');
+            INSERT INTO custom (code, word, score) VALUES ('later', '後', 2);
+            """, in: coldURL)
+
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        try assertUserDataComplete()
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        let kept = URL(fileURLWithPath: coldURL.path + ".foreign")
+        XCTAssertEqual(try strings("SELECT word FROM array UNION ALL SELECT word FROM custom", in: kept), ["列", "後"])
+    }
+
+    /// iOS does not have every module for text search. SQLite then cannot even tell the columns of the table.
+    func testDatabaseOfAnotherAppWithAnUnknownModuleDoesNotKeepLimeClosed() throws {
+        let hotServer = try makeHotCopy()
+        var foreign = try database("module.db", "CREATE VIRTUAL TABLE notes USING fts4(body); INSERT INTO notes VALUES ('x')")
+        let module = try XCTUnwrap(foreign.range(of: Data("USING fts4".utf8)))
+        foreign.replaceSubrange(module, with: Data("USING ftsX".utf8))
+        try restoreForeignDatabaseAsOldLime(marked: true, foreign)
+
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        XCTAssertNotNil(server._datasourceForTesting)
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        try assertUserDataComplete()
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        try assertKeptFiles(1)
+    }
+
+    /// There is nothing to put back, but the keyboard still has the words. A restore must work while the pages
+    /// of the app try to open the database.
+    func testDamagedSnapshotIsNotReplacedByTheEmptyTablesUntilTheUserRestores() throws {
+        let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
+        let snapshot = SyncPaths.coldDB(coldDir)
+        for isUnreadable in [false, true] {
+            let hotServer = try makeHotCopy()
+            try restoreForeignDatabaseAsOldLime(marked: true)
+            if isUnreadable {
+                try noise(20_000).write(to: snapshot)
+            } else {
+                try execute("DROP TABLE related", in: snapshot)
+            }
+            server = DBServer(_testDatabaseDirectory: coldDir)
+            XCTAssertThrowsError(try server.publishPendingEditorChanges())
+            if !isUnreadable { try engine(hotServer).scanAndApply(hasFullAccess: false) }
+            XCTAssertEqual(try tableRows(hotURL), userTable, "the keyboard must keep its words")
+            XCTAssertEqual(try strings("SELECT body FROM notes", in: coldURL), ["我的筆記"])
+
+            let stop = DispatchSemaphore(value: 0), stopped = DispatchSemaphore(value: 0)
+            let app = server!
+            DispatchQueue.global().async {
+                while stop.wait(timeout: .now() + 0.001) == .timedOut { _ = app._datasourceForTesting }
+                stopped.signal()
+            }
+            let result = Result { try server.restoreDatabase(srcFilePath: backup.path) }
+            stop.signal()
+            stopped.wait()
+
+            XCTAssertNoThrow(try result.get())
+            XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], "never an empty database")
+            try server.publishPendingEditorChanges()
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            XCTAssertEqual(try tableRows(hotURL), ["other|別|1"])
+
+            // The user data again, for the next round.
+            try server._datasourceForTesting?.closeForReplacement()
+            discardLive()
+            server = DBServer(_testDatasource: try LimeDB(path: coldURL.path))
+            try addUserData(to: coldURL)
+        }
+    }
+
+    // MARK: - Needs names that dce97a54 does not have
+
+    /// SQLite makes a new and empty database if the file is gone.
+    func testRestoreFailsIfItsFileIsGone() throws {
+        let gone = coldDir.appendingPathComponent("lime.db.restore_tmp")
+        XCTAssertThrowsError(try server.installRestoredDatabase(gone))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
+        try assertUserDataComplete()
+    }
+
+    func testUserSeesOnceThatTheOldDataIsBack() throws {
+        _ = try makeHotCopy()
+        XCTAssertNil(server.foreignRestoreNotice())
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        for _ in 1...2 { // Also at the next start, until the user has seen it.
+            server = DBServer(_testDatabaseDirectory: coldDir)
+            XCTAssertNotNil(server.foreignRestoreNotice())
+            XCTAssertNil(server.openProblem())
+        }
+        server.clearForeignRestoreNotice()
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        XCTAssertNil(server.foreignRestoreNotice())
+    }
+
+    func testUserSeesWhyTheDatabaseIsClosed() async throws {
+        _ = try makeHotCopy()
+        try restoreForeignDatabaseAsOldLime(marked: true)
+        server = DBServer(_testDatabaseDirectory: coldDir)
+
+        await FailingMove.whileMoving(to: coldURL) {
+            XCTAssertEqual(self.server.openProblem(), LimeIME.DBServerError.repairNeedsSpace.localizedDescription)
+            XCTAssertNil(self.server.foreignRestoreNotice(), "the old data is not back yet")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: LimeIME.DatabaseFile.foreignRestoreNotice(coldDir).path),
+                      "the notice comes before the last step")
+
+        let lock = try LimeIME.KeyboardFlushLock.shared(baseURL: coldDir)
+        XCTAssertTrue(try lock.lock(timeout: 1))
+        XCTAssertEqual(server.openProblem(), LimeIME.DBServerError.repairNeedsTime.localizedDescription)
+        try lock.unlock()
+
+        let snapshot = SyncPaths.coldDB(coldDir), good = try Data(contentsOf: snapshot)
+        try noise(20_000).write(to: snapshot)
+        XCTAssertEqual(server.openProblem(), LimeIME.DBServerError.repairNeedsBackup.localizedDescription)
+        try good.write(to: snapshot)
+
+        XCTAssertNil(server.openProblem())
+        XCTAssertNotNil(server.foreignRestoreNotice())
+        // After a restore, the message would be wrong.
+        try server.restoreDatabase(srcFilePath: zip("good.zip", [("lime.db", try otherLimeDatabase())]).path)
+        XCTAssertNil(server.foreignRestoreNotice())
+    }
+
+    // MARK: - Helpers for a database of another app
+
+    private func assertKeptFiles(_ count: Int, line: UInt = #line) throws {
+        let files = try FileManager.default.contentsOfDirectory(atPath: coldDir.path).filter { $0.contains(".foreign") }
+        XCTAssertEqual(files.count, count, "\(files)", line: line)
+    }
+
     /// What 6.1.38 did: it put the file in place, LimeDB made the missing tables, and only publishing failed.
-    private func restoreForeignDatabaseAsOldLime(marked: Bool) throws {
+    private func restoreForeignDatabaseAsOldLime(marked: Bool, _ foreign: Data? = nil) throws {
         try server._datasourceForTesting?.closeForReplacement()
         discardLive()
-        try database("foreign-\(UUID().uuidString).db", """
+        try (foreign ?? database("foreign-\(UUID().uuidString).db", """
             CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT);
             INSERT INTO notes (body) VALUES ('我的筆記');
-            """).write(to: coldURL)
+            """)).write(to: coldURL)
         try LimeDB(path: coldURL.path).closeForReplacement()
         if marked { _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID() }
     }

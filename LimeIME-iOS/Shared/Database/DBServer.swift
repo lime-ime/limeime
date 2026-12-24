@@ -52,6 +52,8 @@ final class SharedDatabase {
     // ponytail: plain var, advisory only — a torn/stale read at worst costs one extra
     // (harmless) reopen; correctness comes from reopenFromDisk rebinding to the file.
     private var openedInode: Int?
+    /// Why the database stays closed after the restore of a wrong file.
+    private var repairError: Error?
     private let lock = NSLock()
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
@@ -97,9 +99,23 @@ final class SharedDatabase {
 
     func withLiveAccess<T>(_ operation: (LimeDB) throws -> T) throws -> T {
         guard let datasource = current() else {
-            throw DBServerError.datasourceUnavailable
+            throw unavailableError
         }
         return try operation(datasource)
+    }
+
+    var unavailableError: Error {
+        lock.lock()
+        defer { lock.unlock() }
+        return repairError ?? DBServerError.datasourceUnavailable
+    }
+
+    /// The database, without one more try to repair it.
+    func currentWithoutRepair() -> LimeDB? {
+        lock.lock()
+        let isClosed = cachedDatasource == nil && repairError != nil
+        lock.unlock()
+        return isClosed ? nil : current()
     }
 
     func setCurrent(_ datasource: LimeDB?) {
@@ -164,7 +180,13 @@ final class SharedDatabase {
         do {
             dbURL = try ensureDatabaseFile()
             // If this fails, the database stays closed, because LIME would publish it. The next call tries again.
-            try DatabaseFile.undoForeignRestore(dbURL)
+            do {
+                try DatabaseFile.undoForeignRestore(dbURL)
+                repairError = nil
+            } catch {
+                repairError = DBServerError.forRepair(error)
+                throw error
+            }
         } catch {
             print("[DBServer] openDatasource: database bootstrap failed: \(error)")
             return nil
@@ -391,7 +413,7 @@ final class DBServer {
 
     /// Replaces the live database and opens the new one. If it fails, the old one is open again.
     private func replaceLiveDatabase(_ dbURL: URL, with newFile: URL) throws {
-        let oldDatasource = datasource
+        let oldDatasource = database.currentWithoutRepair()
         oldDatasource?.holdDBConnection()
         closeDatabase()
         // The closed connection stays in its place until then, so that nobody opens the old file again.
@@ -452,9 +474,8 @@ final class DBServer {
         try database.withLiveAccess { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
-            let baselineChanged = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
-            let hasPending = try datasource.hasPendingEditorChanges(comparedToSnapshot: snapshotURL)
-            guard baselineChanged || hasPending else { return }
+            guard try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
+                    || datasource.hasPendingEditorChanges(comparedToSnapshot: snapshotURL) else { return }
             try ColdPublisher(liveColdDatabaseURL: liveURL,
                               appGroupBaseURL: liveURL.deletingLastPathComponent()).publish()
             removeObsoleteEditorArtifactsAfterMarkedPublication(baseURL: liveURL.deletingLastPathComponent())
@@ -476,13 +497,15 @@ final class DBServer {
     @discardableResult
     private func applyEditorFenceBaselineIfNeeded(liveURL: URL) throws -> Bool {
         let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
+        // A damaged snapshot is like none. Otherwise not even a restore could be published.
+        let hasSnapshot = try Self.isReadable(snapshotURL)
         if try Self.protocolMarker(in: liveURL) {
-            return !(try Self.protocolMarker(in: snapshotURL))
+            return try !hasSnapshot || !Self.protocolMarker(in: snapshotURL)
         }
 
         // After a restore the keyboard takes over everything, so the old snapshot does not matter. An Android
         // backup can also have other columns.
-        guard FileManager.default.fileExists(atPath: snapshotURL.path),
+        guard hasSnapshot,
               !(try Self.isRestored(liveURL, since: snapshotURL)) else {
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
             try connection.write { db in
@@ -521,6 +544,20 @@ final class DBServer {
             try Self.upsertMeta("editor_fence_protocol", value: "1", in: db)
         }
         return true
+    }
+
+    private static func isReadable(_ url: URL) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        do {
+            let queue = try readOnlyQueue(url)
+            defer { closeQueue(queue, label: url.path) }
+            _ = try queue.read { db in
+                (try revisionMap(in: db), try SyncMetaStore.epochUUID(in: db))
+            }
+            return true
+        } catch let error as DatabaseError where DatabaseFile.isDamage(error) {
+            return false
+        }
     }
 
     /// True if the database was restored and the keyboard cannot see it yet.
@@ -1200,7 +1237,11 @@ final class DBServer {
     }
 
     /// Brings a checked database to the present version and puts it in the place of the live one.
-    private func installRestoredDatabase(_ newFile: URL) throws {
+    /// Not private, for the tests.
+    func installRestoredDatabase(_ newFile: URL) throws {
+        // If the file is gone, SQLite makes a new and empty one under its name. That must never be restored.
+        let number = try? DatabaseFile.fileNumber(newFile.path)
+        guard let number else { throw DBServerError.fileNotFound(newFile.lastPathComponent) }
         do {
             try database.makeLimeDB(path: newFile.path).closeForReplacement()
             // It tells the keyboard to take over the whole database. It goes in place together with the data,
@@ -1209,15 +1250,39 @@ final class DBServer {
         } catch let error as DatabaseError {
             throw DatabaseFile.backupError(error)
         }
+        guard try DatabaseFile.fileNumber(newFile.path) == number else {
+            throw DBServerError.fileNotFound(newFile.lastPathComponent)
+        }
         let base = dataDirURL
+        _ = datasource // Opening can need the same lock.
         // The keyboard may be writing learned words into this database.
         let lock = try KeyboardFlushLock.shared(baseURL: base)
         guard try lock.lock(timeout: 5) else { throw DBServerError.databaseBusy }
         defer { try? lock.unlock() }
 
         try replaceLiveDatabase(base.appendingPathComponent(DBServer.databaseName), with: newFile)
+        // It speaks of the data before this restore.
+        clearForeignRestoreNotice()
         guard let datasource else { throw DBServerError.datasourceUnavailable }
         datasource.checkAndUpdateRelatedTable()
+    }
+
+    // MARK: - After LIME 6.1.38 restored the database of another app
+
+    /// Why there is no database, or nil if it is open or can be opened now.
+    func openProblem() -> String? {
+        datasource == nil ? database.unavailableError.localizedDescription : nil
+    }
+
+    /// The message that LIME put its old data back, until the user has seen it.
+    func foreignRestoreNotice() -> String? {
+        guard datasource != nil,
+              FileManager.default.fileExists(atPath: DatabaseFile.foreignRestoreNotice(dataDirURL).path) else { return nil }
+        return "先前還原的檔案不是萊姆的備份，萊姆已恢復還原前的資料。之後安裝的輸入法和新增的詞請重新加入。"
+    }
+
+    func clearForeignRestoreNotice() {
+        try? FileManager.default.removeItem(at: DatabaseFile.foreignRestoreNotice(dataDirURL))
     }
 
     private func validateRestoreFile(at path: String) throws {
@@ -1911,6 +1976,9 @@ enum DBServerError: Error {
     case notOneImportDatabase
     case databaseBusy
     case restoredButNotPublished
+    case repairNeedsSpace
+    case repairNeedsTime
+    case repairNeedsBackup
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
     case securityScopedAccessDenied   // SEC: couldn't start security-scoped resource
@@ -1932,6 +2000,13 @@ extension DBServerError {
         default:
             return error
         }
+    }
+
+    /// Why LIME could not put its old data back.
+    static func forRepair(_ error: Error) -> DBServerError {
+        if case DBServerError.repairNeedsBackup = error { return .repairNeedsBackup }
+        if case DBServerError.writeFailed = forUser(error) { return .repairNeedsSpace }
+        return (error as? DatabaseError)?.resultCode == .SQLITE_FULL ? .repairNeedsSpace : .repairNeedsTime
     }
 }
 
@@ -1970,6 +2045,12 @@ extension DBServerError: LocalizedError {
             return "資料庫使用中，請稍後再試。原有資料沒有變更。"
         case .restoredButNotPublished:
             return "資料已還原，但還無法交給鍵盤。請確認儲存空間足夠，再重新開啟萊姆。"
+        case .repairNeedsSpace:
+            return "儲存空間不足，萊姆無法開啟資料庫。請先清出空間，再重新開啟萊姆。鍵盤的資料都還在。"
+        case .repairNeedsTime:
+            return "資料庫暫時無法開啟，請稍後再試。鍵盤的資料都還在。"
+        case .repairNeedsBackup:
+            return "先前還原的檔案不是萊姆的備份。請到「資料庫」頁還原備份或預設資料庫。還原前，鍵盤的資料都還在。"
         case .unsafeZipEntry:
             return "備份檔包含不安全的路徑"
         case .zipBombDetected:

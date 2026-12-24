@@ -320,7 +320,8 @@ enum DatabaseFile {
     /// LIME until 6.1.38 accepted the database of another app in a restore and then made its own empty tables in
     /// it. It could not publish that, so the last snapshot and the keyboard still have the words of the user.
     /// This puts the snapshot back in its place, before LIME publishes the empty tables and the keyboard loses
-    /// the words too. The other file stays beside it. The live database must be closed.
+    /// the words too. The other file stays beside it. The live database must be closed. If this throws, it must
+    /// stay closed.
     static func undoForeignRestore(_ live: URL) throws {
         let base = live.deletingLastPathComponent()
         let snapshot = SyncPaths.coldDB(base)
@@ -333,54 +334,77 @@ enum DatabaseFile {
         defer { try? lock.unlock() }
         guard try isForeign(live) else { return }
 
-        let copy = URL(fileURLWithPath: live.path + ".restore_tmp")
+        // Its own name, because a restore can unpack a backup at the same time.
+        let copy = URL(fileURLWithPath: live.path + ".restore_tmp_undo")
         discard(copy)
         defer { discard(copy) }
         try fm.copyItem(at: snapshot, to: copy)
         do {
             try checkBackup(copy)
         } catch DBServerError.unusableBackup {
-            return // There is nothing to put back.
+            throw DBServerError.repairNeedsBackup // The keyboard still has the words. It must not get the empty tables.
         }
         guard try !isForeign(copy) else { return }
 
         try foldIntoOneFile(live)
         var kept = live.path + ".foreign", number = 2
-        while fm.fileExists(atPath: kept) {
+        // After a try that did not come to its end, the file has its second name already.
+        while fm.fileExists(atPath: kept), try fileNumber(kept) != fileNumber(live.path) {
             kept = live.path + ".foreign\(number)"
             number += 1
         }
         // A second name for the same file, so that the place of the live database is never empty.
-        try fm.linkItem(atPath: live.path, toPath: kept)
+        if !fm.fileExists(atPath: kept) { try fm.linkItem(atPath: live.path, toPath: kept) }
+        // Before the last step, so that the user also learns it if LIME is stopped right after it.
+        try Data().write(to: foreignRestoreNotice(base))
         try replace(live, with: copy)
+    }
+
+    /// This file exists until the user has seen that LIME put its old data back.
+    static func foreignRestoreNotice(_ base: URL) -> URL {
+        base.appendingPathComponent("foreign_restore_notice")
+    }
+
+    /// The number stays the same if a file is moved. A new file has a new one.
+    static func fileNumber(_ path: String) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: path)[.systemFileNumber] as? Int
     }
 
     /// True only if LIME itself had to make the tables that each of its databases has, in a file that began with
     /// a table of another app, and if this was never published. A busy database throws.
     private static func isForeign(_ url: URL) throws -> Bool {
         let connection = try SyncDatabaseConnection(databaseURL: url)
-        let result = try connection.read { db -> Bool in
-            if try hasColumns(["key", "value"], table: "sync_meta", in: db),
-               try String.fetchOne(db, sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1" {
-                return false
-            }
-            for (table, columns, statement) in [("im", ["code", "title", "desc"], LimeDB.createIm),
-                                                ("keyboard", ["code"], LimeDB.createKeyboard)] {
-                let sql = try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-                                              arguments: [table])
-                let isMadeHere = sql.map(plain) == plain(statement)
-                guard try isMadeHere || !hasColumns(columns, table: table, in: db) else { return false }
-            }
-            guard let first = try String.fetchOne(db, sql: """
-                SELECT name FROM sqlite_master
-                WHERE type = 'table' AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name NOT IN ('android_metadata', 'sync_meta')
-                ORDER BY rowid LIMIT 1
-                """) else { return false }
-            return try !["im", "keyboard", "related"].contains(first)
-                && !hasColumns(["code", "word"], table: first, in: db)
+        defer { try? connection.close() }
+        do {
+            return try connection.read(isForeign)
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_ERROR {
+            // SQLite cannot look at one of the tables. That must not keep the database closed.
+            NSLog("DatabaseFile cannot check \(url.lastPathComponent): \(error)")
+            return false
         }
-        try connection.close()
-        return result
+    }
+
+    private static func isForeign(_ db: Database) throws -> Bool {
+        if try hasColumns(["key", "value"], table: "sync_meta", in: db),
+           try String.fetchOne(db, sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1" {
+            return false
+        }
+        for (table, columns, statement) in [("im", ["code", "title", "desc"], LimeDB.createIm),
+                                            ("keyboard", ["code"], LimeDB.createKeyboard)] {
+            let sql = try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                                          arguments: [table])
+            let isMadeHere = sql.map(plain) == plain(statement)
+            guard try isMadeHere || !hasColumns(columns, table: table, in: db) else { return false }
+        }
+        guard let first = try Row.fetchOne(db, sql: """
+            SELECT name, sql FROM sqlite_master
+            WHERE type = 'table' AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name NOT IN ('android_metadata', 'sync_meta')
+            ORDER BY rowid LIMIT 1
+            """), let name = first["name"] as String? else { return false }
+        // LIME never begins with a virtual table. SQLite cannot read its columns if iOS does not have the module.
+        if let sql = first["sql"] as String?, sql.uppercased().hasPrefix("CREATE VIRTUAL TABLE") { return true }
+        return try !["im", "keyboard", "related"].contains(name)
+            && !hasColumns(["code", "word"], table: name, in: db)
     }
 
     /// SQLite keeps the statement as it was written, without IF NOT EXISTS.
