@@ -13523,4 +13523,50 @@ public class LIMEServiceTest {
         runOnMainAndRethrow(() -> service.onStartInputView(field, false));
         return service;
     }
+
+    /** Issue 252: a field that starts the input again with the same text must not lose the typed keys. */
+    @Test
+    public void restartKeepsTypedKeys() throws Exception {
+        assertEquals("hqi", keysAfterStart("hqi", 5, true, 1));
+        assertEquals("the app cleared the field", "", keysAfterStart("", 0, true, 1));
+        assertEquals("the app changed the text", "", keysAfterStart("abc", 5, true, 1));
+        assertEquals("a new input", "", keysAfterStart("hqi", 5, false, 1));
+        assertEquals("another field", "", keysAfterStart("hqi", 5, true, 2));
+    }
+
+    /** hqi is being typed. Then the input starts with this text before the cursor. */
+    private String keysAfterStart(String before, int cursor, boolean restarting, int fieldId) throws Exception {
+        InputConnection connection = createMockInputConnection();
+        EditorInfo first = new EditorInfo();
+        first.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        first.fieldId = 1;
+        LIMEService service = startedService252(connection, first);
+        when(connection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn(before);
+        when(connection.setComposingRegion(anyInt(), anyInt())).thenReturn(true);
+        EditorInfo second = new EditorInfo();
+        second.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        second.fieldId = fieldId;
+        second.initialSelStart = second.initialSelEnd = cursor;
+        setPrivateField(service, "mEnglishOnly", false);
+        setPrivateField(service, "mComposing", new StringBuilder("hqi"));
+        runOnMainAndRethrow(() -> service.onStartInput(second, restarting));
+        runOnMainAndRethrow(() -> service.onStartInputView(second, restarting));
+        return getPrivateField(service, "mComposing").toString();
+    }
+
+    private LIMEService startedService252(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
 }
