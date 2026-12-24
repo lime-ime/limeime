@@ -5,8 +5,8 @@
   ldqp_gate.py android [--out DIR]                 needs one connected emulator (ANDROID_SERIAL)
   ldqp_gate.py check SUITE REPORT...               checks reports only
 
-Every test in ldqp_required_tests.txt must run and pass. A missing, skipped, failed or
-repeated-with-failure test, an empty report and a failed command all fail the gate.
+Every test in ldqp_required_tests.txt must run and pass. A line with Class/* means every
+test in that file. A missing, skipped, failed or repeated-with-failure test, an empty report and a failed command all fail the gate.
 """
 import argparse
 import json
@@ -23,6 +23,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from check_tests import FOLDERS, test_names
+
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
 SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
@@ -35,22 +37,51 @@ class GateError(Exception):
     pass
 
 
-def required(suite, path=REQUIRED):
-    """Lines are `suite Class/test`; blank lines and # comments are ignored."""
-    tests = []
+def required(suite, path=REQUIRED, root=ROOT):
+    """Lines are `suite Class/test` or `suite Class/* LEAST`; blank lines and # comments are ignored.
+    The second form requires every test in the source file of the class. If it has fewer than LEAST tests,
+    some were removed, and the gate fails."""
+    tests, classes = [], {}
     for number, line in enumerate(path.read_text().splitlines(), 1):
         fields = line.split("#")[0].split()
         if not fields:
             continue
-        if len(fields) != 2 or fields[0] not in SUITES or fields[1].count("/") != 1:
+        whole = len(fields) == 3 and fields[1].endswith("/*") and fields[2].isdigit()
+        if not (whole or len(fields) == 2 and "*" not in fields[1]) or fields[0] not in SUITES or fields[1].count("/") != 1:
             raise GateError(f"{path.name}:{number}: bad line")
-        if fields[0] == suite:
+        if fields[0] != suite:
+            continue
+        name = fields[1].split("/")[0]
+        if whole and name in classes:
+            raise GateError(f"{suite}: {name} is listed twice")
+        if whole:
+            classes[name] = int(fields[2])
+        else:
             tests.append(fields[1])
-    if not tests:
-        raise GateError(f"{suite}: no required tests are listed")
     if len(tests) != len(set(tests)):
         raise GateError(f"{suite}: a required test is listed twice")
+    for name, least in classes.items():
+        folder = root / FOLDERS[{"android-unit": "android-unit", "ios-unit": "ios-unit", "ios-host": "ios-ui"}.get(suite, "android")]
+        files = [file for file in folder.rglob(f"{name}.*") if file.suffix in (".java", ".swift")]
+        found = [test for file in files for test in test_names(file) if test.startswith(f"{name}/")]
+        if len(files) != 1 or len(found) < least:
+            raise GateError(f"{suite}: {name} has {len(found)} tests in {len(files)} files, the list says at least {least}")
+        tests = [test for test in tests if test not in found] + found
+    if not tests:
+        raise GateError(f"{suite}: no required tests are listed")
     return tests
+
+
+def whole_classes(suite, path=REQUIRED):
+    """The classes that run completely."""
+    lines = [line.split("#")[0].split() for line in path.read_text().splitlines()]
+    return [fields[1][:-2] for fields in lines if len(fields) == 3 and fields[0] == suite]
+
+
+def selection(suite, path=REQUIRED, root=ROOT):
+    """What the test command must run, as Class or Class/test. A whole class needs no list of its tests."""
+    classes = whole_classes(suite, path)
+    return classes + [test for test in required(suite, path, root) if test.split("/")[0] not in classes]
 
 
 def junit_results(path):
@@ -92,6 +123,9 @@ def check(suite, reports, path=REQUIRED):
             found.setdefault(name, []).append(status)
     if not found:
         raise GateError(f"{suite}: the reports contain no tests")
+    # A test of a whole class that only the report knows, for example an inherited one, must pass too.
+    whole = whole_classes(suite, path)
+    wanted += [name for name in found if name.split("/")[0] in whole and name not in wanted]
     problems = [f"{name}: {', '.join(found.get(name, ['not run']))}" for name in wanted
                 if set(found.get(name, [])) != {"Passed"}]
     counts = {}
@@ -219,7 +253,7 @@ def ios(args):
                     # Install LIME too: on a new device only the unit suite would have done it.
                     lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
                     prepare_simulator(device, [lime, build_client(Path(folder))], not args.device)
-            only = [f"-only-testing:{target}/{name}" for name in required(suite)]
+            only = [f"-only-testing:{target}/{name}" for name in selection(suite)]
             if suite == "ios-unit" and args.full:
                 only = [f"-only-testing:{target}"]
             result = out / f"{suite}.xcresult"
@@ -257,12 +291,12 @@ def android(args):
             shutil.copytree(results, out / name)
         problems.append(problem)
 
-    unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in required("android-unit")]
+    unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in selection("android-unit")]
     suite("android-unit", build / "test-results/testDebugUnitTest",
           gradle + [":app:testDebugUnitTest", "--rerun", *unit])
     # Separate processes, because the host suite replaces the running keyboard service.
     for name in ("android-search", "android-host"):
-        classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in required(name))
+        classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in selection(name))
         suite(name, build / "outputs/androidTest-results/connected",
               gradle + [":app:connectedDebugAndroidTest",
                         f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])

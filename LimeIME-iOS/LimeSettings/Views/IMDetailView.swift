@@ -102,6 +102,7 @@ struct IMDetailView: View {
     @State private var isExporting = false
     @State private var shareURL: URL?
     @State private var showShareSheet = false
+    @State private var showExportFailure = false
     @State private var displayName: String
     @State private var displayVersion: String = "—"
     @State private var displayEndkey: String = "-"
@@ -332,6 +333,11 @@ struct IMDetailView: View {
             }
             Button(".limedb（資料庫）") { exportAndShare(format: .db) }
             Button("取消", role: .cancel) {}
+        }
+        .alert("匯出失敗", isPresented: $showExportFailure) {
+            Button("確定", role: .cancel) {}
+        } message: {
+            Text("沒有匯出任何檔案。請確認資料表有內容、儲存空間足夠，而且沒有正在匯入或還原，再試一次。")
         }
         .sheet(isPresented: $showShareSheet, onDismiss: { shareURL = nil }) {
             if let url = shareURL {
@@ -578,6 +584,8 @@ struct IMDetailView: View {
             if let url {
                 shareURL = url
                 showShareSheet = true
+            } else {
+                showExportFailure = true
             }
         }
     }
