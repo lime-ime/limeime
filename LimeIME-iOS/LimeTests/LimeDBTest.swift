@@ -3401,6 +3401,63 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// Characters with the same score: the related table decides which one goes on with the phrase.
+    func testDictionaryRelatedTableDecidesBetweenEqualScores() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        // First the character that is not in the common words
+        for (code, first, second) in [("yji4", "做", "作"), ("fu4", "企", "氣"), ("ap6", "門", "們"), ("g4", "市", "是")] {
+            try withRawDB { raw in
+                try raw.execute(sql: "DELETE FROM phonetic WHERE code = ? AND word IN (?, ?)", arguments: [code, first, second])
+                for word in [first, second] {
+                    try raw.execute(sql: "INSERT INTO phonetic (code, code3r, word, score, basescore) VALUES (?, ?, ?, 0, 200000)",
+                                    arguments: [code, String(code.dropLast()), word])
+                }
+            }
+        }
+        func type(_ input: String) -> [Mapping] {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for end in 1...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+            return list
+        }
+        for (input, phrase) in [("ej/ yji4", "工作"), ("wu0 fu4", "天氣"), ("ji3ap6", "我們"), ("w8 ap6", "他們"), ("204g4", "但是"),
+                                ("ru.4g4", "就是"), ("ej/yji", "工作"), ("jiap", "我們"), ("ej/ yji4g4", "工作市")] {
+            let list = type(input)
+            XCTAssertEqual(list.dropFirst().first?.word, phrase, input)
+            XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list), 1, "\(input) is highlighted")
+        }
+        for (input, phrase) in [("ej/ ap6", "工門"), ("wu0 ap6", "天門"), ("ej/ g4", "工市")] {
+            XCTAssertEqual(type(input).dropFirst().first?.word, phrase, "no pair is known, \(input)")
+        }
+        for (picked, phrase) in [("做", "工做"), ("作", "工作")] {
+            try withRawDB { try $0.execute(sql: "UPDATE phonetic SET score = 1 WHERE word = ?", arguments: [picked]) }
+            XCTAssertEqual(type("ej/ yji4").dropFirst().first?.word, phrase, "\(picked) was picked")
+        }
+    }
+
+    /// What the related table finds for an unfinished syllable says nothing about the finished one. After ㄍㄨㄥ ㄗㄨ it knows
+    /// 共組, but the next keys give 工做 again. So the result does not depend on the keys that were searched before.
+    func testDictionaryTieDoesNotDependOnEarlierKeys() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        try withRawDB { try $0.execute(sql: "UPDATE phonetic SET score = 1 WHERE word = '做'") }
+        func first(_ searches: [String]) -> String? {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for keys in searches { list = ss.getMappingByCode(keys) }
+            return list.dropFirst().first?.word
+        }
+        // The syllables of each input. No pair is known, so the first character is the first one of the table.
+        for (start, end, phrase) in [("ej/ ", "yji4", "工做"), ("ej/ ", "rm4", "工據"), ("u ", "m04", "一原"),
+                                     ("g/ ", "up ", "生因"), ("g4", "ru04", "是間"), ("g4", "g6", "是時")] {
+            let keys = start + end
+            XCTAssertEqual(first((1...keys.count).map { String(keys.prefix($0)) }), phrase, "\(keys) key by key")
+            XCTAssertEqual(first([start, keys]), phrase, "\(keys) syllable by syllable")
+            if start.hasSuffix(" ") { XCTAssertEqual(first([keys]), phrase, "\(keys) at once") }
+        }
+    }
+
     /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
     func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
         let (db, ss) = try dictionaryServer()
