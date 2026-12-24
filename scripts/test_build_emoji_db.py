@@ -252,8 +252,9 @@ class BuildEmojiDbTests(unittest.TestCase):
 
 
 REPOSITORY = SCRIPT_PATH.parent.parent
+# Without the names, which come last in tags_tw. char(57344) is their mark.
 OLD_ROWS = """SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
-    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data
+    ||'|'||tags_en||'|'||substr(tags_tw, 1, instr(tags_tw||'|'||char(57344), '|'||char(57344)) - 1)||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data
     WHERE instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0 ORDER BY sort_order"""
 
 
@@ -285,6 +286,39 @@ class VariationSelectorTests(unittest.TestCase):
         self.assertEqual([], builder.build_rows(builder.parse_emoji_test(order), {}, {}))
 
 
+class NamesTests(unittest.TestCase):
+    """More names of an emoji. Each one counts only as the complete word."""
+
+    def test_names_come_after_the_tags_with_the_mark_and_without_single_characters(self):
+        builder = load_builder()
+        row = {"value": "🇰🇷", "cp": "1F1F0,1F1F7", "group_name": "Flags", "subgroup": "country-flag", "sort_order": 1,
+               "name_en": "flag: South Korea", "name_tw": "南韓國旗", "tags_en": ["flag"], "tags_tw": ["南韓"], "version": 0.6}
+        builder.add_names([row], builder.parse_names("# comment\n\n韓國\t🇰🇷\n大韓民國, 🇰🇷 # another one\n"))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "emoji.db"
+            builder.write_database(path, [row], "17.0-2", "2026-05-09T00:00:00Z")
+            with sqlite3.connect(path) as db:
+                self.assertEqual([("南韓|南|韓|\ue000韓國|\ue000大韓民國",)], db.execute("SELECT tags_tw FROM emoji_data").fetchall())
+
+    def test_names_have_the_characters_of_the_search(self):
+        self.assertEqual({"台灣": "🇹🇼", "秘魯": "🇵🇪"}, load_builder().parse_names("臺灣 🇹🇼\n祕魯 🇵🇪"))
+
+    def test_wrong_names_stop_the_build(self):
+        builder = load_builder()
+        for text in ("韓國", "韓國 🇰🇷 🇰🇵", "韓 🇰🇷", "Korea 🇰🇷", "韓國 🇰🇷\n韓國 🇰🇵", "台灣 🇹🇼\n臺灣 🇹🇼"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "of the names"):
+                builder.parse_names(text)
+        with self.assertRaisesRegex(ValueError, "韓國"):
+            builder.add_names([{"value": "🇯🇵"}], {"韓國": "🇰🇷"})
+
+    def test_apps_look_for_the_same_mark_and_characters(self):
+        for source, mark in (("LimeStudio/app/src/main/java/org/limeime/limedb/LimeDB.java", '"\\uE000"'),
+                             ("LimeIME-iOS/Shared/Database/LimeDB.swift", '"\\u{E000}"')):
+            text = (REPOSITORY / source).read_text(encoding="utf-8")
+            self.assertEqual([mark], re.findall(r"EMOJI_NAME_MARK = (.*?);?\n", text), source)
+        self.assertEqual("\ue000", load_builder().NAME_MARK)
+
+
 class ShippedFileTests(unittest.TestCase):
     """The file in both apps."""
 
@@ -299,6 +333,20 @@ class ShippedFileTests(unittest.TestCase):
             "SELECT COUNT(*), COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"))
         self.assertEqual({"❤️": "愛心", "☀️": "太陽", "✈️": "飛機"}, dict(self.query(
             "SELECT value, name_tw FROM emoji_data WHERE value IN ('❤️', '☀️', '✈️')")))
+
+    def test_the_search_may_change_the_typed_characters(self):
+        """The apps look for 台 and 秘 if somebody types 臺 and 祕. An emoji with 臺 or 祕 would never be found."""
+        self.assertEqual([], self.query("SELECT value FROM emoji_data WHERE name_tw||tags_tw LIKE '%臺%' OR name_tw||tags_tw LIKE '%祕%'"))
+
+    def test_file_has_the_names_of_the_list(self):
+        """Somebody who changes the list must also build the file."""
+        builder = load_builder()
+        names = builder.parse_names((REPOSITORY / "scripts/emoji_names.txt").read_text(encoding="utf-8-sig"))
+        self.assertTrue(names)
+        found = {}
+        for value, tags in self.query("SELECT value, tags_tw FROM emoji_data"):
+            found.update((tag[1:], value) for tag in tags.split("|") if tag.startswith(builder.NAME_MARK))
+        self.assertEqual(names, found)
 
     def test_rows_of_lime_6_1_38_are_unchanged(self):
         rows = [row[0] for row in self.query(OLD_ROWS)]
