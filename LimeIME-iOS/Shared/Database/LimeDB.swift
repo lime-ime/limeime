@@ -1811,6 +1811,8 @@ final class LimeDB {
     // MARK: - Related Phrases
 
     /// Returns related Mapping objects (for SearchServer). Throws version.
+    /// A word that follows both the full word and its last character is listed once, in its first place. That is the
+    /// pair of the full word.
     func getRelatedMappings(parentWord: String, limit: Int = 10) throws -> [Mapping] {
         try dbQueue.read { db in
             let hasMultipleCharacters = parentWord.unicodeScalars.count > 1
@@ -1822,23 +1824,22 @@ final class LimeDB {
                 SELECT pword, cword, COALESCE(score,0) AS score, COALESCE(basescore,0) AS basescore,
                        length(pword) AS parent_length
                 FROM related WHERE \(predicate) AND cword IS NOT NULL
-                ORDER BY parent_length DESC, score DESC, basescore DESC LIMIT ?
+                ORDER BY parent_length DESC, score DESC, basescore DESC
             """
-            let rows: [Row]
-            if hasMultipleCharacters {
-                let fallbackParent = String(parentWord.unicodeScalars.last!)
-                rows = try Row.fetchAll(db, sql: sql,
-                                        arguments: [parentWord, fallbackParent, limit])
-            } else {
-                rows = try Row.fetchAll(db, sql: sql, arguments: [parentWord, limit])
+            var parents = [parentWord]
+            if hasMultipleCharacters { parents.append(String(parentWord.unicodeScalars.last!)) }
+            let rows = try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(parents))
+            var words = Set<String>(), result: [Mapping] = []
+            // The limit counts different words, so it is not in the query.
+            while result.count < limit, let row = try rows.next() {
+                guard let word = row.optString("cword"), !word.isEmpty, words.insert(word).inserted else { continue }
+                result.append(Mapping(id: 0, code: "", word: word,
+                                      score: (row.optInt("score") ?? 0),
+                                      baseScore: (row.optInt("basescore") ?? 0),
+                                      recordType: Mapping.RecordType.relatedPhrase,
+                                      pword: (row.optString("pword") ?? parentWord)))
             }
-            return rows.map { row in
-                Mapping(id: 0, code: "", word: (row.optString("cword") ?? ""),
-                        score: (row.optInt("score") ?? 0),
-                        baseScore: (row.optInt("basescore") ?? 0),
-                        recordType: Mapping.RecordType.relatedPhrase,
-                        pword: (row.optString("pword") ?? parentWord))
-            }
+            return result
         }
     }
 

@@ -2266,6 +2266,40 @@ final class LimeDBTest: XCTestCase {
                           "full-word relation must remain ahead of scalar fallback")
     }
 
+    /// After 有些 the list had 人 twice: from 有些 and from 些.
+    func testRelatedWordIsListedOnceWithTheFullWord() throws {
+        let db = try makeLimeDB()
+        let full = "龘䶑", last = "䶑"
+        func add(_ pword: String, _ cword: String, _ score: Int, _ basescore: Int) {
+            XCTAssertGreaterThan(db.addRecord(LIME.DB_TABLE_RELATED, [
+                "pword": pword, "cword": cword, "score": score, "basescore": basescore
+            ]), 0)
+        }
+        func pairs(_ related: [Mapping]) -> [String] { related.map { "\($0.pword ?? "")|\($0.word)" } }
+        // Without the cache of an older list.
+        func list(_ word: String, all: Bool = true) -> [Mapping] {
+            SearchServer(db: db).getRelatedByWord(word, getAllRecords: all)
+        }
+        for i in 0..<10 { add(full, "詞\(i)", 0, 100 - i) }
+        for i in 5..<25 { add(last, "詞\(i)", 50, 100 - i) }
+        add(last, "詞20", 0, 1) // The default table of LIME 6.1.38 has some pairs twice.
+        var expected = (0..<25).map { ($0 < 10 ? full : last) + "|詞\($0)" }
+
+        XCTAssertEqual(pairs(list(full)), expected)
+        let firstPage = list(full, all: false)
+        XCTAssertEqual(firstPage.last?.isHasMoreMarkRecord, true)
+        XCTAssertEqual(pairs(firstPage.dropLast()), Array(expected.prefix(15)), "still 15 words")
+        XCTAssertEqual(list(last).count, 20)
+
+        // Learning raises the pair that is shown. If the user deletes this pair, the word stays once, from the last character.
+        db.addOrUpdateRelatedPhraseRecord(full, "詞5")
+        XCTAssertEqual(pairs(list(full)).first, full + "|詞5")
+        XCTAssertEqual(db.deleteRecord(LIME.DB_TABLE_RELATED, "pword = ? AND cword = ?", [full, "詞5"]), 1)
+        expected.remove(at: 5)
+        expected.insert(last + "|詞5", at: 9)
+        XCTAssertEqual(pairs(list(full)), expected)
+    }
+
     func testLimeDBLoadRelatedEdgeCases() throws {
         let db = try makeLimeDB()
         XCTAssertNotNil(db.getRelated(nil, 10, 0))
