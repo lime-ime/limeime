@@ -2584,6 +2584,24 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller.hotReverseLookup(for: im), "array30")   // hot still wins
     }
 
+    /// The settings page shows 智慧組詞 as on until the user touches the switch. The keyboard must do the same.
+    func testKeyboardReadsMissingSmartInputAsTheSettingsPage() throws {
+        let stored = try XCTUnwrap(UserDefaults(suiteName: LIMEPreferenceManager.suiteName))
+        let key = "smart_chinese_input", saved = stored.object(forKey: key)
+        defer { stored.set(saved, forKey: key) }
+        let searchServer = SearchServer(db: SpyLimeDB())
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(imkeys: "", limeendkey: "", composing: "",
+                                                    candidateBar: CandidateBarView(), searchServer: searchServer)
+        for (value, expected) in [(nil, true), (false, false), (true, true)] as [(Bool?, Bool)] {
+            stored.removeObject(forKey: key)
+            if let value { stored.set(value, forKey: key) }
+            controller._testLoadSettings()
+            XCTAssertEqual(searchServer.smartChineseInput, expected, "stored: \(String(describing: value))")
+            XCTAssertEqual(LIMEPreferenceManager(defaults: stored).smartChineseInput, expected)
+        }
+    }
+
     func testETEN41LayoutPickerAndPhoneticTypeUseSameRemap() {
         for value in ["phoneticet41", "et_41"] {
             let type = KeyboardViewController.phoneticPreferenceType(value)
