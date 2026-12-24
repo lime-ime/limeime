@@ -74,6 +74,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -405,12 +406,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private final static String EZ_KEY = "',-./0123456789;=abcdefghijklmnopqrstuvwxyz[\\`";
     private final static String EZ_CHAR = "⺃|⼃|儿|㇏|⼛|鳥|⼁|車|糸|言|貝|雨|⼧|八|耳|寸|母|日|月|金|木|水|火|土|竹|戈|十|大|中|一|弓|人|心|手|口|尸|廾|山|女|田|乂|⼂|辶|⼕|的|厂";
 
-    private final HashMap<String, HashMap<String, String>> keysDefMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysReMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysDualMap = new HashMap<>();
+    // The candidate search, the cache and the screen use these at the same time. A map inside never changes after its put.
+    private final Map<String, HashMap<String, String>> keysDefMap = new ConcurrentHashMap<>();
+    private final Map<String, HashMap<String, String>> keysReMap = new ConcurrentHashMap<>();
+    private final Map<String, HashMap<String, String>> keysDualMap = new ConcurrentHashMap<>();
 
-    private String lastCode = "";
-    private String lastValidDualCodeList = "";
+    private volatile String lastCode = "";
+    private volatile String lastValidDualCodeList = "";
 
     private File filename = null;
     private String tableName = "custom";
@@ -1748,6 +1750,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "keyToKeyName():keyTable:" + keyTable);
 
+        // Read only once: a search on another thread can change it in between.
+        String dualCodes = null;
         if (composingText) {// building composing text and get dual mapped codes		
 
             if (!code.equals(lastCode)) {
@@ -1755,8 +1759,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //preProcessingForExtraQueryConditions(preProcessingRemappingCode(code));
                 getMappingByCode(code, false, false);
             }
-            //String dualCodeList = lastValidDualCodeList;
-            if (lastValidDualCodeList != null) {
+            dualCodes = lastValidDualCodeList;
+            if (dualCodes != null) {
                 if (DEBUG)
                     Log.i(TAG, "keyToKeyName():lastValidDualCodeList:" + lastValidDualCodeList +
                             " table:" + table + " tableName:" + tableName);
@@ -1916,9 +1920,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
 
                 keyMap.put("|", "|"); //put the seperator for multi-code display
-                keysDefMap.put(keyTable, keyMap);
+                // The final map comes first: another thread that finds the other one needs both.
                 if (finalKeyMap != null)
                     keysDefMap.put("final_" + keyTable, finalKeyMap);
+                keysDefMap.put(keyTable, keyMap);
             }
 
         }
@@ -1933,8 +1938,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         } else {
             if (composingText &&
-                    (lastValidDualCodeList != null)) //Jeremy '11,10,6 bug fixed on rmapping returning orignal code.
-                code = lastValidDualCodeList;
+                    (dualCodes != null)) //Jeremy '11,10,6 bug fixed on rmapping returning orignal code.
+                code = dualCodes;
             if (DEBUG)
                 Log.i(TAG, "keyToKeyName():lastValidDualCodeList=" + lastValidDualCodeList);
 
@@ -2660,9 +2665,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         if (finalReMap != null)
                             finalReMap.put(keyString.substring(i, i + 1), finalKeyRemapString.substring(i, i + 1));
                     }
-                    keysReMap.put(remaptable, reMap);
                     if (finalReMap != null)
                         keysReMap.put("final_" + remaptable, finalReMap);
+                    keysReMap.put(remaptable, reMap);
                 }
             }
 
