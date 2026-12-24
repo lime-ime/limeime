@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/337
-- State: **seen on a simulator after our own tests; repaired and tested on the simulator; the repair comes in the same pull request as this line. Not in a release yet**
+- State: **seen on a simulator after our own tests; repaired with pull request #339 and tested on the simulator. The repair is also in pull request #349, not merged and not in a release yet**
 - Classification: wrong or old data in the keyboard, found in a picture test of another repair
 - Affected release: LIME 6.1.38 by reading its code; the state itself was seen on the code before the pull request with the repair of #306
 - Platforms: iOS
@@ -70,7 +70,7 @@ The gate for pull requests runs all tests of `DataSafetyTest`. The last test is 
 - [x] Syntax of the three changed files, and the check for tests that cannot fail.
 - [x] The new query on a copy of the seen state: it finds only the words that the app does not have, in 0.03 seconds for 14,000 words.
 - [x] The five tests: all fail on the code before the repair (788ef451), all pass with it.
-- [x] The complete iOS test set: 1,344 passed, 0 failed, 5 skipped.
+- [x] The complete iOS test set: 1,344 passed, 0 failed, 5 skipped. In the state of #349: 1,413 passed, 0 failed, 5 skipped.
 - [x] The real app and keyboard on the iOS 18.1 simulator, with the state made by code: the keyboard remembers number 8 of one table, and the app has no number for it. Without the repair, 注音 is imported and the keyboard has 0 of its rows, `su3` gives no word, and the error is the one from above. After an update to the repair, without a new import, all 34,754 rows arrive and `su3` gives 你.
 - [ ] The way of a user in the real app 6.1.38.
 - [ ] A phone that was restored from iCloud or from a computer. This needs a real phone.
