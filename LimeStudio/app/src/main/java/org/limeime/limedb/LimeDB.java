@@ -3511,6 +3511,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * <p>If pword length > 1, it searches for phrases matching both the full
      * word and the last character, sorted by word length (longer first).
+     * A word that follows both is listed once, in its first place. That is the pair of the full word.
      * 
      * <p>Results are sorted by userscore and basescore descending, and limited
      * based on the getAllRecords parameter.
@@ -3538,9 +3539,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //Jeremy '12,12,21 Add limitClause to limit candidates in only 1 page first.
                 //					to do 2 stage query.
                 //Jeremy '14,12,38 Add query on word length > 1 to include last character into query
-                String limitClause;
-
-                limitClause = (getAllRecords) ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT;
+                // The limit counts different words, so it is not in the query.
+                int limit = Integer.parseInt(getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
 
                 int pwordCodePointLength = pword.codePointCount(0, pword.length());
                 if (pwordCodePointLength > 1) {
@@ -3550,13 +3550,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String selectString =
                             "SELECT " + FIELD_ID + ", " + FIELD_DIC_pword + ", " + FIELD_DIC_cword + ", "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + ", " + LIME.DB_RELATED_COLUMN_USERSCORE
-                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where "
-                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?"
+                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where ("
+                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?)"
                                     + " and " + FIELD_DIC_cword + " is not null"
                                     + " order by len desc, " + LIME.DB_RELATED_COLUMN_USERSCORE + " desc, "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + " desc ";
-
-                    selectString = selectString + " limit " + limitClause;
 
                     if (DEBUG)
                         Log.i(TAG, "getRelatedPhrase() selectString = " + selectString);
@@ -3575,31 +3573,32 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     cursor = db.query(LIME.DB_TABLE_RELATED, null,
                             FIELD_DIC_pword + " = ? and " + FIELD_DIC_cword + " is not null ",
                             new String[]{pword}, null, null, LIME.DB_RELATED_COLUMN_USERSCORE + " DESC, "
-                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC", limitClause);
+                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC");
                 }
                 if (cursor != null) {
 
                     if (cursor.moveToFirst()) {
 
-                        int rsize = 0;
+                        Set<String> words = new HashSet<>();
                         do {
+                            String word = getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD);
+                            if (word == null || word.isEmpty() || !words.add(word)) continue;
                             Mapping munit = new Mapping();
 
                             munit.setId(getCursorString(cursor, LIME.DB_RELATED_COLUMN_ID));
                             munit.setPword(getCursorString(cursor, LIME.DB_RELATED_COLUMN_PWORD));
-                            munit.setWord(getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD));
+                            munit.setWord(word);
                             munit.setScore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_USERSCORE));
                             munit.setBasescore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_BASESCORE));
                             munit.setCode("");  munit.setRelatedPhraseRecord();
                             result.add(munit);
-                            rsize++;
-                        } while (cursor.moveToNext());
+                        } while (words.size() < limit && cursor.moveToNext());
                         Mapping temp = new Mapping();
                         temp.setCode("has_more_records");
                         temp.setWord("...");
                         temp.setHasMoreRecordsMarkRecord();
 
-                        if ((!getAllRecords && rsize == Integer.parseInt(INITIAL_RESULT_LIMIT)))
+                        if (!getAllRecords && words.size() == limit)
                             result.add(temp);
                     }
                     cursor.close();

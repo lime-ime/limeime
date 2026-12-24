@@ -1336,6 +1336,55 @@ public class LimeDBTest {
         }
     }
 
+    /** After 有些 the list had 人 twice: from 有些 and from 些. */
+    @Test(timeout = 5000)
+    public void relatedWordIsListedOnceWithTheFullWord() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        String full = "龘䶑", last = "䶑";
+        String ours = "pword IN (?, ?)";
+        limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        try {
+            for (int i = 0; i < 10; i++) addRelated(limeDB, full, "詞" + i, 0, 100 - i);
+            for (int i = 5; i < 25; i++) addRelated(limeDB, last, "詞" + i, 50, 100 - i);
+            addRelated(limeDB, last, "詞20", 0, 1); // The default table of LIME 6.1.38 has some pairs twice.
+            addRelated(limeDB, full, null, 9, 0);
+            List<String> expected = new ArrayList<>();
+            for (int i = 0; i < 25; i++) expected.add((i < 10 ? full : last) + "|詞" + i);
+
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+            List<Mapping> firstPage = limeDB.getRelatedPhrase(full, false);
+            assertTrue(firstPage.remove(firstPage.size() - 1).isHasMoreRecordsMarkRecord());
+            assertEquals("still 15 words", expected.subList(0, 15), relatedPairs(firstPage));
+            assertEquals(20, limeDB.getRelatedPhrase(last, true).size());
+
+            // A pick raises the pair that is shown. If the user deletes this pair, the word stays once, from the last character.
+            limeDB.addScore(limeDB.getRelatedPhrase(full, true).get(5));
+            assertEquals(full + "|詞5", relatedPairs(limeDB.getRelatedPhrase(full, true)).get(0));
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, "pword = ? AND cword = ?", new String[]{full, "詞5"});
+            expected.remove(5);
+            expected.add(9, last + "|詞5");
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+        } finally {
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        }
+    }
+
+    private static void addRelated(LimeDB limeDB, String pword, String cword, int score, int basescore) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("pword", pword);
+        values.put("cword", cword);
+        values.put("score", score);
+        values.put("basescore", basescore);
+        assertTrue(limeDB.addRecord(LIME.DB_TABLE_RELATED, values) > 0);
+    }
+
+    private static List<String> relatedPairs(List<Mapping> related) {
+        List<String> pairs = new ArrayList<>();
+        for (Mapping m : related) pairs.add(m.getPword() + "|" + m.getWord());
+        return pairs;
+    }
+
     @Test
     public void testLimeDBCodeDualMapped() {
         // Test codeDualMapped flag

@@ -322,3 +322,7 @@ android-search DataSafetyTest/phonetic_importedTableGetsTheLayoutOfTheChosenType
 android-search DataSafetyTest/phonetic_layoutThatATableNamesOnPurposeStays
 ios-unit DataSafetyTest/testImportedPhoneticTableGetsTheLayoutOfTheChosenType
 ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays
+
+# Not LD/QP: a word that follows both the picked word and its last character is listed once
+android-search LimeDBTest/relatedWordIsListedOnceWithTheFullWord
+ios-unit LimeDBTest/testRelatedWordIsListedOnceWithTheFullWord
