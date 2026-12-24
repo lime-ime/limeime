@@ -31,12 +31,12 @@ final class SearchServer {
 
     private let dbProvider: () -> any LimeDBProtocol
     private var db: any LimeDBProtocol { dbProvider() }
-    private var currentTableName: String = ""
+    @Locked private var currentTableName: String = ""
 
     // MARK: - IM Capability Flags (spec §13 setTableName)
     private(set) var hasNumberMapping: Bool = false
     private(set) var hasSymbolMapping: Bool = false
-    private var cachedSelkey: String = "1234567890"
+    @Locked private var cachedSelkey: String = "1234567890"
 
     // MARK: - Sort preference (spec §15 sortSuggestions)
     /// When true, candidates are ordered by (score + basescore) DESC (default DB behaviour).
@@ -1285,11 +1285,11 @@ final class SearchServer {
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
-        cacheLock.unlock()
         coderemap.removeAll()
         englishCache.removeAll()
-        clearEmojiCaches()
         keynameCache.removeAll()
+        cacheLock.unlock()
+        clearEmojiCaches()
         suggestionLock.lock()
         clearRunTimeSuggestion(abandonSuggestion: false)
         lastCode = ""
@@ -1311,11 +1311,11 @@ final class SearchServer {
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
-        cacheLock.unlock()
         englishCache.removeAll()
-        clearEmojiCaches()
         keynameCache.removeAll()
         coderemap.removeAll()
+        cacheLock.unlock()
+        clearEmojiCaches()
         suggestionLock.lock()
         clearRunTimeSuggestion(abandonSuggestion: false)
         lastCode = ""
