@@ -42,7 +42,7 @@ Both platforms use the same rule, in the same transaction as the import:
 
 The tests of an import compared the words, the scores and the name of the table. No test imported a 注音 table while 許氏 or 倚天 was chosen, and no test compared the layout with the type.
 
-## Regression tests now
+## Regression tests
 
 All are in `DataSafetyTest` and also by name in the list of required tests.
 
@@ -53,13 +53,16 @@ All are in `DataSafetyTest` and also by name in the list of required tests.
 | `testImportedPhoneticTableGetsTheLayoutOfTheChosenType` | iOS | red for every type of 許氏 and 倚天, with `phonetic` instead of the right layout |
 | `testLayoutThatAPhoneticTableNamesOnPurposeStays` | iOS | red: the same as on Android, for four of the pairs |
 
-## Verification done and still open
+## Results
 
-- [x] All four tests are red on the old code and green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- All four tests are red on the old code and green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] Remove 注音 and download it again by hand, before and after the repair.
 - [ ] Merge and release.

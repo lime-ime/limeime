@@ -45,7 +45,7 @@ The message is 沒有產生完整的備份檔。請選擇新的檔名或其他�
 - The older test of `backupDatabase(uri)` in `DBServerTest` accepts every result: it catches the errors and ends with `assertTrue(..., true)`.
 - The other backup tests write into a new file. No test used a file that already had content.
 
-## Regression tests now
+## Regression tests
 
 All are in `DataSafetyTest` (Android), and the gate requires the class. The tests have their own storage app, which can refuse "wt", ignore the "t", have no size, or break while LIME writes.
 
@@ -55,14 +55,17 @@ All are in `DataSafetyTest` (Android), and the gate requires the class. The test
 | `backup_thatCouldDamageTheOldFileIsRefused` | red: LIME reported no error. The first version of this test had a storage that could not damage anything, so its red result was only another message. It was made stronger and run again |
 | `backup_thatFailsNeverSaysThatItIsComplete` | red: the message was another one. With the check of the message left out for one run, it was red because the incomplete file was still there |
 
-## Verification done and still open
+## Results
 
-- [x] The old code in the app: the backup says 備份完成 and the restore refuses the file (pictures).
-- [x] All three tests are red on the old code and green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The old code in the app: the backup says 備份完成 and the restore refuses the file (pictures).
+- All three tests are red on the old code and green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] The same steps by hand with the repair, and a storage app of a cloud service.
 - [ ] Merge and release.

@@ -50,7 +50,7 @@ Because this dialog did not open, nobody could see its other faults:
 - `processTextPlainCinIntent_doesNotCrash` in `IntentHandlerTest` shares a text, but the text is the path of a file, so it tested the wrong behaviour. It ends with `assertTrue(..., true)` and looks at no dialog and no table.
 - `ImportDialogTest` checks only that the class and its methods exist.
 
-## Regression tests now
+## Regression tests
 
 All are required by the gate. The first four and the sixth are in `DataSafetyTest`, the fifth is in `IntentHandlerTest`.
 
@@ -65,14 +65,17 @@ All are required by the gate. The first four and the sixth are in `DataSafetyTes
 | `sharedFile_isNotOfferedAsAWord` | red: a dialog opens for a shared file | not run |
 | `add_saysIfOnlyAnotherCodeHasTheWord` | red: LIME says that the word was added | not run |
 
-## Verification done and still open
+## Results
 
-- [x] The old code in the app: the wrong dialog and the error (pictures).
-- [x] All six tests are red on the old code and green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The old code in the app: the wrong dialog and the error (pictures).
+- All six tests are red on the old code and green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] The loss of a table in 6.1.38 was only read.
 - [ ] The same steps by hand with the repair.

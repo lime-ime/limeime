@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/359
-- State: **confirmed defect; repaired in pull request 349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
 - Repair: commit `a02a04a2`, which also repairs the other layout faults of #360 and #361
 - Classification: keys missing in the layout files
 - Affected release: LIME 6.1.38
@@ -11,7 +11,11 @@
 - Related: #137 (position of ㄘ on 倚天 41, closed) is a request about the order of the keys, not this fault.
 - Last reconciled: 2026-12-24
 
-## Reproduction
+## Problem statement
+
+倚天 41 has 41 symbols, each on its own key. On an iPad the key of ㄘ was missing, and on every iPad below 12.9 inches the key of ㄦ too. So characters with these symbols could not be typed with the right code.
+
+## Reproduction and evidence
 
 On an iPad, choose 倚天 41 鍵 as 鍵盤類型 of 注音 and look for ㄘ at the right of ㄗ, and for ㄦ at the right of ㄥ.
 
@@ -75,11 +79,18 @@ The native tests are in the gate list, and `database-integrity.yml` runs the scr
 |---|---|
 | `scripts/test_layout_roots.py` with the old key files (parent of `a02a04a2`) | fails with 40 missing keys in all: 12 of 倚天 41, 4 of 輕鬆, 24 of 華象 |
 | The same script with the repaired files | passes |
-| Complete unit tests of pull request 349, Android 15 emulator and iPhone simulator with iOS 18.1 | no failure, as the pull request states |
 
 The 12 missing keys are ㄘ in two files and ㄦ in one, for each of the four tables.
 
+- On the old code `testPhoneticLayoutsHaveAKeyForEverySymbol` and `testShiftedET41LayoutsKeepTheSymbolKeys` are red. `phoneticLayoutsHaveAKeyForEverySymbol` is green there, because Android had no fault. All are green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. LIME 6.1.38 itself was not run.
+
 ## Still open
 
+- [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] Type the keys on a real large iPad and a small one.
 - [ ] Merge and release.

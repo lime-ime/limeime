@@ -45,7 +45,7 @@ Both platforms use the same rule (`PhoneticKeyboardType` on Android, `ManageImCo
 - The tests of `setIMKeyboard` compared only the stored layout.
 - On iOS, the only test that names `KeyboardPickerView` reads its source text and not what it stores.
 
-## Regression tests now
+## Regression tests
 
 All are in the list of required tests.
 
@@ -58,14 +58,17 @@ All are in the list of required tests.
 | `ManageImControllerTest/testLayoutNeverChangesHowPhoneticKeysAreRead`, `.../testPickedLayoutStoresThePhoneticType` | iOS | red, with the old rule put into the new function |
 | `ManageImControllerTest/testPickedLayoutIsShown` | iOS | green, a control |
 
-## Verification done and still open
+## Results
 
-- [x] The old code in the app on the iPhone simulator: the symbols of 標準 for the keys of 許氏 (picture).
-- [x] The tests are red on the old code, except the control and the tests of the new class, and all are green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The old code in the app on the iPhone simulator: the symbols of 標準 for the keys of 許氏 (picture).
+- The tests are red on the old code, except the control and the tests of the new class, and all are green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] The steps by hand on Android, and on an iPad.
 - [ ] Merge and release.
