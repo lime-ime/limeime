@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/364
-- State: **confirmed by running the shared iOS code as a Mac program, and then on a simulator; repaired in pull request #367, not merged and not in a release yet**
+- State: **confirmed by running the shared iOS code as a Mac program, and then on a simulator; repaired in pull request #367, which is merged; not in a release yet**
 - Repair: commit `298d1c3a`
 - Classification: missing learning, and wrong entries among the related words. No data of the user is lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.

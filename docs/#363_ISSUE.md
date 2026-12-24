@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/363
-- State: **confirmed by reading the code and by running the query on the released table; repaired in pull request #367, not merged and not in a release yet**
+- State: **confirmed by reading the code and by running the query on the released table; repaired in pull request #367, which is merged; not in a release yet**
 - Repair: commit `b41391b7`
 - Classification: display error. No data of the user is lost.
 - Affected release: LIME 6.1.38. Older releases were not checked.
