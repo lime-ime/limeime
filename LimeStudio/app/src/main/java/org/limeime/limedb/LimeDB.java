@@ -126,6 +126,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private final static int DATABASE_VERSION = 105;
     /** The version row of emoji.db (DATA_VERSION in scripts/build_emoji_db.py). Only another text brings a new file into lime.db. */
     public final static String EMOJI_DATA_VERSION = "17.0-2";
+    /** emoji.db has it before each name that counts only as the complete word (NAME_MARK in scripts/build_emoji_db.py). */
+    private final static String EMOJI_NAME_MARK = "\uE000";
     // Scored English dictionary payload (docs/ENG_AUTO_COMPLETION.md). Self-versioned via
     // an im(code='dictionary', title='version') row — independent of DATABASE_VERSION.
     private final static String DICTIONARY_DATA_VERSION = "1.0";
@@ -6543,7 +6545,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             if (builder.length() > 0) {
                 builder.append(' ');
             }
-            builder.append(token).append('*');
+            // Two or more words must all match, and a list with OR has no place in that.
+            builder.append(tokens.size() == 1 ? wholeEmojiWord(token) : token + "*");
         }
         return builder.toString();
     }
@@ -6555,7 +6558,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             if (isSingleAsciiAlphabeticToken(token)) {
                 continue;
             }
-            appendEmojiQueryTerm(whole, token + "*");
+            appendEmojiQueryTerm(whole, wholeEmojiWord(token));
             String firstCjk = firstCjkCharacter(token);
             if (firstCjk != null && !firstCjk.equals(token)) {
                 appendEmojiQueryTerm(first, firstCjk + "*");
@@ -6571,6 +6574,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return queries;
     }
 
+    /**
+     * The words that begin with the token and, for a longer Chinese word, the names that are exactly the token: 韓國
+     * finds 🇰🇷, but 大 does not find it through 大韓民國.
+     */
+    private static String wholeEmojiWord(String token) {
+        String firstCjk = firstCjkCharacter(token);
+        boolean hasNames = firstCjk != null && !firstCjk.equals(token);
+        return hasNames ? token + "* OR " + EMOJI_NAME_MARK + token : token + "*";
+    }
+
+    /** The words of the input. emoji.db writes only 台 and 秘, so 臺 and 祕 become those. */
     private static List<String> sanitizedEmojiTokens(String input) {
         List<String> tokens = new ArrayList<>();
         String trimmed = input == null ? "" : input.trim();
@@ -6578,7 +6592,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             return tokens;
         }
         for (String rawPart : trimmed.split("\\s+")) {
-            String token = rawPart.replaceAll("[^\\p{L}\\p{N}_]+", "");
+            String token = rawPart.replaceAll("[^\\p{L}\\p{N}_]+", "").replace('臺', '台').replace('祕', '秘');
             if (token.isEmpty()) {
                 continue;
             }

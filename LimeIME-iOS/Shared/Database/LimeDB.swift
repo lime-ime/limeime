@@ -196,6 +196,8 @@ final class LimeDB {
     private static let CURRENT_DB_VERSION = DatabaseFile.currentVersion
     /// The version row of emoji.db (DATA_VERSION in scripts/build_emoji_db.py). Only another text brings a new file into lime.db.
     static let EMOJI_DATA_VERSION = "17.0-2"
+    /// emoji.db has it before each name that counts only as the complete word (NAME_MARK in scripts/build_emoji_db.py).
+    private static let EMOJI_NAME_MARK = "\u{E000}"
     private static let EMOJI_TABLE_DATA = "emoji_data"
     private static let EMOJI_TABLE_FTS = "emoji_fts"
     private static let EMOJI_TABLE_USER = "emoji_user"
@@ -3938,23 +3940,34 @@ final class LimeDB {
     }
 
     private static func buildEmojiPanelSearchQuery(_ input: String) -> String {
-        sanitizedEmojiTokens(input).map { "\($0)*" }.joined(separator: " ")
+        let tokens = sanitizedEmojiTokens(input)
+        // Two or more words must all match, and a list with OR has no place in that.
+        return tokens.count == 1 ? wholeEmojiWord(tokens[0]) : tokens.map { "\($0)*" }.joined(separator: " ")
     }
 
     /// The query for the whole word and, for a longer Chinese word, the one for its first character.
     private static func buildEmojiCandidateQueries(_ input: String) -> [String] {
         let tokens = sanitizedEmojiTokens(input).filter { !isSingleASCIIAlphabeticToken($0) }
         let firstCharacters = tokens.compactMap { token in firstCJKCharacter(token).flatMap { $0 == token ? nil : $0 } }
-        return [tokens, firstCharacters].filter { !$0.isEmpty }
-            .map { $0.map { "\($0)*" }.joined(separator: " OR ") }
+        return [tokens.map(wholeEmojiWord), firstCharacters.map { "\($0)*" }].filter { !$0.isEmpty }
+            .map { $0.joined(separator: " OR ") }
     }
 
+    /// The words that begin with the token and, for a longer Chinese word, the names that are exactly the token: 韓國
+    /// finds 🇰🇷, but 大 does not find it through 大韓民國.
+    private static func wholeEmojiWord(_ token: String) -> String {
+        guard let first = firstCJKCharacter(token), first != token else { return "\(token)*" }
+        return "\(token)* OR \(EMOJI_NAME_MARK)\(token)"
+    }
+
+    /// The words of the input. emoji.db writes only 台 and 秘, so 臺 and 祕 become those.
     private static func sanitizedEmojiTokens(_ input: String) -> [String] {
         input.split(whereSeparator: { $0.isWhitespace }).compactMap { part in
             let tokenScalars = part.unicodeScalars.filter {
                 CharacterSet.alphanumerics.contains($0) || $0.value == 95
             }
             let token = String(String.UnicodeScalarView(tokenScalars))
+                .replacingOccurrences(of: "臺", with: "台").replacingOccurrences(of: "祕", with: "秘")
             return token.isEmpty ? nil : token
         }
     }

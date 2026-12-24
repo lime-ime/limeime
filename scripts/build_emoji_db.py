@@ -30,6 +30,11 @@ EMOJI_DATA_COLUMNS = (
 # the emoji of Unicode 17.0. EMOJI_DATA_VERSION in LimeDB.java and LimeDB.swift must be the same text.
 DATA_VERSION = "17.0-2"
 
+# Written before each name of the names file. A name counts only as the complete word: 中 must not find 🇹🇼 through
+# 中華民國. LIME looks for this character and the typed word, without a star. Nobody can type it, because the search
+# drops everything but letters and digits. EMOJI_NAME_MARK in LimeDB.java and LimeDB.swift must be the same character.
+NAME_MARK = "\ue000"
+
 SKIN_TONES = {"1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"}
 
 EMOJI_TEST_RE = re.compile(
@@ -77,6 +82,38 @@ def normalize_tags(tags: list[str] | str, expand_cjk: bool = False) -> str:
     if expand_cjk:
         parts = expand_tw_tags(parts)
     return "|".join(parts)
+
+
+def same_character(text: str) -> str:
+    """emojibase writes only 台 and 秘. The emoji search of LIME changes the typed text in the same way."""
+    return text.replace("臺", "台").replace("祕", "秘")
+
+
+def parse_names(text: str) -> dict[str, str]:
+    """Each line has a name and its emoji, with a tab, spaces or a comma between them. # starts a comment."""
+    names = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        parts = [part for part in re.split(r"[\s,]+", line.partition("#")[0]) if part]
+        if not parts:
+            continue
+        if len(parts) != 2:
+            raise ValueError(f"line {number} of the names is not a name and an emoji: {line}")
+        name = same_character(parts[0])
+        if len(name) < 2 or not all(is_han_character(char) for char in name):
+            raise ValueError(f"line {number} of the names needs two or more Chinese characters: {line}")
+        if name in names:
+            raise ValueError(f"line {number} of the names has a name for the second time: {line}")
+        names[name] = parts[1]
+    return names
+
+
+def add_names(rows: list[dict[str, object]], names: dict[str, str]) -> None:
+    by_value = {row["value"]: row for row in rows}
+    unknown = sorted(name for name, value in names.items() if value not in by_value)
+    if unknown:
+        raise ValueError("no such emoji for the names: " + ", ".join(unknown))
+    for name, value in names.items():
+        by_value[value].setdefault("names", []).append(name)
 
 
 def codepoints_from_hexcode(hexcode: str) -> str:
@@ -223,6 +260,8 @@ def write_database(
             normalized = dict(row)
             normalized["tags_en"] = normalize_tags(row.get("tags_en", []))
             normalized["tags_tw"] = normalize_tags(row.get("tags_tw", []), expand_cjk=True)
+            # After the single characters: a name must not add its own.
+            normalized["tags_tw"] += "".join(f"|{NAME_MARK}{name}" for name in row.get("names", []))
             db.execute(
                 """
                 INSERT INTO emoji_data (
@@ -258,11 +297,14 @@ def build_from_files(
     emoji_version: str,
     build_timestamp: str,
     copy_targets: list[Path] | None = None,
+    names_path: Path | None = None,
 ) -> None:
     emoji_order = parse_emoji_test(emoji_test_path.read_text(encoding="utf-8-sig"))
     en_records = parse_emojibase_records(load_json(en_json_path))
     tw_records = parse_emojibase_records(load_json(tw_json_path))
     rows = build_rows(emoji_order, en_records, tw_records)
+    if names_path:
+        add_names(rows, parse_names(names_path.read_text(encoding="utf-8-sig")))
     write_database(output_path, rows, emoji_version, build_timestamp)
     for target in copy_targets or []:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -276,6 +318,7 @@ def main() -> int:
     parser.add_argument("--emoji-test", type=Path, required=True)
     parser.add_argument("--en-json", type=Path, required=True)
     parser.add_argument("--tw-json", type=Path, required=True)
+    parser.add_argument("--names", type=Path, required=True, help="More Chinese names: a name and its emoji in each line.")
     parser.add_argument(
         "--copy-to",
         type=Path,
@@ -292,6 +335,7 @@ def main() -> int:
         args.version,
         datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         args.copy_to,
+        args.names,
     )
     return 0
 

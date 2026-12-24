@@ -85,12 +85,13 @@ Two older tests expected the text of the old query. They now expect the two quer
 - [x] iOS, new code: all of `LimeTests` pass (5 skipped). On the old code the two new tests fail.
 - [x] The candidate bar compared before and after on both platforms, with the same steps.
 - [x] 2,650 words calculated with both kinds of search index, FTS4 of Android and FTS5 of iOS: the same results, and no emoji two times.
-- [ ] Build and tests after the merge with the branches of #322, #323 and #341. The runs above were before it.
-- [ ] `LDQPHostTest` on Android and `LDQPHostUITest` on iOS, which type in a real text field. They run in the gate on GitHub.
+- [x] Build and complete tests after the merge with the branches of #322, #323 and #341, at commit `48879497`, which also has the repair of #347. Android: 1,392 tests on the emulator and 63 on the computer, no failure. iOS: 1,358 of `LimeTests` pass, 5 are skipped, no failure.
+- [x] `LDQPHostTest` on Android, which types in a real text field: all 30 pass. They are a part of the 1,392.
+- [ ] `LDQPHostUITest` on iOS, the same on the iPhone. It runs in the gate on GitHub.
 - [ ] Merge and release.
 
 ## Known limits
 
 - If a word has eight or more emoji of its own, an emoji of the first character is not shown, even if it was used. This is so for 47 of the 2,250 words with two or three characters in the emoji file.
 - 日本 has nine emoji of its own, and 🇯🇵 is the ninth. The candidate bar does not show it before it was used. The panel does.
-- 國旗 finds no flag, and 臺灣 and 韓國 find nothing. The data does not have these words. That is a separate matter.
+- 國旗 finds no flag, because the data does not have this word. 臺灣 and 韓國 found nothing for the same reason; #347 repairs that.
