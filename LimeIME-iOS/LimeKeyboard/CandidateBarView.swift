@@ -924,8 +924,8 @@ final class CandidateBarView: UIView {
     private func applyHighlightStyle(button: CandidateButton, index: Int, mapping: Mapping) {
         let isSelected = (index == selectedIndex && selectedIndex >= 0)
         let isComposingCode = mapping.isComposingCodeRecord
-        // Theme 1 (Dark) overrides to an elevated gray pill for Android parity;
-        // all other themes (including Light) use the palette's own highlight colour.
+        // Themes 0 and 1 follow the system appearance, like the backdrop of the bar;
+        // the coloured themes use the palette's own highlight colour.
         let highlightColor: UIColor
         if theme == 0 || theme == 1 {
             highlightColor = systemUserInterfaceStyle == .dark

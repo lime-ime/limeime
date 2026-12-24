@@ -137,9 +137,10 @@ enum LayoutMetrics {
         // (smaller drags are treated as taps).
         static let pagingDragThreshold: CGFloat = 20
 
-        // Dark theme (theme 1) overrides the palette's candiHighlight with
-        // an elevated grey pill for Android parity.
-        static let darkThemePill = UIColor(white: 0.23, alpha: 1)
+        // Selection pill of themes 0 and 1 in the dark system appearance. The bar has no
+        // colour of its own: over a white page the system backdrop was #383838 on iOS 27.2
+        // and #696969 on iOS 18.1. System gray (#8E8E93) can be seen on both.
+        static let darkThemePill = KeyboardPalette.iosDark(.systemGray)
 
         // Subtle alphas applied on top of palette colours.
         static let composingCodeDimAlpha: CGFloat = 0.5
