@@ -2062,7 +2062,10 @@ final class DataSafetyTest: XCTestCase {
     /// Reads the file itself, so a lost lime.db cannot hide behind an open connection.
     private func strings(_ sql: String, in url: URL) throws -> [String] {
         guard FileManager.default.fileExists(atPath: url.path) else { return ["no file \(url.lastPathComponent)"] }
-        let queue = try DatabaseQueue(path: url.path)
+        // SQLite locks the file for a moment while LIME closes its last connection.
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(4)
+        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
         defer { try? queue.close() }
         return try queue.read { try String.fetchAll($0, sql: sql) }
     }
