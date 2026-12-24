@@ -1088,6 +1088,36 @@ public class DataSafetyTest {
         return rows("select cword || '|' || score from related where pword = '萊' and cword in ('加', '姆', '茵') order by cword");
     }
 
+    /** The table of LIME 6 can come before {@code lime.db} has it. A file import must know its numbers too. */
+    @Test
+    public void importOfRelatedKnowsTheNumbersOfEveryReleasedTable() throws Exception {
+        List<Integer> numbers = releasedNumbers("符\t合\t");
+        assertTrue("the old and the new table have another number", numbers.size() > 1);
+        int own = Collections.max(numbers) + 1;
+        numbers.add(own);
+
+        for (int number : numbers) {
+            putRelated("符", new Object[][]{{"合", number}});
+            importRelated(relatedDatabase("score integer, basescore integer",
+                    "insert into related (pword, cword, score, basescore) values ('甲', '乙', 0, 100)"));
+            assertEquals(number == own ? Collections.singletonList("" + own) : Collections.emptyList(),
+                    rows("select basescore from related where pword='符'"));
+        }
+        assertNoError();
+    }
+
+    private List<Integer> releasedNumbers(String pair) throws IOException {
+        List<Integer> numbers = new ArrayList<>();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.util.zip.GZIPInputStream(context.getResources().openRawResource(R.raw.related_released)),
+                java.nio.charset.StandardCharsets.UTF_8))) {
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (line.startsWith(pair)) numbers.add(Integer.parseInt(line.substring(pair.length())));
+            }
+        }
+        return numbers;
+    }
+
     @Test
     public void addedRelatedPair_neverLowersTheLearnedScore() {
         ManageImController manage = new ManageImController(new SearchServer(context));
@@ -1277,6 +1307,20 @@ public class DataSafetyTest {
         assertEquals("the same import again changes nothing", all, rows(
                 "select pword || char(9) || cword || char(9) || basescore from related"
                 + " where cword is not null order by 1"));
+    }
+
+    /** The list of released numbers has those of the new table too. They are no sign that the user changed a pair. */
+    @Test
+    public void defaultRelated_learnedPairOfTheNewTableGetsItsNumber() throws Exception {
+        List<Integer> numbers = releasedNumbers("符\t合規定\t");
+        assertEquals("only the new table has this pair", 1, numbers.size());
+        putRelated("符", new Object[][]{{"合規定", 0}, {"合", 6}});
+        setRelated("合規定", "score=2");
+
+        importDefaultRelated(new Object[][]{{"合規定", numbers.get(0)}, {"合", 900}});
+
+        assertEquals(Arrays.asList("合|0|900", "合規定|2|" + numbers.get(0)), rows("select cword || '|' || score"
+                + " || '|' || basescore from related where pword='符' order by score"));
     }
 
     private void assertNumbers(Object[][] before, Object[][] supplied, String... expected) throws Exception {

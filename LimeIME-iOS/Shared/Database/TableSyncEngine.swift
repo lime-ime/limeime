@@ -1389,6 +1389,17 @@ final class TableSyncEngine {
             INSERT OR REPLACE INTO \(tableName) (\(columnList))
             SELECT \(columnList) FROM \(quotedIdentifier(schema)).\(tableName)
             """)
+        guard table == "related" else { return }
+        // A backup comes from the keyboard, so this database must also say which supplied table it has.
+        let hasVersion = try tableExists("supplied_version", schema: schema, in: db)
+        let version = try hasVersion ? Int.fetchOne(db, sql: """
+            SELECT version FROM \(quotedIdentifier(schema)).supplied_version WHERE name = 'related'
+            """) : nil
+        if let version {
+            try LimeDB.setSuppliedRelatedVersion(version, db: db)
+        } else if try tableExists("supplied_version", in: db) {
+            try db.execute(sql: "DELETE FROM main.supplied_version WHERE name = 'related'")
+        }
     }
 
     private static func drop(_ table: String, in db: Database) throws {

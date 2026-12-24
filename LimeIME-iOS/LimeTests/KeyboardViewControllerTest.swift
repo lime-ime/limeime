@@ -1850,7 +1850,7 @@ final class KeyboardViewControllerTest: XCTestCase {
     }
 
     /// Whole codes, issues 50 and 96, and characters in a row. Space and Enter wrote the same before issue 235.
-    /// The average of 台灣人 and 陳承宏 is exactly 200, and the related table does not know them.
+    /// The average of 陳承宏 is exactly 200, and the related table does not know it.
     @MainActor
     private func checkChinese(endKey: Bool) throws {
         try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好|8"),
@@ -1860,12 +1860,31 @@ final class KeyboardViewControllerTest: XCTestCase {
         try checkGuess("array", [("lokjc", "我你", "我|kjc"), ("kq.jfup", "使用者", nil)], endKey: endKey)
         try checkGuess("dayi", [("lga", "好人", "好|a"), ("o1kxmg", "中文字", nil)], endKey: endKey)
         try checkGuess("ez", [("vbo", "好人", "好|o"), ("9d..7/", "陳承宏", nil)], endKey: endKey)
-        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("w96j0bp6", "臺灣人", "台|j0bp6"), ("56j4", nil, "直|j4")],
+        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("w96j0bp6", "台灣人", "台|j0bp6"), ("56j4", nil, "直|j4")],
                        endKey: endKey)
     }
 
     @MainActor
     func testChineseStaysWhereTheGuessWasRight() throws { try checkChinese(endKey: false) }
+
+    /// The related table has 台灣 136838 and 臺灣 24053 times, so 台灣人 comes first. With 臺 the user still gets 臺灣人.
+    @MainActor
+    func testTaiwanCanBeWrittenWithTheOtherCharacter() throws {
+        let (_, searchServer) = try shippedTable("phonetic")
+        let (controller, field) = typeKeys("w96j0bp6", searchServer, smart: true)
+        let shown = controller._testCandidates.map(\.word)
+        XCTAssertLessThanOrEqual(shown.firstIndex(of: "臺") ?? .max, 3, "\(shown.prefix(12))")
+        for (word, rest) in [("臺", "j0bp6"), ("灣", "bp6"), ("人", "")] {
+            let end = Date() + 5
+            while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == word },
+                                               "\(controller._testCandidates.prefix(12).map(\.word))"))
+            XCTAssertEqual(controller._testComposing, rest)
+        }
+        XCTAssertEqual(field.text, "臺灣人")
+    }
 
     @MainActor
     func testEndKeyWritesWhatSpaceWrites() throws { try checkChinese(endKey: true) }
