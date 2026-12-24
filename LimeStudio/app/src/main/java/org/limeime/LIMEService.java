@@ -804,7 +804,7 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInput()");
         super.onStartInputView(attribute, restarting);
-        initOnStartInput(attribute);
+        initOnStartInput(attribute, restarting);
 
         // Don't restore keyboard view here - only restore when user explicitly touches
         // the soft keyboard area (candidate view or InputView container)
@@ -827,7 +827,7 @@ public class LIMEService extends InputMethodService
         // Save hasPhysicalKeyPressed state before initOnStartInput()
         boolean savedHasPhysicalKeyPressed = hasPhysicalKeyPressed;
 
-        initOnStartInput(attribute);
+        initOnStartInput(attribute, restarting);
 
         // Restore composing text if it was set by a physical key press before InputView was shown
         if (savedComposing != null && savedHasPhysicalKeyPressed) {
@@ -880,6 +880,13 @@ public class LIMEService extends InputMethodService
 
         // Issue #46: Tint nav bar to match active keyboard theme (re-apply in case theme changed)
         applyNavigationBarTheme();
+    }
+
+    /** Some fields start the input again when their text changes, and that must not take the 中文標點 away (#253). */
+    private void initOnStartInput(EditorInfo attribute, boolean restarting) {
+        boolean symbolsShown = restarting && !mEnglishOnly && hasChineseSymbolCandidatesShown;
+        initOnStartInput(attribute);
+        if (symbolsShown && !mEnglishOnly && mLIMEPref.getAutoChineseSymbol()) updateChineseSymbol();
     }
 
     /**
