@@ -68,6 +68,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Main database helper class for LIME Input Method Engine.
@@ -2183,6 +2184,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         if (end > 0 && end < code.length() && TONES.indexOf(code.charAt(end)) >= 0) end++;
         return code.substring(0, end);
+    }
+
+    /** Another search in between. The reading line still belongs to the code before it, so it needs no new search. */
+    public <T> T keepLastCode(Supplier<T> search) {
+        String code = lastCode, dualCodes = lastValidDualCodeList;
+        try {
+            return search.get();
+        } finally {
+            lastCode = code;
+            lastValidDualCodeList = dualCodes;
+        }
     }
 
     /**
@@ -5402,6 +5414,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
 
         return result;
+    }
+
+    /** True if the dictionary has exactly this word. It is written in small letters there. */
+    public boolean isEnglishWord(String word) {
+        if (word == null || word.isEmpty() || checkDBConnection()) return false;
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM " + DICTIONARY_TABLE + " WHERE word = ? LIMIT 1", new String[]{word})) {
+            return cursor.moveToFirst();
+        } catch (Exception e) {
+            Log.e(TAG, "Error looking for an English word", e);
+            return false;
+        }
     }
 
     /**

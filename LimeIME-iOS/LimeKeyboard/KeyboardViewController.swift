@@ -1095,12 +1095,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // `dictionary` table which no longer exists once the scored-dictionary seed
             // ships. Keeps SearchServer UIKit-free via a plain (String) -> [String] closure.
             // See docs/ENG_AUTO_COMPLETION.md "iOS impact of the seed change".
-            ss.englishCompletionProvider = { [weak self] word in
-                guard let self, !word.isEmpty else { return [] }
-                let range = NSRange(location: 0, length: (word as NSString).length)
-                return self.textChecker.completions(
-                    forPartialWordRange: range, in: word, language: "en_US") ?? []
-            }
+            Self.useAppleWords(self.textChecker, in: ss)
 
             // Reconcile the active IM after a (re)prepare (§1.7 Rule 2). First setup has
             // no trustworthy live IM yet (a fresh process may open in English mode), so
@@ -1440,6 +1435,24 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                                        phoneLandscapeSplit: phoneLandscapeSplit,
                                        geometryProfile: isOnPad ? "tablet" : "phone")
         return true
+    }
+
+    /// Apple's completions and its spelling check answer for English words. Without an English dictionary the check
+    /// finds no fault in anything, so then no input counts as a word.
+    static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer,
+                              languages: [String] = UITextChecker.availableLanguages) {
+        let knowsEnglish = languages.contains { $0.hasPrefix("en") }
+        searchServer.englishCompletionProvider = { word in
+            guard !word.isEmpty else { return [] }
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.completions(forPartialWordRange: range, in: word, language: "en_US") ?? []
+        }
+        searchServer.englishWordProvider = { word in
+            guard knowsEnglish else { return false }
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false,
+                                                 language: "en_US").location == NSNotFound
+        }
     }
 
     /// §1.8: the active IM (`active_im`) is keyboard-owned in the hot store. Read from there,
@@ -3307,7 +3320,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Commit Flow (spec §8 commitTyped)
 
     private func commitTyped() {
-        guard let candidate = selectedCandidate else { return }
+        guard var candidate = selectedCandidate else { return }
+        // Fast typing can pick from the list of an older input. The typed keys are then the whole present input.
+        if !mEnglishOnly, candidate.isComposingCodeRecord, !mComposing.isEmpty, candidate.word != mComposing {
+            candidate = Mapping(id: candidate.id, code: mComposing, word: mComposing, score: 0, baseScore: 0,
+                                recordType: Mapping.RecordType.composingCode)
+            selectedCandidate = candidate
+        }
 
         // Unicode surrogate / emoji: commit directly and force-clear (spec §8)
         let isEmoji = candidate.isEmojiRecord || containsEmojiSurrogatePair(candidate.word)
@@ -6334,6 +6353,7 @@ extension KeyboardViewController {
 
     var _testComposing: String { mComposing }
     var _testCandidateCount: Int { mCandidateList.count }
+    var _testCandidates: [Mapping] { mCandidateList }
     var _testHasCandidatesShown: Bool { hasCandidatesShown }
     var _testSelectedCandidateWord: String? { selectedCandidate?.word }
 }

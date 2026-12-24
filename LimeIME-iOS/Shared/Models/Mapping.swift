@@ -39,6 +39,10 @@ struct Mapping {
     var pword:       String?  // parent word (for related/learned phrases)
     var related:     String?  // related info string
     var highLighted: Bool     // candidate is highlighted/pre-selected
+    /// On the record of the typed keys: the search server chose the keys, not the next record.
+    var isDefaultChoice = false
+    /// On a runtime phrase: the related table knows the phrase or its end.
+    var isKnownPhrase = false
 
     // MARK: - Record Type Constants (spec §14)
     enum RecordType {
@@ -121,6 +125,11 @@ enum LimeEndkeyPolicy {
 
     static func commitCandidateIndex(_ suggestions: [Mapping]) -> Int {
         guard !suggestions.isEmpty else { return -1 }
+        // The end key writes what Space writes.
+        if suggestions[0].isComposingCodeRecord {
+            let highlighted = CandidateSelectionPolicy.defaultHighlightedCandidateIndex(suggestions)
+            if highlighted == 1 || suggestions[0].isDefaultChoice { return highlighted }
+        }
         if let index = suggestions.firstIndex(where: isEndkeyCommitCandidate) {
             return index
         }
@@ -149,6 +158,7 @@ enum CandidateSelectionPolicy {
     static func defaultHighlightedCandidateIndex(_ suggestions: [Mapping]) -> Int {
         guard !suggestions.isEmpty else { return -1 }
         let first = suggestions[0]
+        if first.isDefaultChoice { return 0 }   // The search server chose the typed keys (issue 235).
         if suggestions.count > 1,
            suggestions[1].isExactMatchToCodeRecord
             || suggestions[1].isPartialMatchToCodeRecord
