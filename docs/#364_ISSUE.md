@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/364
-- State: **confirmed by running the shared iOS code as a Mac program; repaired, not run on a simulator or a phone yet**
+- State: **confirmed by running the shared iOS code as a Mac program, and then on a simulator; repaired in pull request #367, not merged and not in a release yet**
 - Repair: commit `298d1c3a`
 - Classification: missing learning, and wrong entries among the related words. No data of the user is lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
@@ -22,7 +22,7 @@ After a pick, LIME lists words that often follow. If the user typed a word and p
 
 ## What each platform learns
 
-The table has 甲乙 + 丙, 乙 + 丁 and 丙 + 戊, each with score 5. The iOS columns come from running the tests. The Android column is the expectation of the Android test and comes from reading the code, because that test has not run yet.
+The table has 甲乙 + 丙, 乙 + 丁 and 丙 + 戊, each with score 5. The iOS columns come from running the tests. The Android column is what the Android test expects, and this test passes.
 
 | Picks | iOS before | Android, and iOS now |
 |---|---|---|
@@ -72,8 +72,24 @@ On iOS, the tests for this learning (`test_3_7_2_1` and the following ones) had 
 
 All three are in the required list of the gate. Both iOS tests ran as a Mac program with the shared code: 16 of 25 checks failed before the repair, and none after it.
 
+## Results
+
+Both runs used #367 (`1bc68eb5`), on an iPhone simulator with iOS 18.1 and on an Android emulator.
+
+| Test | Old code | Repaired code |
+|---|---|---|
+| `testLearnedPairsOfEveryKindOfPick` (iOS) | 15 checks fail | passes |
+| `testPickedSuggestionRaisesOnlyTheShownPair` (iOS) | 2 checks fail | passes |
+| `learnedPairsOfEveryKindOfPick` (Android, control) | passes | passes |
+
+The old code is the branch of #367 (`1bc68eb5`) without the repairs of #363, #364, #365 and the emoji on Android. LIME 6.1.38 itself was not run.
+
+- The complete iPhone unit suite with the repairs: 1,420 passed, 5 skipped, no failure. All 214 required tests passed. The 5 skipped tests are older ones that switch themselves off.
+- Android with the repairs: all 20 required tests on the computer and all 214 on the emulator passed.
+
 ## Still open
 
-- [ ] Run the iOS tests on a simulator, before and after the repair.
-- [ ] Run the Android test.
+- [x] Run the iOS tests on a simulator, before and after the repair.
+- [x] Run the Android test.
+- [x] The gate of #367 on GitHub passes on `1bc68eb5`. Android: 20 of 20 on the computer, 214 of 214 on the emulator, 30 of 30 with the real keyboard. iOS: 214 of 214, and 27 of 27 with the real keyboard.
 - [ ] Merge and release.
