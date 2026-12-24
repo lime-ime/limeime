@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/334
-- State: **confirmed defect; repaired with pull request #322, not in a release yet**
+- State: **confirmed defect; repaired with pull request #322 and the later corrections in commit `ccb9caa8`. Both are in pull request #349, not merged and not in a release yet**
 - Classification: wrong data, found while the tables for the next major version were compared
 - Affected release: LIME 6.1.38; the table is from 2010
 - Platforms: Android for the conversion; both platforms for the scores of an import (see Fix)
@@ -70,9 +70,10 @@ The setting and its three choices stay as they were.
 - [x] iOS 18.1 simulator: 359 of 359 passed.
 - [x] Update from a debug build of 6.1.38 on the emulator: the new table was in place, and the setting and the learned scores stayed.
 - [x] The sentences above, typed in the real app before and after.
-- [ ] The same tests with the 46 later corrections. The checks above ran with the table before them.
+- [x] The same tests with the 46 later corrections, on the Android 15 emulator and the iOS 18.1 simulator. The first two checks above ran with the table before them.
+- [x] With the table before the corrections, `commonWordsBecomeTraditional`, `commonWordsBecomeSimplified` and `importWithoutScoresTakesTheScoresOfTheTable` fail on Android and `testImportWithoutScoresGivesTheScoresOfAndroid` fails on iOS.
 - [ ] A real phone, and Android 9 itself. Tests make the files that it leaves behind.
-- [ ] Release.
+- [ ] Merge and release.
 
 ## Known limits
 

@@ -3,12 +3,12 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/347
-- State: **confirmed defect; repaired on the branch `fix/emoji-other-names` and tested on both platforms, not merged and not in a release yet**
-- Repair: commits `3d29ca95` (search and build script) and `48879497` (names and tests), on top of pull request 343
+- State: **confirmed defect; repaired with pull request #348, which is also in pull request #349, and tested on both platforms; not merged and not in a release yet**
+- Repair: commits `3d29ca95` (search and build script) and `48879497` (names and tests), on top of pull request #343
 - Classification: missing search words in the data
 - Affected release: LIME 6.1.38
 - Platforms: Android and iOS
-- Seen with: the branch `fix/emoji-whole-word`, commit `9580b114`. The words are missing in the emoji file of 6.1.38 too.
+- Seen with: pull request #343, commit `9580b114`. The words are missing in the emoji file of 6.1.38 too.
 - Related: #29 (Emoji的缺失和更新, closed) brought this data. #335 is about missing emoji, not missing words. #342 is about the order in the candidate bar; this repair needs it. Design: `docs/EMOJI_DB_V2.md`
 - Last reconciled: 2026-12-24
 
@@ -109,7 +109,8 @@ Before and after, nothing used yet:
 
 臺北 finds nothing in the panel, the same as 台北, because no emoji has this word. The lists of the bar are from Android.
 
+`LDQPHostUITest` on iOS, which types in a real text field, in the state of #349 before the repair of #357: all 27 required tests pass on the iOS 18.1 simulator.
+
 ## Still open
 
-- [ ] `LDQPHostUITest` on iOS, which types in a real text field. It runs in the gate on GitHub.
 - [ ] Merge and release.

@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/342
-- State: **confirmed defect; repaired on the branch `fix/emoji-whole-word` and tested on both platforms, not merged and not in a release yet**
+- State: **confirmed defect; repaired with pull request #343, which is also in pull request #349, and tested on both platforms; not merged and not in a release yet**
 - Classification: wrong order of the emoji in the candidate bar
 - Affected release: LIME 6.1.38; the order is there since 6.1.12
 - Platforms: Android and iOS
@@ -87,7 +87,7 @@ Two older tests expected the text of the old query. They now expect the two quer
 - [x] 2,650 words calculated with both kinds of search index, FTS4 of Android and FTS5 of iOS: the same results, and no emoji two times.
 - [x] Build and complete tests after the merge with the branches of #322, #323 and #341, at commit `48879497`, which also has the repair of #347. Android: 1,392 tests on the emulator and 63 on the computer, no failure. iOS: 1,358 of `LimeTests` pass, 5 are skipped, no failure.
 - [x] `LDQPHostTest` on Android, which types in a real text field: all 30 pass. They are a part of the 1,392.
-- [ ] `LDQPHostUITest` on iOS, the same on the iPhone. It runs in the gate on GitHub.
+- [x] `LDQPHostUITest` on iOS, the same on the iPhone, in the state of #349 before the repair of #357: all 27 required tests pass on the iOS 18.1 simulator.
 - [ ] Merge and release.
 
 ## Known limits
