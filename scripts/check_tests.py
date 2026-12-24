@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuses tests that cannot fail.
+"""Refuses the usual forms of tests that cannot fail.
 
   check_tests.py [--base REVISION]     compares the tests with known_weak_tests.txt
   check_tests.py --shorten             removes the lines that are no longer needed
@@ -8,10 +8,13 @@ A test is weak if it
   - has no assertion, also not in the helper methods that it calls,
   - has an assertion that is always true, such as assertTrue(true), assertTrue(size() >= 0),
     or assertNotNull(e) in a catch block. Behind an ignored exception it hides a broken test,
-  - never runs: @Ignore, or a throw XCTSkip without a condition.
+  - never runs: @Ignore, or a throw XCTSkip without a condition,
+  - has all its assertions in a try block, and a catch block of it checks nothing,
+  - can return before its first assertion, as in if (list == null) return;
 known_weak_tests.txt has the weak tests from before this check. A new one is refused, and the list
 can only become shorter: a line must go with its test, and with --base no line can be added.
-The check reads the text only. A comparison with the wrong value or with too little data is not found.
+The check reads the text only and does not find everything. It misses a comparison with the wrong value or
+with too little data, an assertion in a loop over an empty list, and a helper method that skips its assertion.
 """
 import argparse
 import re
@@ -160,10 +163,10 @@ class Source:
                     self.tests.append((owner, name, last + 1, body))
 
     def calls(self, body):
-        """The names of the own methods that the body calls."""
+        """(name, start) of the own methods that the body calls."""
         for found in re.finditer(r"(?:\b(self|this|super)\s*[?!]?\.\s*|(\.)\s*)?\b(\w+)\s*[({]", self.code[body[0]:body[1]]):
             if not found[2]:
-                yield found[3]
+                yield found[3], body[0] + found.start()
 
     def assertions(self, body):
         """(name, arguments as positions, start) of every assertion."""
@@ -178,6 +181,38 @@ class Source:
         if not self.swift:
             for found in re.finditer(r"\bassert\s+[^;(]", self.code[body[0]:body[1]]):
                 yield "assert", [], body[0] + found.start()
+
+    def silent(self, body):
+        """The try blocks (Swift: do) with a catch block that checks nothing, as positions. After fail() in the
+        try block the exception is the expected result."""
+        for found in re.finditer(r"\bdo\s*\{" if self.swift else r"\btry\s*[({]", self.code[body[0]:body[1]]):
+            start = body[0] + found.end() - 1
+            if self.code[start] == "(":  # try with resources
+                start = self.code.index("{", closing(self.code, start))
+            end = place = closing(self.code, start)
+            while catch := re.match(r"\s*catch\b[^{]*\{", self.code[place + 1:]):
+                begin = place + catch.end()
+                place = closing(self.code, begin)
+                block = (begin, place)
+                if not (re.search(r"\bthrow\b", self.code[begin:place]) or re.search(r"\b(fail|XCTFail)\s*\(", self.code[start:end])
+                        or any(not self.always_true(*check, body) for check in self.assertions(block))):
+                    yield start, end
+                    break
+
+    def returns(self, body):
+        """The positions where the test itself returns. A return in a closure or an inner class is left
+        out, and one for an iOS version that does not have the feature."""
+        for found in re.finditer(r"\breturn\s*[;}\n]", self.code[body[0]:body[1]]):
+            at, depth, own = body[0] + found.start(), 0, True
+            for place in range(at - 1, body[0], -1):
+                depth += {"}": 1, "{": -1}.get(self.code[place], 0)
+                if depth < 0:
+                    depth = 0
+                    head = re.split(r"[;{}\n]" if self.swift else r"[;{}]", self.code[body[0]:place])[-1].strip()
+                    own = own and "#available" not in head and bool(re.match(r"(if|else|guard|for|while|switch|do|try|catch|finally|synchronized)\b", head)
+                                       or re.search(r"\belse$", head))
+            if own:
+                yield at
 
     def part(self, place):
         """The text without spaces, and a cleaned form of it in which strings have no content."""
@@ -270,9 +305,6 @@ def weak_tests(folder):
             shared.update({name: source for name in source.methods})
     memory = {}
 
-    def real(source, body):
-        return any(not source.always_true(*found, body) for found in source.assertions(body))
-
     def helper(source, name, visited=()):
         """Whether an own, inherited or shared helper method has a real assertion."""
         key = (source.path, name)
@@ -291,13 +323,22 @@ def weak_tests(folder):
             memory[key] = result
         return result
 
-    def asserts(source, body, visited=()):
-        if real(source, body) or any(helper(source, name, visited) for name in set(source.calls(body))):
-            return True
+    def checks(source, body, visited=()):
+        """The positions of the real assertions and of the calls of helper methods that have one."""
+        for found in source.assertions(body):
+            if not source.always_true(*found, body):
+                yield found[2]
+        for name, start in source.calls(body):
+            if helper(source, name, visited):
+                yield start
         # A static helper of another test class
-        found = re.findall(r"\b([A-Z]\w+)\s*\.\s*(\w+)\s*\(", source.code[body[0]:body[1]])
-        return any(owner in owners and owners[owner] is not source and helper(owners[owner], name, visited or ("",))
-                   for owner, name in set(found))
+        for found in re.finditer(r"\b([A-Z]\w+)\s*\.\s*(\w+)\s*\(", source.code[body[0]:body[1]]):
+            owner = owners.get(found[1])
+            if owner and owner is not source and helper(owner, found[2], visited or ("",)):
+                yield body[0] + found.start()
+
+    def asserts(source, body, visited=()):
+        return any(True for _ in checks(source, body, visited))
 
     weak, count = {}, 0
     for source in sources:
@@ -313,7 +354,14 @@ def weak_tests(folder):
             elif any(source.always_true(*found, body) for found in source.assertions(body)):
                 reason = "also always true"
             else:
-                continue
+                places = list(checks(source, body))
+                hidden = list(source.silent(body))
+                if places and all(any(start < place < end for start, end in hidden) for place in places):
+                    reason = "an exception hides its checks"
+                elif places and any(place < min(places) for place in source.returns(body)):
+                    reason = "can return before its first check"
+                else:
+                    continue
             weak[f"{owner}/{name}"] = reason
     return weak, count
 

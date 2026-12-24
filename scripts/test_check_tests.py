@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The check for tests that cannot fail. Run: python3 scripts/test_check_tests.py"""
+"""The check for weak tests. Run: python3 scripts/test_check_tests.py"""
 import io
 import subprocess
 import tempfile
@@ -60,6 +60,46 @@ class CheckTest(unittest.TestCase):
 
     def test_a_swift_catch_block_must_not_end_with_a_true_assertion(self):
         self.assertEqual(self.swift("do { XCTAssertEqual(1, try go()) } catch { XCTAssertNotNil(error) }"), "also always true")
+
+    def test_an_exception_must_not_hide_the_checks(self):
+        for body in ("try { assertEquals(1, go()); } catch (Exception e) { log(e); }",
+                     "try { assertEquals(1, go()); } catch (IOException e) { throw e; } catch (Exception e) { }",
+                     "try (Db db = open()) { assertEquals(1, go()); } catch (Exception e) { } finally { close(); }"):
+            with self.subTest(body):
+                self.assertEqual(self.java(body), "an exception hides its checks")
+        for body in ("try { assertEquals(1, go()); } catch (Exception e) { fail(); }",
+                     "try { assertEquals(1, go()); } catch (Exception e) { throw new RuntimeException(e); }",
+                     "try { assertEquals(1, go()); } finally { close(); }",
+                     "try { go(); fail(); } catch (IOException e) { }",
+                     "try { assertEquals(1, go()); } catch (Exception e) { error = e; } assertNull(error);"):
+            with self.subTest(body):
+                self.assertIsNone(self.java(body))
+        self.assertEqual(self.java("try { check(); } catch (Exception e) { }", more="void check() { fail(); }"),
+                         "an exception hides its checks")
+
+    def test_a_swift_exception_must_not_hide_the_checks(self):
+        self.assertEqual(self.swift("do { XCTAssertEqual(1, try go()) } catch { print(error) }"), "an exception hides its checks")
+        self.assertIsNone(self.swift('do { XCTAssertEqual(1, try go()) } catch { XCTFail("no") }'))
+
+    def test_a_test_must_not_return_before_its_first_check(self):
+        for body in ("if (list == null) return; assertEquals(1, go());", "if (a) { if (b) { log(); return; } } assertEquals(1, go());"):
+            with self.subTest(body):
+                self.assertEqual(self.java(body), "can return before its first check")
+        for body in ("assertNotNull(list); if (list.isEmpty()) return; assertEquals(1, go());",
+                     "if (list == null) { fail(); return; } assertEquals(1, go());",
+                     "run(() -> { if (a) { return; } b(); }); assertEquals(1, go());",
+                     "run(new Runnable() { public void run() { return; } }); assertEquals(1, go());"):
+            with self.subTest(body):
+                self.assertIsNone(self.java(body))
+
+    def test_a_swift_test_must_not_return_before_its_first_check(self):
+        for body in ("guard let a = b else { return }\n XCTAssertEqual(a, 1)", "if a {\n return\n }\n XCTAssertEqual(a, 1)"):
+            with self.subTest(body):
+                self.assertEqual(self.swift(body), "can return before its first check")
+        for body in ("run {\n return\n }\n XCTAssertEqual(a, 1)", "guard ok else { throw XCTSkip() }\n XCTAssertEqual(a, 1)",
+                     "guard #available(iOS 26, *) else { return }\n XCTAssertEqual(a, 1)"):
+            with self.subTest(body):
+                self.assertIsNone(self.swift(body))
 
     def test_helpers_count_only_with_a_real_assertion(self):
         self.assertIsNone(self.java("check(1);", more="void check(int a) { assertEquals(1, a); }"))

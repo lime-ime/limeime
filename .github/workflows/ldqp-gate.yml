@@ -42,7 +42,7 @@ jobs:
       - name: Test the gate itself
         run: python3 scripts/test_ldqp_gate.py
       # HEAD^1 is the base branch of a pull request, so nobody can add a line to the list of known weak tests.
-      - name: Refuse tests that cannot fail
+      - name: Refuse the usual forms of tests that cannot fail
         run: |
           python3 scripts/test_check_tests.py
           python3 scripts/check_tests.py --base HEAD^1
