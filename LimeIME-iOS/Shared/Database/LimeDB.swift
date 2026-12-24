@@ -770,6 +770,7 @@ final class LimeDB {
         }
         var config = Configuration()
         config.readonly = true
+        config.busyMode = .timeout(5) // The keyboard locks the snapshot while it saves what it took over.
         let snapshotQueue = try DatabaseQueue(path: snapshotURL.path, configuration: config)
         defer { closeQueue(snapshotQueue, label: snapshotURL.path) }
         let (snapshotRevisions, snapshotEpoch) = try snapshotQueue.read { db in

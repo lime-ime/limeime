@@ -659,6 +659,7 @@ final class DBServer {
     private static func readOnlyQueue(_ url: URL) throws -> DatabaseQueue {
         var config = Configuration()
         config.readonly = true
+        config.busyMode = .timeout(5) // The keyboard locks the snapshot while it saves what it took over.
         return try DatabaseQueue(path: url.path, configuration: config)
     }
 
