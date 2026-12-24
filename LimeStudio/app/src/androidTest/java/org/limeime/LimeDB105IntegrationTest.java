@@ -323,6 +323,12 @@ public class LimeDB105IntegrationTest {
                             "lime_cj", "lime_cj_shift", "lime_abc", "lime_abc_shift",
                             "symbols", "symbols_shift", "lime", "lime_shift", "lime", "lime_shift", ""
                     });
+            // Every version of LIME had these. A restore refuses a file without them.
+            db.execSQL("CREATE TABLE related (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT, score INTEGER)");
+            db.execSQL("CREATE TABLE custom (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT, " +
+                    "related TEXT, score INTEGER)");
             insertStaleEmojiFtsSchema(db);
             db.setVersion(userVersion);
         } finally {
