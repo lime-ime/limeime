@@ -1519,6 +1519,39 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(output.contains("\\@code|word\\|with\\|pipes|4|0"))
     }
 
+    /// Rows with equal scores have no other order than the one of the table.
+    func testTextExportAndImportKeepTheRowOrder() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.lime"), exported = folder.appendingPathComponent("exported.lime")
+        try "%chardef begin\nab|中|0|0\nac|水|0|7\nab|一|0|0\nab|大|0|0\nac|人|0|7\nad|火|0|5\nad|土|0|9\nad|金|0|5\n%chardef end\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        func order(_ code: String, sorted: Bool) -> String {
+            db.sortSuggestions = sorted
+            return (db.getMappingByCode(code, softKeyboard: true, getAllRecords: true) ?? [])
+                .filter { $0.isExactMatchToCodeRecord }.map(\.word).joined()
+        }
+        func check(_ step: String) {
+            for sorted in [true, false] {
+                XCTAssertEqual(order("ab", sorted: sorted), "中一大", "\(step), sorted \(sorted)")
+                XCTAssertEqual(order("ac", sorted: sorted), "水人", "\(step), sorted \(sorted)")
+            }
+            XCTAssertEqual(order("ad", sorted: true), "土火金", step)
+            XCTAssertEqual(order("ad", sorted: false), "火土金", step)
+        }
+
+        try db.importTxtFile(at: source.path, tableName: LIME.DB_TABLE_CUSTOM)
+        check("first import")
+        XCTAssertTrue(db.exportTxtTable(LIME.DB_TABLE_CUSTOM, targetFile: exported))
+        try db.importTxtFile(at: exported.path, tableName: LIME.DB_TABLE_CUSTOM)
+        check("export and import")
+        // The table editor still sorts by the word.
+        XCTAssertEqual(db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map(\.word).joined(), "一中人土大水火金")
+    }
+
     func testExportTxtTableWritesImKeyMetadataFromConfig() throws {
         let db = try makeLimeDB()
         db.setTableName(LIME.DB_TABLE_CUSTOM)
