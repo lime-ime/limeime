@@ -1421,15 +1421,18 @@ final class LimeDBTest: XCTestCase {
 
     /// HanTableTest.importWithoutScoresTakesTheScoresOfTheTable has the same numbers on Android.
     func testImportWithoutScoresGivesTheScoresOfAndroid() throws {
-        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692, "我們": 1, "ㄅ": 0]
+        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692]
         let db = try makeLimeDB()
         let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cin")
         defer { try? FileManager.default.removeItem(at: source) }
-        try ("%chardef begin\n" + expected.keys.sorted().map { "hx \($0)\n" }.joined() + "%chardef end\n")
+        // Each word has its own code, because the order of the rows of one code can limit their scores.
+        try ("%chardef begin\n" + zip("abcd", expected.keys.sorted()).map { "\($0) \($1)\n" }.joined() + "%chardef end\n")
             .write(to: source, atomically: true, encoding: .utf8)
         try db.importTxtFile(at: source.path, tableName: LIME.DB_TABLE_CUSTOM)
         let found = db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map { ($0.word, $0.baseScore) }
         XCTAssertEqual(Dictionary(found, uniquingKeysWith: { first, _ in first }), expected)
+        XCTAssertEqual(db.getBaseScore("我們"), 1)
+        XCTAssertEqual(db.getBaseScore("ㄅ"), 0)
     }
 
     /// Spec §2.5.1: a PRESENT basescore field is authoritative — an explicit `0` means
