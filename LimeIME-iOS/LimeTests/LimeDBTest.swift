@@ -4032,6 +4032,9 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("cry"), "cry*")
         XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("國"), "國*")
         XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("笑"), "笑*")
+        XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("韓國"), "韓國* OR \u{E000}韓國", "a name")
+        XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("國旗 韓國"), "國旗* 韓國*", "both words")
+        XCTAssertEqual(LimeDB.buildEmojiPanelSearchQueryForTest("\u{E000}韓 \u{E000}"), "韓*", "nobody can type the mark")
     }
 
     func testEmojiCandidateQueryDropsBareAsciiAndBroadensChineseCandidates() throws {
@@ -4040,8 +4043,8 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("cry"), ["cry*"])
         XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("國"), ["國*"])
         XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("笑"), ["笑*"])
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("國旗"), ["國旗*", "國*"])
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("日本"), ["日本*", "日*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("國旗"), ["國旗* OR \u{E000}國旗", "國*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("日本"), ["日本* OR \u{E000}日本", "日*"])
     }
 
     func testEmojiPanelSearchAllowsSingleAsciiButCandidateSearchDoesNot() throws {
