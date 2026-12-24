@@ -153,6 +153,60 @@ public class LimeDBTest {
         Thread.sleep(200);
     }
 
+    /** Rows with equal scores have no other order than the one of the table. */
+    @Test
+    public void textExportAndImportKeepTheRowOrder() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        boolean oldSort = PreferenceManager.getDefaultSharedPreferences(appContext).getBoolean("learning_switch", true);
+        File source = new File(appContext.getCacheDir(), "row_order.lime");
+        File exported = new File(appContext.getCacheDir(), "row_order_export.lime");
+        try {
+            writeUtf8(source, "%chardef begin\nab|中|0|0\nac|水|0|7\nab|一|0|0\nab|大|0|0\nac|人|0|7\n"
+                    + "ad|火|0|5\nad|土|0|9\nad|金|0|5\n%chardef end\n");
+            importText(limeDB, source);
+            checkRowOrder(appContext, limeDB, "first import");
+            assertTrue(limeDB.exportTxtTable("custom", exported, null));
+            importText(limeDB, exported);
+            checkRowOrder(appContext, limeDB, "export and import");
+            // The table editor still sorts by the word.
+            StringBuilder editor = new StringBuilder();
+            for (Record r : limeDB.getRecordList("custom", null, false, 0, 0)) editor.append(r.getWord());
+            assertEquals("一中人土大水火金", editor.toString());
+        } finally {
+            PreferenceManager.getDefaultSharedPreferences(appContext).edit().putBoolean("learning_switch", oldSort).commit();
+            limeDB.clearTable("custom");
+            source.delete();
+            exported.delete();
+        }
+    }
+
+    private void importText(LimeDB limeDB, File file) throws Exception {
+        limeDB.clearTable("custom");
+        limeDB.setFilename(file);
+        limeDB.importTxtTable("custom", null);
+        waitForImportThread(limeDB);
+        limeDB.setTableName("custom");
+        assertEquals(8, limeDB.countRecords("custom", null, null));
+    }
+
+    private void checkRowOrder(Context context, LimeDB limeDB, String step) {
+        for (boolean sorted : new boolean[]{true, false}) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean("learning_switch", sorted).commit();
+            String message = step + ", sorted " + sorted;
+            assertEquals(message, "中一大", exactWords(limeDB, "ab"));
+            assertEquals(message, "水人", exactWords(limeDB, "ac"));
+            assertEquals(message, sorted ? "土火金" : "火土金", exactWords(limeDB, "ad"));
+        }
+    }
+
+    private String exactWords(LimeDB limeDB, String code) {
+        StringBuilder words = new StringBuilder();
+        for (Mapping m : limeDB.getMappingByCode(code, true, true)) if (m.isExactMatchToCodeRecord()) words.append(m.getWord());
+        return words.toString();
+    }
+
     @Test
     public void cinImportPreservesDuplicateCodeOrderWhenSelectionSortDisabled() throws Exception {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -3830,6 +3884,88 @@ public class LimeDBTest {
             sql.endTransaction();
             prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
         }
+    }
+
+    /** 你 moves from su3 to ru3 in the list of the app. Input without tones must find it there. */
+    @Test(timeout = 5000)
+    public void editOfCodeWritesTonelessCode() {
+        LimeDB db = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(db));
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        sql.beginTransaction();
+        try {
+            for (String table : new String[]{"phonetic", "cj"}) {
+                // Shadow the installed table only for this transaction.
+                sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                        + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                sql.execSQL("INSERT INTO " + table + " VALUES (1,'su3','su','你',5,9,null), (2,'su3','su','妳',4,8,null)");
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put("code", "ru3");
+                values.put("word", "你");
+                values.put("score", 6);
+                assertEquals(1, db.updateRecord(table, values, "_id = ?", new String[]{"1"}));
+                assertEquals("the values of the caller stay", 3, values.size());
+            }
+            assertEquals("ru3|ru|你|6|9,su3|su|妳|4|8", mappingRows(sql, "phonetic"));
+            assertEquals("ru3|su|你|6|9,su3|su|妳|4|8", mappingRows(sql, "cj"));
+        } finally {
+            sql.endTransaction();
+        }
+    }
+
+    /** A .limedb file can have no toneless code, or the old one of an edited row. */
+    @Test(timeout = 10000)
+    public void importWritesTonelessCode() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        java.lang.reflect.Method copy = LimeDB.class.getDeclaredMethod("importMappingRowsFromAttachedSource",
+                android.database.sqlite.SQLiteDatabase.class, String.class, String.class);
+        copy.setAccessible(true);
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        for (boolean column : new boolean[]{true, false}) {
+            File file = new File(context.getCacheDir(), "toneless" + column + ".db");
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            try (android.database.sqlite.SQLiteDatabase source =
+                         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+                source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER"
+                        + (column ? ", code3r TEXT)" : ")"));
+                String[] old = {"'su'", "null", "''"};
+                String[] rows = {"1,'ru3','你',6,9", "2,'su3cl3','你好',5,8", "3,'ji ','窩',4,7"};
+                for (int i = 0; i < rows.length; i++) {
+                    source.execSQL("INSERT INTO custom VALUES (" + rows[i] + (column ? "," + old[i] + ")" : ")"));
+                }
+            }
+            sql.execSQL("ATTACH DATABASE ? AS sourceDB", new Object[]{file.getPath()});
+            try {
+                sql.beginTransaction();
+                try {
+                    for (String table : new String[]{"phonetic", "cj"}) {
+                        sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                                + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                        copy.invoke(db, sql, table, "custom");
+                    }
+                    assertEquals("ru3|ru|你|6|9,su3cl3|sucl|你好|5|8,ji |ji|窩|4|7", mappingRows(sql, "phonetic"));
+                    assertEquals(column ? "ru3|su|你|6|9,su3cl3|null|你好|5|8,ji ||窩|4|7"
+                            : "ru3|null|你|6|9,su3cl3|null|你好|5|8,ji |null|窩|4|7", mappingRows(sql, "cj"));
+                } finally {
+                    sql.endTransaction();
+                }
+            } finally {
+                sql.execSQL("DETACH DATABASE sourceDB");
+                android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            }
+        }
+    }
+
+    private static String mappingRows(android.database.sqlite.SQLiteDatabase sql, String table) {
+        List<String> rows = new ArrayList<>();
+        try (android.database.Cursor c = sql.rawQuery("SELECT code, code3r, word, score, basescore FROM " + table + " ORDER BY _id", null)) {
+            while (c.moveToNext()) {
+                rows.add(c.getString(0) + "|" + c.getString(1) + "|" + c.getString(2) + "|" + c.getInt(3) + "|" + c.getInt(4));
+            }
+        }
+        return String.join(",", rows);
     }
 
     @Test(timeout = 5000)

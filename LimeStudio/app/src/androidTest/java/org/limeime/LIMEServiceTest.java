@@ -51,6 +51,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -201,6 +202,50 @@ public class LIMEServiceTest {
         candidates.add(punctuation);
 
         assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+    }
+
+    /** Issue 235: the mark of the search server decides, also for the end key. */
+    @Test
+    public void markedTypedKeysAreTheDefaultForEveryKey() {
+        Mapping typed = createPlainCandidate("12345", "12345");
+        typed.setComposingCodeRecord();
+        Mapping partial = createPlainCandidate("1", "一");
+        partial.setPartialMatchToCodeRecord();
+        List<Mapping> candidates = new ArrayList<>(Arrays.asList(typed, partial));
+
+        assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(partial, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
+        typed.setDefaultChoice(true);
+        assertEquals(0, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(typed, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
+    }
+
+    /** Space comes before the search for the last key has ended. The typed keys are then the whole input. */
+    @Test
+    public void typedKeysOfAnOlderListAreTheWholeInput() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any()))
+                .thenAnswer(call -> PhraseLearning.consumed(((Mapping) call.getArgument(0)).getCode(), call.getArgument(1)));
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "0912345678", true);
+        Mapping typed = createPlainCandidate("091234567", "091234567");
+        typed.setComposingCodeRecord();
+        typed.setDefaultChoice(true);
+        setPrivateField(service, "selectedCandidate", typed);
+
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("0912345678", 1);
+        assertEquals("", getPrivateField(service, "mComposing").toString());
     }
 
     // The exact-match rule is code-equality driven, not record-type driven: a candidate whose

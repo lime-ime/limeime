@@ -61,6 +61,18 @@ The runtime suggestion has three stages:
 | Exact-match tracking | When the current code has exact matches, the best exact candidates are stored in `suggestionLoL` and `bestSuggestionStack`. |
 | Remaining-code search | When the current full code is not an exact phrase, the engine checks whether a previous exact candidate plus an exact candidate from the remaining code can form a phrase. |
 | Candidate assembly | The best runtime-built phrase may be inserted after the composing-code echo and before DB candidates. |
+| Default choice | Space, Enter, a symbol key and the end key write the highlighted candidate. The typed keys are the choice if they are an English word or its beginning, or if the only offer is a short code with a rest that is no code. One comma or full stop at the end is ignored for both questions. A runtime phrase is the choice if the related table knows it, if its average score is 200 or more, or in 注音. Against an English word it needs more than 200. A weak phrase is listed behind the rows of the table. The mark is `isDefaultChoice` on the composing-code echo. |
+
+Known limits of the default choice (issue #235):
+
+- In 注音 a comma is a key of the table (ㄝ). `hello,` is therefore no English word there, and Space writes a Chinese character.
+- In 注音 the first space can be a tone, so it belongs to the input. If Space picks the typed keys, they end with this space.
+- A weak phrase stands behind the rows of the table, up to 20 places later. The selection keys of a physical keyboard reach only the first ten candidates.
+- With 智慧組詞 off, the codes of three or more characters look like a number or a word, so LIME writes the typed keys. 注音 is the exception.
+- A word counts as English only if it has more keys than the longest code, 5 in 倉頡 and 4 in the other tables, and a comma or full stop at the end counts as a key. So `tame,` is asked as a word in 行列 and 大易, but `tame` is not. If the same keys are also two characters with an average score of 200 or less, the typed keys win. Without this count `hello,` in 倉頡 would be no word.
+- iOS: the check for an English word asks for `en_US`, but its guard accepts every English dictionary of the device. A device with another English dictionary only is not tested.
+- If Space comes before the search for the last key has ended, the choice belongs to the older input. Typed keys are then written completely. A character or a phrase of the older input is written, and the last key stays in the input.
+- iOS: Apple's word list knows some names only with a capital letter. `iphone`, `london` and `taiwan` are no words for it, so a built phrase or a character can stay first. Android has its own list and is not affected.
 
 Runtime phrase suggestion only controls whether runtime phrase candidates are built and shown. It does not by itself write the phrase to the main IM table. A runtime-built phrase is written only if the user selects it and `learn_phrase` is also on.
 
@@ -68,6 +80,7 @@ Runtime phrase suggestion only controls whether runtime phrase candidates are bu
 
 Runtime phrase suggestion uses the same DB lookup path as normal candidate search. For phonetic lookup, the DB search handles tone keys specially:
 
+- Of several tone symbols in a row only the last one counts, if the syllable has a character with it: `cl63` is searched as `cl3`. Hsu and ETEN26 are excluded. See `LDQP_REGRESSION_GATE.md`, "Order of the candidates".
 - If the query has no tone symbol, phonetic search uses `code3r`, the no-tone code column.
 - If the query has a tone symbol in the middle, or has a tone symbol and the code is longer than a normal single phonetic syllable, the query strips tone symbols before searching.
 - If the tone symbol is only the final key of a normal single syllable, the original phonetic code is kept.

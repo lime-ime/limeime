@@ -68,6 +68,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Main database helper class for LIME Input Method Engine.
@@ -2072,7 +2073,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     boolean tonesRemoved = false;
                     if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
                         String keys = code.trim();
-                        code = withoutPickingSpace(code, true);
+                        code = withoutPickingSpace(lastTones(code), true);
                         tonesRemoved = !code.trim().equals(keys);
                     }
                     final String typed = code;
@@ -2185,15 +2186,60 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return code.substring(0, end);
     }
 
+    /** Another search in between. The reading line still belongs to the code before it, so it needs no new search. */
+    public <T> T keepLastCode(Supplier<T> search) {
+        String code = lastCode, dualCodes = lastValidDualCodeList;
+        try {
+            return search.get();
+        } finally {
+            lastCode = code;
+            lastValidDualCodeList = dualCodes;
+        }
+    }
+
     /**
-     * The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
-     * with the first tone is enough. Every other decision is the one of the lookup.
+     * Of several tones in a row the last one counts, if the syllable has a character with it: cl63 is searched as
+     * cl3. Otherwise they stay as typed: su37, because ㄋㄧ˙ has no character. The space is the first tone.
+     *
+     * <p>The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
+     * a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
+     */
+    public String lastTones(String code) {
+        if (!code.matches(".*[^3467 ][3467 ]+[3467].*") || !LIME.DB_TABLE_PHONETIC.equals(tableName)
+                || isCodeDualMapped() || checkDBConnection()) return code;
+        StringBuilder kept = new StringBuilder();
+        for (String rest = code; !rest.isEmpty(); ) {
+            int end = Math.max(1, firstSyllable(rest).length()), last = end;
+            while (last < rest.length() && TONES.indexOf(rest.charAt(last)) >= 0) last++;
+            while (last > end && rest.charAt(last - 1) == ' ') last--;
+            String syllable = rest.substring(0, end);
+            if (last > end && end > 1 && TONES.indexOf(rest.charAt(end - 1)) >= 0) {
+                String toned = rest.substring(0, end - 1) + rest.charAt(last - 1);
+                syllable = lookUp("where " + FIELD_CODE + " = ? and length(word) = 1 limit 1", toned).isEmpty()
+                        ? rest.substring(0, last) : toned;
+                end = last;
+            }
+            kept.append(syllable);
+            rest = rest.substring(end);
+        }
+        return kept.toString();
+    }
+
+    /**
+     * The typed keys that say something, for the runtime phrase: no space that is no tone, and only the last of
+     * several tones in a row, see {@link #lastTones}. The table can have no phrases, so here a character with the first tone is enough.
+     * Every other decision is the one of the lookup.
      */
     public String searchKeys(String typed) {
-        if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
+        if (typed == null || !LIME.DB_TABLE_PHONETIC.equals(tableName)) return typed;
         String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
         if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = withoutPickingSpace(standard, false);
+        String kept = lastTones(standard);
+        if (kept.indexOf(' ') >= 0) {
+            if (checkDBConnection()) return typed;
+            kept = withoutPickingSpace(kept, false);
+        }
+        if (kept.length() == typed.length()) return typed;
         StringBuilder keys = new StringBuilder();
         for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
             if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));
@@ -3806,8 +3852,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 LIME.DB_COLUMN_SCORE, "COALESCE(" + LIME.DB_COLUMN_SCORE + ", 0)", "0");
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_BASESCORE, "COALESCE(" + LIME.DB_COLUMN_BASESCORE + ", 0)", "0");
-        addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
-                FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        if (targetTable.equals(LIME.DB_TABLE_PHONETIC) && targetColumns.contains(FIELD_NO_TONE_CODE)) {
+            // The file can have no toneless code, or an old one after an edit.
+            insertColumns.add(FIELD_NO_TONE_CODE);
+            selectExpressions.add("replace(replace(replace(replace(replace(code,'3',''),'4',''),'6',''),'7',''),' ','')");
+        } else {
+            addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
+                    FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        }
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_RELATED, LIME.DB_COLUMN_RELATED, null);
 
@@ -5404,6 +5456,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return result;
     }
 
+    /** True if the dictionary has exactly this word. It is written in small letters there. */
+    public boolean isEnglishWord(String word) {
+        if (word == null || word.isEmpty() || checkDBConnection()) return false;
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM " + DICTIONARY_TABLE + " WHERE word = ? LIMIT 1", new String[]{word})) {
+            return cursor.moveToFirst();
+        } catch (Exception e) {
+            Log.e(TAG, "Error looking for an English word", e);
+            return false;
+        }
+    }
+
     /**
      * Half-open upper bound for a prefix range scan: the prefix with its final code point
      * incremented ("sal" -> "sam"). If the prefix ends at the maximum code point, drop it
@@ -6717,7 +6780,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             fout.newLine();
                         } else {
                             // Export regular table format: code|word|score|basescore
-                            List<Record> records = getRecordList(table, null, false, 0, 0);
+                            List<Record> records = getRecordsInTableOrder(table);
                             if (records.isEmpty()) {
                                 Log.w(TAG, "exportTxtTable(): No records to export");
                                 if (progressListener != null) {
@@ -6971,6 +7034,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         
         try {
+            if (table.equals(LIME.DB_TABLE_PHONETIC) && values.containsKey(FIELD_CODE)) {
+                // Input without tones is searched with this code.
+                values = new ContentValues(values);
+                values.put(FIELD_NO_TONE_CODE, values.getAsString(FIELD_CODE).replaceAll("[3467 ]", ""));
+            }
             return db.update(table, values, whereClause, whereArgs);
         } catch (Exception e) {
             Log.e(TAG, "Error updating record in table: " + table, e);
@@ -7150,6 +7218,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         cursor.close();
 
+        return result;
+    }
+
+    /** All records for the text export. The order of rows with equal scores is the order of the candidates. */
+    private List<Record> getRecordsInTableOrder(String table) {
+        List<Record> result = new ArrayList<>();
+        try (Cursor cursor = db.query(table, null, "ifnull(" + LIME.DB_COLUMN_WORD + ", '') <> ''",
+                null, null, null, LIME.DB_COLUMN_ID + " ASC")) {
+            while (cursor.moveToNext()) result.add(recordFromCursor(cursor));
+        }
         return result;
     }
 

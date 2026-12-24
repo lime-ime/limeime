@@ -360,6 +360,7 @@ public class CandidateView extends View implements View.OnClickListener {
         mColorComposingCode = accentColor;
         mColorSelKeyShifted = accentColor;
         mColorNormalTextHighlight = darkTheme ? 0xFFFFFFFF : 0xFF000000;
+        mColorComposingCodeHighlight = mColorNormalTextHighlight;
         invalidate();
     }
 

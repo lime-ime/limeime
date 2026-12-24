@@ -878,8 +878,8 @@ final class TableSyncEngine {
         if columns.contains("code3r") {
             try db.execute(sql: """
                 INSERT INTO \(quotedIdentifier(table)) (code, word, score, basescore, code3r)
-                VALUES (?, ?, ?, 0, NULL)
-                """, arguments: [code, word, score])
+                VALUES (?, ?, ?, 0, ?)
+                """, arguments: [code, word, score, table == "phonetic" ? LimeDB.tonelessCode(code) : nil])
         } else {
             try db.execute(sql: """
                 INSERT INTO \(quotedIdentifier(table)) (code, word, score, basescore)
@@ -1191,7 +1191,7 @@ final class TableSyncEngine {
                     item.k2,
                     item.score,
                     item.baseScore ?? 0,
-                    item.code3r,
+                    item.table == "phonetic" ? LimeDB.tonelessCode(item.k1) : item.code3r,
                     item.k1,
                     item.k2,
                 ])

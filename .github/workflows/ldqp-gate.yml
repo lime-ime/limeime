@@ -33,11 +33,19 @@ jobs:
           sparse-checkout: |
             scripts
             LimeIME-iOS/LimeTests
+            LimeIME-iOS/LimeUITests
             LimeIME-iOS/Shared/Database
             LimeStudio/app/src/main/java/org/limeime/limedb
+            LimeStudio/app/src/test
+            LimeStudio/app/src/androidTest
           persist-credentials: false
       - name: Test the gate itself
         run: python3 scripts/test_ldqp_gate.py
+      # HEAD^1 is the base branch of a pull request, so nobody can add a line to the list of known weak tests.
+      - name: Refuse the usual forms of tests that cannot fail
+        run: |
+          python3 scripts/test_check_tests.py
+          python3 scripts/check_tests.py --base HEAD^1
       - name: Check the iOS Hsu remapping of issue 257
         run: python3 scripts/test_issue_257_ios_hsu_remap.py
       - name: Find the affected platforms
@@ -52,7 +60,7 @@ jobs:
             # HEAD is the merge commit. Its first parent is the base branch.
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             printf '%s\n' "$files"
-            shared='^(scripts/.*ldqp|\.github/workflows/ldqp-gate\.yml$)'
+            shared='^(scripts/(.*ldqp|check_tests\.py)|\.github/workflows/ldqp-gate\.yml$)'
             shared="$shared|^Database/phonetic(complete)?\.zip$"
             grep -Eq "$shared|^LimeStudio/" <<<"$files" || android=false
             grep -Eq "$shared|^LimeIME-iOS/" <<<"$files" || ios=false

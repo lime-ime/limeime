@@ -1368,6 +1368,46 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(try outboxRows(in: hot), [])
     }
 
+    /// 你好 was learned and is not in the new table. Phrases are mostly typed without tones.
+    func testLearnedPhoneticRowsComeBackWithTonelessCode() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let cold = appGroup.appendingPathComponent("lime.db")
+        let hot = root.appendingPathComponent("hot/lime.db")
+        for (url, revision, row) in [(cold, 3, "'su3', 'su', '你', 0"), (hot, 1, "'su3cl3', 'sucl', '你好', 4")] {
+            try makeDatabase(at: url, epoch: "epoch-a", revisions: ["phonetic": revision])
+            try editCustomRows(in: url) { db in
+                try db.execute(sql: """
+                    CREATE TABLE phonetic (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT,
+                        score INTEGER DEFAULT 0, basescore INTEGER DEFAULT 0)
+                    """)
+                try db.execute(sql: "INSERT INTO phonetic (code, code3r, word, score) VALUES (\(row))")
+            }
+        }
+        try markProtocolReady(cold: cold, hot: hot)
+        try writeLifecycleIntent(in: cold, table: "phonetic", revision: 2, action: "delete", preserveLearning: true)
+        try writeLifecycleIntent(in: cold, table: "phonetic", revision: 3, action: "install", preserveLearning: true)
+        try writeTableFence(in: cold, table: "phonetic", action: "replace", revision: 3)
+        try publish(cold, appGroup: appGroup)
+        func rows(_ url: URL) throws -> [String] {
+            let queue = try DatabaseQueue(path: url.path)
+            defer { try? queue.close() }
+            return try queue.read { db in
+                try String.fetchAll(db, sql: "SELECT code || '|' || IFNULL(code3r, 'NULL') || '|' || word || '|' || score FROM phonetic ORDER BY _id")
+            }
+        }
+
+        let engine = TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot)
+        try engine.scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try rows(hot), ["su3|su|你|0", "su3cl3|sucl|你好|4"])
+
+        // A keyboard of 6.1.38 has rows without the toneless code. The app must not take that over.
+        try editCustomRows(in: hot) { try $0.execute(sql: "UPDATE phonetic SET code3r = NULL WHERE word = '你好'") }
+        try engine.flushPendingLearning(hasFullAccess: true)
+        XCTAssertEqual(try rows(cold), ["su3|su|你|0", "su3cl3|sucl|你好|4"])
+    }
+
     func testPendingLearningCountReportsOutboxSize() throws {
         // Amendment A2: the count rides the relay answer (pend=) and gates editing.
         let root = try tempDir()
