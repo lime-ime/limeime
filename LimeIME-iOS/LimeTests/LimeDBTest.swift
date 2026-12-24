@@ -4490,6 +4490,17 @@ final class LimeDBTest: XCTestCase {
         XCTAssertGreaterThan(stats.emojiImRows, 0)
     }
 
+    /// The three tests here work on the real database of the app. The keyboard tests need it as it was.
+    func testLiveDatabaseComesBackWithItsNewestData() throws {
+        let db = try makeLimeDB()
+        db.addOrUpdateMappingRecord("custom", "zzq", "測試", 7)
+        let backup = try backupLiveDBForTest(tempURL)
+        try db.closeForReplacement()
+        restoreLiveDBForTest(tempURL, backup: backup)
+
+        XCTAssertEqual(try makeLimeDB().countRecords("custom", "word = ?", ["測試"]), 1)
+    }
+
     func testDBServerMissingLiveDatabaseOpensBundledKeyboardCatalog() throws {
         let liveDB = dbServerLiveDatabaseURLForTest()
         let backup = try backupLiveDBForTest(liveDB)
@@ -4632,7 +4643,15 @@ final class LimeDBTest: XCTestCase {
         guard FileManager.default.fileExists(atPath: liveDB.path) else { return nil }
         let backup = FileManager.default.temporaryDirectory
             .appendingPathComponent("lime_ios_live_backup_\(UUID().uuidString).db")
-        try FileManager.default.copyItem(at: liveDB, to: backup)
+        // LIME keeps new data in lime.db-wal. Without it, the app would get an older database back, and the keyboard
+        // on this simulator would be ahead of it.
+        let connection = try SyncDatabaseConnection(databaseURL: liveDB)
+        let busy = try connection.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
+        try connection.close()
+        XCTAssertEqual(busy, 0, "the database of the app is in use")
+        for suffix in ["", "-wal"] where FileManager.default.fileExists(atPath: liveDB.path + suffix) {
+            try FileManager.default.copyItem(atPath: liveDB.path + suffix, toPath: backup.path + suffix)
+        }
         return backup
     }
 
@@ -4641,8 +4660,9 @@ final class LimeDBTest: XCTestCase {
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: liveDB.path + "-wal"))
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: liveDB.path + "-shm"))
         guard let backup = backup else { return }
-        try? FileManager.default.copyItem(at: backup, to: liveDB)
-        try? FileManager.default.removeItem(at: backup)
+        for suffix in ["-wal", ""] where FileManager.default.fileExists(atPath: backup.path + suffix) {
+            XCTAssertNoThrow(try FileManager.default.moveItem(atPath: backup.path + suffix, toPath: liveDB.path + suffix))
+        }
     }
 
     private func rawDB103Stats(_ dbURL: URL) throws -> (version: Int, coreNameRows: Int, emojiDataRows: Int, emojiImRows: Int, cj4KeyboardRows: Int, cjKeyboardRows: Int) {
