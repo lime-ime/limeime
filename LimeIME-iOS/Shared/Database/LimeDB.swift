@@ -4279,6 +4279,7 @@ final class LimeDB {
                 return .commit
             }
         }
+        createCodeIndexes(valid)
     }
 
     private func importFromSourceDB(_ valid: [String], includeRelated: Bool, db: Database) throws {
