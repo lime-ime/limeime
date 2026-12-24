@@ -302,9 +302,14 @@ d. Unihan, kCangjie (18 pairs in cjhk, 4 of them also in cj)
    Copyright © 1991-2026 Unicode, Inc. Unicode License V3:
    https://www.unicode.org/license.txt
 
-In cj and cjhk together, 105 older pairs are in none of these sources, and in cj5
-two (顾 xmumb, 亇 xon). Most of the 105 are symbols. 47 of the 105 are in the OpenVanilla
-table, which has no license text in the file. We know no license for the others.
+In cj and cjhk together, 105 older pairs are in none of the sources a to d. Most of
+them are symbols.
+- 47 of them are in the OpenVanilla table, which has no license text in the file. They
+  are in the table of LIME since 2010-04-05 (commit 1ce08a40).
+- 58 of them are in the table of LIME since 2011-07-10 (cj.lime, commit bc07a042). The
+  file names no source for them.
+In cj5, two older pairs are in none of the sources: 顾 xmumb and 亇 xon. They are in the
+table of LIME since 2011-07-19 (cj5.lime, commit 6f55e9f2). The file names 倉頡之友.
 
 ------------------------------------------------------------------------
 Tatoeba 例句作者名單
