@@ -58,6 +58,8 @@
 
 | SmartCangJie6／快速倉頡第六代字根（`scj`） | SCJ2000／快倉2000（`scj6.txt`，[github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)） | GPL v3 or later |
 
+| 表情符號資料（`emoji.db`） | Unicode `emoji-test.txt` 17.0（[unicode.org/Public/17.0.0/emoji/emoji-test.txt](https://unicode.org/Public/17.0.0/emoji/emoji-test.txt)），© 2025 Unicode, Inc.；emojibase-data 17.0.0（[github.com/milesj/emojibase](https://github.com/milesj/emojibase)），Copyright (c) 2017-2019 Miles Johnson | Unicode 資料：Unicode License V3（[www.unicode.org/license.txt](https://www.unicode.org/license.txt)）；emojibase-data：MIT License |
+
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 
 ### Android 執行階段相依套件

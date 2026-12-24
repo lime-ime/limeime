@@ -379,7 +379,6 @@ ios-unit DBServerTest/testDBServerImportBackupDbDelegation  also always true
 ios-unit DBServerTest/testDBServerImportBackupDbEdgeCases  only always true
 ios-unit DBServerTest/testDBServerImportBackupRelatedDb  also always true
 ios-unit DBServerTest/testDBServerImportBackupRelatedDbDelegation  also always true
-ios-unit DBServerTest/testDBServerImportBackupRelatedDbEdgeCases  only always true
 ios-unit DBServerTest/testDBServerImportDbRelatedWithUncompressedDatabase  also always true
 ios-unit DBServerTest/testDBServerImportDbWithNonExistentFile  also always true
 ios-unit DBServerTest/testDBServerImportDbWithNullSourceDb  only always true

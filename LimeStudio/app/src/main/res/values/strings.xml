@@ -276,13 +276,26 @@
 		由於裝置種類繁多，目前尚無法兼顧到各種不同鍵盤及硬體配置，若程式尚未支援您的硬體設備還請見諒。若您對萊姆輸入法感興趣，歡迎加入開發或測試的行列亦歡迎您直接贊助開發團隊。\n
     </string>
 
+    <string name="error_restore_file">無法還原：檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。</string>
+    <string name="error_restore_newer">無法還原：備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。</string>
+    <string name="database_damaged_notice">萊姆的資料庫已損壞，無法開啟，所以改用預設的資料庫。如果有備份，請到「資料庫」頁還原；沒有備份，請重新安裝輸入法。</string>
+    <string name="database_foreign_notice">還原的檔案不是萊姆資料庫，已改用預設資料庫。請還原備份，或重裝輸入法。</string>
+    <string name="error_restore_not_opened">資料庫已更換，但目前無法開啟。請重新啟動萊姆。</string>
+    <string name="error_related_unchanged">沒有儲存：這筆關聯字已被更動，或資料庫正在使用中。請確認後再試一次。</string>
+    <string name="error_record_unchanged">沒有儲存：這個字詞已被更動，或資料庫正在使用中。請確認後再試一次。</string>
+    <string name="error_data_task_running">萊姆正在匯入、備份或還原，請等它完成後再試一次。</string>
+    <string name="setup_progress_backup">正在備份資料庫…</string>
+    <string name="setup_progress_restore">正在還原資料庫…</string>
+    <string name="setup_progress_reset">正在還原預設資料庫…</string>
+    <string name="error_restore_failed">還原失敗，請確認儲存空間足夠後再試一次。原有資料沒有變更。</string>
     <string name="error_import_db">匯入失敗，可能是檔案毀損或格式錯誤，請再試一次</string>
     <string name="error_table_name">檔名對應輸入法錯誤</string>
+    <string name="error_file_copy">無法讀取或複製檔案，請確認檔案可以開啟、空間足夠。原有資料沒有變更。</string>
     <string name="error_file_opening_error">無法開啓檔案</string>
     <string name="error_no_file_name">匯入失敗，無法取得檔名</string>
     <string name="error_file_format">匯入失敗，檔案格式不支援</string>
     <string name="error_backup_user_records">備份輸入法選字喜好失敗</string>
-    <string name="error_export_table">匯出輸入法資料表失敗</string>
+    <string name="error_export_table">匯出失敗，沒有產生檔案。請確認有資料、空間足夠，且沒有匯入或還原。</string>
 
 
 

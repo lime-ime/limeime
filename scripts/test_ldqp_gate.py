@@ -50,6 +50,35 @@ class GateTest(unittest.TestCase):
             with self.subTest(label), self.assertRaises(gate.GateError):
                 self.check(self.junit(body))
 
+    def test_a_whole_class_needs_every_test_of_its_source(self):
+        source = self.folder / gate.FOLDERS["android-unit"] / "x/A.java"
+        source.parent.mkdir(parents=True)
+        source.write_text("class A { @Test public void one() {} @Test public void two() {} void help() {} }")
+        required = gate.required
+        with mock.patch.object(gate, "required", lambda suite, path: required(suite, path, self.folder)):
+            for least, body, good in ((2, self.ONE + self.TWO, True), (1, self.ONE + self.TWO, True),
+                                      (3, self.ONE + self.TWO, False), (2, self.ONE, False),
+                                      (2, self.ONE + '<testcase classname="A" name="two"><skipped/></testcase>', False),
+                                      (2, self.ONE + self.TWO + '<testcase classname="A" name="x"><skipped/></testcase>', False)):
+                self.list.write_text(f"android-unit A/* {least}\n")
+                with self.subTest(body, least=least):
+                    if good:
+                        self.check(self.junit(body))
+                    else:
+                        with self.assertRaises(gate.GateError):
+                            self.check(self.junit(body))
+            for text in ("android-unit A/*\n", "android-unit A/* x\n", "android-unit B/* 1\n", "android-unit A/* 1\nandroid-unit A/* 1\n"):
+                self.list.write_text(text)
+                with self.subTest(text), self.assertRaises(gate.GateError):
+                    self.check(self.junit(self.ONE + self.TWO))
+
+    def test_the_command_runs_a_whole_class_once(self):
+        source = self.folder / "LimeStudio/app/src/test/java/A.java"
+        source.parent.mkdir(parents=True)
+        source.write_text("class A { @Test public void one() {} @Test public void two() {} }")
+        self.list.write_text("android-unit A/one\nandroid-unit A/* 2\nandroid-unit B/one\n")
+        self.assertEqual(gate.selection("android-unit", self.list, self.folder), ["A", "B/one"])
+
     def test_missing_or_broken_reports_fail(self):
         (self.folder / "none").mkdir()
         for path in ("absent", "absent.xcresult", "none"):

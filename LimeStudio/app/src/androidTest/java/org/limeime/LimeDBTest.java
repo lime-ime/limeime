@@ -5053,6 +5053,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5114,6 +5115,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5313,6 +5315,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5435,6 +5438,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -7241,6 +7245,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             tableNames.add("cj");
             
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             assertTrue("Backup file should exist", backupFile.exists());
@@ -7294,9 +7299,7 @@ public class LimeDBTest {
             limeDB.addOrUpdateRelatedPhraseRecord("測試", "詞彙2");
             
             // Prepare backup with includeRelated=true
-            List<String> tableNames = new ArrayList<>();
-            tableNames.add("custom");
-            limeDB.prepareBackup(backupFile, tableNames, true);
+            limeDB.prepareBackup(backupFile, null, true);
             
             assertTrue("Backup file should exist", backupFile.exists());
             
@@ -7306,9 +7309,7 @@ public class LimeDBTest {
             assertEquals("Related table should be empty", 0, countBefore);
             
             // Import with includeRelated=true
-            List<String> importTables = new ArrayList<>();
-            importTables.add("custom");
-            limeDB.importDb(backupFile, importTables, true, true);
+            limeDB.importDb(backupFile, null, true, true);
             
             // Verify related records were imported
             int countAfter = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);

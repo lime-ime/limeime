@@ -104,15 +104,27 @@ final class TableSyncEngine {
     /// those are FA-on operations, so a stale request never triggers an FA-off write.
     @discardableResult
     func scanAndApply(hasFullAccess: Bool = true) throws -> Bool {
+        let applied: Bool
+        do {
+            applied = try applyColdChanges(hasFullAccess: hasFullAccess)
+        } catch {
+            if hasFullAccess { refuseBackupRequest(because: error) }
+            throw error
+        }
+        // Only now, because a backup right after a restore must have the restored data.
         if hasFullAccess {
-            try processBackupExportRequestIfNeeded()
+            do {
+                try processBackupExportRequestIfNeeded()
+            } catch {
+                refuseBackupRequest(because: error)
+            }
         }
+        return applied
+    }
 
+    private func applyColdChanges(hasFullAccess: Bool) throws -> Bool {
         let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
-        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path),
-              Self.quickCheckOK(hotDatabaseURL) else {
-            return false
-        }
+        guard try hotDatabaseState() == .usable else { return false }
 
         let coldSnapshotURL = SyncPaths.coldDB(appGroupBaseURL)
         guard FileManager.default.fileExists(atPath: coldSnapshotURL.path) else {
@@ -193,12 +205,26 @@ final class TableSyncEngine {
     }
 
     private func ensureHotDatabaseUsable(hasFullAccess: Bool) throws -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: hotDatabaseURL.path), Self.quickCheckOK(hotDatabaseURL) {
-            return false
-        }
-        guard hasFullAccess else { return false }
+        guard try hotDatabaseState() != .usable, hasFullAccess else { return false }
         return try rebuildHotFromLiveCold()
+    }
+
+    private enum HotDatabaseState {
+        case usable, missing, damaged
+    }
+
+    /// Only a damaged database may be replaced. If it is busy or cannot be read just now, this throws, because
+    /// it may have learned words that the app does not have yet.
+    private func hotDatabaseState() throws -> HotDatabaseState {
+        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path) else { return .missing }
+        do {
+            try DatabaseFile.checkIntact(hotDatabaseURL)
+            return .usable
+        } catch let error as DatabaseError where DatabaseFile.isDamage(error) {
+            return .damaged
+        } catch DBServerError.unusableBackup {
+            return .damaged
+        }
     }
 
     private func rebuildHotFromLiveCold() throws -> Bool {
@@ -233,8 +259,7 @@ final class TableSyncEngine {
             let liveEpoch = try SyncMetaStore(databaseURL: liveColdURL).epochUUID()
             guard liveEpoch == capturedEpoch else { continue }
 
-            try installRebuiltHot(tempURL)
-            dbServer.reopenDatabaseFromDisk()
+            try dbServer.replaceDamagedDatabase(hotDatabaseURL, with: tempURL)
             return true
         }
         throw TableSyncEngineError.hotRebuildEpochChanged
@@ -262,39 +287,11 @@ final class TableSyncEngine {
         }
     }
 
-    private func installRebuiltHot(_ tempURL: URL) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: hotDatabaseURL.deletingLastPathComponent(),
-                               withIntermediateDirectories: true)
-        try Self.removeSQLiteFileSet(hotDatabaseURL)
-        try fm.moveItem(at: tempURL, to: hotDatabaseURL)
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = URL(fileURLWithPath: tempURL.path + suffix)
-            do {
-                try fm.moveItem(at: sidecar, to: URL(fileURLWithPath: hotDatabaseURL.path + suffix))
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
-            }
-        }
-    }
-
     private static func discardSQLiteFileSet(_ databaseURL: URL) {
         for url in sqliteFileSet(for: databaseURL) {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-            }
-        }
-    }
-
-    private static func removeSQLiteFileSet(_ databaseURL: URL) throws {
-        for url in sqliteFileSet(for: databaseURL) {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
             }
         }
     }
@@ -307,25 +304,16 @@ final class TableSyncEngine {
         ]
     }
 
-    private static func quickCheckOK(_ databaseURL: URL) -> Bool {
-        do {
-            let connection = try SyncDatabaseConnection(databaseURL: databaseURL)
-            return try connection.read { db in
-                try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok"
-            }
-        } catch {
-            return false
-        }
-    }
-
     private func processBackupExportRequestIfNeeded() throws {
         let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
         guard FileManager.default.fileExists(atPath: requestURL.path) else { return }
-        defer { try? FileManager.default.removeItem(at: requestURL) }
 
         let request = try JSONDecoder().decode(ExportRequest.self,
                                                from: Data(contentsOf: requestURL))
-        guard request.expiresAt >= Date().timeIntervalSince1970 else { return }
+        guard request.expiresAt >= Date().timeIntervalSince1970 else {
+            try? FileManager.default.removeItem(at: requestURL)
+            return
+        }
 
         let snapshotURL = SyncPaths.backupSnapshot(appGroupBaseURL)
         let tempURL = SyncPaths.outboxDir(appGroupBaseURL)
@@ -350,6 +338,21 @@ final class TableSyncEngine {
                                     at: Date().timeIntervalSince1970)
         try atomicWrite(try JSONEncoder().encode(receipt),
                         to: SyncPaths.receipt(appGroupBaseURL))
+        try? FileManager.default.removeItem(at: requestURL)
+    }
+
+    /// Tells the app at once that there is no backup. An old snapshot must not look like a new one.
+    private func refuseBackupRequest(because error: Error) {
+        let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
+        guard let data = try? Data(contentsOf: requestURL) else { return }
+        NSLog("TableSyncEngine: no backup: \(error)")
+        try? FileManager.default.removeItem(at: SyncPaths.backupSnapshot(appGroupBaseURL))
+        if let request = try? JSONDecoder().decode(ExportRequest.self, from: data),
+           let receipt = try? JSONEncoder().encode(ExportReceipt(requestUUID: request.requestUUID, epochUUID: "",
+                                                                 at: Date().timeIntervalSince1970, failed: true)) {
+            try? atomicWrite(receipt, to: SyncPaths.receipt(appGroupBaseURL))
+        }
+        try? FileManager.default.removeItem(at: requestURL)
     }
 
     /// §1.8: copy the active device profile's keyboard-owned prefs from the extension's own container
@@ -625,12 +628,19 @@ final class TableSyncEngine {
 
         try connection.write { db in
             for intent in lifecycleIntents where intent.action == .delete && intent.preserveLearning {
-                try Self.backupUserRecords(table, in: db)
+                try Self.addUserRecordsToBackup(table, in: db)
+            }
+            // An import over an installed table comes without a delete. The app's table has no learned
+            // scores any more, so they are only here.
+            if !lifecycleIntents.contains(where: { $0.action == .delete }),
+               lifecycleIntents.contains(where: { $0.action == .install && $0.preserveLearning }) {
+                try Self.addUserRecordsToBackup(table, in: db)
             }
 
             var tableFloor = hotRevision
             if let tableFence {
-                try apply(tableFence, in: db)
+                // An import of related words always keeps what the user learned.
+                try apply(tableFence, keepsPendingLearning: table == "related", in: db)
                 tableFloor = tableFence.revision
             }
 
@@ -650,7 +660,7 @@ final class TableSyncEngine {
         }
     }
 
-    private func apply(_ fence: TableFence, in db: Database) throws {
+    private func apply(_ fence: TableFence, keepsPendingLearning: Bool, in db: Database) throws {
         switch fence.action {
         case .clear:
             if try Self.tableExists(fence.table, in: db) {
@@ -658,12 +668,51 @@ final class TableSyncEngine {
             }
         case .replace:
             if try Self.tableExists(fence.table, schema: "cold_snapshot", in: db) {
+                let pending = keepsPendingLearning
+                    ? try Self.pendingLearning(table: fence.table, in: db) : []
                 try Self.copy(fence.table, fromSchema: "cold_snapshot", in: db)
+                try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+                for row in pending {
+                    try Self.restorePendingLearning(row, table: fence.table,
+                                                    observedRevision: fence.revision, in: db)
+                }
             } else {
                 try Self.drop(fence.table, in: db)
             }
         }
         try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+    }
+
+    /// The related words that this keyboard has learned and the app does not have yet
+    private static func pendingLearning(table: String, in db: Database) throws -> [Row] {
+        guard try tableExists("learn_outbox", in: db), try tableExists(table, in: db) else { return [] }
+        let key = keyColumns(for: table)
+        return try Row.fetchAll(db, sql: """
+            SELECT o.k1, o.k2, MAX(t.score) AS score, t.basescore
+            FROM learn_outbox o JOIN \(quotedIdentifier(table)) t
+              ON t.\(quotedIdentifier(key.k1)) = o.k1 AND t.\(quotedIdentifier(key.k2)) = o.k2
+            WHERE o.tbl = ?
+            GROUP BY o.k1, o.k2
+            """, arguments: [table])
+    }
+
+    /// The higher learned score wins. The row goes to the app with the next flush.
+    private static func restorePendingLearning(_ row: Row, table: String,
+                                               observedRevision: Int, in db: Database) throws {
+        let k1: String = row["k1"], k2: String = row["k2"], score = row["score"] as Int? ?? 0
+        let key = keyColumns(for: table)
+        try db.execute(sql: """
+            UPDATE \(quotedIdentifier(table)) SET score = MAX(IFNULL(score, 0), ?)
+            WHERE \(quotedIdentifier(key.k1)) = ? AND \(quotedIdentifier(key.k2)) = ?
+            """, arguments: [score, k1, k2])
+        if db.changesCount == 0 {
+            try db.execute(sql: """
+                INSERT INTO \(quotedIdentifier(table))
+                    (\(quotedIdentifier(key.k1)), \(quotedIdentifier(key.k2)), score, basescore)
+                VALUES (?, ?, ?, ?)
+                """, arguments: [k1, k2, score, row["basescore"] as Int? ?? 0])
+        }
+        try upsertOutbox(table: table, k1: k1, k2: k2, observedRevision: observedRevision, in: db)
     }
 
     private func apply(_ fence: RowFence, in db: Database) throws {
@@ -839,6 +888,18 @@ final class TableSyncEngine {
             """)
     }
 
+    /// Like `backupUserRecords`, but keeps an older backup that was not restored yet.
+    private static func addUserRecordsToBackup(_ table: String, in db: Database) throws {
+        guard try tableExists(table + "_user", in: db) else { return try backupUserRecords(table, in: db) }
+        guard try tableExists(table, in: db) else { return }
+        // The restore takes them in this order, so the present score wins.
+        try db.execute(sql: """
+            INSERT INTO \(quotedIdentifier(table + "_user")) (code, word, score)
+            SELECT code, word, score FROM \(quotedIdentifier(table))
+            WHERE word IS NOT NULL AND score > 0
+            """)
+    }
+
     private static func restoreUserRecords(_ table: String,
                                            observedRevision: Int,
                                            in db: Database) throws {
@@ -848,6 +909,7 @@ final class TableSyncEngine {
             SELECT code, word, score FROM \(quotedIdentifier(backup))
             WHERE code IS NOT NULL AND code <> ''
               AND word IS NOT NULL AND word <> ''
+            ORDER BY rowid
             """)
         for row in records {
             guard let code = row["code"] as String?,

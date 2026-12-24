@@ -102,7 +102,7 @@ final class SetupImController: BaseController {
                 try server.publishPendingEditorChanges()
                 return .success(lastCount)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
@@ -151,7 +151,7 @@ final class SetupImController: BaseController {
                                        restoreLearning: restoreLearning)
                 return .success(safeTable)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
@@ -169,11 +169,22 @@ final class SetupImController: BaseController {
                 try publishRestoredCold(server: server)
                 return .success("已還原預設資料庫")
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
         await MainActor.run { progress.dismiss() }
         return result
+    }
+
+    // MARK: - After LIME 6.1.38 restored the database of another app
+
+    func foreignRestoreNotice() async -> String? {
+        let server = self.dbServer
+        return await Task.detached(priority: .userInitiated) { server.foreignRestoreNotice() }.value
+    }
+
+    func clearForeignRestoreNotice() {
+        dbServer.clearForeignRestoreNotice()
     }
 
     // MARK: - Seed related phrases
@@ -189,7 +200,11 @@ final class SetupImController: BaseController {
         await MainActor.run { progress.show(status: "載入關聯字資料庫…") }
         await Task.detached(priority: .userInitiated) {
             guard let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
-            server.importDbRelated(sourcedb: bundledURL)
+            do {
+                try server.importDbRelated(sourcedb: bundledURL)
+            } catch {
+                NSLog("SetupImController default related words failed: \(error)")
+            }
         }.value
         await MainActor.run { progress.dismiss() }
     }
@@ -208,7 +223,7 @@ final class SetupImController: BaseController {
             do {
                 return .success(try requestKeyboardBackup(server: server))
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -229,7 +244,7 @@ final class SetupImController: BaseController {
                 try FileManager.default.copyItem(at: backupURL, to: destinationURL)
                 return .success(destinationURL)
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -254,7 +269,7 @@ final class SetupImController: BaseController {
                 try server.publishPendingEditorChanges()
                 return .success(())
             } catch {
-                return .failure(error)
+                return .failure(mapSetupImError(error))
             }
         }.value
     }
@@ -350,7 +365,7 @@ final class SetupImController: BaseController {
 
 enum SetupImControllerError: Error {
     case backupTimedOut
-    case restoreSchemaTooNew(Int)
+    case keyboardCouldNotBackUp
 }
 
 extension SetupImControllerError: LocalizedError {
@@ -358,16 +373,10 @@ extension SetupImControllerError: LocalizedError {
         switch self {
         case .backupTimedOut:
             return "備份逾時，請開啟完整取用權限並將鍵盤切換至萊姆輸入法後再試"
-        case .restoreSchemaTooNew:
-            return "請先更新 LIME"
+        case .keyboardCouldNotBackUp:
+            return "鍵盤無法套用最新資料，請稍後再試"
         }
     }
-}
-
-private struct RestorePayload {
-    let databaseURL: URL
-    let sharedPrefsURL: URL
-    let preferenceManifestURL: URL
 }
 
 // ponytail: fixed backup request TTL; make configurable only if product copy gains multiple retry modes.
@@ -394,8 +403,7 @@ private func restoreBackupIntoCold(server: DBServer, from url: URL) throws {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let localURL = try coordinatedCopy(url, into: dir)
-    let payload = try restorePayload(from: localURL, in: dir)
-    try validateRestoreDatabase(payload.databaseURL)
+    try validateRestoreArchive(localURL)
     try server.restoreDatabase(srcFilePath: localURL.path)
     reregisterKnownIMs(server: server)
     try publishRestoredCold(server: server)
@@ -408,14 +416,19 @@ private func requestKeyboardBackup(server: DBServer) throws -> URL {
 }
 
 private func publishRestoredCold(server: DBServer) throws {
-    let liveURL = server.liveDatabaseURL()
-    _ = try SyncMetaStore(databaseURL: liveURL).replaceEpochUUID()
-    try server.publishColdSnapshot()
-    // publishColdSnapshot republishes im.json and removes the legacy unversioned lifecycle inbox
-    // only after the marked snapshot is visible.
+    do {
+        try server.publishColdSnapshot()
+    } catch {
+        // The restored data is in place. The next start of the app publishes it again.
+        NSLog("SetupImController: the restored database is not published yet: \(error)")
+        throw DBServerError.restoredButNotPublished
+    }
 }
 
 private func requestKeyboardSnapshot(server: DBServer) throws -> URL {
+    // The keyboard applies these before it makes the backup.
+    try server.publishPendingEditorChanges()
+
     let baseURL = appGroupBaseURL()
     let requestURL = SyncPaths.exportRequest(baseURL)
     let snapshotURL = SyncPaths.backupSnapshot(baseURL)
@@ -434,12 +447,16 @@ private func requestKeyboardSnapshot(server: DBServer) throws -> URL {
     do {
         let deadline = Date().addingTimeInterval(backupReceiptPollTimeout)
         while Date() <= deadline {
-            if let receipt = matchingReceipt(at: receiptURL, requestUUID: requestUUID),
-               snapshotIsFresh(at: snapshotURL, since: requestedAt) {
-                try? FileManager.default.removeItem(at: requestURL)
-                try? FileManager.default.removeItem(at: receiptURL)
-                _ = receipt
-                return snapshotURL
+            if let receipt = matchingReceipt(at: receiptURL, requestUUID: requestUUID) {
+                if receipt.failed == true {
+                    try? FileManager.default.removeItem(at: receiptURL)
+                    throw SetupImControllerError.keyboardCouldNotBackUp
+                }
+                if snapshotIsFresh(at: snapshotURL, since: requestedAt) {
+                    try? FileManager.default.removeItem(at: requestURL)
+                    try? FileManager.default.removeItem(at: receiptURL)
+                    return snapshotURL
+                }
             }
             Thread.sleep(forTimeInterval: backupReceiptPollInterval)
         }
@@ -486,6 +503,7 @@ private func buildBackupArchive(server: DBServer, snapshotURL: URL) throws -> UR
         .appendingPathComponent("lime_backup_\(Int(Date().timeIntervalSince1970)).zip")
     try? FileManager.default.removeItem(at: zipURL)
 
+    try server.copyImList(intoBackup: snapshotURL)
     let archive = try Archive(url: zipURL, accessMode: .create)
     try archive.addEntry(with: DBServer.databaseName, fileURL: snapshotURL)
     if FileManager.default.fileExists(atPath: sharedPrefsURL.path) {
@@ -519,55 +537,10 @@ private func coordinatedCopy(_ url: URL, into dir: URL) throws -> URL {
     return destination
 }
 
-private func restorePayload(from url: URL, in dir: URL) throws -> RestorePayload {
-    let databaseURL = dir.appendingPathComponent(DBServer.databaseName)
-    let sharedPrefsURL = dir.appendingPathComponent(DBServer.sharedPrefsBackupName)
-    let preferenceManifestURL = dir.appendingPathComponent(DBServer.preferenceManifestPath)
-
-    guard isZipArchive(at: url) else {
-        return RestorePayload(databaseURL: url,
-                              sharedPrefsURL: sharedPrefsURL,
-                              preferenceManifestURL: preferenceManifestURL)
-    }
-
-    let archive: Archive
-    do {
-        archive = try Archive(url: url, accessMode: .read)
-    } catch {
+private func validateRestoreArchive(_ url: URL) throws {
+    guard isZipArchive(at: url), let archive = try? Archive(url: url, accessMode: .read) else {
         throw DBServerError.invalidRestoreArchive(url.path)
     }
-    try validateRestoreArchive(archive)
-
-    var dbExtracted = false
-    for entry in archive where entry.type == .file {
-        if entry.path == DBServer.preferenceManifestPath {
-            try FileManager.default.createDirectory(at: preferenceManifestURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: preferenceManifestURL)
-            _ = try archive.extract(entry, to: preferenceManifestURL, skipCRC32: false)
-            continue
-        }
-        if URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.sharedPrefsBackupName {
-            try? FileManager.default.removeItem(at: sharedPrefsURL)
-            _ = try archive.extract(entry, to: sharedPrefsURL, skipCRC32: false)
-            continue
-        }
-        guard !dbExtracted,
-              URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.databaseName else {
-            continue
-        }
-        try? FileManager.default.removeItem(at: databaseURL)
-        _ = try archive.extract(entry, to: databaseURL, skipCRC32: false)
-        dbExtracted = true
-    }
-
-    guard dbExtracted else { throw DBServerError.missingDatabaseInRestoreArchive }
-    return RestorePayload(databaseURL: databaseURL,
-                          sharedPrefsURL: sharedPrefsURL,
-                          preferenceManifestURL: preferenceManifestURL)
-}
-
-private func validateRestoreArchive(_ archive: Archive) throws {
     var totalBytes: UInt64 = 0
     var count = 0
     for entry in archive where entry.type != .directory {
@@ -579,45 +552,12 @@ private func validateRestoreArchive(_ archive: Archive) throws {
             let ratio = Double(entry.uncompressedSize) / Double(entry.compressedSize)
             if ratio > maxRestoreCompressionRatio { throw DBServerError.zipBombDetected }
         }
-        let components = entry.path.split(separator: "/", omittingEmptySubsequences: true)
-        if entry.path.isEmpty || entry.path.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
+        let name = DBServer.backupEntryName(entry.path)
+        let components = name.split(separator: "/", omittingEmptySubsequences: true)
+        if name.isEmpty || name.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
             throw DBServerError.unsafeZipEntry(entry.path)
         }
     }
-}
-
-private func validateRestoreDatabase(_ databaseURL: URL) throws {
-    // Open READ-WRITE (on the throwaway extracted copy): a WAL-mode backup DB cannot
-    // be opened read-only without its -wal/-shm sidecars, which are not carried in the
-    // backup zip — a read-only open throws SQLITE_CANTOPEN (error 14) and breaks
-    // restore for every WAL backup. Read-write lets SQLite recreate the sidecars.
-    let queue = try DatabaseQueue(path: databaseURL.path)
-    defer { try? queue.close() }
-    try queue.read { db in
-        let quickCheck = try String.fetchOne(db, sql: "PRAGMA quick_check")
-        guard quickCheck == "ok" else {
-            throw DBServerError.invalidRestoreSource(quickCheck ?? "quick_check failed")
-        }
-        if try tableExists("sync_meta", in: db),
-           let raw = try String.fetchOne(db,
-                                         sql: "SELECT value FROM sync_meta WHERE key = 'schema_version'"),
-           let version = Int(raw) {
-            if version > 105 /* LimeDB.CURRENT_DB_VERSION is private; 105 = portable schema, lock-step Android/iOS */ {
-                throw SetupImControllerError.restoreSchemaTooNew(version)
-            }
-            return
-        }
-        let userVersion = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-        if userVersion > 0 && userVersion > 105 /* LimeDB.CURRENT_DB_VERSION is private; 105 = portable schema, lock-step Android/iOS */ {
-            throw SetupImControllerError.restoreSchemaTooNew(userVersion)
-        }
-    }
-}
-
-private func tableExists(_ table: String, in db: Database) throws -> Bool {
-    try (Int.fetchOne(db,
-                      sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-                      arguments: [table]) ?? 0) > 0
 }
 
 private func reregisterKnownIMs(server: DBServer) {
@@ -643,7 +583,7 @@ private func reregisterKnownIMs(server: DBServer) {
 }
 
 private func mapSetupImError(_ error: Error) -> Error {
-    return error
+    DBServerError.forUser(error)
 }
 
 private func fileSizeBytes(at url: URL) -> Int64 {
@@ -690,17 +630,20 @@ private func isZipArchive(at url: URL) -> Bool {
 
 private func extractImportDatabase(from zipURL: URL) throws -> (databaseURL: URL, tempDir: URL) {
     let archive = try Archive(url: zipURL, accessMode: .read)
-    guard let entry = archive.first(where: {
-        let lower = $0.path.lowercased()
-        return lower.hasSuffix(".db") || lower.hasSuffix(".limedb")
-    }) else {
+    let path = try DBServer.singleImportDatabase(in: archive.filter { $0.type == .file }.map(\.path))
+    guard let entry = archive[path] else {
         throw DBServerError.invalidRestoreSource("匯入檔格式不正確")
     }
     let tempDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("lime-import-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     let databaseURL = tempDir.appendingPathComponent("import.db")
-    _ = try archive.extract(entry, to: databaseURL)
+    do {
+        try archive.extractChecked(entry, to: databaseURL)
+    } catch {
+        try? FileManager.default.removeItem(at: tempDir)
+        throw error
+    }
     return (databaseURL, tempDir)
 }
 
@@ -713,6 +656,12 @@ private func validateImportDatabaseSource(_ url: URL, tableName: String) throws 
     let queue = try DatabaseQueue(path: url.path, configuration: config)
     defer { try? queue.close() }
 
+    do {
+        // A damaged table can lose words without any error.
+        try queue.read { try DatabaseFile.checkIntact($0) }
+    } catch DBServerError.unusableBackup {
+        throw DBServerError.invalidRestoreSource("匯入檔已毀損。原有資料沒有變更。")
+    }
     let sourceTable = try queue.read { db -> String in
         if try db.tableExists("custom") { return "custom" }
         if try db.tableExists(tableName) { return tableName }
