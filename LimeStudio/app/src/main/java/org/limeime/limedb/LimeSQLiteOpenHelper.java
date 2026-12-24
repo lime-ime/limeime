@@ -95,13 +95,16 @@ public abstract class LimeSQLiteOpenHelper {
                 // LIME must start, but the words of the user may still be readable with other tools.
                 Log.e(TAG, "The database cannot be used, starting with the default one", e);
                 File live = mContext.getDatabasePath(mName);
-                boolean moved = e instanceof ForeignDatabaseException
-                        ? LimeDatabaseFile.setForeignAside(mContext, live) : LimeDatabaseFile.setAside(mContext, live);
-                if (!moved) return null;
-                LimeDatabaseFile.leaveDamageNotice(mContext);
-                return openWritableDatabase();
+                return setAside(live, e instanceof ForeignDatabaseException) ? openWritableDatabase() : null;
             }
         }
+    }
+
+    private boolean setAside(File live, boolean foreign) {
+        LimeDatabaseFile.leaveDamageNotice(mContext, foreign);
+        boolean moved = foreign ? LimeDatabaseFile.setForeignAside(mContext, live) : LimeDatabaseFile.setAside(mContext, live);
+        if (!moved) LimeDatabaseFile.clearDamageNotice(mContext);
+        return moved;
     }
 
     /** The file is intact, but it does not have the tables of LIME. */
@@ -139,8 +142,8 @@ public abstract class LimeSQLiteOpenHelper {
         if (!dbPath.exists() || dbPath.length() < minDatabaseSizeBytes) {
             if (dbPath.exists()) {
                 // Cut off. An empty file has nothing to keep.
-                if (dbPath.length() > 0 && !LimeDatabaseFile.setAside(mContext, dbPath)) return null;
-                LimeDatabaseFile.leaveDamageNotice(mContext);
+                if (dbPath.length() == 0) LimeDatabaseFile.leaveDamageNotice(mContext, false);
+                else if (!setAside(dbPath, false)) return null;
             }
 
             try {
