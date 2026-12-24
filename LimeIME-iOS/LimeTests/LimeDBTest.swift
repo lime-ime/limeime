@@ -1369,13 +1369,13 @@ final class LimeDBTest: XCTestCase {
     // MARK: - 10b. fix#176 base-score parity (bundled hanconvertv2.db)
 
     /// getBaseScore must read real frequencies from the bundled hanconvertv2.db,
-    /// mirroring Android LimeHanConverter. Values are the Android oracle from
-    /// docs/#176_ISSUE.md. Empty input is 0.
+    /// mirroring Android LimeHanConverter. HanTableTest checks the same numbers
+    /// on Android. Empty input is 0.
     func testGetBaseScoreReadsBundledHanConvertFrequencies() throws {
         let db = try makeLimeDB()
-        XCTAssertEqual(db.getBaseScore("我"), 123003)
-        XCTAssertEqual(db.getBaseScore("也"), 33788)
-        XCTAssertEqual(db.getBaseScore("是"), 152789)
+        XCTAssertEqual(db.getBaseScore("我"), 91696)
+        XCTAssertEqual(db.getBaseScore("也"), 38855)
+        XCTAssertEqual(db.getBaseScore("是"), 140405)
         XCTAssertEqual(db.getBaseScore(""), 0)
     }
 
@@ -1404,14 +1404,36 @@ final class LimeDBTest: XCTestCase {
         let wo = db.getMappingByCode("i", softKeyboard: true, getAllRecords: true)?.first { $0.word == "我" }
         let ye = db.getMappingByCode("xal", softKeyboard: true, getAllRecords: true)?.first { $0.word == "也" }
         let shi = db.getMappingByCode("jn", softKeyboard: true, getAllRecords: true)?.first { $0.word == "是" }
-        XCTAssertEqual(wo?.baseScore, 123003)
-        XCTAssertEqual(ye?.baseScore, 33788)
-        XCTAssertEqual(shi?.baseScore, 152789)
+        XCTAssertEqual(wo?.baseScore, 91696)
+        XCTAssertEqual(ye?.baseScore, 38855)
+        XCTAssertEqual(shi?.baseScore, 140405)
+    }
+
+    /// The licenses of the table must go with the app.
+    func testLicenseOfTheHanTableIsInTheApp() throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "hanconvert_license", withExtension: "txt"))
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for part in ["OpenCC 1.4.2", "END OF TERMS AND CONDITIONS", "DIME 智慧選字詞庫", "CC BY 4.0"] {
+            XCTAssertTrue(text.contains(part), part)
+        }
+    }
+
+    /// HanTableTest.importWithoutScoresTakesTheScoresOfTheTable has the same numbers on Android.
+    func testImportWithoutScoresGivesTheScoresOfAndroid() throws {
+        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692, "我們": 1, "ㄅ": 0]
+        let db = try makeLimeDB()
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cin")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try ("%chardef begin\n" + expected.keys.sorted().map { "hx \($0)\n" }.joined() + "%chardef end\n")
+            .write(to: source, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: source.path, tableName: LIME.DB_TABLE_CUSTOM)
+        let found = db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map { ($0.word, $0.baseScore) }
+        XCTAssertEqual(Dictionary(found, uniquingKeysWith: { first, _ in first }), expected)
     }
 
     /// Spec §2.5.1: a PRESENT basescore field is authoritative — an explicit `0` means
     /// "low priority" and is preserved, NOT re-scored, even for a word with a real
-    /// frequency (我 = 123003). Presence, not value, gates the frequency fallback.
+    /// frequency (我 = 91696). Presence, not value, gates the frequency fallback.
     func testExplicitZeroBasescoreIsPreservedOnImport() throws {
         let db = try makeLimeDB()
         db.setTableName(LIME.DB_TABLE_CUSTOM)
@@ -1440,7 +1462,7 @@ final class LimeDBTest: XCTestCase {
         try db.importTxtFile(at: importURL.path, tableName: LIME.DB_TABLE_CUSTOM)
 
         let wo = db.getMappingByCode("aa", softKeyboard: true, getAllRecords: true)?.first { $0.word == "我" }
-        XCTAssertEqual(wo?.baseScore, 123003, "an absent basescore field must be filled from the frequency table")
+        XCTAssertEqual(wo?.baseScore, 91696, "an absent basescore field must be filled from the frequency table")
     }
 
     func testImKeysForTableUsesStoredImkeysWhenNamesPresent() throws {
@@ -4127,7 +4149,7 @@ final class LimeDBTest: XCTestCase {
         let db = try makeLimeDB()
         // fix#176: getBaseScore reads frequencies from the bundled hanconvertv2.db
         // (mirrors Android LimeHanConverter), replacing the old always-0 stub.
-        XCTAssertEqual(db.getBaseScore("愛"), 12411)   // known char → TCSC.score
+        XCTAssertEqual(db.getBaseScore("愛"), 6692)   // known char → TCSC.score
         XCTAssertEqual(db.getBaseScore(""), 0)          // empty → 0
         // Multi-char code absent from TCSC → Android phrase default of 1, not 0.
         XCTAssertEqual(db.getBaseScore(String(repeating: "測", count: 1000)), 1)
