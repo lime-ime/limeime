@@ -287,6 +287,8 @@ ios-unit LimeDBTest/testBothFormsOfACharacterFindTheSameEmoji
 # Not LD/QP: the table 繁簡 (OpenCC), the scores in it, and the update from the file of an older LIME
 android-search HanTableTest/simplifiedBecomesTheUsualTraditional
 android-search HanTableTest/traditionalBecomesSimplified
+android-search HanTableTest/commonWordsBecomeTraditional
+android-search HanTableTest/commonWordsBecomeSimplified
 android-search HanTableTest/traditionalTextStays
 android-search HanTableTest/otherTextStays
 android-search HanTableTest/importWithoutScoresTakesTheScoresOfTheTable

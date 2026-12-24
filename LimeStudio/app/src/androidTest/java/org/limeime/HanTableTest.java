@@ -84,6 +84,26 @@ public class HanTableTest {
         assertEquals("发档刹叠沈才爱着炮佘", new LimeDB(context).hanConvert("發檔剎疊瀋纔愛著砲佘", TO_SIMPLIFIED));
     }
 
+    /** The first five are normal 繁 words too. The first new table made 嶽父, 佔卜, 吉兇, 蝨目魚 and 夥食 of them. */
+    @Test
+    public void commonWordsBecomeTraditional() {
+        LimeDB limeDB = new LimeDB(context);
+        for (String word : new String[]{"岳父", "占卜", "吉凶", "虱目魚", "伙食"}) {
+            assertEquals(word, limeDB.hanConvert(word, TO_TRADITIONAL));
+        }
+        assertEquals("嘩啦", limeDB.hanConvert("哗啦", TO_TRADITIONAL));
+        assertEquals("淒涼", limeDB.hanConvert("凄凉", TO_TRADITIONAL));
+    }
+
+    /** 甦, 糢 and 伕 are other forms of common characters. The first new table did not change them. */
+    @Test
+    public void commonWordsBecomeSimplified() {
+        LimeDB limeDB = new LimeDB(context);
+        assertEquals("复苏", limeDB.hanConvert("復甦", TO_SIMPLIFIED));
+        assertEquals("模糊", limeDB.hanConvert("糢糊", TO_SIMPLIFIED));
+        assertEquals("车夫", limeDB.hanConvert("車伕", TO_SIMPLIFIED));
+    }
+
     /** LIME made 齣隻颱麵繫 of the first five until 2026. */
     @Test
     public void traditionalTextStays() {
@@ -128,6 +148,9 @@ public class HanTableTest {
             assertEquals(expected, found);
             assertEquals(1, limeDB.getBaseScore("我們"));
             assertEquals(0, limeDB.getBaseScore("ㄅ"));
+            // The later corrections gave 珏 a score and took the one of 薹.
+            assertEquals(6, limeDB.getBaseScore("珏"));
+            assertEquals(0, limeDB.getBaseScore("薹"));
         } finally {
             limeDB.clearTable("custom");
         }

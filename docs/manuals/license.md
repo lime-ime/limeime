@@ -66,7 +66,7 @@
 
 | 關聯字庫（`lime.db` 的 `related`） | 取自「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)），經 LIME 修改：挑選詞對、機率換算為整數、調低部分數值、改為 LIME 的格式 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
-| 繁簡轉換字表（`hanconvertv2.db`） | OpenCC 1.4.2（[github.com/BYVoid/OpenCC，commit 025f371d](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8)），經 LIME 修改：一字對一字、略去部分字、更正 41 字 | Apache License 2.0，[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+| 繁簡轉換字表（`hanconvertv2.db`） | OpenCC 1.4.2（[github.com/BYVoid/OpenCC，commit 025f371d](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8)），經 LIME 修改：一字對一字、略去部分字、更正 87 字 | Apache License 2.0，[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
 | 字頻分數（`hanconvertv2.db`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 

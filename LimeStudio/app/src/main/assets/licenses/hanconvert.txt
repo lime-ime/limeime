@@ -3,7 +3,7 @@
 本檔的繁簡對照取自 OpenCC 1.4.2，並經修改。授權：Apache License 2.0。
 本檔的字頻分數由「DIME 智慧選字詞庫」計算而得，已換算為整數。授權：CC BY 4.0，https://creativecommons.org/licenses/by/4.0/
 The conversion is from OpenCC 1.4.2, Apache License 2.0. Changes: one character to one character, some rows left out,
-and 41 corrections.
+and 87 corrections.
 The scores are calculated from the DIME language model ("DIME 智慧選字詞庫"), CC BY 4.0. Changes: the probabilities of the
 words were added for each character and converted to whole numbers.
 The authors of these projects did not make, examine, or approve this file.
