@@ -4551,6 +4551,7 @@ final class LimeDB {
         let batchSize = 500
         var totalInserted = 0
         var strippedBOM = false
+        var importScores = ImportScores()
         for line in reader {
             guard !importCancelled else { break }
             var raw = line
@@ -4690,9 +4691,10 @@ final class LimeDB {
                     // means "low base priority" and is preserved. Fill from the frequency table
                     // only when the field is ABSENT (a `.cin` `code word` line or a `.lime`
                     // `code|word`), i.e. the record never carried a base score. See CIN_LIME_SPEC §2.5.1.
-                    let baseScore = parts.count > 3
-                        ? (Int(parts[3].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
-                        : getBaseScore(word)
+                    let given = parts.count > 3
+                    let baseScore = importScores.next(
+                        code: code, word: word, given: given,
+                        score: given ? (Int(parts[3].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) : getBaseScore(word))
                     batch.append((code: code, word: word, score: score, baseScore: baseScore))
                 }
             }
@@ -5270,5 +5272,36 @@ fileprivate extension Row {
     func optInt64(_ column: String) -> Int64? {
         let v: Int64? = self[column]
         return v
+    }
+}
+
+/// The base scores of a text import, for one file. A row without a base score gets the score of its word, but never more
+/// than a row before it with the same code: LIME sorts by the score, and the order of the file must stay (#91).
+/// CIN_LIME_SPEC 2.5.1; ImportScores.java must do the same.
+struct ImportScores {
+    /// Smart input uses no word below this score.
+    private static let lowestFirstScore = 2
+
+    private var lowest: [String: Int] = [:]
+    private var codesWithPhrase: Set<String> = []
+
+    /// To be called for each row, in the order of the file. A score that the file has (`given`) is never changed, also 0.
+    /// - Parameter score: the score in the file, or else the score of the word
+    mutating func next(code: String, word: String, given: Bool, score: Int) -> Int {
+        let limit = lowest[code]
+        // Counted like length() in SQLite, which decides what a single character is when LIME sorts.
+        let single = word.unicodeScalars.count == 1
+        var score = score
+        if !given {
+            if let limit {
+                // LIME shows single characters with a score before every phrase of the code.
+                score = single && codesWithPhrase.contains(code) ? 0 : min(score, limit)
+            } else {
+                score = max(score, Self.lowestFirstScore)
+            }
+        }
+        if limit == nil || score < limit! { lowest[code] = score }
+        if !single { codesWithPhrase.insert(code) }
+        return score
     }
 }
