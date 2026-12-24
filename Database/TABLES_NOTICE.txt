@@ -8,8 +8,7 @@ The present LIME packages supply these parts of the 倉頡 files:
 - codes that the projects below do not have, including codes that start with x
 - the first candidate of each present code of 倉頡五代
 - the order of the characters that are not in the language model
-No document states the origin of these LIME data. The probable origin of the
-present 倉頡 tables is CNS11643.
+Section 7 has the origin of these codes, with the credit for CNS11643.
 
 THIRD-PARTY DATA: CANGJIE AND BOPOMOFO TABLES, AND CHARACTER ORDER
 
@@ -249,6 +248,63 @@ Statement of 廖明德, from https://github.com/gontera/array30/wiki:
 也沒有告知行列輸入法發明人的義務。"
 "行列輸入法的方法本身和對照表是免費授權的，就像倉頡、注音一樣，每一家廠商都可以植入系統"
 Changes: converted to a database table; base scores added.
+
+------------------------------------------------------------------------
+7. Origin of the older 倉頡 codes (cj, cjbig5, cjhk and cj5.limedb)
+
+The 倉頡 files keep all codes of the older LIME tables. Most of these codes are
+also in Cangjie3-Plus, in Cangjie5, or in the codes that we derived. This section
+is about the other codes. The history of the LIME repository shows the origin of
+the older tables (https://github.com/lime-ime/limeime):
+
+倉頡 (cj, cjbig5, cjhk):
+- LIME/res/raw/cj.cin, commit 1ce08a40, 2010: the table cj.cin of OpenVanilla. The
+  file says: "CangJie input method table tweaked by b6s for OVIMGeneric(SQLite) in
+  UTF-8 encoding. This table also extended to include HKSCS encodings."
+- cangjie.cin, commit 19c16e78, 2012: 正體倉頡輸入法 94.2 of CNS11643. The file says:
+  網址: http://www.cns11643.gov.tw/web/download.jsp
+  格式轉換(無附加限制): 趙惟倫, 2007
+  授權方式: Public Domain
+- cj_CJK.lime, commit f0da2add, 2012, has no source. It adds 14,730 pairs of code and
+  character to the table before it. All of them are in cangjie.cin.
+No text says that LIME joined these tables. This is our conclusion from a
+comparison of the files.
+
+倉頡五代 (cj5):
+- cj5.lime, commit 6f55e9f2, 2011. The file says: "倉頡之友 http://www.chinesecj.com"
+  and "第五代倉頡輸入法 (http://www.chinesecj.com) ver.20110705".
+  All codes of the last older LIME package are in it, except one symbol.
+
+These sources have the codes that Cangjie3-Plus and Cangjie5 do not have:
+
+a. CNS11643
+   In the files cj and cjhk, 285 pairs of code and character are only in CNS11643,
+   among the sources with a stated license. cjbig5 has 100 of them. 16 of the 285
+   are in the present data, and 269 only in the older edition 94.2.
+   數位發展部 2026 CNS11643中文標準交換碼全字庫
+   https://www.cns11643.gov.tw
+   此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
+   使用者於遵守本條款各項規定之前提下，得利用之。
+   政府資料開放授權條款：https://data.gov.tw/license
+   Changes by LIME: another file format, a selection of the codes, and scores.
+
+b. libcangjie 1.4.0, data/table.txt
+   https://gitlab.freedesktop.org/cangjie/libcangjie
+   "The data in the table.txt file is hereby placed under the Public Domain".
+
+c. ibus-table-chinese, tables/cangjie/cangjie3.txt and cangjie5.txt
+   https://github.com/mike-fabian/ibus-table-chinese
+   Source: chinesecj.com (倉頡之友‧馬來西亞). Author of cangjie3.txt: Roy Hiu-yueng Chan.
+   Both files say: "LICENSE = Freely redistributable without restriction".
+
+d. Unihan, kCangjie (18 pairs in cjhk, 4 of them also in cj)
+   https://www.unicode.org/charts/unihan.html
+   Copyright © 1991-2026 Unicode, Inc. Unicode License V3:
+   https://www.unicode.org/license.txt
+
+In cj and cjhk together, 105 older pairs are in none of these sources, and in cj5
+two (顾 xmumb, 亇 xon). Most of the 105 are symbols. 47 of the 105 are in the OpenVanilla
+table, which has no license text in the file. We know no license for the others.
 
 ------------------------------------------------------------------------
 Tatoeba 例句作者名單
