@@ -1369,6 +1369,10 @@ final class DataSafetyTest: XCTestCase {
         let end = Date() + 5
         while released != nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertNil(released, "the keyboard is not released, so this test proves nothing")
+        // The last thread of the keyboard can have background priority. It locks the database until it has closed it.
+        let closed = Date() + 30
+        while isOpen(hotURL), Date() < closed { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertFalse(isOpen(hotURL), "the released keyboard keeps its database open")
         let rows = try tableRows(hotURL)
         XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
     }
@@ -2206,6 +2210,14 @@ final class DataSafetyTest: XCTestCase {
         let queue = try DatabaseQueue(path: url.path)
         try queue.write { try $0.execute(sql: sql) }
         try queue.close()
+    }
+
+    /// SQLite closes the file as the last step, after it has given back every lock.
+    private func isOpen(_ url: URL) -> Bool {
+        guard let path = realpath(url.path, nil) else { return false }
+        defer { free(path) }
+        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return (0..<min(getdtablesize(), 10_240)).contains { fcntl($0, F_GETPATH, &name) != -1 && strcmp(name, path) == 0 }
     }
 
     /// Reads the file itself, so a lost lime.db cannot hide behind an open connection.
