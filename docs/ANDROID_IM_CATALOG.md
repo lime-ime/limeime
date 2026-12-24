@@ -111,7 +111,7 @@ Measured from GitHub raw asset sizes (to be added to `CloudVariant`):
 | 大易 | dayiunip | 117,766 | ~2.1 MB |
 | 大易 | dayi | 18,638 | ~465 KB |
 | 輕鬆 | ez | 14,422 | ~340 KB |
-| 行列 | array | 32,386 | ~680 KB |
+| 行列 | array | 32,851 | ~596 KB |
 | 行列十 | array10 | 32,120 | ~670 KB |
 | 華象 | hs | 183,659 | ~3.2 MB |
 | 華象 v1 | hs_v1 | 50,845 | ~1.1 MB |
@@ -119,7 +119,7 @@ Measured from GitHub raw asset sizes (to be added to `CloudVariant`):
 | 華象 v3 | hs_v3 | 64,324 | ~1.2 MB |
 | 五筆 | wb | 26,378 | ~590 KB |
 | 拼音 | pinyin | 34,753 | ~730 KB |
-| 三碼 | tricode | 14,489 | 234 KB |
+| 三碼 | tricode | 23,614 | ~372 KB |
 
 > **Note**: Sizes marked "Est." — verify by fetching `Content-Length` headers from the GitHub raw URLs before shipping.
 
