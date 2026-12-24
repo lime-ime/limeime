@@ -73,7 +73,10 @@ public class LDQPRegressionTest {
         volatile CountDownLatch expectedWrites = new CountDownLatch(0);
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
-        /** Runs once, after the next lookup has read its rows and before it returns them. */
+        /**
+         * Runs once, after the next lookup of more than one key has read its rows and before it returns them. The search
+         * server reads all single keys in the background after a table switch, and that lookup must not take the hook.
+         */
         volatile Runnable afterRead;
         /** Runs once, between the table switch of the database and the one of the search server. */
         volatile Runnable afterTableSwitch;
@@ -83,9 +86,11 @@ public class LDQPRegressionTest {
 
         @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
             List<Mapping> found = rows.get(getTableName() + ":" + code);
-            Runnable hook = afterRead;
-            afterRead = null;
-            if (hook != null) hook.run();
+            Runnable hook = code.length() > 1 ? afterRead : null;
+            if (hook != null) {
+                afterRead = null;
+                hook.run();
+            }
             return found == null ? new ArrayList<>() : new ArrayList<>(found);
         }
 
