@@ -18,6 +18,8 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
   become shorter: after a correction run `check_tests.py --shorten`. A pull request that adds a line fails.
 - The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
+- Before the iOS keyboard tests the gate starts the test host app and LIME one time. Only this start may be repeated (three tries of two
+  minutes), never a test. If an app does not start at all, the gate fails with "This is a problem of the machine".
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
 - The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
   `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
