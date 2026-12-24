@@ -171,6 +171,40 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    /// Unpacked on a computer, perhaps by the browser, and packed again: the folder comes first in all names.
+    func testRestoreAcceptsABackupThatWasPackedAgain() async throws {
+        let settings = try XCTUnwrap(UserDefaults(suiteName: DBServer.appGroupID))
+        let before = settings.string(forKey: "cj_im_reverselookup")
+        defer { settings.set(before, forKey: "cj_im_reverselookup") }
+        let manifest = Data(#"{"schema":1,"sourcePlatform":"android","preferences":{"cj_im_reverselookup":"dayi"}}"#.utf8)
+
+        for (database, preferences) in [("LimeBackup/lime.db", "LimeBackup/preferences/lime_prefs.json"),
+                                        ("備份/2026/databases/lime.db", "備份/2026/preferences/lime_prefs.json"),
+                                        ("LimeBackup\\databases\\lime.db", "LimeBackup\\preferences\\lime_prefs.json")] {
+            settings.removeObject(forKey: "cj_im_reverselookup")
+            // The Mac adds the files that start with "._".
+            let backup = try zip("\(UUID()).zip", [("__MACOSX/LimeBackup/._lime.db", noise(200)), (database, try otherLimeDatabase()),
+                                                   ("__MACOSX/LimeBackup/preferences/._lime_prefs.json", noise(200)), (preferences, manifest)])
+            let result = await makeController().restoreDB(from: backup)
+            if case .failure(let error) = result { XCTFail("\(database): \(error)") }
+            XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], database)
+            XCTAssertEqual(settings.string(forKey: "cj_im_reverselookup"), "dayi", preferences)
+        }
+    }
+
+    /// LIME must not guess which of them the user wants.
+    func testRestoreRefusesTwoDatabasesInOneFile() async throws {
+        for names in [["lime.db", "old/lime.db"], ["databases/lime.db", "lime.db"], ["2025/lime.db", "2026/databases/lime.db"]] {
+            let backup = try zip("\(UUID()).zip", names.map { ($0, try otherLimeDatabase()) })
+            let result = await makeController().restoreDB(from: backup)
+            assertFailure(result)
+            if case .failure(let error) = result {
+                XCTAssertTrue(error.localizedDescription.contains("兩個以上的 lime.db"), "\(names): \(error.localizedDescription)")
+            }
+            try assertUserDataComplete()
+        }
+    }
+
     // MARK: - Failed move: fault 3
 
     func testFault3RestoreWithFailedMoveKeepsTheOldData() async throws {

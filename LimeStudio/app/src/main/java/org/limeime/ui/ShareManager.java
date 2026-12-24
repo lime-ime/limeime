@@ -4,8 +4,6 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.ParcelFileDescriptor;
-import android.provider.DocumentsContract;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -15,12 +13,10 @@ import androidx.activity.result.contract.ActivityResultContracts;
 
 import org.limeime.R;
 import org.limeime.global.LIME;
+import org.limeime.global.LIMEUtilities;
 import org.limeime.ui.controller.SetupImController;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 /**
  * Manages share operations for IM tables and related phrases.
@@ -244,42 +240,14 @@ public class ShareManager {
         activity.runOnUiThread(() -> Toast.makeText(activity, message, saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
     }
 
-    /**
-     * Copies the export into the document that the user has just created. If that fails, the document is deleted: empty or
-     * incomplete, it would look like a good export. An older file that the user chose stays if nothing was written.
-     *
-     * @param exported null if the export failed
-     */
+    /** @param exported null if the export failed */
     public static boolean save(ContentResolver resolver, @Nullable File exported, Uri target) {
-        boolean started = false;
         try {
-            if (exported != null) {
-                try (InputStream in = new FileInputStream(exported);
-                     OutputStream out = resolver.openOutputStream(target, "wt")) {
-                    if (out == null) throw new java.io.IOException("Unable to open output stream");
-                    started = true;
-                    byte[] buffer = new byte[8192];
-                    int count;
-                    while ((count = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, count);
-                    }
-                }
-                return true;
-            }
-        } catch (Exception e) {
+            LIMEUtilities.writeDocument(resolver, exported, target);
+            return true;
+        } catch (java.io.IOException | RuntimeException e) {
             Log.e(TAG, "Failed to save export file", e);
-        }
-        try {
-            if (started || isEmpty(resolver, target)) DocumentsContract.deleteDocument(resolver, target);
-        } catch (Exception e) {
-            Log.w(TAG, "The incomplete document is still there", e);
-        }
-        return false;
-    }
-
-    private static boolean isEmpty(ContentResolver resolver, Uri document) throws java.io.IOException {
-        try (ParcelFileDescriptor file = resolver.openFileDescriptor(document, "r")) {
-            return file != null && file.getStatSize() == 0; // -1 if it is not known
+            return false;
         }
     }
 
