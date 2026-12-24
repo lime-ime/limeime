@@ -251,17 +251,25 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 
 # Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
 # The number is the least number of tests that the class must have. Raise it when tests are added.
-android-search DataSafetyTest/* 105
+android-search DataSafetyTest/* 106
 android-search RelatedUpdateTest/* 11
 android-search IntentHandlerTest/sharedFile_isNotOfferedAsAWord
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/* 104
+ios-unit DataSafetyTest/* 109
 android-search PreferenceBackupAdapterTest/restoreGivesThePhoneticTypesOfAnIphoneTheirAndroidNames
 android-search PreferenceBackupAdapterTest/phoneticTypesOfAnIphoneInTheSettingsTypeWithTheRightKeys
 ios-unit PreferenceBackupAdapterTest/testRestoreGivesThePhoneticTypesOfAndroidTheirNamesOnIOS
 
+# Not LD/QP: a picked suggestion is learned on iOS as on Android
+android-search DataSafetyTest/learnedPairsOfEveryKindOfPick
+ios-unit DataSafetyTest/testLearnedPairsOfEveryKindOfPick
+ios-unit DataSafetyTest/testPickedSuggestionRaisesOnlyTheShownPair
+
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
+
+# Not LD/QP: an emoji that the table of the user has is listed once
+android-search LIMEServiceTest/emojiThatTheTableHasIsListedOnce
 
 # Not LD/QP: the typed keys stay when a field starts the input again (#252)
 android-search LIMEServiceTest/restartKeepsTypedKeys
@@ -317,6 +325,11 @@ ios-unit ManageImControllerTest/testPickedLayoutIsShown
 ios-unit ManageImControllerTest/testPickedLayoutStoresThePhoneticType
 ios-host LDQPHostUITest/testHsuWithAnotherLayoutIsStillReadAsHsu
 
+# Not LD/QP: the search, the cache and the screen use the maps of the keys at the same time
+android-search LimeDBTest/searchDuringTheSetupOfTheKeyMapsReadsTheRightKeys
+android-search LimeDBTest/keyMapsAreMadeForSeveralThreads
+ios-unit LimeDBTest/testTypingDuringChangesOfTheInputMethodKeepsTheKeyMaps
+
 # Not LD/QP: a picked layout never changes how the keys of 注音 are read against the keys that it shows (Android)
 android-unit PhoneticKeyboardTypeTest/aLayoutWithSymbolsSetsItsOwnType
 android-unit PhoneticKeyboardTypeTest/aGeneralLayoutKeepsTheReadingOfTheKeys
@@ -329,3 +342,7 @@ android-search DataSafetyTest/phonetic_importedTableGetsTheLayoutOfTheChosenType
 android-search DataSafetyTest/phonetic_layoutThatATableNamesOnPurposeStays
 ios-unit DataSafetyTest/testImportedPhoneticTableGetsTheLayoutOfTheChosenType
 ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays
+
+# Not LD/QP: a word that follows both the picked word and its last character is listed once
+android-search LimeDBTest/relatedWordIsListedOnceWithTheFullWord
+ios-unit LimeDBTest/testRelatedWordIsListedOnceWithTheFullWord

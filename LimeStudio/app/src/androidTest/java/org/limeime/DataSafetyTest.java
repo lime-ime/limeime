@@ -1155,6 +1155,91 @@ public class DataSafetyTest {
         assertEquals(Collections.singletonList("茵|3"), pairsOfLai());
     }
 
+    /**
+     * The same cases as testLearnedPairsOfEveryKindOfPick on iOS. 甲乙 is a typed word, 甲乙>丙 the suggestion 丙 after 甲乙, and
+     * =cl are typed keys. The pair of a suggestion rises at the pick, and each two words are a pair at the end of the input.
+     */
+    @Test
+    public void learnedPairsOfEveryKindOfPick() throws Exception {
+        String start = "甲乙丙5 乙丁5 丙戊5";
+        String[][] cases = {
+                {"甲乙 甲乙>丙", "on", "甲乙丙6 乙丁5 丙戊5", "甲乙丙7 乙丁5 丙戊5"},
+                {"甲乙 甲乙>丁", "on", "甲乙丙5 乙丁6 丙戊5", "甲乙丙5 乙丁6 丙戊5 甲乙丁1"},
+                {"甲乙 甲乙>丙 丙>戊", "on", "甲乙丙6 乙丁5 丙戊6", "甲乙丙7 乙丁5 丙戊7"},
+                {"甲乙>丙", "on", "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"},
+                {"甲乙>丙 己", "on", "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5 丙己1"},
+                {"甲乙>丙 =cl", "on", "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"},
+                {"甲乙 丙", "on", start, "甲乙丙6 乙丁5 丙戊5"},
+                {"甲乙 己", "on", start, start + " 甲乙己1"},
+                {"甲乙 =cl", "on", start, start},
+                // Without 啟動自建關聯字 LIME makes no pairs, but a pick still counts, as in the table of the input method.
+                {"甲乙 甲乙>丙", "off", "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"},
+                {"甲乙 丙", "off", start, start},
+        };
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        boolean had = prefs.contains("candidate_suggestion"), old = prefs.getBoolean("candidate_suggestion", true);
+        SearchServer search = new SearchServer(context);
+        search.setTableName(TABLE, false, false);
+        search.clear();
+        try {
+            for (String[] test : cases) {
+                assertTrue(prefs.edit().putBoolean("candidate_suggestion", test[1].equals("on")).commit());
+                try (SQLiteDatabase db = openLive()) {
+                    db.execSQL("delete from related");
+                    db.execSQL("insert into related (_id, pword, cword, score) values"
+                            + " (1, '甲乙', '丙', 5), (2, '乙', '丁', 5), (3, '丙', '戊', 5)");
+                }
+                search.initialCache();
+                List<Mapping> picks = new ArrayList<>();
+                for (String pick : test[0].split(" ")) picks.add(picked(search, pick));
+                runAndJoin(() -> {
+                    for (Mapping pick : picks) search.learnRelatedPhraseAndUpdateScore(pick);
+                    return null;
+                });
+                String name = test[0] + ", " + test[1];
+                assertEquals("at the pick: " + name, test[2], learnedPairs());
+                runAndJoin(() -> {
+                    search.postFinishInput();
+                    return null;
+                });
+                assertEquals("at the end: " + name, test[3], learnedPairs());
+            }
+        } finally {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (had) editor.putBoolean("candidate_suggestion", old);
+            else editor.remove("candidate_suggestion");
+            assertTrue(editor.commit());
+        }
+    }
+
+    private static Mapping picked(SearchServer search, String pick) throws Exception {
+        String[] parts = pick.split(">");
+        if (parts.length == 2) {
+            for (Mapping shown : search.getRelatedByWord(parts[0], false)) if (parts[1].equals(shown.getWord())) return shown;
+            throw new AssertionError("not listed: " + pick);
+        }
+        boolean isKeys = pick.startsWith("=");
+        Mapping typed = new Mapping();
+        typed.setWord(isKeys ? pick.substring(1) : pick);
+        typed.setCode(isKeys ? pick.substring(1) : "zz");
+        if (isKeys) typed.setComposingCodeRecord();
+        else typed.setExactMatchToCodeRecord();
+        return typed;
+    }
+
+    private String learnedPairs() {
+        return String.join(" ", rows("select pword || cword || score from related order by _id"));
+    }
+
+    /** The learning has threads without a name. */
+    private static void runAndJoin(java.util.concurrent.Callable<Void> step) throws Exception {
+        Set<Thread> before = Thread.getAllStackTraces().keySet();
+        step.call();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (!before.contains(thread) && thread.getName().startsWith("Thread-")) thread.join(5_000);
+        }
+    }
+
     private interface Learning {
         void learn(Mapping picked);
     }

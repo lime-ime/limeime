@@ -4475,6 +4475,13 @@ public class LIMEService extends InputMethodService
         return position;
     }
 
+    /** An emoji that the table of the user has is already in the list and does not come a second time, as on iOS. */
+    static void insertNewEmoji(List<Mapping> list, List<Mapping> emojis, int requestedPosition) {
+        List<Mapping> added = new ArrayList<>(emojis);
+        for (Mapping shown : list) added.removeIf(emoji -> emoji.getWord().equals(shown.getWord()));
+        list.addAll(adjustedEmojiInsertionPosition(list, requestedPosition), added);
+    }
+
     static boolean isEmojiSearchDoneKey(int primaryCode) {
         return primaryCode == LIMEBaseKeyboard.KEYCODE_DONE || primaryCode == MY_KEYCODE_ENTER;
     }
@@ -4691,10 +4698,7 @@ public class LIMEService extends InputMethodService
                                     }
                                 }
 
-                                if (!emojiList.isEmpty()) {
-                                    insertPosition = adjustedEmojiInsertionPosition(list, insertPosition);
-                                    list.addAll(insertPosition, emojiList);
-                                }
+                                insertNewEmoji(list, emojiList, insertPosition);
                             }
                         }
 
@@ -4847,10 +4851,7 @@ public class LIMEService extends InputMethodService
                                                 }
                                             }
 
-                                            if (!emojiList.isEmpty()) {
-                                                insertPosition = adjustedEmojiInsertionPosition(list, insertPosition);
-                                                list.addAll(insertPosition, emojiList);
-                                            }
+                                            insertNewEmoji(list, emojiList, insertPosition);
                                         }
                                     }
 

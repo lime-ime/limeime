@@ -31,12 +31,12 @@ final class SearchServer {
 
     private let dbProvider: () -> any LimeDBProtocol
     private var db: any LimeDBProtocol { dbProvider() }
-    private var currentTableName: String = ""
+    @Locked private var currentTableName: String = ""
 
     // MARK: - IM Capability Flags (spec §13 setTableName)
     private(set) var hasNumberMapping: Bool = false
     private(set) var hasSymbolMapping: Bool = false
-    private var cachedSelkey: String = "1234567890"
+    @Locked private var cachedSelkey: String = "1234567890"
 
     // MARK: - Sort preference (spec §15 sortSuggestions)
     /// When true, candidates are ordered by (score + basescore) DESC (default DB behaviour).
@@ -761,8 +761,10 @@ final class SearchServer {
 
         let tableName = currentTableName
         learningQueue.async { [self] in
-            // Score update
-            if candidate.id > 0 {
+            // A picked suggestion raises the shown pair, and no word of the table.
+            if candidate.isRelatedPhraseRecord {
+                saveLearning { try db.updateScore(candidate, tableName: tableName) }
+            } else if candidate.id > 0 {
                 saveLearning { try db.updateScore(candidate, tableName: tableName) }
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
@@ -793,15 +795,14 @@ final class SearchServer {
             let unit  = localScorelist[i]
             let unit2 = localScorelist[i + 1]
             guard !unit.word.isEmpty, !unit2.word.isEmpty else { continue }
-            // Android unit type checks (note: intentional use of `unit` not `unit2` in some checks)
+            // The same types as in PhraseLearning.validSecond of Android
             let unitOK = unit.isExactMatchToCodeRecord
                 || unit.isPartialMatchToCodeRecord
                 || unit.isRelatedPhraseRecord
             let unit2OK = unit2.isExactMatchToCodeRecord
                 || unit2.isPartialMatchToCodeRecord
-                || unit.isRelatedPhraseRecord   // Android bug preserved: uses unit not unit2
+                || unit2.isRelatedPhraseRecord
                 || unit2.isChinesePunctuationRecord
-                || unit.isEmojiRecord           // Android bug preserved: uses unit not unit2
                 || unit2.isEmojiRecord
             guard unitOK && unit2OK else { continue }
             let score = db.addOrUpdateRelatedPhraseRecord(unit.word, unit2.word)
@@ -1284,11 +1285,11 @@ final class SearchServer {
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
-        cacheLock.unlock()
         coderemap.removeAll()
         englishCache.removeAll()
-        clearEmojiCaches()
         keynameCache.removeAll()
+        cacheLock.unlock()
+        clearEmojiCaches()
         suggestionLock.lock()
         clearRunTimeSuggestion(abandonSuggestion: false)
         lastCode = ""
@@ -1310,11 +1311,11 @@ final class SearchServer {
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
-        cacheLock.unlock()
         englishCache.removeAll()
-        clearEmojiCaches()
         keynameCache.removeAll()
         coderemap.removeAll()
+        cacheLock.unlock()
+        clearEmojiCaches()
         suggestionLock.lock()
         clearRunTimeSuggestion(abandonSuggestion: false)
         lastCode = ""

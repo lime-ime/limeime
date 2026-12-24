@@ -164,6 +164,26 @@ public class LIMEServiceTest {
         assertEquals(4, LIMEService.adjustedEmojiInsertionPosition(periodCandidates, 3));
     }
 
+    /** The table of the user can have an emoji too. */
+    @Test
+    public void emojiThatTheTableHasIsListedOnce() {
+        List<Mapping> list = new ArrayList<>();
+        for (String word : new String[]{"a", "甲", "😀", "乙", "丙"}) list.add(createCandidate("a", word));
+        List<Mapping> emojis = new ArrayList<>();
+        for (String word : new String[]{"😺", "😀", "🎈"}) emojis.add(createCandidate("", word));
+
+        LIMEService.insertNewEmoji(list, emojis, 3);
+        assertEquals("a 甲 😀 😺 🎈 乙 丙", wordsOf(list));
+        LIMEService.insertNewEmoji(list, emojis, 3);
+        assertEquals("nothing new", "a 甲 😀 😺 🎈 乙 丙", wordsOf(list));
+    }
+
+    private static String wordsOf(List<Mapping> list) {
+        List<String> words = new ArrayList<>();
+        for (Mapping m : list) words.add(m.getWord());
+        return String.join(" ", words);
+    }
+
     @Test
     public void keypressVibratePreferenceValuesMapToStrongerPulseDurations() {
         assertEquals(30, LIMEService.mapKeypressVibrateDuration(20));

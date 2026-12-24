@@ -139,6 +139,55 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    // MARK: - The keyboard, the search, the cache and the learning share the maps of the keys
+
+    /// The input method and the layout change while several threads read keys. Without a lock the dictionaries of the keys
+    /// break and the process ends.
+    func testTypingDuringChangesOfTheInputMethodKeepsTheKeyMaps() throws {
+        let db = try makeLimeDB()
+        let types = ["phonetic", "eten26", "hsu", "et_41"], tables = ["phonetic", "dayi", "array", "cj"]
+        let typed = ["q", "aq", "sdf", "jef", "dkl", "hwn"]
+        func read(_ table: String) -> [String] { typed.map { db.keyToKeyName($0, table, true) } }
+
+        // Every thread finds complete maps, also when all of them are the first.
+        db.setTableName("phonetic")
+        for type in types {
+            db.phoneticKeyboardType = type
+            let names = read("phonetic"), codes = typed.map { db.preProcessingRemappingCode($0) }
+            var wrong = 0
+            let lock = NSLock()
+            for _ in 0..<300 {
+                db.resetCache()
+                DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                    if read("phonetic") != names || typed.map({ db.preProcessingRemappingCode($0) }) != codes {
+                        lock.lock(); wrong += 1; lock.unlock()
+                    }
+                }
+            }
+            XCTAssertEqual(wrong, 0, type)
+        }
+
+        // One thread changes the input method and the layout, the others type.
+        let names = tables.dropFirst().map(read)
+        var wrong = 0
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 5) { thread in
+            for round in 0..<400 {
+                if thread == 0 {
+                    db.phoneticKeyboardType = types[round % types.count]
+                    db.setTableName(tables[round / 2 % tables.count])
+                    db.resetCache()
+                } else {
+                    let keys = typed[round % typed.count]
+                    _ = db.getMappingByCode(db.preProcessingRemappingCode(keys), softKeyboard: true, getAllRecords: false)
+                    _ = read("phonetic")
+                    if tables.dropFirst().map(read) != names { lock.lock(); wrong += 1; lock.unlock() }
+                }
+            }
+        }
+        XCTAssertEqual(wrong, 0, "names of the keys during the changes")
+    }
+
     // MARK: - 1. Initialization & Connection
 
     func testLimeDBInitialization() throws {
@@ -2264,6 +2313,40 @@ final class LimeDBTest: XCTestCase {
                       "final Unicode-scalar fallback must match Android code-point behavior")
         XCTAssertLessThan(words.firstIndex(of: "full")!, words.firstIndex(of: "fallback")!,
                           "full-word relation must remain ahead of scalar fallback")
+    }
+
+    /// After 有些 the list had 人 twice: from 有些 and from 些.
+    func testRelatedWordIsListedOnceWithTheFullWord() throws {
+        let db = try makeLimeDB()
+        let full = "龘䶑", last = "䶑"
+        func add(_ pword: String, _ cword: String, _ score: Int, _ basescore: Int) {
+            XCTAssertGreaterThan(db.addRecord(LIME.DB_TABLE_RELATED, [
+                "pword": pword, "cword": cword, "score": score, "basescore": basescore
+            ]), 0)
+        }
+        func pairs(_ related: [Mapping]) -> [String] { related.map { "\($0.pword ?? "")|\($0.word)" } }
+        // Without the cache of an older list.
+        func list(_ word: String, all: Bool = true) -> [Mapping] {
+            SearchServer(db: db).getRelatedByWord(word, getAllRecords: all)
+        }
+        for i in 0..<10 { add(full, "詞\(i)", 0, 100 - i) }
+        for i in 5..<25 { add(last, "詞\(i)", 50, 100 - i) }
+        add(last, "詞20", 0, 1) // The default table of LIME 6.1.38 has some pairs twice.
+        var expected = (0..<25).map { ($0 < 10 ? full : last) + "|詞\($0)" }
+
+        XCTAssertEqual(pairs(list(full)), expected)
+        let firstPage = list(full, all: false)
+        XCTAssertEqual(firstPage.last?.isHasMoreMarkRecord, true)
+        XCTAssertEqual(pairs(firstPage.dropLast()), Array(expected.prefix(15)), "still 15 words")
+        XCTAssertEqual(list(last).count, 20)
+
+        // Learning raises the pair that is shown. If the user deletes this pair, the word stays once, from the last character.
+        db.addOrUpdateRelatedPhraseRecord(full, "詞5")
+        XCTAssertEqual(pairs(list(full)).first, full + "|詞5")
+        XCTAssertEqual(db.deleteRecord(LIME.DB_TABLE_RELATED, "pword = ? AND cword = ?", [full, "詞5"]), 1)
+        expected.remove(at: 5)
+        expected.insert(last + "|詞5", at: 9)
+        XCTAssertEqual(pairs(list(full)), expected)
     }
 
     func testLimeDBLoadRelatedEdgeCases() throws {
