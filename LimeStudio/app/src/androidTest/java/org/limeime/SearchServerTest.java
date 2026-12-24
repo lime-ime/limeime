@@ -461,6 +461,8 @@ public class SearchServerTest {
 
         @Override
         public List<ImConfig> getImConfigList(String code, String configEntry) {
+            // The constructor of LimeDB reads this list too, before the fields of this class have their values.
+            if (imConfigListResponse == null) return super.getImConfigList(code, configEntry);
             this.lastImConfigCode = code;
             this.lastImConfigEntry = configEntry;
             return imConfigListResponse;
