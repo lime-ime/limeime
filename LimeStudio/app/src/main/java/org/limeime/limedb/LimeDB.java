@@ -57,6 +57,8 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3794,6 +3796,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         } finally {
             unHoldDBConnection();
         }
+        createCodeIndexes(validTableNames);
     }
 
     /**
@@ -3819,15 +3822,24 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      */
     public void createMissingCodeIndexes() {
         if (checkDBConnection()) return;
-        try {
-            for (String table : new String[]{LIME.DB_TABLE_CJ5, LIME.DB_TABLE_ECJ, LIME.DB_TABLE_WB}) ensureCodeIndex(db, table);
-        } catch (RuntimeException e) {
-            Log.e(TAG, "Creating the missing indexes failed", e);
+        createCodeIndexes(Arrays.asList(LIME.DB_TABLE_CJ5, LIME.DB_TABLE_ECJ, LIME.DB_TABLE_WB));
+    }
+
+    /**
+     * An import calls this after its rows are saved, never in its transaction: if the storage has no room for the index,
+     * SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+     */
+    private static void createCodeIndexes(List<String> tables) {
+        for (String table : tables) {
+            try {
+                ensureCodeIndex(db, table);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Creating the index of " + table + " failed", e);
+            }
         }
     }
 
     private void importMappingRowsFromAttachedSource(SQLiteDatabase database, String targetTable, String sourceTable) {
-        ensureCodeIndex(database, targetTable);
         Set<String> targetColumns = tableColumns(database, targetTable);
         Set<String> sourceColumns = tableColumns(database, "sourceDB." + sourceTable);
         if (!targetColumns.contains(LIME.DB_COLUMN_CODE) || !targetColumns.contains(LIME.DB_COLUMN_WORD)
@@ -4155,7 +4167,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 try {
                     if (countRecords(table, null, null) > 0) db.delete(table, null, null);
-                    ensureCodeIndex(db, table);
 
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
                         if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
@@ -4640,6 +4651,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     unHoldDBConnection();
 
                 }
+
+                createCodeIndexes(Collections.singletonList(table));
 
                 // Fill IM information into the IM Table
                 if (!threadAborted && filename != null) {
