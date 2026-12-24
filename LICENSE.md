@@ -39,6 +39,8 @@ LIME IME 內建或下載多種繁體中文輸入法碼表與字典。特此感�
 |--------------|-----------------|
 | OpenVanilla 注音字根 | 感謝 [openvanilla/openvanilla](https://github.com/openvanilla/openvanilla) |
 | OpenVanilla 注音字根 (BIG5 字集) | 感謝 [openvanilla/openvanilla](https://github.com/openvanilla/openvanilla) |
+| 倉頡字根、倉頡字根 (BIG5字集)、倉頡香港字字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡三代補完計劃修訂碼表：[Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)，MIT 授權。 |
+| 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。 |
 | OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
 | 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
 | 老刀行列10字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
@@ -75,6 +77,9 @@ Their licenses remain with their respective authors.
 | Emoji data (`emoji.db`) | Unicode `emoji-test.txt` 17.0 (<https://unicode.org/Public/17.0.0/emoji/emoji-test.txt>), © 2025 Unicode, Inc.; emojibase-data 17.0.0 (<https://github.com/milesj/emojibase>), Copyright (c) 2017-2019 Miles Johnson | Unicode data: Unicode License V3 (<https://www.unicode.org/license.txt>); emojibase-data: MIT License; full texts: [emoji.txt](LimeStudio/app/src/main/assets/licenses/emoji.txt) |
 | Traditional/Simplified character table (`hanconvertv2.db`) | OpenCC 1.4.2 (<https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8>), changed by LIME: one character to one character, some rows left out, 41 corrections | Apache License 2.0; full text: [hanconvert.txt](LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 | Character scores (`hanconvertv2.db`) | Calculated from the DIME language model (「DIME 智慧選字詞庫」, <https://github.com/jrywu/DIME>). Changes: converted to whole numbers | Creative Commons Attribution 4.0 (CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>); sources of the model: [hanconvert.txt](LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+| 倉頡 tables (`cj`, `cjbig5`, `cjhk`, `cj5`) | Cangjie3-Plus (<https://github.com/Arthurmcarthur/Cangjie3-Plus>), Cangjie5 (<https://github.com/Jackchows/Cangjie5>) and the other sources in the notice; changed by LIME | MIT License; full text and all sources: [TABLES_NOTICE.txt](Database/TABLES_NOTICE.txt) |
+| 注音 table (`phonetic`) | OpenVanilla `bpmf-ext.cin` (<https://github.com/openvanilla/openvanilla>), readings and counts of McBopomofo (<https://github.com/openvanilla/McBopomofo>); changed by LIME | Public domain; McBopomofo: MIT License; full text: [TABLES_NOTICE.txt](Database/TABLES_NOTICE.txt) |
+| Scores (`basescore`) of these 倉頡 and 注音 tables | Calculated from the DIME language model (「DIME 智慧選字詞庫」, <https://github.com/jrywu/DIME>). Changes: converted to whole numbers and adjusted for each code | Creative Commons Attribution 4.0 (CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>); sources of the model, with the names of the Tatoeba authors: [TABLES_NOTICE.txt](Database/TABLES_NOTICE.txt) |
 
 The bundled English `basescore` data is derived from Google Books Ngrams English
 1-gram frequency counts, aggregated and log-scaled to a word-frequency score by
