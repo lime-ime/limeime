@@ -42,7 +42,7 @@ Partial port of `LimeDB.java` (~2,500 lines).
 **Queries (all using real Android column names):**
 - `getMappingByCode(_:tableName:limit:)` — SELECT with `(score + basescore) DESC`
 - `getMappingByCodeWithFallback(_:tableName:limit:)` — phonetic tone-strip retry via `code3r`
-- `updateScore(id:score:tableName:)`
+- `updateScore(_:tableName:)` — finds the row by code and word, because a sync can give its number to another word
 - `getAllImConfigs()` — reads `code → imName`, `title → label`, `keyboard → keyboardId`, `disable` (inverted to `enabled`)
 - `updateIMEnabled(id:enabled:)` — writes `disable` column (0 = enabled, 1 = disabled)
 - `updateIMSortOrder()` — no-op (Android `im` table has no sort_order)

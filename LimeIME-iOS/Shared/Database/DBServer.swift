@@ -55,6 +55,7 @@ final class SharedDatabase {
     /// Why the database stays closed after the restore of a wrong file.
     private var repairError: Error?
     private let lock = NSLock()
+    private let publicationLock = NSRecursiveLock()
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
          tracksHotLearning: Bool = SyncDatabaseLocator.isKeyboardExtension()) {
@@ -102,6 +103,19 @@ final class SharedDatabase {
             throw unavailableError
         }
         return try operation(datasource)
+    }
+
+    /// Only one thread at a time may publish the database or replace it. Two at once disturb each other: iOS ends a
+    /// read with "disk I/O error" if the file is replaced, and the older copy could be put in place last.
+    func alone<T>(_ operation: () throws -> T) rethrows -> T {
+        publicationLock.lock()
+        defer { publicationLock.unlock() }
+        return try operation()
+    }
+
+    /// Like `withLiveAccess`. The database is looked up only after the wait, because a restore can replace it.
+    func withPublication<T>(_ operation: (LimeDB) throws -> T) throws -> T {
+        try alone { try withLiveAccess(operation) }
     }
 
     var unavailableError: Error {
@@ -430,7 +444,7 @@ final class DBServer {
 
     func markTableChangedAndPublish(_ table: String) throws {
         guard !table.isEmpty else { return }
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
@@ -480,7 +494,7 @@ final class DBServer {
     }
 
     func publishPendingEditorChanges() throws {
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
             guard try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
@@ -493,7 +507,7 @@ final class DBServer {
     }
 
     func publishColdSnapshot() throws {
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             try ColdPublisher(liveColdDatabaseURL: liveURL,
@@ -608,6 +622,9 @@ final class DBServer {
                                   revisions: revisionMap(in: db))
         } ?? BaselineReadState(tables: [], revisions: [:])
         let tables = liveState.tables.union(snapshotState.tables).sorted()
+#if DEBUG
+        ColdPublisher.testHook?(.snapshotIsBeingRead)
+#endif
 
         return try tables.map { table in
             let liveRevision = liveState.revisions[table] ?? 0
@@ -834,9 +851,10 @@ final class DBServer {
     /// rename, so the keyboard reads it FA-off without opening cold. Runs after every app-side
     /// cold publish. Reads via the concrete cold `datasource`, NOT `imConfigSource`.
     func publishImJson() {
-        guard let ds = datasource else { return }
-        let liveURL = liveDatabaseURL()
-        publishImJson(from: ds, liveURL: liveURL)
+        database.alone {
+            guard let ds = datasource else { return }
+            publishImJson(from: ds, liveURL: liveDatabaseURL())
+        }
     }
 
     private func publishImJson(from datasource: LimeDB, liveURL: URL) {
@@ -852,7 +870,7 @@ final class DBServer {
     /// `im` inbox writes and the wholesale hot mirror.
     // ponytail: publish per edit; debounce to screen-exit if VACUUM churn bites
     private func mutateAndPublishColdMetadata(_ mutation: (LimeDB) -> Void) {
-        try? database.withLiveAccess { datasource in
+        try? database.withPublication { datasource in
             mutation(datasource)
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             defer { publishImJson(from: datasource, liveURL: liveURL) }
@@ -1233,6 +1251,10 @@ final class DBServer {
     /// Brings a checked database to the present version and puts it in the place of the live one.
     /// Not private, for the tests.
     func installRestoredDatabase(_ newFile: URL) throws {
+        try database.alone { try replaceDatabase(withRestored: newFile) }
+    }
+
+    private func replaceDatabase(withRestored newFile: URL) throws {
         // If the file is gone, SQLite makes a new and empty one under its name. That must never be restored.
         let number = try? DatabaseFile.fileNumber(newFile.path)
         guard let number else { throw DBServerError.fileNotFound(newFile.lastPathComponent) }

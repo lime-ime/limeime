@@ -1029,6 +1029,9 @@ enum ImJsonPublisher {
                               im: rows.map(ImRowDTO.init),
                               configs: configs)
         guard let data = try? JSONEncoder().encode(file) else { return }
+#if DEBUG
+        ColdPublisher.testHook?(.listIsReady)
+#endif
         try? atomicWrite(data, to: url)
     }
 }

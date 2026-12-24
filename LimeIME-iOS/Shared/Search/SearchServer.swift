@@ -240,10 +240,9 @@ final class SearchServer {
                     guard seen.insert([code, pair.mapping.word]).inserted else { return nil }
                     return (code, pair.mapping.word)
                 }
-                learningQueue.async { [weak self] in
-                    guard let self = self else { return }
+                learningQueue.async { [self] in
                     for (code, word) in entries where !code.isEmpty {
-                        try? self.db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName)
+                        learnWord(code: code, word: word, tableName: tableName)
                         self.evictLearned(code, tableName: tableName)
                     }
                 }
@@ -761,14 +760,10 @@ final class SearchServer {
         scorelistLock.unlock()
 
         let tableName = currentTableName
-        learningQueue.async { [weak self] in
-            guard let self = self else { return }
+        learningQueue.async { [self] in
             // Score update
             if candidate.id > 0 {
-                // The candidate can be older than its row, so a pick must not lower the saved score.
-                let saved = (try? self.db.score(id: candidate.id, tableName: tableName)) ?? 0
-                let newScore = max(saved, candidate.score) + 1
-                try? self.db.updateScore(id: candidate.id, score: newScore, tableName: tableName)
+                saveLearning { try db.updateScore(candidate, tableName: tableName) }
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
                 // Any typed spelling can show the row, such as 56j4 for 5j.
@@ -855,7 +850,24 @@ final class SearchServer {
         let phrases = takeFinishedPhrases()
         guard !phrases.isEmpty else { return }
         let tableName = currentTableName
-        learningQueue.async { [weak self] in self?.learnLDPhraseList(phrases, tableName: tableName) }
+        learningQueue.async { [self] in learnLDPhraseList(phrases, tableName: tableName) }
+    }
+
+    private func learnWord(code: String, word: String, tableName: String) {
+        saveLearning { try db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName) }
+    }
+
+    /// Only for `learningQueue`. If another connection writes for a long time, it waits and tries once more.
+    private func saveLearning(_ write: () throws -> Void) {
+        do {
+            try write()
+        } catch {
+            var problem = error
+            if db.waitForOtherWriter() {
+                do { return try write() } catch { problem = error }
+            }
+            NSLog("SearchServer: a learned word was not saved: %@", "\(problem)")
+        }
     }
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
@@ -934,16 +946,16 @@ final class SearchServer {
                         let ldCode = baseCode.filter { !tones.contains($0) }.lowercased()
                         let qpLower = qpCode.lowercased()
                         if ldCode.count > 1 {
-                            try? db.addOrUpdateMappingRecord(code: ldCode, word: baseWord, tableName: tableName)
+                            learnWord(code: ldCode, word: baseWord, tableName: tableName)
                             evictLearned(ldCode, tableName: tableName)
                         }
                         if qpLower.count > 1 && qpLower != ldCode {
-                            try? db.addOrUpdateMappingRecord(code: qpLower, word: baseWord, tableName: tableName)
+                            learnWord(code: qpLower, word: baseWord, tableName: tableName)
                             evictLearned(qpLower, tableName: tableName)
                         }
                     } else if baseCode.count > 1 {
                         let bc = baseCode.lowercased()
-                        try? db.addOrUpdateMappingRecord(code: bc, word: baseWord, tableName: tableName)
+                        learnWord(code: bc, word: baseWord, tableName: tableName)
                         evictLearned(bc, tableName: tableName)
                     }
                 }
@@ -1147,9 +1159,10 @@ final class SearchServer {
         // The user can switch the table before the worker runs.
         let tableName = currentTableName
 
-        learningQueue.async { [weak self] in
+        // The job keeps this object: iOS can release the closed keyboard before the job's turn.
+        learningQueue.async { [self] in
             defer { completion?() }
-            guard let self = self else { return }
+            if snapshot.count > 1 { db.waitForOtherWriter() }
             // Mirrors Android postFinishInput ordering: related pairs first.
             let pairs = self.learnRelatedPhrase(snapshot)
             self.learnLDPhraseList(continuousLD + pairs, tableName: tableName)
