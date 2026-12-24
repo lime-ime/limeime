@@ -164,8 +164,7 @@ public class SearchServerTest {
         Object originalPref = getInstanceField(searchServer, "mLIMEPref", Object.class);
         LIMEPreferenceManager mockPref = mock(LIMEPreferenceManager.class);
         when(mockPref.getLearnPhrase()).thenReturn(enabled);
-        when(mockPref.getParameterString(anyString(), anyString()))
-                .thenReturn(LIME.IM_PHONETIC_KEYBOARD_PHONETIC);
+        when(mockPref.getPhoneticKeyboardType()).thenReturn(LIME.IM_PHONETIC_KEYBOARD_PHONETIC);
         setInstanceField(searchServer, "mLIMEPref", mockPref);
         return originalPref;
     }
@@ -1696,8 +1695,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         LIMEPreferenceManager mockPref = mock(LIMEPreferenceManager.class);
         when(mockPref.getLearnPhrase()).thenReturn(false);
-        when(mockPref.getParameterString(anyString(), anyString()))
-                .thenReturn(LIME.IM_PHONETIC_KEYBOARD_PHONETIC);
+        when(mockPref.getPhoneticKeyboardType()).thenReturn(LIME.IM_PHONETIC_KEYBOARD_PHONETIC);
         setStatic("dbadapter", stub);
         setInstanceField(searchServer, "mLIMEPref", mockPref);
 

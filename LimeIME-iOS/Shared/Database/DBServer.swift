@@ -229,6 +229,8 @@ final class DBServer {
     // MARK: - Singleton
     static let shared = DBServer(database: .shared)
     private let database: SharedDatabase
+    /// Holds the type of 注音. Tests set their own.
+    var preferences = LIMEPreferenceManager.shared
 
     // Internal (not private) so @testable import LimeIME tests can construct fresh
     // instances for isolation. Production code should use DBServer.shared.
@@ -464,7 +466,13 @@ final class DBServer {
 
     func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
         try database.withLiveAccess { datasource in
-            try datasource.performTableLifecycleMutation(mutation)
+            let type = preferences.phoneticKeyboardType
+            try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
+            if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
+                let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
+                let read = LimeDB.phoneticType(type, forImportedLayout: layout)
+                if read != type { preferences.phoneticKeyboardType = read }
+            }
         }
         if mutation.publishImmediately {
             try publishPendingEditorChanges()

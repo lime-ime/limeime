@@ -12,7 +12,10 @@ import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.limeime.global.LIME;
+import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.PreferenceBackupAdapter;
+import org.limeime.limedb.LimeDB;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -93,6 +96,43 @@ public class PreferenceBackupAdapterTest {
         assertFalse(prefs.getBoolean("smart_chinese_input", true));
         assertTrue(prefs.getBoolean("physical_keyboard_sort", false));
         assertFalse(prefs.contains("unknown_pref"));
+    }
+
+    /** Everything that the two pickers of the iPhone can store for 注音, and what it is on Android. */
+    private static final String[][] IPHONE_TYPES = {
+            {"standard", "standard"}, {"et_41", "eten"}, {"eten26", "eten26"}, {"eten26_symbol", "eten26_symbol"},
+            {"hsu", "hsu"}, {"hsu_symbol", "hsu_symbol"},
+            // The picker for the layout stores the code of the layout. All but these three type as 標準.
+            {"phoneticet41", "eten"}, {"et26", "eten26_symbol"}, {"phonetic", "phonetic"},
+            {"lime", "standard"}, {"limenum", "standard"}, {"cj", "standard"}};
+
+    @Test
+    public void restoreGivesThePhoneticTypesOfAnIphoneTheirAndroidNames() throws Exception {
+        for (String[] type : IPHONE_TYPES) {
+            assertTrue(PreferenceBackupAdapter.restoreManifest(context, new JSONObject()
+                    .put("schema", 1)
+                    .put("sourcePlatform", "ios")
+                    .put("preferences", new JSONObject().put("phonetic_keyboard_type", type[0]))));
+            assertEquals(type[0], type[1], prefs.getString("phonetic_keyboard_type", null));
+        }
+    }
+
+    /** LIME until 6.1.38 stored the name of the iPhone unchanged. These users must type correctly without a new restore. */
+    @Test
+    public void phoneticTypesOfAnIphoneInTheSettingsTypeWithTheRightKeys() {
+        LimeDB db = new LimeDB(context);
+        db.setTableName(LIME.DB_TABLE_PHONETIC);
+        for (String[] type : IPHONE_TYPES) {
+            assertEquals(type[0], keysOf(db, type[1]), keysOf(db, type[0]));
+        }
+        assertFalse(keysOf(db, "standard").equals(keysOf(db, "eten")));
+        assertFalse(keysOf(db, "standard").equals(keysOf(db, "eten26_symbol")));
+    }
+
+    private String keysOf(LimeDB db, String storedType) {
+        prefs.edit().putString("phonetic_keyboard_type", storedType).commit();
+        String type = new LIMEPreferenceManager(context).getPhoneticKeyboardType();
+        return db.getPhoneticImKeys(type) + " " + db.preProcessingRemappingCode("hz3") + " " + db.preProcessingRemappingCode("e;");
     }
 
     @Test

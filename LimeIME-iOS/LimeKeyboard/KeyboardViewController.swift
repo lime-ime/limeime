@@ -1243,7 +1243,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
-    // KeyboardPickerView stores keyboard.code, while the IM detail picker stores
+    // KeyboardPickerView stored keyboard.code until 6.1.38, while the IM detail picker stores
     // the remap type. Normalize existing preferences before both search and layout.
     static func phoneticPreferenceType(_ stored: String) -> String {
         stored == "phoneticet41" ? "et_41" : stored

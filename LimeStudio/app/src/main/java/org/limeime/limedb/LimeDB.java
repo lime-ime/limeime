@@ -41,6 +41,7 @@ import org.limeime.R;
 import org.limeime.data.ChineseSymbol;
 import org.limeime.data.Keyboard;
 import org.limeime.data.Mapping;
+import org.limeime.data.PhoneticKeyboardType;
 import org.limeime.data.Related;
 import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEProgressListener;
@@ -728,7 +729,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private String resolvePhoneticKeyboardCode() {
         String selectedPhoneticKeyboardType = mLIMEPref != null
-                ? mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC)
+                ? mLIMEPref.getPhoneticKeyboardType()
                 : LIME.DB_TABLE_PHONETIC;
         switch (selectedPhoneticKeyboardType) {
             case LIME.DB_TABLE_PHONETIC:
@@ -1043,6 +1044,25 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         // rows, per the DB 103 note in onUpgrade) and are cheap no-ops when already current.
         refreshEmojiDataIfNeeded();
         refreshDictionaryDataIfNeeded();
+        repairPhoneticKeyboardType();
+    }
+
+    /** Until 6.1.38, a layout with 注音 symbols could stand beside another type. A table of 注音 can still name one. */
+    private void repairPhoneticKeyboardType() {
+        try {
+            List<ImConfig> rows = getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+            if (rows.isEmpty()) return;
+            String present = mLIMEPref.getPhoneticKeyboardType();
+            setPhoneticKeyboardType(present, PhoneticKeyboardType.repaired(present, rows.get(0).getKeyboard()));
+        } catch (android.database.SQLException e) {
+            Log.e(TAG, "Cannot read the layout of the phonetic keyboard", e);
+        }
+    }
+
+    private void setPhoneticKeyboardType(String present, String type) {
+        if (type.equals(present)) return;
+        mLIMEPref.setParameter("phonetic_keyboard_type", type);
+        mLIMEPref.resetStartupConfigVersion();
     }
 
     /**
@@ -3809,6 +3829,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (!validTableNames.isEmpty()) {
                     importImRowsFromAttachedSource(validTableNames);
                 }
+                if (validTableNames.contains(LIME.DB_TABLE_PHONETIC)) fitPhoneticLayoutToType();
                 if (includeRelated) {
                     RelatedImport.run(db, mContext, keepUnusedRelated);
                 }
@@ -3830,6 +3851,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         createCodeIndexes(validTableNames);
 
+        if (validTableNames.contains(LIME.DB_TABLE_PHONETIC)) {
+            repairPhoneticKeyboardType(); // The file can name the layout of 倚天 or 許氏.
+            mLIMEPref.resetStartupConfigVersion();
+        }
         relatedScore.clear();
         if (blackListCache != null) blackListCache.clear();
         org.limeime.SearchServer.resetCache(true);
@@ -3873,6 +3898,25 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 Log.e(TAG, "Creating the index of " + table + " failed", e);
             }
         }
+    }
+
+    /**
+     * Every released table of 注音 names the layout of 標準. The keys must show what the type of the user reads.
+     * Another layout in the file is there on purpose and stays. Uses db itself, because the import holds it.
+     */
+    private void fitPhoneticLayoutToType() {
+        String layout = null;
+        String where = " where code=? and title=?";
+        String[] row = {LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD};
+        try (Cursor cursor = db.rawQuery("select keyboard from " + LIME.DB_TABLE_IM + where, row)) {
+            if (cursor.moveToFirst()) layout = cursor.getString(0);
+        }
+        String fitting = resolvePhoneticKeyboardCode();
+        boolean named = layout != null && !layout.isEmpty() && !layout.equals(LIME.DB_TABLE_PHONETIC);
+        if (named || fitting.equals(layout)) return;
+        db.execSQL("delete from " + LIME.DB_TABLE_IM + where, row);
+        db.execSQL("insert into " + LIME.DB_TABLE_IM + " (code, title, desc, keyboard) values (?, ?, ifnull((select desc from main."
+                + LIME.DB_TABLE_KEYBOARD + " where code=?), ?), ?)", new Object[]{row[0], row[1], fitting, fitting, fitting});
     }
 
     private void importImRowsFromAttachedSource(List<String> tableNames) {
@@ -7349,7 +7393,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * <p>This method stores the keyboard configuration in the im table,
      * replacing any existing keyboard assignment for the IM.
-     * 
+     *
+     * <p>For 注音 it also stores the type that belongs to the layout, see {@link PhoneticKeyboardType}.
+     *
      * @param imCode The IM imCode
      * @param keyboard The Keyboard object containing keyboard information
      */
@@ -7358,6 +7404,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         //removeImConfig(imCode, LIME.IM_KEYBOARD);
         setIMConfigKeyboard(imCode,keyboard.getDesc(), keyboard.getCode());
+        if (LIME.DB_TABLE_PHONETIC.equals(imCode)) {
+            String present = mLIMEPref.getPhoneticKeyboardType();
+            setPhoneticKeyboardType(present, PhoneticKeyboardType.withLayout(present, keyboard.getCode()));
+        }
         // Use ContentValues instead of raw SQL for better security
 //        ContentValues cv = new ContentValues();
 //        cv.put(LIME.DB_IM_COLUMN_CODE, imCode);
