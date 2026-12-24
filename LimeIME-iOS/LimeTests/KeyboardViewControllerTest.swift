@@ -446,6 +446,21 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(equals.popupKeyboard, "@xml/popup_template")
     }
 
+    /// The keys must not move under the finger when Shift is pressed.
+    func testShiftedLayoutsKeepTheKeyWidths() throws {
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: projectFileURL("LimeKeyboard/Layouts"), includingPropertiesForKeys: nil)
+        let names = Set(urls.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent })
+        // The shifted page of the stroke keyboard is another keyboard, with four rows.
+        let normal = names.filter { names.contains($0 + "_shift") && !$0.hasPrefix("lime_wb") }.sorted()
+        XCTAssertTrue(normal.contains("lime_et_41"))
+        for name in normal {
+            let widths = try loadKeyboardLayoutFixture(name).rows.map { $0.keys.map(\.widthPercent) }
+            let shifted = try loadKeyboardLayoutFixture(name + "_shift").rows.map { $0.keys.map(\.widthPercent) }
+            XCTAssertEqual(shifted, widths, name)
+        }
+    }
+
     // MARK: - #231 Easy Input popup roots
 
     /// Android splits `popupCharacters` on newline: first half → key.codes, second → display.
