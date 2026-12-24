@@ -244,7 +244,8 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 
 # Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
 # The number is the least number of tests that the class must have. Raise it when tests are added.
-android-search DataSafetyTest/* 87
+android-search DataSafetyTest/* 92
+android-search IntentHandlerTest/sharedFile_isNotOfferedAsAWord
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
 ios-unit DataSafetyTest/* 76
 android-search PreferenceBackupAdapterTest/restoreGivesThePhoneticTypesOfAnIphoneTheirAndroidNames

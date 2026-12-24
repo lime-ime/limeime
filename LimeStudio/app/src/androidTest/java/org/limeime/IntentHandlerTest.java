@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 /**
  * Smoke tests for IntentHandler routing of external ACTION_VIEW imports.
@@ -86,27 +87,16 @@ public class IntentHandlerTest {
         }
     }
 
+    /** Apps that share a file also give its name as text. The name is not a word that the user wants to add. */
     @Test
-    public void processTextPlainCinIntent_doesNotCrash() {
+    public void sharedFile_isNotOfferedAsAWord() {
         try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
             scenario.onActivity(activity -> {
-                try {
-                    File tmp = new File(activity.getCacheDir(), "test_import.cin");
-                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                        fos.write("%keyname begin\na b\n%keyname end\n".getBytes(StandardCharsets.UTF_8));
-                    }
-
-                    Intent intent = new Intent(Intent.ACTION_SEND);
-                    intent.setType("text/plain");
-                    intent.putExtra(Intent.EXTRA_TEXT, tmp.getAbsolutePath());
-
-                    IntentHandler handler = new IntentHandler(activity, activity.getSetupImController());
-                    handler.processIntent(intent);
-
-                    assertTrue("IntentHandler should process text/plain .cin without crashing", true);
-                } catch (Exception e) {
-                    throw new AssertionError("IntentHandler crashed processing text/plain .cin intent", e);
-                }
+                Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "cj.lime")
+                        .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://org.limeime.test.documents/document/1"));
+                new IntentHandler(activity, activity.getSetupImController()).processIntent(intent);
+                activity.getSupportFragmentManager().executePendingTransactions();
+                assertNull(activity.getSupportFragmentManager().findFragmentByTag("ImportDialog"));
             });
         }
     }

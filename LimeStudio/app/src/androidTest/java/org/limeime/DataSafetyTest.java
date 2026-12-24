@@ -2,7 +2,9 @@ package org.limeime;
 
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.replaceText;
 import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
+import static androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom;
 import static androidx.test.espresso.matcher.RootMatchers.withDecorView;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertArrayEquals;
@@ -22,6 +24,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -37,6 +40,8 @@ import android.service.notification.StatusBarNotification;
 import android.system.Os;
 import android.util.Log;
 
+import android.view.View;
+import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
 import androidx.fragment.app.DialogFragment;
@@ -45,10 +50,12 @@ import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 import androidx.core.content.ContextCompat;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.espresso.Root;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.hamcrest.Matcher;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -63,6 +70,7 @@ import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.LimeDB;
+import org.limeime.ui.IntentHandler;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.controller.DataTask;
@@ -1920,6 +1928,60 @@ public class DataSafetyTest {
         assertFalse("no success message after a refusal", view.messages.contains(success));
     }
 
+    // ---------------------------------------------------------------- a word from another app
+
+    @Test
+    public void sharedText_isAddedToTheTable() {
+        share("  don't\n", R.id.btnImportCustom, "new");
+        assertEquals(Arrays.asList("new|don't|1", "zzq|測試|7"), words());
+        assertTrue(new SearchServer(context).hasRecord(TABLE, "new", "don't"));
+    }
+
+    /** Before, the score of 測試 became 1, so another word of the same code could come first. */
+    @Test
+    public void sharedText_neverLowersALearnedScore() {
+        share("測試", R.id.btnImportCustom, "zzq");
+        assertEquals(Collections.singletonList("zzq|測試|8"), words());
+    }
+
+    /** Any app can send any text. It must stay a text and never change another row. */
+    @Test
+    public void sharedText_isNeverReadAsSql() {
+        String text = "x' or '1'='1";
+        share(text, R.id.btnImportCustom, "zzq");
+        assertEquals(new HashSet<>(Arrays.asList("zzq|" + text + "|1", "zzq|測試|7")), new HashSet<>(words()));
+        assertEquals(1, datasource.getMappingByWord(text, TABLE).size());
+    }
+
+    @Test
+    public void sharedText_isAddedToTheRelatedWords() {
+        share("萊丙丁", R.id.btnImportRelated, null);
+        assertEquals(Arrays.asList("丙丁|1|0", "加|0|0", "姆|9|0"), pairsOfTheTest());
+        assertEquals(Collections.singletonList("zzq|測試|7"), words());
+    }
+
+    /** Another app shares the text, and the user picks a table, types the code and confirms. */
+    private void share(String text, int button, String code) {
+        try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+            scenario.onActivity(activity -> {
+                giveDatabaseTo(activity.getManageImController());
+                new IntentHandler(activity, activity.getSetupImController()).processIntent(
+                        new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text));
+                activity.getSupportFragmentManager().executePendingTransactions();
+                View dialog = activity.getSupportFragmentManager().findFragmentByTag("ImportDialog").requireView();
+                assertEquals("this is no file", View.GONE, dialog.findViewById(R.id.chkImportRestoreLearning).getVisibility());
+                assertTrue(dialog.findViewById(button).isEnabled());
+                assertTrue(dialog.findViewById(button).performClick());
+            });
+            Matcher<Root> question = withDecorView(hasDescendant(withText(R.string.dialog_confirm)));
+            if (code != null) onView(isAssignableFrom(EditText.class)).inRoot(question).perform(replaceText(code));
+            onView(withText(R.string.dialog_confirm)).inRoot(question).perform(click());
+            settle();
+            scenario.onActivity(activity ->
+                    assertNull("the dialog closes only after the word is saved", activity.getSupportFragmentManager().findFragmentByTag("ImportDialog")));
+        }
+    }
+
     // ---------------------------------------------------------------- settings of another phone
 
     /** The page of 注音 stored 標準 without a question if it did not know the type, and changed the layout too. */
@@ -2061,6 +2123,16 @@ public class DataSafetyTest {
         assertTrue(page.addRecord(TABLE, "new", "新", 1));
         assertTrue(page.addRelatedPhrase("萊", "丙丁", 1));
         assertTrue("the pair is there already", page.addRelatedPhrase("萊", "丙丁", 1));
+    }
+
+    /** The word was looked up without its code, so an old row with the same word looked like the new one. */
+    @Test
+    public void add_saysIfOnlyAnotherCodeHasTheWord() {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("create trigger refuse before insert on custom begin select raise(abort, 'refused'); end");
+        }
+        assertFalse(new ManageImController(new SearchServer(context)).addRecord(TABLE, "new", "測試", 1));
+        assertUserDataComplete();
     }
 
     /** After a turn of the phone Android makes the page and the sheet again. The entry of the user must not be lost. */

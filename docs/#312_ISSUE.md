@@ -13,6 +13,12 @@
 
 The dialog for a word or a related pair from another app always says that the entry was added. If the database is busy with an import or a restore, nothing is saved.
 
+**Correction, 2026-12-24:** in 6.1.38 no user could reach this dialog. Since 6.0.0 LIME opened the dialog for a file import when
+a text was shared, and that always ended in an error. So the fault was in the code, but the steps of the issue do not
+show it. The dialog for a word opens again since the repair of the shared text, and only then this repair is needed.
+That repair also found a case that was left: if the word was already in the table with another code and the new row
+could not be saved, LIME still said that it was added. Now the word is looked up together with its code.
+
 ## Reproduction and evidence
 
 - Read in the code of 6.1.38.
