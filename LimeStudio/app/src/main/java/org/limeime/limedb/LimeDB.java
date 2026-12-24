@@ -3852,8 +3852,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 LIME.DB_COLUMN_SCORE, "COALESCE(" + LIME.DB_COLUMN_SCORE + ", 0)", "0");
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_BASESCORE, "COALESCE(" + LIME.DB_COLUMN_BASESCORE + ", 0)", "0");
-        addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
-                FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        if (targetTable.equals(LIME.DB_TABLE_PHONETIC) && targetColumns.contains(FIELD_NO_TONE_CODE)) {
+            // The file can have no toneless code, or an old one after an edit.
+            insertColumns.add(FIELD_NO_TONE_CODE);
+            selectExpressions.add("replace(replace(replace(replace(replace(code,'3',''),'4',''),'6',''),'7',''),' ','')");
+        } else {
+            addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
+                    FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        }
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_RELATED, LIME.DB_COLUMN_RELATED, null);
 
@@ -7028,6 +7034,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         
         try {
+            if (table.equals(LIME.DB_TABLE_PHONETIC) && values.containsKey(FIELD_CODE)) {
+                // Input without tones is searched with this code.
+                values = new ContentValues(values);
+                values.put(FIELD_NO_TONE_CODE, values.getAsString(FIELD_CODE).replaceAll("[3467 ]", ""));
+            }
             return db.update(table, values, whereClause, whereArgs);
         } catch (Exception e) {
             Log.e(TAG, "Error updating record in table: " + table, e);
