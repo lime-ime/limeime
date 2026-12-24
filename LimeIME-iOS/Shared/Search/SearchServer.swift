@@ -393,6 +393,8 @@ final class SearchServer {
     // Runtime phrase suggestion state (mirrors Android suggestionLoL / bestSuggestionStack)
     private var suggestionLoL: [[(mapping: Mapping, code: String)]] = []
     private var bestSuggestionStack: [(mapping: Mapping, code: String)] = []
+    /// The place of each chain when its characters came from the table. See `inTableOrder`.
+    private var chainOrder: [String: Int] = [:]
     private var lastCode: String = ""   // mirrors Android's static lastCode
     private var lastTyped: String = ""  // The same input with every typed space.
     private let suggestionLock = NSLock()
@@ -402,8 +404,23 @@ final class SearchServer {
     /// Clears the runtime suggestion state. mirrors Android clearRunTimeSuggestion(boolean).
     private func clearRunTimeSuggestion(abandonSuggestion: Bool) {
         suggestionLoL.removeAll()
+        chainOrder.removeAll()
         bestSuggestionStack.removeAll()
         abandonPhraseSuggestion = abandonSuggestion
+    }
+
+    /// The last characters of the chain that came from the table, with their keys
+    private func chainStart(_ chain: [(mapping: Mapping, code: String)]) -> String {
+        guard let start = chain.last(where: { !$0.mapping.isRuntimeBuiltPhraseRecord }) else { return "" }
+        return start.code + "\n" + start.mapping.word
+    }
+
+    /// The chains in the order that they had when their characters came from the table, the best one last. The best chain
+    /// of the key before can stand elsewhere: 共 is last after ㄍㄨㄥ ㄗㄨ, because the related table knows 共組. That says
+    /// nothing about the next key, so 工做 still comes before 共做.
+    private func inTableOrder(_ chains: [[(mapping: Mapping, code: String)]]) -> [[(mapping: Mapping, code: String)]] {
+        let places = chains.enumerated().map { (place: chainOrder[chainStart($1)] ?? -1, index: $0) }
+        return places.sorted { $0 < $1 }.map { chains[$0.index] }
     }
 
     /// Full port of Android SearchServer.makeRunTimeSuggestion(code, completeCodeResultList).
@@ -414,6 +431,49 @@ final class SearchServer {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
         extendChains(typed: typed, code: code, completeCodeResultList: completeCodeResultList)
+    }
+
+    /// A phrase of the words that are typed already and the word for the remaining keys
+    private struct BuiltPhrase {
+        let word: String
+        let last: Mapping
+        /// What the related table knows of the phrase: 2 all of it, 1 only its tail, 0 nothing
+        var known = 0
+        var related: Mapping?
+
+        init(_ previous: String, _ last: Mapping, db: LimeDBProtocol) {
+            word = previous + last.word
+            self.last = last
+            // Up to four characters: 1-3, 1-2, 1-1
+            let characters = Array(word)
+            for k in stride(from: min(characters.count - 1, 3), through: 1, by: -1) {
+                let tail = characters.count - k
+                related = db.isRelatedPhraseExist(String(characters[tail - 1]), String(characters[tail...]))
+                if related != nil {
+                    known = k == characters.count - 1 ? 2 : 1
+                    break
+                }
+            }
+        }
+
+        func isBetterKnown(than other: BuiltPhrase) -> Bool {
+            guard known == other.known else { return known > other.known }
+            guard let related, let otherRelated = other.related else { return false }
+            return related.baseScore > otherRelated.baseScore
+        }
+    }
+
+    /// The first word for the remaining keys goes on with the phrase. If other words have the same scores, the scores do
+    /// not say which one is meant. Then the related table decides: 工作, not 工做. If it knows none, the first one stays.
+    private func buildPhrase(_ previous: String, _ rows: [Mapping]) -> BuiltPhrase {
+        let first = rows[0]
+        var best = BuiltPhrase(previous, first, db: db)
+        for row in rows.dropFirst()
+        where row.score == first.score && row.baseScore == first.baseScore && row.word.count == first.word.count {
+            let other = BuiltPhrase(previous, row, db: db)
+            if other.isBetterKnown(than: best) { best = other }
+        }
+        return best
     }
 
     /// Must be called with suggestionLock held.
@@ -523,6 +583,11 @@ final class SearchServer {
                 let best = suggestionLoL.remove(at: highestScoreIndex)
                 suggestionLoL.append(best)
             }
+            var place = (chainOrder.values.max() ?? -1) + 1
+            for chain in suggestionLoL.dropFirst(snapshot == nil ? initialSize : 0) {
+                chainOrder[chainStart(chain)] = place
+                place += 1
+            }
 
         } else if !suggestionLoL.isEmpty {
             // Stage B: remaining-code search (mirrors Android lines 473-582)
@@ -530,10 +595,13 @@ final class SearchServer {
             // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
             var bestKnown = 0
             var highestRelatedScores = [0, 0, 0]
-            // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
+            // The best chain is the last one. It stays there if nothing matches.
+            // A tie is for the last one in the order of the table, whatever the keys before have found.
             // Otherwise the order depends on how many searches fast typing skipped.
             var highestScoreIndex = -1
-            let snapshot = suggestionLoL
+            let before = suggestionLoL
+            let snapshot = inTableOrder(suggestionLoL)
+            suggestionLoL = snapshot
 
             for seedSuggestionList in snapshot {
                 let lolSizeBefore = suggestionLoL.count
@@ -566,12 +634,11 @@ final class SearchServer {
                     let remainingLength = remainingCode.trimmingCharacters(in: .whitespaces).count
                     guard remainingLength > 0, remainingLength <= maxCodeLength else { continue }
                     let resultList = getMappingByCodeFromCacheOrDB(remainingCode, getAllRecords: false)
-                    guard let rem = resultList.first(where: { $0.isExactMatchToCodeRecord }) else { continue }
-
+                    let exactRows = resultList.filter(\.isExactMatchToCodeRecord)
+                    guard let first = exactRows.first, !first.word.isEmpty, first.baseScore >= 2 else { continue }
+                    let built = buildPhrase(pair.mapping.word, exactRows)
+                    let rem = built.last, phrase = built.word, relatedMapping = built.related, known = built.known
                     let remWordLen = rem.word.count
-                    guard remWordLen >= 1, rem.baseScore >= 2 else { continue }
-
-                    let phrase = pair.mapping.word + rem.word
                     let phraseLen = phrase.count
                     guard phraseLen >= 2 else { continue }
 
@@ -585,22 +652,6 @@ final class SearchServer {
                     let prevWordLen = pair.mapping.word.count
                     let prevScore = prevWordLen > 0 ? pair.mapping.baseScore / prevWordLen : 0
                     let averageScore = (prevScore + remScore) / 2
-
-                    // Check related table for suffix pairs (k=3..1)
-                    var relatedMapping: Mapping? = nil
-                    var known = 0
-                    let checkLen = min(phraseLen - 1, 3)
-                    for k in stride(from: checkLen, through: 1, by: -1) {
-                        let pIdx = phrase.index(phrase.startIndex, offsetBy: phraseLen - k - 1)
-                        let cIdx = phrase.index(phrase.startIndex, offsetBy: phraseLen - k)
-                        let pword = String(phrase[pIdx..<cIdx])
-                        let cword = String(phrase[cIdx...])
-                        if let rm = db.isRelatedPhraseExist(pword, cword) {
-                            relatedMapping = rm
-                            known = k == phraseLen - 1 ? 2 : 1
-                            break
-                        }
-                    }
 
                     // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
                     if known == 1, bestKnown == 2 { continue }
@@ -644,7 +695,9 @@ final class SearchServer {
             }
 
             // Promote best to tail
-            if highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.count - 1
+            if highestScoreIndex < 0 {
+                suggestionLoL = before
+            } else if highestScoreIndex != suggestionLoL.count - 1
                && highestScoreIndex < suggestionLoL.count {
                 let best = suggestionLoL.remove(at: highestScoreIndex)
                 suggestionLoL.append(best)
