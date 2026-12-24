@@ -22,6 +22,7 @@
  */
 
 import XCTest
+import CryptoKit
 import GRDB
 import ZIPFoundation
 @testable import LimeIME
@@ -4036,7 +4037,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "😢", cp: "1F622", groupName: "Smileys & Emotion", subgroup: "face-concerned",
                   sortOrder: 1, nameEn: "crying face", nameTw: "哭臉",
                   tagsEn: "cry|crying|face", tagsTw: "哭臉|哭|臉", version: 1.0)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertTrue(db.findEmojiForCandidate("c", locale: .en, limit: 8).isEmpty)
         XCTAssertEqual(db.searchEmoji("c", locale: .en, limit: 8).map(\.word), ["😢"])
@@ -4050,7 +4051,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 1, nameEn: "flag: Japan", nameTw: "東洋旗",
                   tagsEn: "flag|Japan", tagsTw: "日|本", version: 0.6)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertEqual(db.findEmojiForCandidate("日本", locale: .tw, limit: 8).map(\.word), ["🇯🇵"])
     }
@@ -4064,7 +4065,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 2, nameEn: "flag: Japan", nameTw: "日本國旗",
                   tagsEn: "flag|Japan", tagsTw: "國旗|日本|國|旗|日|本", version: 0.6)
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertEqual(db.loadEmojiPanelItems(limit: 2).map(\.word), ["😢", "🇯🇵"])
         db.recordEmojiUsage("🇯🇵", timestampSeconds: 1000)
@@ -4083,7 +4084,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "😀", cp: "1F600", groupName: "Smileys & Emotion", subgroup: "face-smiling",
                   sortOrder: 3, nameEn: "grinning face", nameTw: "笑臉",
                   tagsEn: "grin|smile|face", tagsTw: "笑臉|笑|臉", version: 1.0),
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         XCTAssertTrue(db.loadRecentEmoji(limit: 8).isEmpty)
         db.recordEmojiUsage("😢", timestampSeconds: 1000)
@@ -4125,7 +4126,7 @@ final class LimeDBTest: XCTestCase {
             .init(value: "🇯🇵", cp: "1F1EF,1F1F5", groupName: "Flags", subgroup: "country-flag",
                   sortOrder: 90, nameEn: "flag: Japan", nameTw: "日本國旗",
                   tagsEn: "flag|Japan", tagsTw: "國旗|日本", version: 0.6),
-        ], emojiVersion: "17.0")
+        ], emojiVersion: LimeDB.EMOJI_DATA_VERSION)
 
         db.recordEmojiUsage("😀", timestampSeconds: 3000)
         let pages = db.loadEmojiCategoryPages()
@@ -4605,6 +4606,104 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(try db.emojiImRowCountForTest(), firstEmojiImRows)
     }
 
+    /// LimeDB105IntegrationTest.emojiFileHasEveryEmoji has the same numbers on Android.
+    func testEmojiFileHasEveryEmoji() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        _ = try makeLimeDB()
+        try DatabaseQueue(path: tempURL.path).read { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1914)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"), 1914,
+                           "the same emoji with and without U+FE0F")
+            let rows = try String.fetchAll(db, sql: """
+                SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
+                    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER)
+                FROM emoji_data WHERE \(LimeDBTest.oldEmoji) ORDER BY sort_order
+            """)
+            XCTAssertEqual(rows.count, 1707)
+            let digest = SHA256.hash(data: Data(rows.joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(digest, "542556c39cabbc3e2b0149c563e2c76236f8c59d69d301bfc2ae2d5692ccea7c", "a row of LIME 6.1.38 changed")
+        }
+    }
+
+    func testSearchAndPanelShowEmojiWithVariationSelector() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        for (query, emoji) in [("愛心", "❤️"), ("太陽", "☀️"), ("飛機", "✈️"), ("heart", "❤️"), ("sun", "☀️")] {
+            let found = db.searchEmoji(query, locale: .tw, limit: 80).map(\.word)
+            XCTAssertTrue(found.contains(emoji), "\(query) gives \(found)")
+        }
+        XCTAssertEqual(db.findEmojiForCandidate("airplane", locale: .en, limit: 8).first?.word, "✈️")
+
+        let panel = db.loadEmojiCategoryPages().flatMap { $0.map(\.word) }
+        XCTAssertEqual(panel.count, 1914)
+        XCTAssertEqual(Set(panel).count, 1914, "an emoji appears two times")
+        XCTAssertTrue(Set(panel).isSuperset(of: ["❤️", "☀️", "✈️", "☎️", "✏️"]))
+    }
+
+    func testUpdateBringsTheNewEmojiAndKeepsTheCounts() throws {
+        try makeEmojiOfLime6138(at: tempURL)
+        let db = try makeLimeDB()
+        XCTAssertEqual(db.loadRecentEmoji(limit: 8).map(\.word), ["⭐", "😀"])
+        db.recordEmojiUsage("❤️", timestampSeconds: 3000)
+        XCTAssertEqual(db.loadRecentEmoji(limit: 8).map(\.word), ["❤️", "⭐", "😀"])
+        try assertNewEmojiAndOldCounts(in: tempURL)
+    }
+
+    func testRestoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts() throws {
+        try makeEmojiOfLime6138(at: tempURL)
+        let zip = FileManager.default.temporaryDirectory.appendingPathComponent("lime_emoji_6138_\(UUID().uuidString).zip")
+        try createRestoreZip(databaseURL: tempURL, zipURL: zip)
+        defer { try? FileManager.default.removeItem(at: zip) }
+        let liveDB = dbServerLiveDatabaseURLForTest()
+        let backup = try backupLiveDBForTest(liveDB)
+        defer { restoreLiveDBForTest(liveDB, backup: backup) }
+
+        try DBServer().restoreDatabase(srcFilePath: zip.path)
+
+        try assertNewEmojiAndOldCounts(in: liveDB)
+    }
+
+    /// The licenses go with both parts that carry emoji.db: the app and the keyboard.
+    func testLicensesOfTheEmojiAreInTheApp() throws {
+        let app = Bundle.main.bundleURL
+        for file in ["emoji_license.txt", "PlugIns/LimeKeyboard.appex/emoji_license.txt"] {
+            let text = try String(contentsOf: app.appendingPathComponent(file), encoding: .utf8)
+            for part in ["UNICODE LICENSE V3", "Copyright © 1991-2026 Unicode, Inc.", "authorization of the copyright holder.",
+                         "MIT License", "Copyright (c) 2017-2019 Miles Johnson", "OUT OF OR IN CONNECTION WITH THE SOFTWARE"] {
+                XCTAssertTrue(text.contains(part), "\(file): \(part)")
+            }
+        }
+    }
+
+    /// The emoji that LIME 6.1.38 had. It left out the others with U+FE0F, for example ❤️.
+    private static let oldEmoji = "(instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0)"
+
+    /// The database of LIME 6.1.38 with two used emoji.
+    private func makeEmojiOfLime6138(at url: URL) throws {
+        try copyBundledLimeSeed(to: url)
+        try LimeDB(path: url.path).closeForReplacement()
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.write { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES('😀', 7, 1000), ('⭐', 3, 2000)")
+            try db.execute(sql: "DELETE FROM emoji_data WHERE NOT \(LimeDBTest.oldEmoji)")
+            try db.execute(sql: "INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')")
+            try db.execute(sql: "UPDATE im SET desc = '17.0' WHERE code = 'emoji' AND title = 'version'")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1707)
+        }
+        try queue.close()
+    }
+
+    private func assertNewEmojiAndOldCounts(in url: URL) throws {
+        try DatabaseQueue(path: url.path).read { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1914)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM im WHERE code = 'emoji' AND title = 'version'"), 1)
+            for (emoji, count, time) in [("😀", 7, 1000), ("⭐", 3, 2000)] {
+                XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_user WHERE value = ? AND use_count = ? AND last_used = ?",
+                                                arguments: [emoji, count, time]), 1, emoji)
+            }
+        }
+    }
+
     func testDB103DBServerRestoreOldBackupRunsUpgradeRepairAndEmojiRefresh() throws {
         let oldDb = try makeDB103SeedVariant(name: "lime_ios_restore_102_no_emoji.db",
                                              userVersion: 102,
@@ -4758,7 +4857,7 @@ final class LimeDBTest: XCTestCase {
             if insertCurrentEmojiVersion {
                 try db.execute(sql: """
                     INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
-                    VALUES ('emoji', 'version', '17.0', '', 0, '', '', '')
+                    VALUES ('emoji', 'version', '\(LimeDB.EMOJI_DATA_VERSION)', '', 0, '', '', '')
                 """)
             }
             try db.execute(sql: "PRAGMA user_version = \(userVersion)")

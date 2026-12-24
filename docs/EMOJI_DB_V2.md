@@ -111,7 +111,7 @@ CREATE TABLE emoji_user (
 
 ```sql
 -- Rows baked into emoji.db at build time:
--- code='emoji', title='version',  desc='17.0'
+-- code='emoji', title='version',  desc='17.0-2'
 -- code='emoji', title='name',     desc='Emoji 17.0 Dataset'
 -- code='emoji', title='source',   desc='emoji.db'
 -- code='emoji', title='amount',   desc='<row count>'
@@ -127,14 +127,14 @@ New file: `scripts/build_emoji_db.py`.
 ```python
 #!/usr/bin/env python3
 # build_emoji_db.py — rebuild Database/emoji.db from CLDR/emojibase + emoji-test.txt
-# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db --version 17.0
+# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db
 # Locales: en + zh-Hant (TW). Simplified Chinese is dropped per v1 scope.
 ```
 
 Steps:
 
 1. Download or vendor pinned source inputs into `.Codex/txt/`: `emoji-test-17.0.txt`, `emojibase-en-17.0.json`, and `emojibase-zh-hant-17.0.json`. Use `emojibase-data@17.0.0` for the two locale JSON files and `https://unicode.org/Public/emoji/17.0/emoji-test.txt` for canonical order.
-2. Join by `hexcode` / codepoint sequence; resolve missing TW translations via CLDR `zh_Hant.xml` fallback.
+2. Join by `hexcode` / codepoint sequence. emojibase leaves U+FE0F out of many codes (❤️ is `2764` there and `2764 FE0F` in `emoji-test.txt`), so the script looks for the code without U+FE0F if the exact one is missing, and it stops if an emoji without skin tone has no record. Until LIME 6.1.38 it skipped 207 emoji without a message; resolve missing TW translations via CLDR `zh_Hant.xml` fallback.
 3. Expand Traditional Chinese search keywords before writing `tags_tw`: keep the full CLDR/emojibase keywords (`國旗`, `日本`, `美國`) and add unique single-Han-character tokens from those keywords (`國`, `旗`, `日`, `本`, `美`). This makes one-character candidate-bar searches work with both iOS FTS5 and Android FTS4, because SQLite `unicode61` prefix matching does not find characters in the middle of a multi-character CJK token unless that character is indexed as its own token.
 4. Write `Database/emoji.db` containing one table named `emoji_data` with the same columns as `emoji_data` above (no FTS, no views, no user table — those all live in lime.db at runtime). The shipped emoji.db is purely a data source for the runtime import.
 5. Bump `LimeDB.DATABASE_VERSION` and the new `EMOJI_DATA_VERSION` constant (see "Upgrade path" below) so the next app launch triggers schema/data migration.
@@ -249,7 +249,7 @@ Android should also remove any stale standalone runtime copy at `context.getData
 
 ### Path 2 — emoji-data version refresh (first-time and future Emoji 18, 19, …)
 
-A constant `EMOJI_DATA_VERSION = "17.0"` is baked into the app at build time (Java constant on Android, Swift constant on iOS). At app start (early in `LIMEService.onCreate` on Android, equivalent init point on iOS), check the `im` table:
+A constant `EMOJI_DATA_VERSION = "17.0-2"` (`DATA_VERSION` in `scripts/build_emoji_db.py`: the Unicode version and the number of the file; every change of emoji.db needs a new text, or installed copies of LIME keep the old rows) is baked into the app at build time (Java constant on Android, Swift constant on iOS). At app start (early in `LIMEService.onCreate` on Android, equivalent init point on iOS), check the `im` table:
 
 ```sql
 SELECT desc FROM im WHERE code = 'emoji' AND title = 'version'
@@ -259,7 +259,7 @@ SELECT desc FROM im WHERE code = 'emoji' AND title = 'version'
 - If `desc` differs from `EMOJI_DATA_VERSION` (a new emoji.db shipped, e.g. Emoji 18 release) → run the import.
 - If equal → skip; nothing to do.
 
-The import reuses the existing IM user-record lifecycle: keep the `_user` table intact while the immutable base data is replaced, then reconcile it after import. For emoji, `emoji_user` is the persistent user-record table analogous to an IM table's `<table>_user` backup table; it is **not** cleared during refresh. The refresh still needs an emoji-specific ATTACH/copy method because `emoji_data` is not a normal IM mapping table and `emoji_user` has emoji-specific columns, but the preservation rule is the same as IM reloads: replace base data, preserve user records, drop only user rows whose base record no longer exists. Because emoji.db ships with an `im` table containing the metadata rows (including `title='version', desc='17.0'`), the refresh copies both the `emoji_data` rows and the `im` version row in the same transaction:
+The import reuses the existing IM user-record lifecycle: keep the `_user` table intact while the immutable base data is replaced, then reconcile it after import. For emoji, `emoji_user` is the persistent user-record table analogous to an IM table's `<table>_user` backup table; it is **not** cleared during refresh. The refresh still needs an emoji-specific ATTACH/copy method because `emoji_data` is not a normal IM mapping table and `emoji_user` has emoji-specific columns, but the preservation rule is the same as IM reloads: replace base data, preserve user records, drop only user rows whose base record no longer exists. Because emoji.db ships with an `im` table containing the metadata rows (including `title='version', desc='17.0-2'`), the refresh copies both the `emoji_data` rows and the `im` version row in the same transaction:
 
 ```sql
 BEGIN;

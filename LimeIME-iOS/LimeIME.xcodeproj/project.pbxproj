@@ -1308,16 +1308,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/emoji.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
 			name = "Copy emoji.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
 		8C33CDE3F88441899C2DAA42 /* Copy lime.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1347,16 +1350,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/emoji.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
 			name = "Copy emoji.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
 		F5E01FBCA298C9F9AAE9A8A9 /* Copy lime.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;

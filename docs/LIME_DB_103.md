@@ -68,7 +68,7 @@ Bundled `emoji.db` must satisfy:
 
 - `emoji_data` exists and has rows.
 - `im WHERE code='emoji'` exists and includes `title='version'`.
-- The version row matches the app constant, currently `17.0`.
+- The version row matches the app constant, currently `17.0-2`.
 
 ## Shared Runtime Algorithm
 
@@ -122,7 +122,7 @@ The prepared `emoji.db` payload state is:
 | --- | --- |
 | `emoji_data` | populated, currently 1707 rows |
 | `im WHERE code='emoji'` | contains emoji metadata rows |
-| `emoji/version` | currently `17.0` |
+| `emoji/version` | currently `17.0-2` |
 
 Do not add bundled user-facing IM metadata rows to `lime.db`. Do not prefill `dayi`, `phonetic`, or `emoji_data` in `lime.db`. Runtime install/import/refresh paths are responsible for those rows:
 

@@ -223,6 +223,18 @@ android-search LIMEServiceTest/restartKeepsTypedKeys
 # Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
 android-search LIMEServiceTest/symbolPagesKeepHeight
 
+# Not LD/QP: every emoji of Unicode 17.0 is there, also those with U+FE0F, and an update keeps the used ones
+android-search LimeDB105IntegrationTest/emojiFileHasEveryEmoji
+android-search LimeDB105IntegrationTest/searchAndPanelShowEmojiWithVariationSelector
+android-search LimeDB105IntegrationTest/updateBringsTheNewEmojiAndKeepsTheCounts
+android-search LimeDB105IntegrationTest/restoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts
+android-search LimeDB105IntegrationTest/licensesOfTheEmojiAreInTheApp
+ios-unit LimeDBTest/testEmojiFileHasEveryEmoji
+ios-unit LimeDBTest/testSearchAndPanelShowEmojiWithVariationSelector
+ios-unit LimeDBTest/testUpdateBringsTheNewEmojiAndKeepsTheCounts
+ios-unit LimeDBTest/testRestoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts
+ios-unit LimeDBTest/testLicensesOfTheEmojiAreInTheApp
+
 # Not LD/QP: the table 繁簡 (OpenCC), the scores in it, and the update from the file of an older LIME
 android-search HanTableTest/simplifiedBecomesTheUsualTraditional
 android-search HanTableTest/traditionalBecomesSimplified

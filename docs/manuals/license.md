@@ -58,7 +58,7 @@
 
 | SmartCangJie6／快速倉頡第六代字根（`scj`） | SCJ2000／快倉2000（`scj6.txt`，[github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)） | GPL v3 or later |
 
-| 表情符號資料（`emoji.db`） | Unicode `emoji-test.txt` 17.0（[unicode.org/Public/17.0.0/emoji/emoji-test.txt](https://unicode.org/Public/17.0.0/emoji/emoji-test.txt)），© 2025 Unicode, Inc.；emojibase-data 17.0.0（[github.com/milesj/emojibase](https://github.com/milesj/emojibase)），Copyright (c) 2017-2019 Miles Johnson | Unicode 資料：Unicode License V3（[www.unicode.org/license.txt](https://www.unicode.org/license.txt)）；emojibase-data：MIT License |
+| 表情符號資料（`emoji.db`） | Unicode `emoji-test.txt` 17.0（[unicode.org/Public/17.0.0/emoji/emoji-test.txt](https://unicode.org/Public/17.0.0/emoji/emoji-test.txt)），© 2025 Unicode, Inc.；emojibase-data 17.0.0（[github.com/milesj/emojibase](https://github.com/milesj/emojibase)），Copyright (c) 2017-2019 Miles Johnson | Unicode 資料：Unicode License V3（[www.unicode.org/license.txt](https://www.unicode.org/license.txt)）；emojibase-data：MIT License；[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/emoji.txt) |
 
 | 繁簡轉換字表（`hanconvertv2.db`） | OpenCC 1.4.2（[github.com/BYVoid/OpenCC，commit 025f371d](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8)），經 LIME 修改：一字對一字、略去部分字、更正 41 字 | Apache License 2.0，[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
