@@ -279,14 +279,23 @@ These sources have the codes that Cangjie3-Plus and Cangjie5 do not have:
 
 a. CNS11643
    In the files cj and cjhk, 285 pairs of code and character are only in CNS11643,
-   among the sources with a stated license. cjbig5 has 100 of them. 16 of the 285
-   are in the present data, and 269 only in the older edition 94.2.
+   among the sources with a stated license. cjbig5 has 100 of them.
+
+   16 of the 285 pairs are in the present data (4 of the 100 in cjbig5). This credit
+   and this license are for them:
    數位發展部 2026 CNS11643中文標準交換碼全字庫
    https://www.cns11643.gov.tw
    此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
    使用者於遵守本條款各項規定之前提下，得利用之。
    政府資料開放授權條款：https://data.gov.tw/license
-   Changes by LIME: another file format, a selection of the codes, and scores.
+
+   The other 269 pairs (96 of the 100 in cjbig5) are not in the present data. They are
+   in the older edition 94.2, in the file cangjie.cin. This file is in the LIME
+   repository since 2012 (commit 19c16e78). It says "授權方式: Public Domain" and names
+   the converter: "格式轉換(無附加限制): 趙惟倫, 2007". We found no license text of the
+   agency for this edition.
+
+   Changes by LIME to all 285 pairs: another file format, a selection of the codes, and scores.
 
 b. libcangjie 1.4.0, data/table.txt
    https://gitlab.freedesktop.org/cangjie/libcangjie
