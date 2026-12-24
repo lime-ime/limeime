@@ -302,7 +302,7 @@ code, word, score, basescore
 
 The distinction is **field presence, not field value**: an explicit `0` is preserved, while a genuinely absent field is filled. This lets a traditional `.cin` (which never carries base scores) receive frequencies so runtime phrase composition works, while still allowing an author to pin an entry at low priority with an explicit `0`.
 
-**Round-trip.** Because regular-table export always writes all four fields (`code|word|score|basescore`), a `.lime` export→re-import preserves `basescore` exactly (the field is always present on re-import) — the `.lime` text format is round-trip lossless for base scores. `.limedb` (the zipped database backup) likewise copies raw rows unchanged.
+**Round-trip.** Because regular-table export always writes all four fields (`code|word|score|basescore`), a `.lime` export→re-import preserves `basescore` exactly (the field is always present on re-import) — the `.lime` text format is round-trip lossless for base scores. The export writes the rows in the order of the table (`_id`), so rows with equal scores also keep their order. `.limedb` (the zipped database backup) likewise copies raw rows unchanged.
 
 ### 2.6 Space-Delimited `.lime`
 

@@ -2352,7 +2352,12 @@ final class LimeDB {
         }
         let orderCol = searchByCode ? "code" : "word"
         let limitStr = maximum > 0 ? " LIMIT \(maximum) OFFSET \(offset)" : ""
-        let sql = "SELECT _id, code, word, score, basescore, code3r FROM \(table) WHERE \(whereClause) ORDER BY \(orderCol) ASC\(limitStr)"
+        return fetchRecords(table, where: whereClause, order: "\(orderCol) ASC\(limitStr)")
+    }
+
+    /// `table` must be a valid table name.
+    private func fetchRecords(_ table: String, where whereClause: String, order: String) -> [LimeRecord] {
+        let sql = "SELECT _id, code, word, score, basescore, code3r FROM \(table) WHERE \(whereClause) ORDER BY \(order)"
         let rows = try? dbQueue.read { db in try Row.fetchAll(db, sql: sql) }
         return (rows ?? []).map { row in
             let rowId = (row.optInt64("_id") ?? 0)
@@ -4381,7 +4386,8 @@ final class LimeDB {
             }
             lines.append("%chardef end")
         } else {
-            let records = getRecordList(table, nil, searchByCode: false, 0, 0)
+            // The order of rows with equal scores is the order of the candidates.
+            let records = fetchRecords(table, where: "ifnull(word, '') <> ''", order: "_id ASC")
             var useEscapedFormat = records.contains {
                 needsEscaping($0.code, delimiter: "|", codeField: true) || needsEscaping($0.word, delimiter: "|")
             }

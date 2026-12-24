@@ -153,6 +153,60 @@ public class LimeDBTest {
         Thread.sleep(200);
     }
 
+    /** Rows with equal scores have no other order than the one of the table. */
+    @Test
+    public void textExportAndImportKeepTheRowOrder() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        boolean oldSort = PreferenceManager.getDefaultSharedPreferences(appContext).getBoolean("learning_switch", true);
+        File source = new File(appContext.getCacheDir(), "row_order.lime");
+        File exported = new File(appContext.getCacheDir(), "row_order_export.lime");
+        try {
+            writeUtf8(source, "%chardef begin\nab|中|0|0\nac|水|0|7\nab|一|0|0\nab|大|0|0\nac|人|0|7\n"
+                    + "ad|火|0|5\nad|土|0|9\nad|金|0|5\n%chardef end\n");
+            importText(limeDB, source);
+            checkRowOrder(appContext, limeDB, "first import");
+            assertTrue(limeDB.exportTxtTable("custom", exported, null));
+            importText(limeDB, exported);
+            checkRowOrder(appContext, limeDB, "export and import");
+            // The table editor still sorts by the word.
+            StringBuilder editor = new StringBuilder();
+            for (Record r : limeDB.getRecordList("custom", null, false, 0, 0)) editor.append(r.getWord());
+            assertEquals("一中人土大水火金", editor.toString());
+        } finally {
+            PreferenceManager.getDefaultSharedPreferences(appContext).edit().putBoolean("learning_switch", oldSort).commit();
+            limeDB.clearTable("custom");
+            source.delete();
+            exported.delete();
+        }
+    }
+
+    private void importText(LimeDB limeDB, File file) throws Exception {
+        limeDB.clearTable("custom");
+        limeDB.setFilename(file);
+        limeDB.importTxtTable("custom", null);
+        waitForImportThread(limeDB);
+        limeDB.setTableName("custom");
+        assertEquals(8, limeDB.countRecords("custom", null, null));
+    }
+
+    private void checkRowOrder(Context context, LimeDB limeDB, String step) {
+        for (boolean sorted : new boolean[]{true, false}) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean("learning_switch", sorted).commit();
+            String message = step + ", sorted " + sorted;
+            assertEquals(message, "中一大", exactWords(limeDB, "ab"));
+            assertEquals(message, "水人", exactWords(limeDB, "ac"));
+            assertEquals(message, sorted ? "土火金" : "火土金", exactWords(limeDB, "ad"));
+        }
+    }
+
+    private String exactWords(LimeDB limeDB, String code) {
+        StringBuilder words = new StringBuilder();
+        for (Mapping m : limeDB.getMappingByCode(code, true, true)) if (m.isExactMatchToCodeRecord()) words.append(m.getWord());
+        return words.toString();
+    }
+
     @Test
     public void cinImportPreservesDuplicateCodeOrderWhenSelectionSortDisabled() throws Exception {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
