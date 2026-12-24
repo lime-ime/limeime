@@ -7,6 +7,7 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
 - Required tests: `scripts/ldqp_required_tests.txt`. A missing, skipped, failed or empty result fails the gate.
 - The list also has tests of the display and of the text export (#282 to #286).
+- `LIMEServiceTest/restartKeepsChinesePunctuation` (Android) protects a fault similar to #253: the 中文標點 must stay when a field starts the input again.
 - `python3 scripts/check_tests.py` refuses the usual forms of tests that cannot fail: no assertion, an assertion that is always
   true, all assertions in a `try` block with a `catch` that checks nothing, or a `return` before the first assertion. It does not
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
