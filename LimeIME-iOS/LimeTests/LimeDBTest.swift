@@ -4139,13 +4139,13 @@ final class LimeDBTest: XCTestCase {
     }
 
     func testEmojiCandidateQueryDropsBareAsciiAndBroadensChineseCandidates() throws {
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("c"), "")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("cr"), "cr*")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("cry"), "cry*")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("國"), "國*")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("笑"), "笑*")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("國旗"), "國旗* OR 國*")
-        XCTAssertEqual(LimeDB.buildEmojiCandidateQueryForTest("日本"), "日本* OR 日*")
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("c"), [])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("cr"), ["cr*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("cry"), ["cry*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("國"), ["國*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("笑"), ["笑*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("國旗"), ["國旗*", "國*"])
+        XCTAssertEqual(LimeDB.buildEmojiCandidateQueriesForTest("日本"), ["日本*", "日*"])
     }
 
     func testEmojiPanelSearchAllowsSingleAsciiButCandidateSearchDoesNot() throws {
@@ -4755,6 +4755,33 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(panel.count, 1914)
         XCTAssertEqual(Set(panel).count, 1914, "an emoji appears two times")
         XCTAssertTrue(Set(panel).isSuperset(of: ["❤️", "☀️", "✈️", "☎️", "✏️"]))
+    }
+
+    /// LimeDB105IntegrationTest.emojiOfTheWholeWordComeFirst has the same lists on Android.
+    func testEmojiOfTheWholeWordComeFirst() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        func bar(_ word: String) -> [String] { db.findEmojiForCandidate(word, locale: .tw, limit: 8).map(\.word) }
+        XCTAssertEqual(bar("愛心"), ["💓", "❤️", "🤎", "🩶", "🤍", "🫰", "🫶", "🥰"])
+        XCTAssertEqual(bar("太陽"), ["😎", "☀️", "🌞", "🕶️", "😳", "👵", "🧑‍🚀", "👨‍🚀"])
+        XCTAssertEqual(bar("飛機"), ["🧑‍✈️", "✈️", "🛫", "🛬", "😘", "👨‍✈️", "👩‍✈️", "🕊️"])
+        // No emoji has the whole word: those of 愛, as before.
+        XCTAssertEqual(bar("愛的人"), bar("愛"))
+        XCTAssertEqual(bar("愛"), ["🥰", "😍", "😘", "😗", "😳", "💌", "💘", "💝"])
+        // English has only the whole word.
+        XCTAssertEqual(db.findEmojiForCandidate("airplane", locale: .en, limit: 8).map(\.word), ["✈️", "🛩️", "🛫", "🛬"])
+    }
+
+    /// The last used emoji leads its own group. One of the first character never passes the whole word.
+    func testUsedEmojiStaysInItsGroup() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        func bar() -> [String] { db.findEmojiForCandidate("飛機", locale: .tw, limit: 8).map(\.word) }
+        db.recordEmojiUsage("🕊️", timestampSeconds: 3000)
+        XCTAssertEqual(bar(), ["🧑‍✈️", "✈️", "🛫", "🛬", "🕊️", "😘", "👨‍✈️", "👩‍✈️"])
+        db.recordEmojiUsage("🛬", timestampSeconds: 2000)
+        db.recordEmojiUsage("✈️", timestampSeconds: 2500)
+        XCTAssertEqual(bar(), ["✈️", "🛬", "🧑‍✈️", "🛫", "🕊️", "😘", "👨‍✈️", "👩‍✈️"])
     }
 
     func testUpdateBringsTheNewEmojiAndKeepsTheCounts() throws {

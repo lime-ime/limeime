@@ -297,6 +297,37 @@ public class LimeDB105IntegrationTest {
         db.close();
     }
 
+    /** LimeDBTest.testEmojiOfTheWholeWordComeFirst has the same lists on iOS. */
+    @Test
+    public void emojiOfTheWholeWordComeFirst() {
+        LimeDB db = new LimeDB(appContext);
+        assertEquals(Arrays.asList("💓", "❤️", "🤎", "🩶", "🤍", "🫰", "🫶", "🥰"), bar(db, "愛心"));
+        assertEquals(Arrays.asList("😎", "☀️", "🌞", "🕶️", "😳", "👵", "🧑‍🚀", "👨‍🚀"), bar(db, "太陽"));
+        assertEquals(Arrays.asList("🧑‍✈️", "✈️", "🛫", "🛬", "😘", "👨‍✈️", "👩‍✈️", "🕊️"), bar(db, "飛機"));
+        // No emoji has the whole word: those of 愛, as before.
+        assertEquals(bar(db, "愛"), bar(db, "愛的人"));
+        assertEquals(Arrays.asList("🥰", "😍", "😘", "😗", "😳", "💌", "💘", "💝"), bar(db, "愛"));
+        // English has only the whole word.
+        assertEquals(Arrays.asList("✈️", "🛩️", "🛫", "🛬"), words(db.findEmojiForCandidate("airplane", LimeDB.EmojiLocale.EN, 8)));
+        db.close();
+    }
+
+    /** The last used emoji leads its own group. One of the first character never passes the whole word. */
+    @Test
+    public void usedEmojiStaysInItsGroup() {
+        LimeDB db = new LimeDB(appContext);
+        db.recordEmojiUsage("🕊️", 3000);
+        assertEquals(Arrays.asList("🧑‍✈️", "✈️", "🛫", "🛬", "🕊️", "😘", "👨‍✈️", "👩‍✈️"), bar(db, "飛機"));
+        db.recordEmojiUsage("🛬", 2000);
+        db.recordEmojiUsage("✈️", 2500);
+        assertEquals(Arrays.asList("✈️", "🛬", "🧑‍✈️", "🛫", "🕊️", "😘", "👨‍✈️", "👩‍✈️"), bar(db, "飛機"));
+        db.close();
+    }
+
+    private static List<String> bar(LimeDB db, String word) {
+        return words(db.findEmojiForCandidate(word, LimeDB.EmojiLocale.TW, 8));
+    }
+
     /** ❤️ could be used before from the first page of the panel. LIME counted it, but never showed it as recent. */
     @Test
     public void updateBringsTheNewEmojiAndKeepsTheCounts() throws Exception {

@@ -183,7 +183,7 @@ Query construction has two entry points. They share sanitization and FTS escapin
 
 - English in the Chinese IM candidate bar or English keyboard candidate path: drop one-character ASCII alphabetic tokens before building the query (`c` returns no inline emoji); start at two characters (`cr` → `cr*`, `cry` → `cry*`, `flag` → `flag*`).
 - Chinese IM candidates: keep one-character CJK tokens because they are real IM candidates (`國` → `國*`, `笑` → `笑*`).
-- For multi-character Chinese candidates, query both the full candidate and the first Chinese character. Example: candidate `國旗` builds `國旗* OR 國*`; candidate `日本` builds `日本* OR 日*`. This preserves exact/full-word relevance while still finding emoji through the first Chinese character expansion.
+- For multi-character Chinese candidates, query the full candidate first, and then the first Chinese character for the places that are left. Example: candidate `國旗` builds `國旗*` and `國*`; candidate `日本` builds `日本*` and `日*`. The emoji of the whole word always come first, even if one of the first character was used more recently: ✈️ is there for `飛機` although 😘 (`飛吻`) was used. Inside each group the order is the one above. No emoji appears two times. The second query does not run if the first one fills the limit.
 
 ### Path 2 — Candidate-bar emoji injection (rewired in v1)
 
@@ -192,7 +192,7 @@ New API on both platforms:
 - iOS: `LimeDB.findEmojiForCandidate(_ candidate: String, locale: EmojiLocale, limit: Int = 8) -> [String]`
 - Android: `LimeDB.findEmojiForCandidate(String candidate, EmojiLocale locale, int limit)`
 
-Both run the same FTS query above (with the limit applied). Caller rewires:
+Both run the FTS query above once for the whole word and, if places are left, once for the first character. Caller rewires:
 
 - iOS: `SearchServer.injectEmoji` ([SearchServer.swift:722-754](LimeIME-iOS/Shared/Search/SearchServer.swift#L722-L754)) calls `findEmojiForCandidate` instead of `emojiConvert`.
 - Android: `LIMEService.java` candidate-bar emoji injection (around L2471-2530 + L2665-2720) calls `findEmojiForCandidate` instead of `EmojiConverter.convert`.
@@ -334,7 +334,7 @@ End-to-end manual test on **both** platforms (iOS bundles new build, Android ins
 10. On the **phonetic** or **Array** layout, type a sequence whose Chinese candidate is `國旗` → country flags 🇯🇵🇺🇸🇮🇹🇰🇷… appear among injected emoji candidates in the candidate bar (was 🎏 only). Repeat for `日本` → 🇯🇵, `美國` → 🇺🇸, `笑` → 😀😄😁🤣 family, `國` (single char) → country flags and any other upstream TW keywords expanded to `國` (broader-match validation).
 11. In English inline candidate paths (Chinese IM candidate bar and English keyboard candidate path), verify `cry` emoji are found by `cr` and `cry`, but not by bare `c`.
 12. In the emoji keyboard search box, verify prefix search starts from one English character: `c`, `cr`, and `cry` all search as `c*`, `cr*`, and `cry*`.
-13. In Chinese IM inline candidate injection, verify matching also runs on the first Chinese character of a longer candidate: `國旗` searches with both `國旗*` and `國*`; `日本` searches with both `日本*` and `日*`.
+13. In Chinese IM inline candidate injection, verify matching also runs on the first Chinese character of a longer candidate: `國旗` searches with `國旗*`, then `國*`; `日本` with `日本*`, then `日*`.
 14. Confirm `SearchServer.injectEmoji` (iOS) and the Android candidate-injection sites now call `findEmojiForCandidate` (grep for the new symbol).
 15. Mark issue #29 fixed in the PR description.
 
@@ -353,7 +353,7 @@ End-to-end manual test on **both** platforms (iOS bundles new build, Android ins
 6. **Candidate-bar broadening — both platforms**: rewired to `findEmojiForCandidate` (FTS-backed; iOS FTS5, Android FTS4) on iOS (`SearchServer.injectEmoji`) and Android (`LIMEService` injection sites L2471-2530 + L2665-2720).
 7. **Recents writeback**: `emoji_user` table inside lime.db, written on every emoji insertion. Reuses LimeIME's existing IM-table user-record lifecycle and `<table>_user` convention.
 8. **English matching thresholds**: inline candidate-bar emoji injection starts English prefix matching at two characters (`cr*`, `cry*`) and deliberately ignores bare one-character English (`c`). The emoji keyboard search box starts at one character (`c*`, `cr*`, `cry*`) because the user is explicitly searching.
-9. **Chinese candidate matching**: Chinese inline candidate injection keeps one-character CJK matching and also queries the first Chinese character of longer candidates (`國旗* OR 國*`, `日本* OR 日*`).
+9. **Chinese candidate matching**: Chinese inline candidate injection keeps one-character CJK matching and then queries the first Chinese character of longer candidates (`國旗*`, then `國*`). The emoji of the whole word come first.
 10. **Upgrade path 1**: emoji schema is created idempotently in the open-path `ensureCurrentDatabase()` → `refreshEmojiDataIfNeeded()` → `createEmojiTables(db, false)`, gated on actual schema state (not `PRAGMA user_version`), so it runs on every open/restore/factory-reset. The original version-gated `onUpgrade(oldVersion<103)` emoji line was removed (insufficient for restores that lie about their version — the #88 family). See the shared rule in [ENG_AUTO_COMPLETION.md](ENG_AUTO_COMPLETION.md) "Bundled-payload version principle".
 11. **Upgrade path 2**: emoji-data version refresh detected via `im` table (`code='emoji', title='version'`), triggered by mismatch with build-time constant `EMOJI_DATA_VERSION`. emoji.db ships with its own `im` metadata rows; the emoji-specific refresh method uses the existing ATTACH/copy pattern to copy them alongside `emoji_data`. Reuses LimeIME's existing IM-table user-record preservation approach by keeping `emoji_user` intact and reconciling it after import.
 

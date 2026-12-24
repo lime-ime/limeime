@@ -12,7 +12,7 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
 - `LIMEServiceTest/restartKeepsTypedKeys` (Android) protects #252: the typed keys must stay when a field starts the input again.
 - `LIMEServiceTest/symbolPagesKeepHeight` (Android) protects #250: the symbol pages and the number pad keep the height of the keyboard.
 - `LimeDB105IntegrationTest` (Android) and `LimeDBTest` (iOS) protect the emoji: all 1,914 are there, also ❤️ and the others with U+FE0F, an update and a
-  restore keep the used ones, and the licenses are in the app.
+  restore keep the used ones, and the licenses are in the app. In the candidate bar the emoji of the whole word come before those of its first character.
 - `KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard` and `LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting`
   (iOS): 輕鬆 and the other tables must not use the setting of the 注音 keyboard.
 - `python3 scripts/check_tests.py` refuses the usual forms of tests that cannot fail: no assertion, an assertion that is always
