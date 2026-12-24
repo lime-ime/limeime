@@ -2003,6 +2003,7 @@ enum DBServerError: Error {
     case writeFailed
     case invalidRelatedFile
     case notOneImportDatabase
+    case notUTF8(line: Int)
     case databaseBusy
     case restoredButNotPublished
     case repairNeedsSpace
@@ -2068,6 +2069,8 @@ extension DBServerError: LocalizedError {
             return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
         case .notOneImportDatabase:
             return "壓縮檔內必須只有一個字根資料庫。如果是備份檔，請使用「還原」。原有資料沒有變更。"
+        case .notUTF8(let line):
+            return "檔案不是 UTF-8 編碼（第 \(line) 行）。原有資料沒有變更。"
         case .invalidRelatedFile:
             return "檔案毀損，或不是關聯字庫。原有資料沒有變更。"
         case .writeFailed:

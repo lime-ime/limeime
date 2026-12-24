@@ -97,6 +97,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -865,7 +866,7 @@ public class DataSafetyTest {
     }
 
     private List<String> words() {
-        return rows("select code || '|' || word || '|' || score from custom order by code");
+        return rows("select code || '|' || word || '|' || score from custom order by code, _id");
     }
 
     private File goodText() throws IOException {
@@ -950,6 +951,109 @@ public class DataSafetyTest {
     @Test
     public void fault5_importOfMissingTextKeepsTheOldTable() throws Exception {
         assertTextImportRefused(new File(dir, "gone.cin"));
+    }
+
+    // A text of another encoding: a reader puts U+FFFD for wrong bytes and goes on.
+
+    private static final String CIN = "%cname 好\n%chardef begin\nabc 木\nabd 舊\n%chardef end\n";
+    /** In UTF-16, 木 has the bytes of two ASCII characters. */
+    private static final String LIME_TEXT = "abc|木\nabd|舊\n";
+
+    @Test
+    public void encoding_utf16WithBomKeepsTheOldTable() throws Exception {
+        for (String text : new String[]{LIME_TEXT, CIN}) {
+            assertNotUtf8(text, ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16LE), 1);
+            assertNotUtf8(text, ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16BE), 1);
+        }
+    }
+
+    @Test
+    public void encoding_utf16WithoutBomKeepsTheOldTable() throws Exception {
+        for (String text : new String[]{LIME_TEXT, CIN}) {
+            assertNotUtf8(text, text.getBytes(StandardCharsets.UTF_16LE), 1);
+            assertNotUtf8(text, text.getBytes(StandardCharsets.UTF_16BE), 1);
+        }
+    }
+
+    @Test
+    public void encoding_big5KeepsTheOldTable() throws Exception {
+        Charset big5 = Charset.forName("Big5");
+        assertNotUtf8(CIN, CIN.getBytes(big5), 1);
+        assertNotUtf8(LIME_TEXT, LIME_TEXT.getBytes(big5), 1);
+        // The first word is valid UTF-8 by chance.
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc \u00C4\u00A3\nabd \u00B7\u0073\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|\u00C4\u00A3\nabd|\u00B7\u0073\n"), 2);
+    }
+
+    @Test
+    public void encoding_oneWrongLineKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\nabd \u00A4\u00EB\nabe b\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|\u00A4\u00EB\nabe|b\n"), 2);
+        // The last line has no end, and its last character is not complete.
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|\u00E6\u009C"), 2);
+    }
+
+    @Test
+    public void encoding_wrongByteInCommentKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\n# \u00B5\u00F9\nabd b\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\n# \u00B5\u00F9\nabd|b\n"), 2);
+    }
+
+    @Test
+    public void encoding_nulKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\nabd b\u0000\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|b\u0000\n"), 2);
+    }
+
+    @Test
+    public void encoding_utf8WithBomIsImported() throws Exception {
+        // The tag in the first line counts too.
+        String[][] files = {{"name.cin", CIN, "好"}, {"begin.cin", "%chardef begin\nabc 木\nabd 舊\n%chardef end\n", null},
+                {"name.lime", "@cname@|好\n" + LIME_TEXT, "好"}, {"words.lime", LIME_TEXT, null}};
+        for (String[] file : files) {
+            importText(file(file[0], text("\uFEFF" + file[1])));
+
+            assertNoError();
+            assertEquals(file[0], Arrays.asList("abc|木|0", "abd|舊|0"), words());
+            if (file[2] != null) {
+                assertEquals(file[0], Collections.singletonList(file[2]),
+                        rows("select desc from im where code='custom' and title='name'"));
+            }
+        }
+    }
+
+    /** Emoji and other characters above U+FFFF, also joined ones, come back from an export of LIME. */
+    @Test
+    public void encoding_exportOfLimeIsImported() throws Exception {
+        String[] special = {"😀", "👨‍👩‍👧", "𠮷", "a|b"};
+        for (String word : special) datasource.addOrUpdateMappingRecord(TABLE, "zzr", word, 1);
+        List<String> before = words();
+        assertEquals(special.length + 1, before.size());
+        File export = new File(dir, "export.lime");
+        assertTrue(server.exportTxtTable(TABLE, export, datasource.getImConfigList(TABLE, ""), null));
+
+        datasource.clearTable(TABLE);
+        importText(export);
+
+        assertNoError();
+        assertEquals(before, words());
+    }
+
+    private void assertNotUtf8(String kind, byte[] content, int line) throws Exception {
+        File source = file(CIN.equals(kind) ? "other.cin" : "other.lime", content);
+        for (boolean keepLearned : new boolean[]{false, true}) {
+            importText(source, keepLearned);
+            assertUserDataComplete();
+            assertEquals(source.getName(), Collections.singletonList(
+                    context.getString(R.string.error_import_not_utf8, line)), view.errors);
+            assertNoSuccessMessage();
+            write(source, content); // LIME deletes its own copies.
+        }
+    }
+
+    /** One byte for each character */
+    private static byte[] bytes(String content) {
+        return content.getBytes(StandardCharsets.ISO_8859_1);
     }
 
     @Test

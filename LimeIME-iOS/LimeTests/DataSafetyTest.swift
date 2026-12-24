@@ -694,6 +694,106 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    // A text of another encoding: the reader ends at the first line that is not UTF-8, like at the end of the file.
+
+    private let cinText = "%cname 好\n%chardef begin\nabc 木\nabd 舊\n%chardef end\n"
+    /// In UTF-16, 木 has the bytes of two ASCII characters.
+    private let limeText = "abc|木\nabd|舊\n"
+
+    func testEncodingUTF16WithBOMKeepsTheOldTable() async throws {
+        for (name, text) in [("other.cin", cinText), ("other.lime", limeText)] {
+            for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+                try await assertNotUTF8(name, XCTUnwrap(("\u{FEFF}" + text).data(using: encoding)), at: 1)
+            }
+        }
+    }
+
+    func testEncodingUTF16WithoutBOMKeepsTheOldTable() async throws {
+        for (name, text) in [("other.cin", cinText), ("other.lime", limeText)] {
+            for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+                try await assertNotUTF8(name, XCTUnwrap(text.data(using: encoding)), at: 1)
+            }
+        }
+    }
+
+    func testEncodingBig5KeepsTheOldTable() async throws {
+        let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.big5.rawValue)))
+        try await assertNotUTF8("other.cin", XCTUnwrap(cinText.data(using: big5)), at: 1)
+        try await assertNotUTF8("other.lime", XCTUnwrap(limeText.data(using: big5)), at: 1)
+        // The first word is valid UTF-8 by chance.
+        try await assertNotUTF8("other.cin", bytes("%chardef begin\nabc \u{C4}\u{A3}\nabd \u{B7}\u{73}\n%chardef end\n"), at: 3)
+        try await assertNotUTF8("other.lime", bytes("abc|\u{C4}\u{A3}\nabd|\u{B7}\u{73}\n"), at: 2)
+    }
+
+    func testEncodingOneWrongLineKeepsTheOldTable() async throws {
+        try await assertNotUTF8("other.cin", bytes("%chardef begin\nabc a\nabd \u{A4}\u{EB}\nabe b\n%chardef end\n"), at: 3)
+        try await assertNotUTF8("other.lime", bytes("abc|a\nabd|\u{A4}\u{EB}\nabe|b\n"), at: 2)
+        // The last line has no end, and its last character is not complete.
+        try await assertNotUTF8("other.lime", bytes("abc|a\nabd|\u{E6}\u{9C}"), at: 2)
+    }
+
+    func testEncodingWrongByteInCommentKeepsTheOldTable() async throws {
+        try await assertNotUTF8("other.cin", bytes("%chardef begin\nabc a\n# \u{B5}\u{F9}\nabd b\n%chardef end\n"), at: 3)
+        try await assertNotUTF8("other.lime", bytes("abc|a\n# \u{B5}\u{F9}\nabd|b\n"), at: 2)
+    }
+
+    func testEncodingNULKeepsTheOldTable() async throws {
+        try await assertNotUTF8("other.cin", bytes("%chardef begin\nabc a\nabd b\0\n%chardef end\n"), at: 3)
+        try await assertNotUTF8("other.lime", bytes("abc|a\nabd|b\0\n"), at: 2)
+    }
+
+    func testEncodingUTF8WithBOMIsImported() async throws {
+        // The tag in the first line counts too.
+        let files = [("name.cin", cinText, "好"), ("begin.cin", "%chardef begin\nabc 木\nabd 舊\n%chardef end\n", nil),
+                     ("name.lime", "@cname@|好\n" + limeText, "好"), ("words.lime", limeText, nil)]
+        for (name, text, title) in files {
+            let source = try file(name, Data(("\u{FEFF}" + text).utf8))
+            let result = await makeController().importTxtFile(url: source, tableName: "custom")
+
+            if case .failure(let error) = result { XCTFail("\(name): \(error)") }
+            XCTAssertEqual(try tableRows(coldURL), ["abc|木|0", "abd|舊|0"], name)
+            if let title {
+                XCTAssertEqual(try strings("SELECT desc FROM im WHERE code = 'custom' AND title = 'name'", in: coldURL), [title], name)
+            }
+        }
+    }
+
+    /// Emoji and other characters above U+FFFF, also joined ones, come back from an export of LIME.
+    func testEncodingExportOfLimeIsImported() async throws {
+        let special = ["😀", "👨‍👩‍👧", "𠮷", "a|b"]
+        for word in special { try execute("INSERT INTO custom (code, word, score, basescore) VALUES ('zzr', '\(word)', 1, 0)", in: coldURL) }
+        let before = try tableRows(coldURL)
+        XCTAssertEqual(before.count, special.count + 1)
+        let export = root.appendingPathComponent("export.lime")
+        XCTAssertTrue(server.exportTxtTable(table: "custom", targetFile: export, imConfigList: nil))
+        try execute("DELETE FROM custom", in: coldURL)
+
+        let result = await makeController().importTxtFile(url: export, tableName: "custom")
+
+        if case .failure(let error) = result { XCTFail("the import must work: \(error)") }
+        XCTAssertEqual(try tableRows(coldURL), before)
+    }
+
+    private func assertNotUTF8(_ name: String, _ content: Data, at number: Int, line: UInt = #line) async throws {
+        let source = try file(name, content)
+        for keepLearned in [false, true] {
+            let result = await makeController().importTxtFile(url: source, tableName: "custom", restoreLearning: keepLearned)
+
+            try assertUserDataComplete(line: line)
+            if case .failure(let error) = result {
+                XCTAssertEqual(error.localizedDescription, "檔案不是 UTF-8 編碼（第 \(number) 行）。原有資料沒有變更。", name, line: line)
+            } else {
+                XCTFail("\(name): the user must see an error", line: line)
+            }
+        }
+    }
+
+    /// One byte for each character
+    private func bytes(_ content: String) throws -> Data {
+        try XCTUnwrap(content.data(using: .isoLatin1))
+    }
+
     func testFault6ZipWithSeveralDatabasesIsRefused() throws {
         let several = try zip("several.limedb", [("first.db", try mappingDatabase()),
                                                  ("second.db", try mappingDatabase())])
@@ -2071,7 +2171,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     private func tableRows(_ url: URL) throws -> [String] {
-        try strings("SELECT code || '|' || word || '|' || score FROM custom ORDER BY code", in: url)
+        try strings("SELECT code || '|' || word || '|' || score FROM custom ORDER BY code, _id", in: url)
     }
 
     private func relatedRows(_ url: URL) throws -> [String] {

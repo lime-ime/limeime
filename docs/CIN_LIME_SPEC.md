@@ -29,7 +29,7 @@ b 試
 
 ### 1.2 Encoding
 
-Use UTF-8 text. Importers accept a UTF-8 BOM on the first line. Source files edited in this repo should follow repo policy and be saved as UTF-8 with BOM when modified.
+Use UTF-8 text. Importers accept a UTF-8 BOM on the first line. They refuse a file that is not completely valid UTF-8 or that contains a NUL character, also in a comment. The message names the line, and the old table stays. Source files edited in this repo should follow repo policy and be saved as UTF-8 with BOM when modified.
 
 ### 1.3 Metadata Lines
 
@@ -144,7 +144,7 @@ Lines beginning with `#` are skipped as comments and are ignored during delimite
 
 ### 2.2 Encoding
 
-Exporters write UTF-8. Use UTF-8 text for imports. Importers accept a UTF-8 BOM on the first line.
+Exporters write UTF-8. Use UTF-8 text for imports. Importers accept a UTF-8 BOM on the first line and refuse other encodings, as in 1.2.
 
 ### 2.3 Delimiter Detection
 
