@@ -276,6 +276,12 @@ enum DatabaseFile {
 
     /// Accepts only a complete backup of LIME that is not from a newer LIME.
     static func checkBackup(_ url: URL) throws {
+        try checkDatabaseOfLime(url)
+        // LIME would take it out again after the restore, see undoForeignRestore.
+        guard try !isForeign(url) else { throw DBServerError.unusableBackup("the database of another app") }
+    }
+
+    private static func checkDatabaseOfLime(_ url: URL) throws {
         do {
             let connection = try SyncDatabaseConnection(databaseURL: url)
             try connection.read { db in
@@ -318,7 +324,8 @@ enum DatabaseFile {
     }
 
     /// LIME until 6.1.38 accepted the database of another app in a restore and then made its own empty tables in
-    /// it. It could not publish that, so the last snapshot and the keyboard still have the words of the user.
+    /// it. It could not publish that, unless the user then changed a setting of an input method. So the last
+    /// snapshot and the keyboard usually still have the words of the user.
     /// This puts the snapshot back in its place, before LIME publishes the empty tables and the keyboard loses
     /// the words too. The other file stays beside it. The live database must be closed. If this throws, it must
     /// stay closed.
@@ -340,7 +347,7 @@ enum DatabaseFile {
         defer { discard(copy) }
         try fm.copyItem(at: snapshot, to: copy)
         do {
-            try checkBackup(copy)
+            try checkDatabaseOfLime(copy)
         } catch DBServerError.unusableBackup {
             throw DBServerError.repairNeedsBackup // The keyboard still has the words. It must not get the empty tables.
         }

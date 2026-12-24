@@ -289,7 +289,8 @@ final class DataSafetyTest: XCTestCase {
 
     // MARK: - After LIME 6.1.38 restored the database of another app
 
-    /// 6.1.38 marked the database as restored and then could not publish it. The keyboard still has everything.
+    /// 6.1.38 marked the database as restored. It could not publish it, because the user changed no setting of an
+    /// input method after that. The keyboard still has everything.
     func testDatabaseOfAnotherAppFromAnOldRestoreIsSetAsideAndTheWordsComeBack() throws {
         for (number, isMarked) in [(1, true), (2, false)] {
             let hotServer = try makeHotCopy()
@@ -319,6 +320,24 @@ final class DataSafetyTest: XCTestCase {
             try execute("DELETE FROM custom WHERE code IN ('new', 'hot')", in: hotURL)
             try execute("DELETE FROM custom WHERE code = 'new'", in: coldURL)
         }
+    }
+
+    /// 6.1.38 could make a backup of such a database. It has the tables of LIME, but they are empty.
+    func testBackupOfTheDatabaseOfAnotherAppIsRefusedAtOnce() async throws {
+        _ = try makeHotCopy()
+        let epoch = try SyncMetaStore(databaseURL: coldURL).epochUUID()
+        let broken = try file("broken.db", database("notes.db", """
+            CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT);
+            INSERT INTO notes (body) VALUES ('我的筆記');
+            """))
+        try LimeDB(path: broken.path).closeForReplacement()
+        _ = try SyncMetaStore(databaseURL: broken).replaceEpochUUID()
+        try DatabaseFile.foldIntoOneFile(broken)
+
+        try await assertRestoreRefused(zip("broken.zip", [("lime.db", Data(contentsOf: broken))]))
+
+        XCTAssertEqual(try SyncMetaStore(databaseURL: coldURL).epochUUID(), epoch, "nothing was replaced")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coldURL.path + ".foreign"))
     }
 
     /// The snapshot has other data here, so a database that is wrongly taken for a foreign one is seen at once.

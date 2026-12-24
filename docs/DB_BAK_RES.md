@@ -149,6 +149,7 @@ there that every version of LIME had, with the same check as in a restore. If no
 - If iOS cannot put the snapshot back (storage full, keyboard busy, snapshot damaged), the database stays closed and the
   list of the input methods says why. Nothing is published, so the keyboard keeps its words. With a damaged
   snapshot, a restore or a reset by the user still works and is published.
+- On iOS, a restore refuses a backup that 6.1.38 made from such a database, if it was never published.
 
 ## One Task at a Time (Android)
 
