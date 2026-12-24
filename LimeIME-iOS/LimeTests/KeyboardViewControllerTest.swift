@@ -28,6 +28,17 @@ import UIKit
 
 final class KeyboardViewControllerTest: XCTestCase {
 
+    @MainActor
+    func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() {
+        let scroll = CandidateScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 48))
+        // Older systems have no edge effects. The gate counts a skipped test as a failure.
+        guard #available(iOS 26.0, *) else { return }
+        XCTAssertTrue(scroll.topEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.leftEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.rightEdgeEffect.isHidden)
+    }
+
     private struct KeyboardLayoutFixture: Decodable {
         let rows: [KeyboardRowFixture]
     }
@@ -1620,6 +1631,14 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("currentSearchID &+= 1"))
     }
 
+    func testLDCommitAndBackspaceUseConsumedLengthAndCloseSession() throws {
+        let source = try String(contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),
+                                encoding: .utf8)
+        XCTAssertTrue(source.contains("if mComposing.count > codeLen && !forceClearAfterCommit"))
+        XCTAssertTrue(source.contains("private func clearComposing(force: Bool) {\n        endInterruptedLD()"))
+        XCTAssertTrue(source.contains("searchServer?.addLDPhrase(nil, ending: true)"))
+    }
+
     func testNormalCandidateSelectionDoesNotUseLimeEndkeyPolicy() throws {
         let source = try String(
             contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),
@@ -1704,6 +1723,121 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller._testCandidateCount, 0)
         XCTAssertFalse(controller._testHasCandidatesShown,
             "hasCandidatesShown gates soft Space/Enter/arrow selection; it must be false synchronously")
+    }
+
+    /// Review 2: a key that is no root of the table ends the input. A highlighted candidate is the last
+    /// pick of the phrase. Without one the open phrase is dropped, and the next pick does not join it.
+    @MainActor
+    func testKeyThatIsNoRootEndsPhrase() {
+        func row(_ code: String, _ word: String) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.exactMatchToCode)
+        }
+        // In abcd a key is left after the last pick.
+        for (composing, highlighted, expected) in [
+            ("abc", nil, []), ("abc", row("c", "金"), ["明金"]), ("abcd", row("c", "金"), ["明金"]),
+        ] as [(String, Mapping?, [String])] {
+            let controller = KeyboardViewController()
+            let searchServer = SearchServer(db: SpyLimeDB())
+            searchServer.setTableName("cj")
+            controller._testConfigureDeclaredEndkeyPath(
+                imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: composing,
+                candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+                searchServer: searchServer)
+            let field = TextProxy(composing)
+            field.attach(to: controller)
+            controller._testPick(row("ab", "明"))
+            XCTAssertEqual(controller._testComposing, String(composing.dropFirst(2)))
+            XCTAssertEqual(field.text, "明" + composing.dropFirst(2))
+            if let highlighted { controller._testHighlight(highlighted) }
+
+            controller._testDriveKey(49)   // '1'
+
+            XCTAssertEqual(controller._testComposing, "")
+            // Third review E: the key d that the pick left does not stay in the text.
+            if highlighted != nil { XCTAssertEqual(field.text, "明金1", composing) }
+            controller._testDriveKey(97)   // 'a'
+            XCTAssertEqual(controller._testComposing, "a")
+            controller._testPick(row("a", "日"))
+            XCTAssertEqual(searchServer._testLdPhraseListArray.map { $0.map(\.word).joined() }, expected, composing)
+        }
+    }
+
+    /// After a committed word, a pick of the first character must show the candidates of the keys that it leaves.
+    func testFrontPickAfterCommitSearchesTheRest() {
+        func row(_ code: String, _ word: String, exact: Bool = true) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1,
+                    recordType: exact ? Mapping.RecordType.exactMatchToCode : Mapping.RecordType.partialMatchToCode)
+        }
+        let spy = SpyLimeDB()
+        spy.getMappingByCodeResponses = ["a": [row("a", "日")], "ab": [row("ab", "明")],
+                                         "abc": [row("ab", "明", exact: false)], "c": [row("c", "金")]]
+        spy.relatedMappings = [Mapping(id: 2, code: "", word: "天", score: 1, baseScore: 1,
+                                       recordType: Mapping.RecordType.relatedPhrase)]
+        let searchServer = SearchServer(db: spy)
+        searchServer.setTableName("cj")
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(
+            imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: "ab",
+            candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+            predictionOn: true, searchServer: searchServer)
+        TextProxy("ab").attach(to: controller)
+        func expectSelected(_ word: String, _ message: String) {
+            let end = Date() + 5
+            while controller._testSelectedCandidateWord != word, Date() < end { RunLoop.current.run(until: Date() + 0.02) }
+            XCTAssertEqual(controller._testSelectedCandidateWord, word, message)
+        }
+
+        controller._testPick(row("ab", "明"))
+        expectSelected("天", "a complete commit shows the related words")
+        for key in "abc".utf8 { controller._testDriveKey(Int(key)) }
+        expectSelected("明", "the new keys replace the related words")
+        controller._testPick(row("ab", "明", exact: false))
+        XCTAssertEqual(controller._testComposing, "c")
+        expectSelected("金", "the rest has its own candidates")
+
+        // A slow search for related words ends after the next key and must not replace its candidates.
+        searchServer.initialCache()
+        spy.relatedDelay = 0.3
+        controller._testPick(row("c", "金"))
+        controller._testDriveKey(97)   // 'a'
+        expectSelected("日", "the new key has its candidates")
+        RunLoop.current.run(until: Date() + 0.6)
+        XCTAssertEqual(controller._testSelectedCandidateWord, "日", "the related words came too late")
+    }
+
+    /// A slow search must not show its candidates after the input has ended. Space or Enter would insert the first one.
+    func testSlowSearchShowsNothingAfterTheInputEnds() {
+        func row(_ code: String, _ word: String) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1, recordType: Mapping.RecordType.exactMatchToCode)
+        }
+        for (composing, end) in [("", "Back on the only key"), ("ab", "a key that is no root after a front pick")] {
+            let spy = SpyLimeDB()
+            spy.getMappingByCodeResponses = ["a": [row("a", "日")], "b": [row("b", "月")]]
+            spy.onGetMappingByCode = { Thread.sleep(forTimeInterval: 0.3) }
+            let searchServer = SearchServer(db: spy)
+            searchServer.setTableName("cj")
+            let controller = KeyboardViewController()
+            controller._testConfigureDeclaredEndkeyPath(
+                imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: composing,
+                candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+                predictionOn: true, searchServer: searchServer)
+            let field = TextProxy(composing)
+            field.attach(to: controller)
+            if composing.isEmpty {
+                controller._testDriveKey(97)   // 'a'
+                controller._testDriveKey(LimeKeyCode.delete.rawValue)
+                XCTAssertEqual(field.text, "")
+            } else {
+                controller._testHighlight(row("a", "日"))
+                controller._testDriveKey(49)   // '1'
+                XCTAssertEqual(field.text, "日1")
+            }
+            XCTAssertEqual(controller._testComposing, "", end)
+            RunLoop.current.run(until: Date() + 1)
+            XCTAssertNil(controller._testSelectedCandidateWord, end)
+            XCTAssertFalse(controller._testHasCandidatesShown, end)
+        }
     }
 
     func testSettingsGroupedSurfacesMatchSetupTabColors() throws {
@@ -2450,6 +2584,18 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller.hotReverseLookup(for: im), "array30")   // hot still wins
     }
 
+    func testETEN41LayoutPickerAndPhoneticTypeUseSameRemap() {
+        for value in ["phoneticet41", "et_41"] {
+            let type = KeyboardViewController.phoneticPreferenceType(value)
+            XCTAssertEqual(type, "et_41")
+            XCTAssertEqual(KeyboardViewController.phoneticVisibleLayoutId(
+                for: type, persistedLayoutId: "lime_number"), "lime_et_41")
+        }
+        for value in ["hsu", "et26", "standard", "eten26_symbol"] {
+            XCTAssertEqual(KeyboardViewController.phoneticPreferenceType(value), value)
+        }
+    }
+
     // #156: Phonetic et41 must resolve directly to the ETEN 41-key layout. #191: English
     // ETEN26/HSU variants must retain their persisted lime/limenum layout; only the explicit
     // symbol variants (and legacy et26 spelling) use dedicated symbol-face layouts.
@@ -2534,4 +2680,36 @@ final class KeyboardViewControllerTest: XCTestCase {
         return LimeKeyLayout(id: layoutID, rows: rows)
     }
 
+}
+
+/// A text field for a keyboard controller that has no host app.
+private final class TextProxy: NSObject, UITextDocumentProxy {
+    var text: String
+    init(_ text: String) { self.text = text }
+
+    /// Gives this one controller a subclass whose proxy is this object, as key-value observing does.
+    func attach(to controller: KeyboardViewController) {
+        let name = "KeyboardViewController_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let selector = #selector(getter: UIInputViewController.textDocumentProxy)
+        guard let subclass = objc_allocateClassPair(object_getClass(controller)!, name, 0),
+              let getter = class_getInstanceMethod(UIInputViewController.self, selector) else {
+            return XCTFail("no subclass")
+        }
+        let proxy: @convention(block) (AnyObject) -> AnyObject = { _ in self }
+        class_addMethod(subclass, selector, imp_implementationWithBlock(proxy), method_getTypeEncoding(getter))
+        objc_registerClassPair(subclass)
+        object_setClass(controller, subclass)
+    }
+
+    var documentContextBeforeInput: String? { text }
+    var documentContextAfterInput: String? { "" }
+    var selectedText: String? { nil }
+    var documentInputMode: UITextInputMode? { nil }
+    let documentIdentifier = UUID()
+    var hasText: Bool { !text.isEmpty }
+    func adjustTextPosition(byCharacterOffset offset: Int) {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+    func unmarkText() {}
+    func insertText(_ text: String) { self.text += text }
+    func deleteBackward() { text = String(text.dropLast()) }
 }

@@ -73,6 +73,8 @@ final class SearchServer {
 
     // MARK: - Caches
     private var mappingCache:   [String: [Mapping]] = [:]
+    /// Guarded by cacheLock. A query stores its rows only if nothing was learned or cleared since it started.
+    private var cacheGeneration = 0
     private var relatedCache:   [String: [Mapping]] = [:]  // related phrases as Mapping
     private var blacklistCache: Set<String> = []
     private let cacheLock    = NSLock()
@@ -116,11 +118,9 @@ final class SearchServer {
         // Keep LimeDB's own currentTableName in sync — getMappingByCode(softKeyboard:) uses it.
         db.setTableName(name)
         guard name != currentTableName else { return }
+        endPhrasesOfCurrentTable()
         currentTableName = name
-        // mirrors Android: if (tablename.startsWith(LIME.DB_TABLE_CJ)) maxCodeLength = 5
-        if name.hasPrefix("cj") {
-            maxCodeLength = 5
-        }
+        maxCodeLength = name.hasPrefix("cj") ? 5 : 4
         clearAllCaches()
         triggerPrefetch()
     }
@@ -159,41 +159,60 @@ final class SearchServer {
 
     // MARK: - Real Code Length (spec §13 getRealCodeLength)
 
-    /// Returns the code length consumed by the selected mapping in the composing buffer.
-    /// For phonetic IMs, strips tone symbols [3467 space] to find the actual boundary.
-    /// Also prunes suggestionLoL/bestSuggestionStack and triggers LD learning for runtime phrases.
-    /// Mirrors Android SearchServer.getRealCodeLength() lines 1024-1108.
+    func runtimeLearningCode(_ input: String, singleCharacter: Bool = false) -> String {
+        guard isPhoneticTable else { return input }
+        let standard = db.preProcessingRemappingCode(input)
+        // The table has no space for the first tone.
+        return singleCharacter ? standard.trimmingCharacters(in: .whitespaces) : standard.filter { !"3467 ".contains($0) }
+    }
+
+    /// Match the stored reading against typed keys before trimming the host buffer.
     func getRealCodeLength(mapping: Mapping, composing: String) -> Int {
-        let mappingCode = mapping.code
+        // A runtime phrase carries the typed keys, other rows carry standard keys.
+        let mappingCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
+            ? db.preProcessingRemappingCode(mapping.code) : mapping.code
         var realCodeLen = mappingCode.count
         if isPhoneticTable {
             let toneChars: Set<Character> = ["3", "4", "6", "7", " "]
             let noToneCode = mappingCode.filter { !toneChars.contains($0) }
-            if mappingCode != noToneCode {
-                if !composing.hasPrefix(mappingCode) && composing.hasPrefix(noToneCode) {
+            let input = db.preProcessingRemappingCode(composing)
+            if mappingCode == noToneCode && !mappingCode.isEmpty {
+                // Learned rows omit tones. Count the corresponding physical keys. If all of them match, the phrase
+                // takes them all, even if it has more characters than were typed.
+                var next = mappingCode.startIndex
+                realCodeLen = input.count
+                for (offset, key) in input.enumerated() {
+                    if toneChars.contains(key) {
+                        guard key == " ", next == mappingCode.endIndex else { continue }
+                        realCodeLen = offset
+                        break
+                    }
+                    guard next != mappingCode.endIndex, key == mappingCode[next] else {
+                        realCodeLen = next == mappingCode.endIndex ? offset : mappingCode.count
+                        break
+                    }
+                    mappingCode.formIndex(after: &next)
+                }
+            } else if mappingCode != noToneCode {
+                if input.hasPrefix(mappingCode) {
+                    realCodeLen = mappingCode.count
+                } else if !noToneCode.isEmpty && input.hasPrefix(noToneCode) {
                     realCodeLen = noToneCode.count
                 } else {
-                    realCodeLen = composing.count // unexpected condition
+                    realCodeLen = composing.count
                 }
-            } else {
-                realCodeLen = mappingCode.count
             }
+            // A tone belongs to the character before it, so it never stays alone.
+            let keys = Array(input)
+            if realCodeLen > 0, realCodeLen < keys.count, "3467".contains(keys[realCodeLen]),
+               !toneChars.contains(keys[realCodeLen - 1]) { realCodeLen += 1 }
+        }
+        // Dual-code layouts have no LD: one pick takes the whole buffer. Mirrors Android.
+        if isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType) {
+            realCodeLen = composing.count
         }
         realCodeLen = min(realCodeLen, composing.count)
         if realCodeLen < 1 { realCodeLen = 1 }
-
-        // Prune suggestionLoL and bestSuggestionStack: remove entries whose code length
-        // exceeds (currentCode.length - realCodeLen). Mirrors Android lines 1052-1072.
-        if realCodeLen < composing.count {
-            let maxAllowed = composing.count - realCodeLen
-            suggestionLock.lock()
-            suggestionLoL = suggestionLoL.compactMap { list in
-                let pruned = list.filter { $0.code.count <= maxAllowed }
-                return pruned.isEmpty ? nil : pruned
-            }
-            bestSuggestionStack = bestSuggestionStack.filter { $0.code.count <= maxAllowed }
-            suggestionLock.unlock()
-        }
 
         // LD phrase learning for runtime-built phrase selection. Mirrors Android lines 1075-1103.
         if learnPhrasePref && mapping.isRuntimeBuiltPhraseRecord {
@@ -203,18 +222,25 @@ final class SearchServer {
             if !bestList.isEmpty {
                 let selectedWord = mapping.word
                 let tableName = currentTableName
-                DispatchQueue.global(qos: .background).async { [weak self] in
+                var seen = Set<[String]>()
+                let entries = bestList.compactMap { pair -> (String, String)? in
+                    guard selectedWord.hasPrefix(pair.mapping.word), pair.mapping.word.count <= 8 else { return nil }
+                    let code = runtimeLearningCode(pair.code, singleCharacter: pair.mapping.word.count == 1)
+                    guard seen.insert([code, pair.mapping.word]).inserted else { return nil }
+                    return (code, pair.mapping.word)
+                }
+                learningQueue.async { [weak self] in
                     guard let self = self else { return }
-                    for pair in bestList {
-                        guard selectedWord.hasPrefix(pair.mapping.word) else { continue }
-                        if pair.mapping.word.count > 8 { break }
-                        try? self.db.addOrUpdateMappingRecord(code: pair.code, word: pair.mapping.word, tableName: tableName)
-                        self.removeRemappedCodeCachedMappings(pair.code)
+                    for (code, word) in entries where !code.isEmpty {
+                        try? self.db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName)
+                        self.evictLearned(code, tableName: tableName)
                     }
                 }
             }
         }
 
+        // Every chain is anchored to the old front, even short prefixes.
+        if realCodeLen < composing.count { clearSuggestionContext() }
         return realCodeLen
     }
 
@@ -229,63 +255,27 @@ final class SearchServer {
                           isPrefetch: Bool = false) -> [Mapping] {
         let effectiveLimit = getAllRecords ? 210 : limit
 
-        if isPhoneticTable {
-            let cacheKey = "\(currentTableName):\(code.lowercased()):\(effectiveLimit)"
-            cacheLock.lock()
-            if let cached = mappingCache[cacheKey] {
-                cacheLock.unlock()
-                return refreshComposingEcho(in: cached, code: code)
-            }
-            // Fallback: if Stage 1 misses but Stage 2 (full) result is already cached
-            // (e.g. populated by prefetch), use it — no hasMoreMark means Stage 2 never fires.
-            if !getAllRecords, let fullCached = mappingCache["\(currentTableName):\(code.lowercased()):210"] {
-                cacheLock.unlock()
-                return refreshComposingEcho(in: fullCached, code: code)
-            }
-            cacheLock.unlock()
-
-            let dbResults = db.getMappingByCode(code, softKeyboard: isSoftKeyboard,
-                                                getAllRecords: getAllRecords) ?? []
-            let echo = composingEcho(for: code)
-            if dbResults.isEmpty { return [] }
-            if smartChineseInput && !isPrefetch {
-                makeRunTimeSuggestion(code: code, completeCodeResultList: dbResults)
-            }
-            let finalList = assembleResultList(echo: echo, dbResults: dbResults)
-            cacheLock.lock(); evictIfNeeded(); mappingCache[cacheKey] = finalList; cacheLock.unlock()
-            return finalList
-        }
-
-        // Non-phonetic path
-        let lowered = code.lowercased()
-        let cacheKey = "\(currentTableName):\(lowered):\(effectiveLimit)"
-
+        // Cache database rows only. Echo and runtime candidates depend on the current session.
+        let base = "\(currentTableName):\(code.lowercased()):"
+        let key = base + String(effectiveLimit)
         cacheLock.lock()
-        if let cached = mappingCache[cacheKey] {
-            cacheLock.unlock()
-            return refreshComposingEcho(in: cached, code: code)
-        }
-        // Fallback: if Stage 1 misses but the full (Stage 2) result is already cached
-        // (populated by prefetch with getAllRecords:true), return it directly.
-        // The full result has no hasMoreMark sentinel, so wasTruncated=false in
-        // KeyboardViewController and Stage 2 never fires for this code.
-        if !getAllRecords, let fullCached = mappingCache["\(currentTableName):\(lowered):210"] {
-            cacheLock.unlock()
-            return refreshComposingEcho(in: fullCached, code: code)
-        }
+        let cached = mappingCache[key] ?? (getAllRecords ? nil : mappingCache[base + "210"])
+        let generation = cacheGeneration
         cacheLock.unlock()
-
-        let dbResults: [Mapping] = db.getMappingByCode(
-            code, softKeyboard: isSoftKeyboard, getAllRecords: getAllRecords) ?? []
-
-        let echo = composingEcho(for: code)
-        if dbResults.isEmpty { return [] }
-        if smartChineseInput && !isPrefetch {
-            makeRunTimeSuggestion(code: code, completeCodeResultList: dbResults)
+        let rows = cached ?? db.getMappingByCode(code, softKeyboard: isSoftKeyboard,
+                                                 getAllRecords: getAllRecords) ?? []
+        guard !rows.isEmpty else { return [] }
+        if cached == nil {
+            cacheLock.lock()
+            evictIfNeeded()
+            if generation == cacheGeneration { mappingCache[key] = rows }
+            cacheLock.unlock()
         }
-        let finalList = assembleResultList(echo: echo, dbResults: dbResults)
-        cacheLock.lock(); evictIfNeeded(); mappingCache[cacheKey] = finalList; cacheLock.unlock()
-        return finalList
+        let echo = composingEcho(for: code)
+        if isPrefetch { return [echo] + rows }
+        let keys = db.searchKeys(code)
+        if smartChineseInput { makeRunTimeSuggestion(typed: code, code: keys, completeCodeResultList: rows) }
+        return assembleResultList(echo: echo, keys: keys, dbResults: rows)
     }
 
     private func composingEcho(for code: String) -> Mapping {
@@ -293,29 +283,20 @@ final class SearchServer {
                 score: 0, baseScore: 0, recordType: Mapping.RecordType.composingCode)
     }
 
-    private func refreshComposingEcho(in list: [Mapping], code: String) -> [Mapping] {
-        guard !list.isEmpty else { return list }
-        let echo = composingEcho(for: code)
-        guard list[0].isComposingCodeRecord else {
-            return assembleResultList(echo: echo, dbResults: list)
-        }
-        var refreshed = list
-        refreshed[0] = echo
-        return refreshed
-    }
-
     /// Assemble final candidate list: echo at 0, optional bestSuggestion/englishSuggestion at 1,
     /// then dbResults. Mirrors Android getMappingByCode lines 876-917.
-    private func assembleResultList(echo: Mapping, dbResults: [Mapping]) -> [Mapping] {
+    private func assembleResultList(echo: Mapping, keys: String, dbResults: [Mapping]) -> [Mapping] {
         var englishSuggestion: Mapping? = nil
-        if echo.code.count > maxCodeLength {
-            if let es = getEnglishSuggestions(echo.code).first {
+        if keys.count > maxCodeLength {
+            if let es = getEnglishSuggestions(keys).first {
                 englishSuggestion = Mapping(id: es.id, code: echo.code, word: es.word,
                                             score: es.score, baseScore: es.baseScore,
                                             recordType: Mapping.RecordType.englishSuggestion)
             }
         }
 
+        suggestionLock.lock()
+        defer { suggestionLock.unlock() }
         let bestPair = bestSuggestionStack.last
         let bestSuggestion = bestPair?.mapping
         var averageScore = 0
@@ -336,7 +317,10 @@ final class SearchServer {
            bestLen > 1,
            (englishSuggestion == nil && averageScore > minScoreThreshold)
              || (englishSuggestion != nil && averageScore > maxScoreThreshold) {
-            result.append(bs)
+            // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
+            let takesAll = echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
+            result.append(Mapping(id: bs.id, code: takesAll ? echo.code : bs.code, word: bs.word, score: bs.score,
+                                  baseScore: bs.baseScore, recordType: bs.recordType))
         } else if let es = englishSuggestion, averageScore <= maxScoreThreshold {
             clearRunTimeSuggestion(abandonSuggestion: true)
             result.append(es)
@@ -351,6 +335,7 @@ final class SearchServer {
     private var suggestionLoL: [[(mapping: Mapping, code: String)]] = []
     private var bestSuggestionStack: [(mapping: Mapping, code: String)] = []
     private var lastCode: String = ""   // mirrors Android's static lastCode
+    private var lastTyped: String = ""  // The same input with every typed space.
     private let suggestionLock = NSLock()
 
     // MARK: - Runtime Phrase Suggestion (mirrors Android makeRunTimeSuggestion)
@@ -365,9 +350,35 @@ final class SearchServer {
     /// Full port of Android SearchServer.makeRunTimeSuggestion(code, completeCodeResultList).
     /// Called internally from getMappingByCode. Updates suggestionLoL and bestSuggestionStack.
     /// Must be called with suggestionLock NOT held — acquires it internally.
-    private func makeRunTimeSuggestion(code: String, completeCodeResultList: [Mapping]) {
+    /// The chains use `code`, the keys without the spaces that are no first tone. A phrase carries the typed keys.
+    private func makeRunTimeSuggestion(typed: String, code: String, completeCodeResultList: [Mapping]) {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
+        extendChains(typed: typed, code: code, completeCodeResultList: completeCodeResultList)
+    }
+
+    /// Must be called with suggestionLock held.
+    private func extendChains(typed: String, code: String, completeCodeResultList: [Mapping]) {
+        // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
+        var start = Substring(code)
+        while start.last == " " { start.removeLast() }
+        while let key = start.last, key != " " { start.removeLast() }
+        if !start.isEmpty, suggestionLoL.allSatisfy({ $0.allSatisfy { $0.code.count < start.count || !code.hasPrefix($0.code) } }),
+           db.searchKeys(String(start)).hasSuffix(" ") {
+            var typedStart = "", rest = start
+            for key in typed where !rest.isEmpty {
+                typedStart.append(key)
+                if key == rest.first { rest = rest.dropFirst() }
+            }
+            extendChains(typed: typedStart, code: String(start),
+                         completeCodeResultList: getMappingByCodeFromCacheOrDB(String(start), getAllRecords: false))
+        }
+        // Only such a space came or went, so the phrases stay.
+        let sameKeys = code == lastCode && typed != lastTyped && !suggestionLoL.isEmpty
+        lastTyped = typed
+        if sameKeys { return }
+        var phraseCode = typed
+        if !code.hasSuffix(" ") { while phraseCode.last == " " { phraseCode.removeLast() } }
         // Stage 0: session-state maintenance based on lastCode (mirrors Android lines 363-395)
         if !suggestionLoL.isEmpty {
             if code.count == 1 {
@@ -388,6 +399,9 @@ final class SearchServer {
             }
         }
         lastCode = code
+        // A search for the input before a pick can end after the pick. Its chains do not belong to the rest.
+        suggestionLoL = suggestionLoL.map { $0.filter { code.hasPrefix($0.code) } }.filter { !$0.isEmpty }
+        bestSuggestionStack.removeAll { !code.hasPrefix($0.code) }
 
         let firstIsExact = completeCodeResultList.first?.isExactMatchToCodeRecord ?? false
         if firstIsExact {
@@ -397,12 +411,12 @@ final class SearchServer {
             var highestScoreIndex = suggestionLoL.count
             let initialSize = suggestionLoL.count
             var snapshot: [[(mapping: Mapping, code: String)]]? = nil
+            // Front characters can stand between the exact rows.
+            let exactRows = completeCodeResultList.filter(\.isExactMatchToCodeRecord)
 
-            while k < 5 && k < completeCodeResultList.count {
-                let em = completeCodeResultList[k]
-                guard em.isExactMatchToCodeRecord else { break }
-                guard em.baseScore > 0 else { k += 1; continue }
-
+            while k < 5 && k < exactRows.count {
+                let em = exactRows[k]
+                // A phrase in a dictionary can have no score at all. It counts with the lowest score.
                 var emScore = em.baseScore
                 if emScore < minScoreThreshold { emScore = minScoreThreshold }
                 if emScore > maxScoreThreshold { emScore = maxScoreThreshold }
@@ -454,12 +468,17 @@ final class SearchServer {
         } else if !suggestionLoL.isEmpty {
             // Stage B: remaining-code search (mirrors Android lines 473-582)
             var highestScore = 0
-            var highestRelatedScore = 0
-            var highestScoreIndex = 0
+            // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
+            var bestKnown = 0
+            var highestRelatedScores = [0, 0, 0]
+            // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
+            // Otherwise the order depends on how many searches fast typing skipped.
+            var highestScoreIndex = -1
             let snapshot = suggestionLoL
 
             for seedSuggestionList in snapshot {
                 let lolSizeBefore = suggestionLoL.count
+                var tieWins = true
                 // Remove this list from front of suggestionLoL
                 if let idx = suggestionLoL.firstIndex(where: { list in
                     guard list.count == seedSuggestionList.count else { return false }
@@ -472,13 +491,21 @@ final class SearchServer {
                     if idx <= highestScoreIndex && highestScoreIndex > 0 { highestScoreIndex -= 1 }
                 }
 
+                // A later chain wins a tie with earlier chains, but not with a phrase of its own.
+                func isBetter(_ score: Int) -> Bool { score > highestScore || (tieWins && score == highestScore) }
+
                 for pair in seedSuggestionList {
                     let pCode = pair.code
                     guard pCode.count < code.count,
-                          code.hasPrefix(pCode),
-                          code.count - pCode.count <= maxCodeLength else { continue }
+                          code.hasPrefix(pCode) else { continue }
 
-                    let remainingCode = String(code.dropFirst(pCode.count))
+                    let rest = code.dropFirst(pCode.count)
+                    // A first tone here belongs to the word before, so only the chain that has it goes on.
+                    if rest.first == " ", db.searchKeys(pCode + " ").hasSuffix(" ") { continue }
+                    // A space is not one of the keys of a syllable.
+                    let remainingCode = String(rest.drop { $0 == " " })
+                    let remainingLength = remainingCode.trimmingCharacters(in: .whitespaces).count
+                    guard remainingLength > 0, remainingLength <= maxCodeLength else { continue }
                     let resultList = getMappingByCodeFromCacheOrDB(remainingCode, getAllRecords: false)
                     guard let rem = resultList.first(where: { $0.isExactMatchToCodeRecord }) else { continue }
 
@@ -502,6 +529,7 @@ final class SearchServer {
 
                     // Check related table for suffix pairs (k=3..1)
                     var relatedMapping: Mapping? = nil
+                    var known = 0
                     let checkLen = min(phraseLen - 1, 3)
                     for k in stride(from: checkLen, through: 1, by: -1) {
                         let pIdx = phrase.index(phrase.startIndex, offsetBy: phraseLen - k - 1)
@@ -510,26 +538,33 @@ final class SearchServer {
                         let cword = String(phrase[cIdx...])
                         if let rm = db.isRelatedPhraseExist(pword, cword) {
                             relatedMapping = rm
+                            known = k == phraseLen - 1 ? 2 : 1
                             break
                         }
                     }
 
+                    // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
+                    if known == 1, bestKnown == 2 { continue }
                     if let rm = relatedMapping,
-                       rm.baseScore >= highestRelatedScore,
-                       (averageScore + scoreAdjustmentIncrement) > highestScore {
-                        highestRelatedScore = rm.baseScore
+                       (known == 2 && bestKnown == 1)
+                        || (rm.baseScore >= highestRelatedScores[known]
+                            && isBetter(averageScore + scoreAdjustmentIncrement)) {
+                        bestKnown = known
+                        highestRelatedScores[known] = rm.baseScore
                         highestScore = averageScore + scoreAdjustmentIncrement
-                        let suggest = Mapping(id: 0, code: code, word: phrase,
-                                              score: highestRelatedScore,
+                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
+                                              score: rm.baseScore,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
                         var newList = seedSuggestionList
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
                         highestScoreIndex = suggestionLoL.count - 1
-                    } else if averageScore > highestScore {
+                        tieWins = false
+                    } else if isBetter(averageScore) {
+                        bestKnown = known
                         highestScore = averageScore
-                        let suggest = Mapping(id: 0, code: code, word: phrase,
+                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: 0,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
@@ -537,6 +572,7 @@ final class SearchServer {
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
                         highestScoreIndex = suggestionLoL.count - 1
+                        tieWins = false
                     }
                 }
 
@@ -547,7 +583,7 @@ final class SearchServer {
             }
 
             // Promote best to tail
-            if !suggestionLoL.isEmpty && highestScoreIndex != suggestionLoL.count - 1
+            if highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.count - 1
                && highestScoreIndex < suggestionLoL.count {
                 let best = suggestionLoL.remove(at: highestScoreIndex)
                 suggestionLoL.append(best)
@@ -615,19 +651,22 @@ final class SearchServer {
             guard let self = self else { return }
             // Score update
             if candidate.id > 0 {
-                let currentScore = candidate.score
-                let newScore = currentScore + 1
+                // The candidate can be older than its row, so a pick must not lower the saved score.
+                let saved = (try? self.db.score(id: candidate.id, tableName: tableName)) ?? 0
+                let newScore = max(saved, candidate.score) + 1
                 try? self.db.updateScore(id: candidate.id, score: newScore, tableName: tableName)
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
+                // Any typed spelling can show the row, such as 56j4 for 5j.
+                self.evictLearned(candidate.code.lowercased(), tableName: tableName)
                 // Re-warm all evicted entries on this background thread so the next
                 // composition is still a cache hit — with the updated score order from DB.
                 let snapshotTable = self.currentTableName
                 guard self.currentTableName == snapshotTable else { return }
-                _ = self.getMappingByCode(candidate.code.lowercased())
+                _ = self.getMappingByCode(candidate.code.lowercased(), isPrefetch: true)
                 for prefix in evictedPrefixes {
                     guard self.currentTableName == snapshotTable else { return }
-                    _ = self.getMappingByCode(prefix)
+                    _ = self.getMappingByCode(prefix, isPrefetch: true)
                 }
             }
         }
@@ -636,8 +675,11 @@ final class SearchServer {
     /// Batch related-phrase learning over the session's committed word pairs.
     /// Mirrors Android SearchServer.learnRelatedPhrase(List<Mapping>) lines 1272-1322.
     /// Called from postFinishInput via background task.
-    private func learnRelatedPhrase(_ localScorelist: [Mapping]) {
-        guard candidateSuggestion && localScorelist.count > 1 else { return }
+    /// Returns the pairs that became phrases. The worker must not touch the live phrase list,
+    /// because the user can already be picking the next phrase.
+    private func learnRelatedPhrase(_ localScorelist: [Mapping]) -> [[Mapping]] {
+        var phrases: [[Mapping]] = []
+        guard candidateSuggestion && localScorelist.count > 1 else { return phrases }
         for i in 0..<localScorelist.count - 1 {
             let unit  = localScorelist[i]
             let unit2 = localScorelist[i + 1]
@@ -659,11 +701,9 @@ final class SearchServer {
             relatedCache.removeValue(forKey: "I|" + unit.word)
             relatedCache.removeValue(forKey: "F|" + unit.word)
             cacheLock.unlock()
-            if score > 20 && learnPhrasePref {
-                addLDPhrase(unit, ending: false)
-                addLDPhrase(unit2, ending: true)
-            }
+            if score > 20 && learnPhrasePref { phrases.append([unit, unit2]) }
         }
+        return phrases
     }
 
     // MARK: - LD Learning (spec §9 addLDPhrase / learnLDPhrase)
@@ -682,17 +722,31 @@ final class SearchServer {
 
     /// Called from postFinishInput — drains current ldPhraseListArray (deprecated direct path).
     func learnLDPhrase() {
+        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName)
+    }
+
+    private func takeFinishedPhrases() -> [[Mapping]] {
         learnLock.lock()
-        let toLearn = ldPhraseListArray
+        defer { learnLock.unlock() }
+        let phrases = ldPhraseListArray
         ldPhraseListArray = []
+        return phrases
+    }
+
+    /// A phrase belongs to the table it was typed in. Its codes mean nothing in the next one.
+    private func endPhrasesOfCurrentTable() {
+        learnLock.lock()
+        ldPhraseList = []
         learnLock.unlock()
-        learnLDPhraseList(toLearn)
+        let phrases = takeFinishedPhrases()
+        guard !phrases.isEmpty else { return }
+        let tableName = currentTableName
+        learningQueue.async { [weak self] in self?.learnLDPhraseList(phrases, tableName: tableName) }
     }
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
     /// Each phraselist is a sequence of committed mappings forming a multi-char phrase.
-    private func learnLDPhraseList(_ toLearn: [[Mapping]]) {
-        let tableName = currentTableName
+    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String) {
         let tones: Set<Character> = ["3", "4", "6", "7", " "]
 
         for phrase in toLearn {
@@ -704,9 +758,8 @@ final class SearchServer {
             var qpCode = ""
             var baseWord = unit1.word
 
-            // Reverse-lookup if unit1 has no reliable code
-            if unit1.id == 0 || unit1.isPartialMatchToCodeRecord
-               || unit1.code.isEmpty || unit1.isRelatedPhraseRecord {
+            // A partial DB match still carries the selected row’s full reading.
+            if unit1.id == 0 || unit1.code.isEmpty || unit1.isRelatedPhraseRecord {
                 if let first = db.getMappingByWord(unit1.word, table: tableName)?.first {
                     baseCode = first.code
                 } else { continue }
@@ -720,7 +773,7 @@ final class SearchServer {
                 baseCode = ""
                 var abort = false
                 for ch in baseWord {
-                    guard let first = db.getMappingByWord(String(ch), table: tableName)?.first else {
+                    guard let first = db.getMappingByWord(String(ch), table: tableName)?.first, !first.code.isEmpty else {
                         abort = true; break
                     }
                     baseCode += first.code
@@ -739,8 +792,7 @@ final class SearchServer {
                 baseWord += word2
 
                 if word2.count == 1 && baseWord.count < 5 {
-                    if unit2.id == 0 || unit2.isPartialMatchToCodeRecord
-                       || code2.isEmpty || unit2.isRelatedPhraseRecord {
+                    if unit2.id == 0 || code2.isEmpty || unit2.isRelatedPhraseRecord {
                         if let first = db.getMappingByWord(word2, table: tableName)?.first {
                             code2 = first.code
                         } else { break }
@@ -751,7 +803,7 @@ final class SearchServer {
                 } else if word2.count > 1 && baseWord.count < 5 {
                     var fail = false
                     for ch in word2 {
-                        guard let first = db.getMappingByWord(String(ch), table: tableName)?.first else {
+                        guard let first = db.getMappingByWord(String(ch), table: tableName)?.first, !first.code.isEmpty else {
                             fail = true; break
                         }
                         baseCode += first.code
@@ -764,24 +816,21 @@ final class SearchServer {
 
                 // Write on the last pair only (mirrors Android i+1 == phraselist.size - 1)
                 if i + 1 == phrase.count - 1 {
-                    if isPhoneticTable {
+                    if tableName == "phonetic" {
                         let ldCode = baseCode.filter { !tones.contains($0) }.lowercased()
                         let qpLower = qpCode.lowercased()
                         if ldCode.count > 1 {
                             try? db.addOrUpdateMappingRecord(code: ldCode, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(ldCode)
-                            updateSimilarCodeCache(ldCode)
+                            evictLearned(ldCode, tableName: tableName)
                         }
-                        if qpLower.count > 1 {
+                        if qpLower.count > 1 && qpLower != ldCode {
                             try? db.addOrUpdateMappingRecord(code: qpLower, word: baseWord, tableName: tableName)
-                            removeRemappedCodeCachedMappings(qpLower)
-                            updateSimilarCodeCache(qpLower)
+                            evictLearned(qpLower, tableName: tableName)
                         }
                     } else if baseCode.count > 1 {
                         let bc = baseCode.lowercased()
                         try? db.addOrUpdateMappingRecord(code: bc, word: baseWord, tableName: tableName)
-                        removeRemappedCodeCachedMappings(bc)
-                        updateSimilarCodeCache(bc)
+                        evictLearned(bc, tableName: tableName)
                     }
                 }
             }
@@ -980,23 +1029,16 @@ final class SearchServer {
         scorelistLock.unlock()
 
         // Snapshot continuous-typing LD phrases accumulated so far.
-        learnLock.lock()
-        let continuousLD = ldPhraseListArray
-        ldPhraseListArray = []
-        learnLock.unlock()
+        let continuousLD = takeFinishedPhrases()
+        // The user can switch the table before the worker runs.
+        let tableName = currentTableName
 
         learningQueue.async { [weak self] in
             defer { completion?() }
             guard let self = self else { return }
-            // learnRelatedPhrase runs first — may call addLDPhrase for high-score RP pairs.
-            // Mirrors Android postFinishInput ordering (SearchServer.java lines 1250–1259).
-            self.learnRelatedPhrase(snapshot)
-            // Snapshot RP-triggered LD phrases added by learnRelatedPhrase.
-            self.learnLock.lock()
-            let rpLD = self.ldPhraseListArray
-            self.ldPhraseListArray = []
-            self.learnLock.unlock()
-            self.learnLDPhraseList(continuousLD + rpLD)
+            // Mirrors Android postFinishInput ordering: related pairs first.
+            let pairs = self.learnRelatedPhrase(snapshot)
+            self.learnLDPhraseList(continuousLD + pairs, tableName: tableName)
         }
     }
 
@@ -1004,6 +1046,7 @@ final class SearchServer {
 
     func clearAllCaches() {
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
@@ -1055,7 +1098,7 @@ final class SearchServer {
     private let scorelistLock = NSLock()
 
     private var abandonPhraseSuggestion: Bool = false
-    private var maxCodeLength: Int = 4
+    private(set) var maxCodeLength: Int = 4
     // CODE_LENGTH_BONUS_MULTIPLIER (mirrors Android constant = 30)
     private let codeLengthBonusMultiplier = 30
 
@@ -1108,6 +1151,7 @@ final class SearchServer {
         scorelist.removeAll()
         scorelistLock.unlock()
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
@@ -1133,6 +1177,7 @@ final class SearchServer {
         scorelist.removeAll()
         scorelistLock.unlock()
         cacheLock.lock()
+        cacheGeneration += 1
         mappingCache.removeAll()
         relatedCache.removeAll()
         blacklistCache.removeAll()
@@ -1172,20 +1217,43 @@ final class SearchServer {
         let key = "\(currentTableName):\(queryCode.lowercased()):\(effectiveLimit)"
         cacheLock.lock()
         if let cached = mappingCache[key] { cacheLock.unlock(); return cached }
+        let generation = cacheGeneration
         cacheLock.unlock()
         let results = db.getMappingByCode(queryCode, softKeyboard: true, getAllRecords: getAllRecords) ?? []
         cacheLock.lock()
         evictIfNeeded()
-        if !results.isEmpty { mappingCache[key] = results }
+        if !results.isEmpty, generation == cacheGeneration { mappingCache[key] = results }
         cacheLock.unlock()
         return results
     }
 
+    /// A new row can belong to the list of any spelling: 你好 with sucl is found with su3cl3, sucl3 or nehz3.
+    /// So every list of its table goes, except single keys that start other codes.
+    private func evictLearned(_ code: String, tableName: String) {
+        let prefix = tableName + ":"
+        let canRemap = tableName == currentTableName
+            && !(isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType))
+        cacheLock.lock()
+        // A query that started before the write must not store its old rows afterwards.
+        cacheGeneration += 1
+        let keys = mappingCache.keys.filter { $0.hasPrefix(prefix) }
+        cacheLock.unlock()
+        let stale = keys.filter { key in
+            guard let end = key.lastIndex(of: ":") else { return true }
+            let typed = String(key[key.index(key.startIndex, offsetBy: prefix.count)..<max(end, key.index(key.startIndex, offsetBy: prefix.count))])
+            return typed.count != 1 || !canRemap || code.hasPrefix(db.preProcessingRemappingCode(typed).lowercased())
+        }
+        cacheLock.lock()
+        stale.forEach { mappingCache.removeValue(forKey: $0) }
+        cacheLock.unlock()
+    }
+
     /// Invalidates all cache entries that may hold mappings for `code`,
     /// regardless of whether they were stored under the raw-limit or all-records key (H7 fix).
-    private func removeRemappedCodeCachedMappings(_ code: String) {
+    private func removeRemappedCodeCachedMappings(_ code: String, tableName: String? = nil) {
+        let tableName = tableName ?? currentTableName
         let lowered = code.lowercased()
-        let baseKey = "\(currentTableName):\(lowered)"
+        let baseKey = "\(tableName):\(lowered)"
         let removeKey: (String) -> Void = { [weak self] key in
             guard let self = self else { return }
             self.mappingCache.removeValue(forKey: key)
@@ -1195,7 +1263,7 @@ final class SearchServer {
         cacheLock.lock()
         if let codelist = coderemap[baseKey] {
             for entry in codelist {
-                removeKey("\(currentTableName):\(entry.lowercased())")
+                removeKey("\(tableName):\(entry.lowercased())")
             }
         } else {
             removeKey(baseKey)
@@ -1207,20 +1275,21 @@ final class SearchServer {
     /// Returns the prefix codes that were actually present in cache and evicted,
     /// so the caller can re-warm them without an extra dispatch hop.
     @discardableResult
-    private func updateSimilarCodeCache(_ code: String) -> [String] {
+    private func updateSimilarCodeCache(_ code: String, tableName: String? = nil) -> [String] {
+        let tableName = tableName ?? currentTableName
         let len = min(code.count, 5)
         guard len > 1 else { return [] }
         var evictedPrefixes: [String] = []
         for k in 1..<len {
             let key = String(code.prefix(code.count - k))
-            let cacheKeyBase = "\(currentTableName):\(key.lowercased())"
+            let cacheKeyBase = "\(tableName):\(key.lowercased())"
             cacheLock.lock()
             // Check all possible limit-suffix variants that getMappingByCode may store.
             let wasInCache = mappingCache[cacheKeyBase] != nil
                           || mappingCache["\(cacheKeyBase):50"] != nil
                           || mappingCache["\(cacheKeyBase):210"] != nil
             cacheLock.unlock()
-            removeRemappedCodeCachedMappings(key)  // clears plain + :50 + :210 variants
+            removeRemappedCodeCachedMappings(key, tableName: tableName)  // clears plain + :50 + :210 variants
             if wasInCache {
                 evictedPrefixes.append(key)
             }

@@ -121,8 +121,21 @@ android {
             manifest {
                 srcFile 'src/androidTest/AndroidManifest.xml'
             }
+            assets {
+                srcDirs = ["$buildDir/test-dictionary"]
+            }
         }
     }
+}
+
+// The LD/QP tests need a full dictionary with phrases, and one without them, where LIME builds the phrases itself.
+// Small fixtures hid real faults.
+def testDictionary = tasks.register('copyTestDictionary', Copy) {
+    from "$rootDir/../Database/phoneticcomplete.zip", "$rootDir/../Database/phonetic.zip", "$rootDir/../Database/cj.zip"
+    into "$buildDir/test-dictionary"
+}
+tasks.configureEach { task ->
+    if (task.name ==~ /(merge|package|lint|generate).*AndroidTest.*/) task.dependsOn testDictionary
 }
 
 androidComponents {

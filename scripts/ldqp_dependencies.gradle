@@ -1,0 +1,20 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+// Downloads everything that the Android gate needs, and tests nothing. The Android plugin fetches aapt2 only
+// for a task that uses it, so the resources are processed too.
+// CI may repeat this step. The gate itself then runs offline and only once.
+//   LimeStudio/gradlew -p LimeStudio -I "$PWD/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources
+allprojects {
+    if (path == ':app') tasks.register('ldqpDependencies') {
+        notCompatibleWithConfigurationCache('it reads the configurations while it runs')
+        doLast {
+            def needed = project.configurations.findAll {
+                it.canBeResolved && !it.name.toLowerCase().contains('release')
+            }
+            int files = 0
+            needed.each { files += it.incoming.artifactView { componentFilter { it instanceof ModuleComponentIdentifier } }.files.files.size() }
+            if (!files) throw new GradleException('no dependencies were found')
+            println "ldqpDependencies: ${needed.size()} configurations, $files files"
+        }
+    }
+}

@@ -557,6 +557,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // the keyboard is dismissed.
         hideComposingPopup()
         teardownKeyPreview()
+        endInterruptedLD()
         // postFinishInput() snapshots scorelist + ldPhraseListArray and dispatches to background
         // internally. The dismiss flush is only a best-effort fast path, queued after that
         // completion so every learning write submitted by this session is visible first.
@@ -1205,7 +1206,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// next keyboard show. Mirrors Android's per-onStartInput `im.keyboard` re-read.
     private func refreshPhoneticKeyboardPrefs() {
         // 1. Pref-side (controls DB remap path inside LimeDB)
-        let freshType = sharedDefaults?.string(forKey: "phonetic_keyboard_type") ?? phoneticKeyboardType
+        let freshType = Self.phoneticPreferenceType(
+            sharedDefaults?.string(forKey: "phonetic_keyboard_type") ?? phoneticKeyboardType)
         if freshType != phoneticKeyboardType {
             phoneticKeyboardType = freshType
             searchServer?.setPhoneticKeyboardType(phoneticKeyboardType)
@@ -1244,6 +1246,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 applyHeight()
             }
         }
+    }
+
+    // KeyboardPickerView stores keyboard.code, while the IM detail picker stores
+    // the remap type. Normalize existing preferences before both search and layout.
+    static func phoneticPreferenceType(_ stored: String) -> String {
+        stored == "phoneticet41" ? "et_41" : stored
     }
 
     /// Maps only phonetic preferences whose visible layout can be derived without consulting the
@@ -1473,7 +1481,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         hasSound                = d?.bool(forKey: "sound_on_keypress")                          ?? false
         keypressSoundVolume     = d?.string(forKey: "keypress_sound_volume") ?? "-1"
         mPersistentLanguageMode = d?.bool(forKey: "persistent_language_mode")                   ?? false
-        phoneticKeyboardType    = d?.string(forKey: "phonetic_keyboard_type")                   ?? "phonetic"
+        phoneticKeyboardType    = Self.phoneticPreferenceType(
+            d?.string(forKey: "phonetic_keyboard_type") ?? "phonetic")
         autoCommit              = d?.integer(forKey: "auto_commit")                             ?? 0
         similiarEnable          = (d?.object(forKey: "similiar_enable")           as? Bool)     ?? true
         similiarList            = (d?.object(forKey: "similiar_list")             as? Int)      ?? 20
@@ -2218,9 +2227,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             updateCandidates()
         } else {
             // Not accepted: commit current candidate, then send char directly (spec §5)
-            _ = pickHighlightedCandidate()
+            let picked = pickHighlightedCandidate()
             let insertChar = isShiftOn ? charStr.uppercased() : charStr
             isSelfUpdate = true
+            // The key replaces the keys that the pick left, as commitText does on Android.
+            if picked { for _ in 0..<composingLength { textDocumentProxy.deleteBackward() } }
             textDocumentProxy.insertText(insertChar)
             isSelfUpdate = false
             finishComposing()
@@ -2602,8 +2613,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     // MARK: - iOS Composing Simulation (spec §12)
 
+    private func endInterruptedLD() {
+        guard !LDComposingBuffer.isEmpty else { return }
+        LDComposingBuffer = ""
+        searchServer?.addLDPhrase(nil, ending: true)
+        searchServer?.clearSuggestionContext()
+    }
+
     /// Clear composing state. `force=true` removes inline chars from the document.
     private func clearComposing(force: Bool) {
+        endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         if force {
             isSelfUpdate = true
             for _ in 0..<composingLength { textDocumentProxy.deleteBackward() }
@@ -2619,6 +2639,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Cancel composing without touching the document (cursor moved externally).
     private func cancelComposing() {
+        endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         hideLimeToast()
         mComposing       = ""
         composingLength  = 0
@@ -2647,6 +2669,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Reset composing tracking after text has been committed or cleared.
     private func finishComposing() {
+        endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         mComposing       = ""
         composingLength  = 0
         selectedCandidate = nil
@@ -3319,7 +3343,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             || candidate.isChinesePunctuationRecord
             || (searchServer?.isWBTable == true)
 
-        if mComposing.count > candidate.code.count && !forceClearAfterCommit {
+        if mComposing.count > codeLen && !forceClearAfterCommit {
             // Remaining composing code → re-establish inline and re-query
             var remaining = String(mComposing.dropFirst(min(codeLen, mComposing.count)))
             if remaining.hasPrefix(" ") { remaining = String(remaining.dropFirst()) }
@@ -3344,15 +3368,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         committedCandidate = candidate
         if forceClearAfterCommit {
             clearComposing(force: true)
-            LDComposingBuffer = ""
-            if learnPhrase { searchServer?.addLDPhrase(nil, ending: true) }
         } else {
-            finishComposing()
-            // Signal LD learning end if buffer had accumulated
+            // Signal LD learning end if buffer had accumulated. finishComposing would drop the phrase.
             if !LDComposingBuffer.isEmpty {
                 if learnPhrase { searchServer?.addLDPhrase(candidate, ending: true) }
                 LDComposingBuffer = ""
             }
+            finishComposing()
         }
         searchServer?.learnRelatedPhraseAndUpdateScore(candidate)
         // Record committed candidate + its code for runtime phrase suggestion cross-check (spec §6)
@@ -3385,7 +3407,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Related Phrase Display (spec §8 updateRelatedPhrase)
 
     private func updateRelatedPhrase() {
-        guard let committed = committedCandidate,
+        // The keys that a pick left have their own search, and this one would cancel it.
+        guard mComposing.isEmpty, let committed = committedCandidate,
               !committed.word.isEmpty,
               !committed.isEmojiRecord,
               !committed.isChinesePunctuationRecord,
@@ -6296,6 +6319,10 @@ extension KeyboardViewController {
 
     /// Drive the real key handler for one primary code.
     func _testDriveKey(_ primaryCode: Int) { onKey(primaryCode: primaryCode) }
+
+    /// Pick a candidate, or only highlight it, as the strip does.
+    func _testPick(_ candidate: Mapping) { pickCandidateManually(candidate) }
+    func _testHighlight(_ candidate: Mapping) { selectedCandidate = candidate }
 
     /// Drive popup dispatch through the production route.
     func _testFirePopupKey(_ keyDef: KeyDef) { firePopupKey(keyDef) }

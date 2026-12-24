@@ -66,6 +66,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// Activated via XCUIApplication.launchArguments:
     ///   "-LimeUITestKeyboardTheme", "<0-6>"
     ///   "-LimeUITestKeyboardList",  "<im nick, e.g. phonetic>"
+    ///   "-LimeUITestPhoneticType",  "<stored phonetic_keyboard_type>"
+    ///   "-LimeUITestSmartChinese",  "<0|1>"
+    ///   "-LimeUITestImportPhonetic", "<path of a phonetic table zip>" (Debug builds only)
     private func applyUITestKeyboardPrefsIfNeeded() {
         let args = UserDefaults.standard
         guard args.object(forKey: "LimeUITestKeyboardTheme") != nil
@@ -81,11 +84,26 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         // Standard phonetic layout and a clean keyboard_state so the keyboard restores
         // the requested IM rather than a stale index map.
-        shared.set("standard", forKey: "phonetic_keyboard_type")
+        shared.set(args.string(forKey: "LimeUITestPhoneticType") ?? "standard",
+                   forKey: "phonetic_keyboard_type")
+        if args.object(forKey: "LimeUITestSmartChinese") != nil {
+            shared.set(args.bool(forKey: "LimeUITestSmartChinese"), forKey: "smart_chinese_input")
+        }
         shared.set("", forKey: "keyboard_state")
         shared.set(true, forKey: "enable_emoji")
         shared.set(5, forKey: "enable_emoji_position")
         shared.synchronize()
+#if DEBUG
+        if let zip = args.string(forKey: "LimeUITestImportPhonetic") {
+            do {
+                try DBServer.shared.importFromZip(at: URL(fileURLWithPath: zip), tableName: "phonetic")
+                try DBServer.shared.registerIM(imName: "phonetic", tableName: "phonetic",
+                                               label: "注音", keyboardId: "lime_phonetic")
+            } catch {
+                fatalError("UI test table import failed: \(error)")
+            }
+        }
+#endif
     }
 
     // MARK: - UIScene lifecycle

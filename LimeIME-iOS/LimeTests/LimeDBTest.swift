@@ -2617,6 +2617,19 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    func testDualMapKeyNameRequiresMoreThanOnePrecedingKeyForSyllableBoundary() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+
+        db.phoneticKeyboardType = "hsu"
+        XCTAssertEqual(db.keyToKeyName("sf", LIME.DB_TABLE_PHONETIC, true), "ㄙ(ㄈ/ˇ)")
+        XCTAssertEqual(db.keyToKeyName("asf", LIME.DB_TABLE_PHONETIC, true), "(ㄘ/ㄟ)(ㄙ/˙)ㄈ")
+
+        db.phoneticKeyboardType = "eten26"
+        XCTAssertEqual(db.keyToKeyName("df", LIME.DB_TABLE_PHONETIC, true), "ㄉˊ")
+        XCTAssertEqual(db.keyToKeyName("adf", LIME.DB_TABLE_PHONETIC, true), "ㄚ˙ㄈ")
+    }
+
     // MARK: - 24. preProcessingRemappingCode
 
     func testLimeDBPreProcessingRemappingCode() throws {
@@ -2662,6 +2675,540 @@ final class LimeDBTest: XCTestCase {
             let result = db.preProcessingRemappingCode("test")
             XCTAssertEqual(result, "test")
         }
+    }
+
+    func testHsuMultiKeyRemappingUsesFinalMapForTrailingExceptionKey() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+        db.phoneticKeyboardType = "hsu"
+
+        XCTAssertEqual(db.preProcessingRemappingCode("xmf"), "ja3")
+        XCTAssertEqual(db.preProcessingRemappingCode("hnf"), "cs3")
+    }
+
+    func testHsuAlwaysInitialExceptionsApplyOnlyToSingleCharacterInput() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+        db.phoneticKeyboardType = "hsu"
+
+        let cases = [
+            ("a", "h", "hh"), ("e", "u", "hu"), ("s", "n", "h7"),
+            ("d", "2", "h6"), ("f", "z", "h3"), ("j", "5", "h4")
+        ]
+        for (key, singleExpected, trailingExpected) in cases {
+            XCTAssertEqual(db.preProcessingRemappingCode(key), singleExpected)
+            XCTAssertEqual(db.preProcessingRemappingCode("a" + key), trailingExpected)
+        }
+
+        XCTAssertEqual(db.preProcessingRemappingCode("ss"), "n7")
+        XCTAssertEqual(db.preProcessingRemappingCode("asf"), "h7z")
+    }
+
+    func testEten26AlwaysInitialExceptionRemainsSingleCharacterOnly() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+        db.phoneticKeyboardType = "eten26"
+
+        let cases = [
+            ("q", "y", "8y"), ("w", "h", "8h"), ("d", "2", "87"),
+            ("f", "z", "86"), ("j", "b", "83"), ("k", "d", "84")
+        ]
+        for (key, singleExpected, trailingExpected) in cases {
+            XCTAssertEqual(db.preProcessingRemappingCode(key), singleExpected)
+            XCTAssertEqual(db.preProcessingRemappingCode("a" + key), trailingExpected)
+        }
+
+        XCTAssertEqual(db.preProcessingRemappingCode("dd"), "27")
+        XCTAssertEqual(db.preProcessingRemappingCode("adf"), "87z")
+    }
+
+    func testEten26SingleCharacterNonExceptionKeysUseFinalMapping() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+        db.phoneticKeyboardType = "eten26"
+
+        let cases = [
+            ("a", "8"), ("e", "u"), ("x", "j"),
+            ("r", "k"), ("v", "e"), (",", "<"), (".", ">")
+        ]
+        for (key, expected) in cases {
+            XCTAssertEqual(db.preProcessingRemappingCode(key), expected)
+        }
+    }
+
+    func testHsuReportedSequencesReachBundledCanonicalCandidates() throws {
+        let db = try makeLimeDB()
+        try withRawDB { rawDB in
+            try rawDB.execute(sql: """
+                CREATE TABLE phonetic (
+                    _id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code      TEXT,
+                    word      TEXT,
+                    score     INTEGER DEFAULT 0,
+                    basescore INTEGER DEFAULT 0,
+                    code3r    TEXT,
+                    related   TEXT
+                )
+                """)
+        }
+        db.setTableName(LIME.DB_TABLE_PHONETIC)
+        db.phoneticKeyboardType = "hsu"
+        try db.addOrUpdateMappingRecord(code: "j03", word: "晚", tableName: LIME.DB_TABLE_PHONETIC)
+        try db.addOrUpdateMappingRecord(code: "cp3", word: "很", tableName: LIME.DB_TABLE_PHONETIC)
+
+        let evening = try XCTUnwrap(db.getMappingByCode("xmf", softKeyboard: true, getAllRecords: true))
+        let very = try XCTUnwrap(db.getMappingByCode("hnf", softKeyboard: true, getAllRecords: true))
+        XCTAssertTrue(evening.contains { $0.word == "晚" })
+        XCTAssertTrue(very.contains { $0.word == "很" })
+    }
+
+    private func phoneticServer(_ rows: [(String, String, Int, Int)]) throws -> SearchServer {
+        let db = try makeLimeDB()
+        try withRawDB { raw in
+            try raw.execute(sql: """
+                CREATE TABLE phonetic (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,
+                    word TEXT, score INTEGER, basescore INTEGER, related TEXT)
+                """)
+            for (code, word, score, base) in rows {
+                let plain = code.filter { !"3467 ".contains($0) }
+                try raw.execute(sql: "INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES (?,?,?,?,?)",
+                                arguments: [code, plain, word, score, base])
+            }
+        }
+        let ss = SearchServer(db: db)
+        ss.initialCache()
+        ss.setTableName("phonetic")
+        ss.smartChineseInput = true
+        return ss
+    }
+
+    /// The real 注音連打 dictionary, which has thousands of rows for one input. The small fixtures of the
+    /// other tests cannot show what such a list pushes out.
+    private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000,
+                                  table: String = "phonetic") throws -> (LimeDB, SearchServer) {
+        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Database")
+        // Start as a new installation does: with the shipped database, which has the phonetic table and the
+        // related phrases.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        tempURL = copy
+        addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
+        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
+        let db = try makeLimeDB()
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent(name), tableName: table)
+        XCTAssertGreaterThan(db.countRecords(table, nil, nil), rows)
+        XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
+        let ss = SearchServer(db: db)
+        ss.initialCache()
+        ss.setTableName(table)
+        ss.smartChineseInput = false
+        return (db, ss)
+    }
+
+    /// Owner report 2: a complete first syllable keeps its character within reach, whatever follows.
+    func testDictionaryFrontCharacterStaysForEverySyllableShape() throws {
+        // One, two and three keys, with each tone and with none.
+        let syllables = [("56", "植"), ("53", "只"), ("54", "至"), ("y7", "子"), ("5", "之"),
+                         ("su3", "你"), ("j4", "物"), ("cl3", "好"), ("a86", "麻"), ("2k7", "的"), ("wu0", "天"), ("5j", "豬"),
+                         ("su;6", "娘"), ("vu;3", "想"), ("5j;4", "狀"), ("5j/", "中"), ("xu.6", "流")]
+        let (db, ss) = try dictionaryServer()
+        var missing: [String] = []
+        func check(_ word: String, _ input: String, keys: Int) {
+            let rows = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) ?? []
+            guard let index = rows.firstIndex(where: { $0.word == word }) else {
+                missing.append("\(input) has no \(word)"); return
+            }
+            let consumed = ss.getRealCodeLength(mapping: rows[index], composing: input)
+            if consumed != keys { missing.append("\(input) takes \(consumed) keys for \(word)") }
+            // Phrases keep their places, so the front can follow them, but it stays in the first list.
+            if index >= 35 { missing.append("\(input) has \(word) at \(index + 1)") }
+        }
+        for (first, word) in syllables {
+            for (second, _) in syllables {
+                // Without a tone key between them, some pairs are one syllable, such as 5 and j4.
+                let separator = "3467".contains(first.last!) ? "" : " "
+                for count in 1...second.count { check(word, first + separator + second.prefix(count), keys: first.count) }
+            }
+        }
+        // The first syllable has no tone, the second one can have one.
+        for input in ["suc", "sucl", "sucl3", "suc3", "sucl3a83", "suclwu0", "sua86"] { check("你", input, keys: 2) }
+        XCTAssertTrue(missing.isEmpty, "\(missing.count) inputs lost their front character: \(missing)")
+    }
+
+    /// Owner report 1: a phrase takes all keys of its characters with their tones, and no key of the next one.
+    func testDictionaryPhraseTakesExactlyItsTypedKeys() throws {
+        let (db, ss) = try dictionaryServer()
+        let rows = db.getMappingByCode("56j4", softKeyboard: true, getAllRecords: true) ?? []
+        XCTAssertEqual(rows.first { $0.word == "植物" }?.code, "5j", "植物 is not offered for 56j4")
+        var readings: [String: Set<String>] = [:], phrases: [(String, String)] = [("植物", "5j")]
+        try withRawDB { raw in
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) = 1") {
+                readings[row["word"], default: []].insert(row["code"])
+            }
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) = 2 AND _id % 7 = 0") {
+                phrases.append((row["word"], row["code"]))
+            }
+        }
+        var checked = 0
+        var wrong: [String] = []
+        for (word, code) in phrases {
+            let phrase = Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0)
+            for first in readings[String(word.prefix(1))] ?? [] {
+                for second in readings[String(word.suffix(1))] ?? []
+                where (first + second).filter({ !"3467 ".contains($0) }) == code {
+                    checked += 1
+                    for next in ["", "w", "wu0"] {
+                        let input = first + second + next
+                        let consumed = ss.getRealCodeLength(mapping: phrase, composing: input)
+                        if consumed != input.count - next.count { wrong.append("\(word) \(input) takes \(consumed)") }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 2000)
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(checked): \(wrong.prefix(10))")
+    }
+
+    /// Owner decision: typed tones put matching phrases first, then the characters of the first syllable.
+    func testDictionaryTypedTonesDecideTheOrder() throws {
+        let (db, ss) = try dictionaryServer()
+        for (input, expected) in [
+            ("56j4", ["植物", "職務", "植", "職", "直"]),
+            ("56j", ["植物", "職務", "職位", "植", "職"]),
+            ("56j4w", ["植物", "職務", "植", "職", "直"]),
+            // A phrase that matches every key comes first, then the shorter one.
+            ("56j4m06", ["植物園", "植物", "職務", "植", "職"]),
+            ("su3cl3", ["你好", "妳好", "你", "妳", "擬"]),
+            // A tone on the second syllable only.
+            ("sucl3", ["你好", "妳好", "你", "妳"]),
+            // A neutral tone is a way to speak, and the first tone can have a key.
+            ("a8a87", ["媽媽", "媽"]),
+            ("rup wu0", ["今天", "今"]),
+            // 女 has two readings.
+            ("sm3c96", ["女孩"]),
+        ] {
+            for all in [false, true] {
+                let words = (db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []).map(\.word)
+                XCTAssertEqual(Array(words.prefix(expected.count)), expected, input)
+            }
+        }
+        for all in [false, true] {
+            for input in ["56j", "56j4", "56j4w", "56j4m06"] {
+                let rows = db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []
+                let right = try XCTUnwrap(rows.firstIndex { $0.word == "拓" })
+                for (place, row) in rows.enumerated() where ["諸", "豬", "列", "主題", "主體"].contains(row.word) {
+                    XCTAssertGreaterThan(place, right, "\(input) \(row.word)")
+                    XCTAssertFalse(row.isExactMatchToCodeRecord, "\(input) \(row.word)")
+                }
+            }
+        }
+        // They stay reachable, and a pick takes the whole input.
+        let rows = db.getMappingByCode("56j4", softKeyboard: true, getAllRecords: true) ?? []
+        XCTAssertEqual(ss.getRealCodeLength(mapping: try XCTUnwrap(rows.first { $0.word == "豬" }), composing: "56j4"), 4)
+    }
+
+    /// Second review H1: the space that starts a pick keeps the list. As the first tone it still selects its characters.
+    func testDictionarySpaceKeepsTheOrder() throws {
+        let (db, ss) = try dictionaryServer()
+        for input in ["su3", "56", "a8a87", "vu;3", "56j4", "56j4w", "56j4m06", "su3cl3", "sucl3", "sm3c96", "suclwu0"] {
+            for all in [false, true] {
+                let plain = db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []
+                let spaced = db.getMappingByCode(input + " ", softKeyboard: true, getAllRecords: all) ?? []
+                XCTAssertEqual(plain.map(\.word), spaced.map(\.word), input)
+                XCTAssertEqual(plain.map(\.isExactMatchToCodeRecord), spaced.map(\.isExactMatchToCodeRecord), input)
+            }
+        }
+        for (input, expected) in [
+            ("56j4 ", ["植物", "職務", "植", "職", "直"]),
+            ("su3cl3 ", ["你好", "妳好", "你", "妳", "擬"]),
+            // No phrase has the first tone here, so the space only picks.
+            ("sucl ", ["你好", "妳好", "你", "妳", "呢"]),
+            ("su3 ", ["你", "妳"]),
+            ("wu0 ", ["天"]),
+            ("rup wu0 ", ["今天", "今"]),
+        ] {
+            for all in [false, true] {
+                let words = (db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []).map(\.word)
+                XCTAssertEqual(Array(words.prefix(expected.count)), expected, input)
+            }
+        }
+        let firstTone = (db.getMappingByCode("5j ", softKeyboard: true, getAllRecords: false) ?? []).map(\.word)
+        XCTAssertTrue(firstTone.prefix(5).contains("豬"), "\(firstTone)")
+        // A front pick leaves the space with the rest, a phrase takes it or leaves it alone.
+        XCTAssertEqual(ss.getRealCodeLength(mapping: Mapping(id: 1, code: "56", word: "植", score: 0, baseScore: 0), composing: "56j4 "), 2)
+        XCTAssertGreaterThanOrEqual(ss.getRealCodeLength(mapping: Mapping(id: 1, code: "5j", word: "植物", score: 0, baseScore: 0), composing: "56j4 "), 4)
+    }
+
+    /// Third review: a space that is no first tone never changes the list, also when more keys follow.
+    func testDictionarySpaceThatIsNoToneKeepsTheList() throws {
+        let (db, _) = try dictionaryServer()
+        func words(_ input: String, _ all: Bool) -> [String] {
+            (db.getMappingByCode(input, softKeyboard: true, getAllRecords: all) ?? []).map(\.word)
+        }
+        for input in [
+            // A: after a typed tone.
+            "56 j4", "56 j4 ", "su3 cl3", "su3 cl3 ", "56j4 w", "56 j4 w", "sm3 c96",
+            // B: one syllable that has no character with the first tone.
+            "su ", "sm ", "gjo ", "bj ", "aj ",
+            // C and D: an earlier syllable has no tone.
+            "ej/ru ", "15 ", "2g ", "5g ", "1jwj/ ", "sucl ", "sucl w", "sucl wu0", "sucl wu0 ",
+        ] {
+            for all in [false, true] {
+                XCTAssertEqual(words(input.filter { $0 != " " }, all), words(input, all), input)
+            }
+        }
+        for (input, expected) in [
+            ("56 j4", ["植物", "職務", "植", "職", "直"]), ("su3 cl3", ["你好", "妳好", "你", "妳", "擬"]),
+            ("su ", ["你"]), ("sm ", ["女"]), ("ej/ru ", ["攻擊"]), ("15 ", ["標準"]),
+            // The first tone still counts where every earlier syllable has its tone, and between two syllables.
+            ("5 ", ["之"]), ("wu0 ", ["天"]), ("rup wu0 ", ["今天", "今"]), ("5 ul4", ["只要"]),
+        ] {
+            for all in [false, true] { XCTAssertEqual(Array(words(input, all).prefix(expected.count)), expected, input) }
+        }
+        XCTAssertNotEqual(words("rupwu0", false), words("rup wu0 ", false))
+
+        var inputs: [String] = []
+        try withRawDB { raw in
+            inputs = try String.fetchAll(raw, sql: "SELECT DISTINCT code3r FROM phonetic WHERE length(word) = 2"
+                                         + " AND _id % 10 = 0 AND code3r IS NOT NULL")
+        }
+        inputs = inputs.filter { $0.range(of: "^[1qaz2wsxedcrfv5tgbyhn]?[ujm]?[8ik,9ol.0p;/-]?$", options: .regularExpression) == nil }
+        XCTAssertGreaterThan(inputs.count, 1000)
+        let wrong = inputs.filter { words($0, false) != words($0 + " ", false) }
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(inputs.count): \(wrong.prefix(10))")
+    }
+
+    /// The place that a space or Enter picks, 0 for the typed keys.
+    private func highlighted(_ typed: String, _ rows: [Mapping]) -> Int {
+        let keys = Mapping(id: 0, code: typed, word: typed, score: 0, baseScore: 0, recordType: Mapping.RecordType.composingCode)
+        return CandidateSelectionPolicy.defaultHighlightedCandidateIndex([keys] + rows)
+    }
+
+    /// Fourth review: a space that is no first tone keeps the phrase that LIME builds with smart input.
+    func testDictionarySpaceKeepsTheRuntimePhrase() throws {
+        for (name, rows, inputs) in [
+            ("phoneticcomplete.zip", 90_000, [("suclcl", "你好好"), ("ej/ru", "攻擊"), ("rup wu0", "今天"), ("su3cl3wu0", "你好天")]),
+            ("phonetic.zip", 30_000, [("sucl", "你好"), ("eji6cj84", "國華"), ("1j4nj04", "不算"), ("su3cl3", "你好"), ("su3 cl3", "你好")]),
+        ] {
+            let (_, ss) = try dictionaryServer(name, rows: rows)
+            ss.smartChineseInput = true
+            // Searches as the keyboard does, for every key after `typed`. Returns the last list without the typed code.
+            func type(_ input: String, after typed: String) -> [Mapping] {
+                if typed.isEmpty { ss.initialCache() }
+                var list: [Mapping] = []
+                for end in (typed.count + 1)...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+                return Array(list.dropFirst())
+            }
+            var phrases: [(String, Mapping)] = []
+            for (input, phrase) in inputs {
+                var list = type(input, after: "")
+                let plain = list.map(\.word)
+                XCTAssertEqual(plain.first, phrase, input)
+                XCTAssertEqual(highlighted(input, list), 1, "\(input) is highlighted")
+                list = type(input + " ", after: input)
+                XCTAssertEqual(list.map(\.word), plain, "\(input) and a space")
+                XCTAssertEqual(highlighted(input + " ", list), 1, "\(input) and a space is highlighted")
+                XCTAssertEqual(type(input, after: String(input.dropLast())).map(\.word), plain, "\(input) after Backspace")
+                XCTAssertEqual(type(input + " ", after: input).map(\.word), plain, "\(input) after Backspace and a space")
+                let next = type(input + "w", after: input).map(\.word)
+                _ = type(input + " ", after: "")
+                XCTAssertEqual(type(input + " w", after: input + " ").map(\.word), next, "\(input), a space and w")
+                // Fast typing skips the search for the input without the space.
+                _ = type(String(input.dropLast()), after: "")
+                let fast = Array(ss.getMappingByCode(input + " ").dropFirst())
+                XCTAssertEqual(fast.map(\.word), plain, "\(input) and a fast space")
+                XCTAssertEqual(highlighted(input + " ", fast), 1, "\(input) and a fast space is highlighted")
+                if let first = fast.first { phrases.append((input, first)) }
+            }
+            // The phrase takes its keys, and a key after them stays. This can save the phrases, so it comes last.
+            for (input, phrase) in phrases {
+                for (next, rest) in [(" ", ""), (" w", "w")] {
+                    let taken = ss.getRealCodeLength(mapping: phrase, composing: input + next)
+                    XCTAssertEqual((input + next).dropFirst(taken).trimmingCharacters(in: .whitespaces), rest, input)
+                }
+            }
+        }
+    }
+
+    /// The phrases of 注音連打 have score 0 and frequency 0. LIME builds on them, and the listed phrase comes first.
+    func testDictionaryPhraseWithoutScoreStartsAPhrase() throws {
+        let (_, ss) = try dictionaryServer()
+        ss.smartChineseInput = true
+        for (input, phrase) in [("rup wu0", "今天"), ("suclcl", "你好好"), ("su3cl3wu0", "你好天")] {
+            var words: [String] = []
+            ss.initialCache()
+            for end in 1...input.count { words = ss.getMappingByCode(String(input.prefix(end))).map(\.word) }
+            XCTAssertEqual(words.dropFirst().first, phrase, input)
+        }
+    }
+
+    /// A rare character has no score either. The character of the full code comes before a built phrase: 㬈, not 昌月.
+    func testDictionaryCharacterWithoutScoreComesFirst() throws {
+        let (_, ss) = try dictionaryServer("cj.zip", rows: 25_000, table: "cj")
+        ss.smartChineseInput = true
+        var words: [String] = []
+        for end in 1...4 { words = ss.getMappingByCode(String("aabt".prefix(end))).map(\.word) }
+        XCTAssertEqual(words.dropFirst().first, "㬈")
+    }
+
+    /// Fifth review: a space that is a first tone belongs to its own character, also if fast typing skips its search.
+    func testDictionaryFirstToneBuildsTheRuntimePhrase() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        func type(_ input: String, skipTones: Bool = false) -> [Mapping] {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for end in 1...input.count {
+                let typed = String(input.prefix(end))
+                if skipTones, end < input.count, typed.hasSuffix(" ") { continue }
+                list = ss.getMappingByCode(typed)
+            }
+            return Array(list.dropFirst())
+        }
+        var phrases: [(String, Mapping)] = []
+        for (input, phrase) in [("wk4fm ", "特區"), ("u.6j ", "由於"), ("w9 vu84", "台下"), ("rup su06", "今年"), ("rup wu0 ", "今天")] {
+            let slow = type(input)
+            XCTAssertEqual(slow.first?.word, phrase, input)
+            XCTAssertEqual(highlighted(input, slow), 1, "\(input) is highlighted")
+            XCTAssertEqual(type(input, skipTones: true).map(\.word), slow.map(\.word), "\(input) typed fast")
+            if let first = slow.first { phrases.append((input, first)) }
+        }
+        // A forgotten first tone, typed so fast after Backspace that only the last search runs.
+        _ = type("tjg")
+        XCTAssertEqual(ss.getMappingByCode("tj g").dropFirst().first?.word, "出是", "tj g after tjg")
+        XCTAssertEqual(type("wk4fm").first?.word, "特去")
+        _ = ss.getMappingByCode("wk4fm ")
+        XCTAssertEqual(ss.getMappingByCode("wk4fm").dropFirst().first?.word, "特去", "space and Backspace")
+        // This can save the phrases, so it comes last.
+        for (input, phrase) in phrases {
+            XCTAssertEqual(ss.getRealCodeLength(mapping: phrase, composing: input), input.count, input)
+        }
+    }
+
+    /// Owner decision: a phrase that the related table knows comes before a phrase of which it knows only the tail.
+    func testDictionaryKnownPhraseComesBeforeKnownTail() throws {
+        let (_, ss) = try dictionaryServer("phonetic.zip", rows: 30_000)
+        ss.smartChineseInput = true
+        for (input, phrase) in [("ej/ d9 n94", "公開賽"), ("zo c;6mp6", "飛行員"), ("ej/ ej/40 fm06", "公共安全")] {
+            ss.initialCache()
+            var list: [Mapping] = []
+            for end in 1...input.count { list = ss.getMappingByCode(String(input.prefix(end))) }
+            XCTAssertEqual(list.dropFirst().first?.word, phrase, input)
+            XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list), 1, "\(input) is highlighted")
+        }
+    }
+
+    /// Second review H2: a phrase takes every typed key, however many of its keys are still missing.
+    func testDictionaryPhraseTakesEveryPrefixOfItsKeys() throws {
+        let (db, ss) = try dictionaryServer()
+        var readings: [String: Set<String>] = [:], phrases: [(String, String)] = []
+        try withRawDB { raw in
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) = 1 AND code IS NOT NULL") {
+                readings[row["word"], default: []].insert(row["code"])
+            }
+            for row in try Row.fetchAll(raw, sql: "SELECT word, code FROM phonetic WHERE length(word) BETWEEN 2 AND 4"
+                                        + " AND code IS NOT NULL AND (_id % 5 = 0 OR word IN ('體育會','怎麼說','小說家'))") {
+                phrases.append((row["word"], row["code"]))
+            }
+        }
+        func plain(_ keys: String) -> String { keys.filter { !"3467 ".contains($0) } }
+        var checked = 0
+        var wrong: [String] = []
+        for (word, code) in phrases {
+            // Every toned spelling of the phrase that has the keys of its row.
+            var spellings = [""]
+            for character in word {
+                let own = readings[String(character)] ?? []
+                spellings = spellings.flatMap { start in own.map { start + $0 }.filter { code.hasPrefix(plain($0)) } }
+            }
+            let phrase = Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0)
+            for keys in spellings where plain(keys) == code {
+                for typed in 1...keys.count {
+                    checked += 1
+                    let input = String(keys.prefix(typed))
+                    let consumed = ss.getRealCodeLength(mapping: phrase, composing: input)
+                    if consumed != typed { wrong.append("\(word) \(input) takes \(consumed)") }
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 20_000)
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(checked): \(wrong.prefix(10))")
+        for (input, word) in [("wu3m4cj", "體育會"), ("yk3a86m", "怎麼說"), ("vul3m,4e", "小說家")] {
+            let rows = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) ?? []
+            let phrase = try XCTUnwrap(rows.first { $0.word == word }, "\(word) is not offered")
+            XCTAssertEqual(ss.getRealCodeLength(mapping: phrase, composing: input), input.count, input)
+        }
+    }
+
+    /// Second review M1: a picked phrase moves up for every typed spelling of its keys, at every pick.
+    func testDictionaryPickedPhraseMovesUp() throws {
+        let (_, ss) = try dictionaryServer()
+        func words(_ input: String) -> [String] {
+            ss.getMappingByCode(input).filter { !$0.isComposingCodeRecord }.map(\.word)
+        }
+        XCTAssertEqual(words("56j4").first, "植物")
+        XCTAssertEqual(words("56j4 ").first, "植物")
+        for (word, first) in [("職務", "職務"), ("植物", "植物"), ("植物", "植物"), ("職務", "植物"), ("職務", "職務")] {
+            let picked = try XCTUnwrap(ss.getMappingByCode("56j4").first { $0.word == word })
+            ss.learnRelatedPhraseAndUpdateScore(picked)
+            let written = expectation(description: "score of \(word)")
+            ss.postFinishInput { written.fulfill() }
+            wait(for: [written], timeout: 10)
+            for input in ["56j4", "56j4 "] { XCTAssertEqual(words(input).first, first, "\(input) after \(word)") }
+        }
+    }
+
+    /// Without a tone, no phrase moves. A learned phrase comes forward with its score.
+    func testDictionaryTonelessInputAndScoresKeepTheirOrder() throws {
+        let (db, _) = try dictionaryServer()
+        func words(_ input: String) -> [String] {
+            (db.getMappingByCode(input, softKeyboard: true, getAllRecords: true) ?? []).map(\.word)
+        }
+        XCTAssertEqual(words("5j").first, "主")
+        XCTAssertGreaterThan(try XCTUnwrap(words("5j").firstIndex(of: "植物")), 0)
+        XCTAssertEqual(Array(words("sucl").prefix(5)), ["你好", "妳好", "你", "妳", "呢"])
+        // Quick codes with many phrases: three phrases, then characters of the first key.
+        for input in ["5c", "5v", "gx", "yx"] {
+            let rows = (db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) ?? []).map(\.word)
+            XCTAssertLessThanOrEqual(rows.firstIndex { $0.count == 1 } ?? 99, 3, "\(input) \(rows)")
+        }
+        try withRawDB { try $0.execute(sql: "UPDATE phonetic SET score = 5 WHERE word = '職務' AND code = '5j'") }
+        XCTAssertEqual(Array(words("56j4").prefix(4)), ["職務", "植物", "職", "植"])
+    }
+
+    /// The separate search for the front must not slow down typing. The limit is generous for slow machines.
+    func testDictionaryLookupsStayFast() throws {
+        let (db, _) = try dictionaryServer()
+        for input in ["5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j"] {
+            _ = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false)
+            let start = Date()
+            for _ in 0..<5 { _ = db.getMappingByCode(input, softKeyboard: true, getAllRecords: false) }
+            let time = Date().timeIntervalSince(start) / 5
+            print("lookup \(input) \(Int(time * 1_000_000)) us")
+            XCTAssertLessThan(time, 0.1, input)
+        }
+    }
+
+    func testTonedFrontPickKeepsRest() throws {
+        let ss = try phoneticServer([("s","ㄋ",0,0), ("su3","你",0,43541), ("cl3","好",0,41078)])
+        let input = "su3cl3"
+        var rows: [Mapping] = []
+        for i in 1...input.count { rows = ss.getMappingByCode(String(input.prefix(i))) }
+        let picked = try XCTUnwrap(rows.first { $0.word == "你" })
+        XCTAssertEqual(picked.code, "su3")
+        let rest = String(input.dropFirst(ss.getRealCodeLength(mapping: picked, composing: input)))
+        XCTAssertEqual(rest, "cl3")
+        XCTAssertTrue(ss.getMappingByCode(rest).contains { $0.word == "好" })
+    }
+
+    func testLearnedPhraseExtendsHistory() throws {
+        let ss = try phoneticServer([("su3","你",0,43541), ("cl3","好",0,41078),
+                                     ("wu0","天",0,27164), ("sucl","你好",1,0)])
+        let input = "suclwu0"
+        var rows: [Mapping] = []
+        for i in 1...input.count { rows = ss.getMappingByCode(String(input.prefix(i))) }
+        XCTAssertTrue(rows.contains { $0.word == "你好天" && $0.isRuntimeBuiltPhraseRecord },
+                      String(describing: rows.map { $0.word }))
     }
 
     // MARK: - 25. getCodeListStringByWord

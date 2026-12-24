@@ -37,6 +37,9 @@ protocol LimeDBProtocol: AnyObject {
     var learnRelatedWords: Bool { get set }
     var similarCodeCandidatesCap: Int { get set }
     var sortSuggestions: Bool { get set }
+    func preProcessingRemappingCode(_ code: String?) -> String
+    /// The typed keys without the spaces that are no first tone.
+    func searchKeys(_ typed: String) -> String
     var phoneticKeyboardType: String { get set }
 
     // MARK: IM / table management
@@ -53,6 +56,7 @@ protocol LimeDBProtocol: AnyObject {
     func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping]
 
     // MARK: Score / learning
+    func score(id: Int64, tableName: String) throws -> Int?
     func updateScore(id: Int64, score: Int, tableName: String) throws
     func addOrUpdateRelatedPhraseRecord(_ pword: String, _ cword: String?) -> Int
     func addOrUpdateMappingRecord(code: String, word: String, tableName: String) throws
