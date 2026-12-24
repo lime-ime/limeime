@@ -310,11 +310,11 @@ code, word, score, basescore
   | File | Score of the word | Saved `basescore` |
   |---|---:|---:|
   | `at 尒` | 0 | 2 |
-  | `at 你` | 58,000 | 2 |
-  | `m 到` | 37,000 | 37,000 |
-  | `m 一` | 120,000 | 37,000 |
+  | `at 你` | 32,994 | 2 |
+  | `m 到` | 48,145 | 48,145 |
+  | `m 一` | 126,379 | 48,145 |
   | `ph 我們` | 1 | 2 |
-  | `ph 我` | 123,000 | 0 |
+  | `ph 我` | 91,696 | 0 |
 
   The scores of the words are examples. Android `ImportScores.java` and iOS `ImportScores` in `LimeDB.swift` have the same rules, and both test them with the same files (`LimeIME-iOS/LimeTests/Fixtures/import_order*`).
 
