@@ -2025,6 +2025,7 @@ final class LimeDB {
     /// Raises the saved score of a picked word. A sync can have replaced the table since the candidate was read, and then
     /// its row number belongs to another word. So the code and the word decide, and the row number only between equal rows.
     func updateScore(_ candidate: Mapping, tableName: String) throws {
+        if candidate.isRelatedPhraseRecord { return try raisePickedPair(candidate) }
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
         guard !candidate.code.isEmpty, !candidate.word.isEmpty else { return }
         try dbQueue.write { db in
@@ -2034,6 +2035,20 @@ final class LimeDB {
                 """, arguments: [candidate.code, candidate.word, candidate.id])
             guard db.changesCount > 0 else { return }
             try journalHotLearning(db, table: tableName, k1: candidate.code, k2: candidate.word)
+        }
+    }
+
+    /// Android does the same in addScore. If the table has the pair twice, the shown one is the one that comes first.
+    private func raisePickedPair(_ picked: Mapping) throws {
+        guard let pword = picked.pword, !pword.isEmpty, !picked.word.isEmpty else { return }
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE related SET score = COALESCE(score, 0) + 1
+                WHERE _id = (SELECT _id FROM related WHERE pword = ? AND cword = ?
+                             ORDER BY COALESCE(score, 0) DESC, COALESCE(basescore, 0) DESC, _id LIMIT 1)
+                """, arguments: [pword, picked.word])
+            guard db.changesCount > 0 else { return }
+            try journalHotLearning(db, table: "related", k1: pword, k2: picked.word)
         }
     }
 
