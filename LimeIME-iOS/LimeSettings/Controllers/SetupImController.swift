@@ -176,6 +176,17 @@ final class SetupImController: BaseController {
         return result
     }
 
+    // MARK: - After LIME 6.1.38 restored the database of another app
+
+    func foreignRestoreNotice() async -> String? {
+        let server = self.dbServer
+        return await Task.detached(priority: .userInitiated) { server.foreignRestoreNotice() }.value
+    }
+
+    func clearForeignRestoreNotice() {
+        dbServer.clearForeignRestoreNotice()
+    }
+
     // MARK: - Seed related phrases
 
     /// Seeds the related-phrase table from the bundled lime.db if it is currently empty.

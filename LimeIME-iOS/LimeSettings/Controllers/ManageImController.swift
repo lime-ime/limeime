@@ -185,6 +185,12 @@ final class ManageImController: BaseController {
         }.value
     }
 
+    /// Why the list is empty, if the database cannot be opened.
+    func openProblem() async -> String? {
+        let server = self.dbServer
+        return await Task.detached(priority: .userInitiated) { server.openProblem() }.value
+    }
+
     // MARK: - Toggle IM enabled
 
     func setIMEnabled(imName: String, enabled: Bool) async {
