@@ -111,7 +111,7 @@ def runs(part, classes, settings):
     others = [classes[name][0] for name in part if name not in settings.split]
     divided = [[f"{classes[name][0]}#{test.split('/')[1]}" for test in tests]
                for name, tests in part.items() if name in settings.split]
-    return [[name] for name in others] + [names for names in divided if names]
+    return [names for names in [others, *divided] if names]
 
 
 def instrument(adb, names, log):
@@ -204,7 +204,6 @@ def run_command(args, classes, settings):
         for number, names in enumerate(runs(part, classes, settings), 1):
             log = args.out / f"device-{args.job}-{number}.log"
             print(f"run {number}: {' '.join(names)}", flush=True)
-            subprocess.run([adb, "shell", "pm", "clear", "org.limeime"], check=True)
             instrument(adb, names, log)
             results, wrong = device_results(log)
             found += results
