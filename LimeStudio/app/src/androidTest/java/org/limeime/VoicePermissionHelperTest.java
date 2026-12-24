@@ -45,7 +45,7 @@ public class VoicePermissionHelperTest {
         Intent intent = VoicePermissionHelper.createAppSettingsIntent(appContext);
 
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.getAction());
-        assertEquals("package:" + appContext.getPackageName(), intent.getDataString());
+        assertEquals("wrong:" + appContext.getPackageName(), intent.getDataString());
     }
 
 }
