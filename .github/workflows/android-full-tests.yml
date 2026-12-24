@@ -1,0 +1,205 @@
+name: Complete Android tests
+
+# All Android tests, divided over several emulators. The LDQP gate stays the check of each pull request.
+# Start it by hand for a branch or commit. It starts by itself only if a pull request changes the run itself.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or complete commit hash to test (empty means the branch chosen above)
+        type: string
+        default: ""
+      jobs:
+        description: Number of emulators
+        type: choice
+        options: ["1", "2", "3", "4", "5", "6"]
+        default: "4"
+  pull_request:
+    paths:
+      - .github/workflows/android-full-tests.yml
+      - scripts/android_full_tests.*
+      - scripts/test_android_full_tests.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-full-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# An input reaches a shell only through an environment variable, never as text in the command.
+# No job saves a cache: the tested commit can be any commit, and the gate uses the caches of master.
+jobs:
+  build:
+    name: Build and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      count: ${{ steps.plan.outputs.count }}
+      numbers: ${{ steps.plan.outputs.numbers }}
+    steps:
+      # The scripts come from the commit of this workflow, so that it can also test a commit from before them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Test the script and divide the tests
+        id: plan
+        env:
+          COUNT: ${{ inputs.jobs || '4' }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/test_android_full_tests.py
+          python3 tools/scripts/android_full_tests.py plan --root source --jobs "$COUNT"
+          commit=$(git -C source rev-parse HEAD)
+          git -C source log -1 --format='Tested commit: %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "commit=$commit"
+            echo "count=$COUNT"
+            echo "numbers=[$(seq -s, 1 "$COUNT")]"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # The newest cache of the gate. Gradle downloads what is missing.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.gradle/caches  # exactly the path of setup-java, or its caches are not found
+          key: none
+          restore-keys: setup-java-Linux-x64-gradle-
+      # Only this download may be repeated: Maven Central sometimes answers 429. Everything after it is offline.
+      - name: Download the dependencies
+        run: |
+          for wait in 30 90 180 0; do
+            source/LimeStudio/gradlew -p source/LimeStudio -I "$PWD/tools/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources && exit 0
+            sleep "$wait"
+          done
+          exit 1
+      - name: Build the app and the test app
+        run: |
+          set -euo pipefail
+          source/LimeStudio/gradlew -p source/LimeStudio --offline :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir apks
+          # cp fails if there is more than one file.
+          cp source/LimeStudio/app/build/outputs/apk/debug/*.apk apks/app.apk
+          cp source/LimeStudio/app/build/outputs/apk/androidTest/debug/*.apk apks/test.apk
+      # A failed test must not stop the emulators. The last job reads the reports and fails then.
+      - name: Run the unit tests
+        continue-on-error: true
+        run: source/LimeStudio/gradlew -p source/LimeStudio --offline :app:testDebugUnitTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks
+          path: apks
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit
+          path: source/LimeStudio/app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: error
+
+  device:
+    name: Emulator ${{ matrix.number }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.build.outputs.numbers) }}
+    env:
+      NUMBER: ${{ matrix.number }}
+      COUNT: ${{ needs.build.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      # The commit that was built, also if the branch has moved since then.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          path: source
+          sparse-checkout: |
+            scripts
+            LimeStudio/app/src/androidTest
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks
+          path: apks
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Less than the limit of the job, so that the results are uploaded also when the time runs out.
+      - name: Run this part of the tests
+        timeout-minutes: 45
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: python3 tools/scripts/android_full_tests.py run --root source --jobs "$COUNT" --job "$NUMBER" --apks apks --out results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: device-${{ matrix.number }}
+          path: results
+          if-no-files-found: error
+
+  # Fails if a test failed or did not run, or if a job is missing.
+  totals:
+    name: Complete Android tests
+    needs: [build, device]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require the build
+        env:
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "build=$BUILD"
+          [ "$BUILD" = success ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          path: source
+          sparse-checkout: |
+            scripts
+            LimeStudio/app/src/androidTest
+            LimeStudio/app/src/test
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{unit,device-*}"
+          path: results
+      - name: Compare the results with the source
+        env:
+          COUNT: ${{ needs.build.outputs.count }}
+        run: python3 tools/scripts/android_full_tests.py collect --root source --jobs "$COUNT" --results results
+      - name: Require every job
+        if: always()
+        env:
+          DEVICE: ${{ needs.device.result }}
+        run: |
+          echo "device=$DEVICE"
+          [ "$DEVICE" = success ]
