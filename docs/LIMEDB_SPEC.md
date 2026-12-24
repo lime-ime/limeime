@@ -156,6 +156,8 @@ If the user keeps the learned words, they are part of the same transaction: word
 method that was removed with "刪除時備份已學習記錄". A saved copy is deleted only after its words are back in the table. If
 there is already a saved copy, both are joined.
 
+The folder in a file name inside the archive is ignored.
+
 For a related-phrase import:
 
 1. Unzip the `.limedb`.

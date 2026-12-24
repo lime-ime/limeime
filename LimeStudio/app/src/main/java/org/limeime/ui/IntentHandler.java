@@ -7,6 +7,7 @@ import android.util.Log;
 import android.widget.Toast;
 
 import org.limeime.R;
+import org.limeime.global.LIMEUtilities;
 import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.dialog.ImportDialog;
 
@@ -115,7 +116,8 @@ public class IntentHandler {
         if (fileName == null) {
             fileName = uri.getLastPathSegment();
         }
-        if (fileName == null) {
+        fileName = LIMEUtilities.plainFileName(fileName);
+        if (fileName.isEmpty()) {
             String errorMessage = activity.getResources().getString(R.string.error_no_file_name);
             Log.e(TAG, errorMessage);
             showToast(errorMessage);
