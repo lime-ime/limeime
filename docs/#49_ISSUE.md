@@ -160,3 +160,23 @@ if sharedDefaults?.bool(forKey: "needsKeyboardCacheReset") == true {
 ```
 
 When the user edits a record in the app and then taps a text field (bringing up the keyboard), `viewWillAppear` → `initOnStartInput` fires, the flag is found, the cache is cleared, and the first keystroke re-queries the updated DB.
+
+---
+
+## 6.1.38: the order still did not change at once for input with tones and for learned phrases
+
+The repair was merged with pull request #276. It is not in a release yet.
+
+**What the user sees.** With 注音連打, a phrase that LIME has just learned does not appear, and a picked phrase does not move up, when the keys have tones (`su3cl3`). After the keyboard starts again, both are right. For input without tones the repair of #49 works.
+
+**Root cause.** The cache of `SearchServer` keeps one list for each typed spelling. To refresh a word, LIME needs the other spellings of the same code. iOS never filled that map (`coderemap` was only read and emptied). Android filled its map (`coderemapcache`) under a key that the refresh did not ask for. So only the list of the code without tones was refreshed.
+
+**Fix.** A learned phrase and a pick now refresh every cached list of the table that can show the word. A search that was already running does not put the old list back (dc8ce94b, ee8523d8).
+
+**Why no regression test found it.** At 6.1.38, no unit, instrumentation or keyboard test of either platform ran on GitHub for pull requests. The Android tests of the refresh (for example `test_3_3_5_2_updateScoreCache_exact_match_reordering`) put made-up words with one spelling into the cache by hand, so the map was not needed. On iOS 17 of the 19 tests of `updateScoreCache` are empty (`XCTAssertTrue(true)`). No test typed a phrase with tones, picked it and typed it again in the same process.
+
+**Regression tests now.** Android `learnedPhraseAppearsWithoutRestart`, `learnedPhraseReplacesEveryTypedSpelling`, `pickRefreshesEveryTypedSpelling`, `slowSearchDoesNotRestoreOldRows`. iOS `testLearnedPhraseAppearsWithoutRestart`, `testLDLearnedPhraseReplacesEveryTypedSpelling`, `testDictionaryPickedPhraseMovesUp`, `testLDSlowSearchDoesNotRestoreOldRows`. They are in the list of the LDQP gate.
+
+**Confirmed.** The Android tests passed on GitHub. The iOS tests passed on a local simulator. The iOS tests of the slow search and of the picked phrase failed on earlier states of the branch.
+
+**Still needs a test.** The iOS tests on GitHub and both platforms on real phones. The new iOS tests did not run on 6.1.38 itself; there the cause is read in the code. The score that is changed in the table editor (the second part of #49) was not tested again.
