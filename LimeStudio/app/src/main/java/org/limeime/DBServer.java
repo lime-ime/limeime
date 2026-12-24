@@ -28,7 +28,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Build;
 import android.os.RemoteException;
 import android.util.Log;
 
@@ -41,11 +40,13 @@ import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.global.LIMEProgressListener;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.LimeFileException;
 import org.limeime.ui.LIMESettings;
 import net.lingala.zip4j.model.FileHeader;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -58,8 +59,11 @@ import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import java.util.zip.DataFormatException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -69,6 +73,9 @@ import java.util.zip.ZipOutputStream;
 public class  DBServer {
 	private static final boolean DEBUG = false;
 	private static final String TAG = "DBServer";
+	/** In the cache, for files that the user chose or another app sent */
+	public static final String IMPORT_FOLDER = "imports";
+	private static final String UNZIP_FOLDER = "limehd";
 	
 	// Singleton instance
 	@SuppressLint("StaticFieldLeak")
@@ -83,6 +90,7 @@ public class  DBServer {
 	
 	protected LimeDB datasource = null;  // LIMEDB for shared LIMEDB between DBServer instances
 	protected LIMEPreferenceManager mLIMEPref;
+	private final Object unzipLock = new Object();
 	private String loadingTablename = "";  //Jeremy '12,6,2 change all variable to static for all instances to share these variables
 
 	/**
@@ -116,6 +124,7 @@ public class  DBServer {
 		if (instance == null) {
 			synchronized (DBServer.class) {
 				if (instance == null) {
+					deleteOldTemporaryFiles(context.getApplicationContext());
 					instance = new DBServer(context);
 				}
 			}
@@ -126,6 +135,59 @@ public class  DBServer {
 	/** Starts the work on an existing database that can wait. It writes, so only the LIME app calls it, not the keyboard. */
 	public void prepareDatabaseInBackground() {
 		new Thread(() -> datasource.createMissingCodeIndexes(), "lime-indexes").start();
+	}
+
+	/**
+	 * Deletes copies that a restore, a backup or an import could not delete, because LIME was stopped. They
+	 * can be as big as the database. Only files with the names that LIME gives them.
+	 */
+	static void deleteOldTemporaryFiles(Context context) {
+		String live = context.getDatabasePath(LIME.DATABASE_NAME).getPath();
+		for (String copy : new String[]{live + ".restore_tmp", live + ".default_tmp"}) {
+			for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) deleteFile(new File(copy + suffix));
+		}
+		File data = ContextCompat.getDataDir(context);
+		if (data != null) {
+			deleteFile(new File(data, LIME.SHARED_PREFS_BACKUP_NAME));
+			deleteFile(new File(data, PreferenceBackupAdapter.MANIFEST_PATH));
+		}
+		File cache = context.getCacheDir();
+		deleteFile(new File(cache, LIME.DATABASE_BACKUP_NAME));
+		deleteFile(new File(cache, LIME.DATABASE_NAME)); // the default related words
+		deleteFilesIn(new File(cache, UNZIP_FOLDER));
+		deleteFilesIn(new File(cache, IMPORT_FOLDER));
+		File[] files = cache.listFiles();
+		if (files == null) return;
+		for (File file : files) {
+			// Downloaded tables, and the default database that is read for its related words.
+			if (file.getName().matches("temp-?\\d+zip|default-?\\d+\\.db(-journal|-wal|-shm)?")) deleteFile(file);
+		}
+	}
+
+	private static void deleteFilesIn(File folder) {
+		File[] files = folder.listFiles();
+		if (files != null) for (File file : files) deleteFile(file);
+	}
+
+	private static void deleteFile(File file) {
+		if (file.isFile() && !file.delete()) Log.w(TAG, "Failed to delete " + file);
+	}
+
+	/** Deletes a file that was copied into the folder for imports. Other files stay. */
+	public void deleteImportedCopy(File file) {
+		if (file != null && new File(appContext.getCacheDir(), IMPORT_FOLDER).equals(file.getParentFile())) {
+			deleteFile(file);
+		}
+	}
+
+	/** See {@link LimeDB#damageNoticeText(Context)} */
+	public static int damageNoticeText(Context context) {
+		return LimeDB.damageNoticeText(context);
+	}
+
+	/** See {@link LimeDB#clearDamageNotice(Context)} */
+	public static void clearDamageNotice(Context context) {
+		LimeDB.clearDamageNotice(context);
 	}
 
 	/**
@@ -183,6 +245,15 @@ public class  DBServer {
 	 * @param progressListener Optional progress listener for import updates (can be null)
 	 */
 	public void importTxtTable(File sourcefile, String tablename, LIMEProgressListener progressListener) {
+		importTxtTable(sourcefile, tablename, false, progressListener);
+	}
+
+	/**
+	 * Like {@link #importTxtTable(File, String, LIMEProgressListener)}.
+	 *
+	 * @param keepLearned See {@link LimeDB#importTable(File, String, boolean)}
+	 */
+	public void importTxtTable(File sourcefile, String tablename, boolean keepLearned, LIMEProgressListener progressListener) {
 		if (DEBUG)
 			Log.i(TAG, "importTxtTable() on " + loadingTablename);
 
@@ -194,7 +265,7 @@ public class  DBServer {
 		datasource.setFilename(sourcefile);
 
 		//showNotificationMessage(ctx.getText(R.string.lime_setting_notification_loading) + "");
-		datasource.importTxtTable(tablename, progressListener);
+		datasource.importTxtTable(tablename, keepLearned, progressListener);
 		//datasource.close();
 
 		// Reset for SearchSrv
@@ -301,10 +372,8 @@ public class  DBServer {
 	}
 
 	/**
-	 * Imports a related database file into the related table.
-	 *
-	 * <p>This method acts as a convenience wrapper for {@link LimeDB#importDbRelated(File)}
-	 * to import related phrase data from a source database file.
+	 * Imports the default related words. See {@link LimeDB#importDbRelated(File)}. For a file of the user,
+	 * use {@link #importZippedDbRelated(File)}.
 	 *
 	 * @param sourcedb The source database file to import
 	 */
@@ -317,55 +386,35 @@ public class  DBServer {
 	 * 
 	 * <p>This method unzips the compressed database file and then imports it into
 	 * the related table. It handles the file operations (unzip) and delegates the
-	 * actual database import to {@link LimeDB#importDbRelated(File)}.
+	 * actual database import to {@link LimeDB#importDb(File, List, boolean, boolean)}.
 	 * 
 	 * <p>This method:
 	 * <ul>
 	 *   <li>Unzips the compressed file to a temporary directory</li>
-	 *   <li>Imports the first database file found from the zip</li>
+	 *   <li>Imports the only file in the zip</li>
 	 *   <li>Resets the SearchServer cache after import</li>
 	 * </ul>
 	 * 
 	 * @param compressedSourceDB The compressed database file (.limedb) to import
+	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDbRelated(File compressedSourceDB) {
-		List<String> unzipFilePaths;
-		try {
-			File unzipTargetDir = new File(appContext.getCacheDir(), "limehd");
-			unzipFilePaths = LIMEUtilities.unzip(compressedSourceDB.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
-		} catch (Exception e) {
-			Log.e(TAG, "Error unzipping compressed related database", e);
-			return;
-		}
-		if (unzipFilePaths.size() == 1) {
-			importDbRelated(new File(unzipFilePaths.get(0)));
-			org.limeime.SearchServer.resetCache(true);
-		} else {
-			Log.e(TAG, "importZippedDbRelated(): Expected 1 file in zip, found " + unzipFilePaths.size());
-		}
+		withUnzippedFile(compressedSourceDB, file -> datasource.importDb(file, null, true, true));
 	}
 
 	/**
 	 * Imports a database file into the specified IM table.
 	 * 
 	 * <p>This method imports a database file into the specified input method table.
-	 * It delegates to {@link LimeDB#importDb(File, List, boolean, boolean)} to perform
-	 * the actual import operation with overwrite enabled.
-	 * 
-	 * <p>This method:
-	 * <ul>
-	 *   <li>Creates a list containing the specified IM type</li>
-	 *   <li>Delegates to LimeDB.importDb() with overwriteExisting=true</li>
-	 * </ul>
+	 * It delegates to {@link LimeDB#importTable(File, String, boolean)} to perform
+	 * the actual import operation.
 	 * 
 	 * @param sourceDbFile The source database file to import
 	 * @param tableName The IM type (table name) to import data into
 	 */
 	public void importDb(File sourceDbFile, String tableName) {
-        List<String> tableNames = new ArrayList<>();
-        tableNames.add(tableName);
-        datasource.importDb(sourceDbFile, tableNames, false, true);
-    }
+		datasource.importTable(sourceDbFile, tableName, false);
+	}
 
 	/**
 	 * Imports a compressed database file (.limedb) into the specified IM table.
@@ -377,30 +426,54 @@ public class  DBServer {
 	 * <p>This method:
 	 * <ul>
 	 *   <li>Unzips the compressed file to a temporary directory</li>
-	 *   <li>Imports the first database file found from the zip into the specified table</li>
+	 *   <li>Imports the only file in the zip into the specified table</li>
 	 *   <li>Resets the SearchServer cache after import</li>
 	 * </ul>
 	 * 
 	 * @param sourceDbFile The compressed database file (.limedb) to import
 	 * @param tableName The IM type (table name) to import data into
+	 * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
 	 */
 	public void importZippedDb(File sourceDbFile, String tableName) {
-		List<String> unzipFilePaths;
+		importZippedDb(sourceDbFile, tableName, false);
+	}
+
+	/**
+	 * Like {@link #importZippedDb(File, String)}.
+	 *
+	 * @param keepLearned See {@link LimeDB#importTable(File, String, boolean)}
+	 */
+	public void importZippedDb(File sourceDbFile, String tableName, boolean keepLearned) {
+		withUnzippedFile(sourceDbFile, file -> datasource.importTable(file, tableName, keepLearned));
+	}
+
+	private interface FileImport {
+		void run(File file);
+	}
+
+	/** One at a time, because all imports use the same folder. */
+	private void withUnzippedFile(File zip, FileImport fileImport) {
+		synchronized (unzipLock) {
+			File folder = new File(appContext.getCacheDir(), UNZIP_FOLDER);
+			try {
+				fileImport.run(unzipSingleFile(zip, folder));
+			} finally {
+				deleteFilesIn(folder);
+			}
+		}
+	}
+
+	private File unzipSingleFile(File zip, File unzipTargetDir) {
+		List<String> files;
 		try {
-			File unzipTargetDir = new File(appContext.getCacheDir(), "limehd");
-			unzipFilePaths = LIMEUtilities.unzip(sourceDbFile.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
+			files = LIMEUtilities.unzip(zip.getAbsolutePath(), unzipTargetDir.getAbsolutePath(), true);
 		} catch (Exception e) {
-			Log.e(TAG, "Error unzipping compressed database", e);
-			return;
+			throw new LimeFileException(R.string.error_import_db, "the ZIP is damaged", e);
 		}
-		if (unzipFilePaths.size() == 1) {
-			List<String> tableNames = new ArrayList<>();
-			tableNames.add(tableName);
-			datasource.importDb(new File(unzipFilePaths.get(0)), tableNames, false, true);
-			org.limeime.SearchServer.resetCache(true);
-		} else {
-			Log.e(TAG, "importZippedDb(): Expected 1 file in zip, found " + unzipFilePaths.size());
+		if (files.size() != 1) {
+			throw new LimeFileException(R.string.error_import_db, "expected 1 file in the ZIP, found " + files.size());
 		}
+		return new File(files.get(0));
 	}
 
 
@@ -517,50 +590,29 @@ public class  DBServer {
             Log.i(TAG, "restoreDatabase(Uri) Starting....");
 
         File tempZip = new File(appContext.getCacheDir(), LIME.DATABASE_BACKUP_NAME);
-        if(tempZip.exists() && tempZip.delete()) Log.w(TAG, "Failed to delete shared preferences backup file after restore");
-
-        InputStream inputStream = null;
-        FileOutputStream outputStream = null;
         try {
-            inputStream = appContext.getContentResolver().openInputStream(uri);
-            if (inputStream == null) {
+            copyBackup(uri, tempZip);
+            restoreDatabase(tempZip.getAbsolutePath());
+        } finally {
+            if (tempZip.exists() && !tempZip.delete()) Log.w(TAG, "Failed to delete the copy of the backup");
+        }
+    }
+
+    private void copyBackup(Uri uri, File target) throws IOException {
+        try (InputStream input = appContext.getContentResolver().openInputStream(uri)) {
+            if (input == null) {
                 throw new FileNotFoundException("Could not open input stream for URI: " + uri);
             }
-            outputStream = new FileOutputStream(tempZip);
-
-            byte[] buffer = new byte[LIME.BUFFER_SIZE_4KB];
-            int bytesRead;
-            while ((bytesRead = inputStream.read(buffer)) != -1) {
-                outputStream.write(buffer, 0, bytesRead);
-            }
-            outputStream.flush();
-            outputStream.close();
-            outputStream = null;
-
+            copyToFile(input, target);
             // Reject zero-byte copies — Android Uri import can silently produce empty files
-            if (tempZip.length() == 0) {
-                throw new IOException("Restore failed: copied backup archive is empty (0 bytes)");
+            if (target.length() == 0) {
+                throw new IOException("copied backup archive is empty (0 bytes)");
             }
-
-            Log.i(TAG, "restoreDatabase(Uri) temp file created: " + tempZip.getAbsolutePath());
-            restoreDatabase(tempZip.getAbsolutePath());
-
-        } catch (IOException e) {
-            Log.e(TAG, "Error restoring database", e);
-            showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-            throw e;
-        } catch (Exception e) {
-            Log.e(TAG, "Error restoring database", e);
-            showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-            throw new IOException("Restore failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
-        } finally {
-            try {
-                if (inputStream != null) inputStream.close();
-                if (outputStream != null) outputStream.close();
-            } catch (IOException e) {
-                Log.e(TAG, "Error closing streams during restore", e);
-            }
-            if (tempZip.exists() && tempZip.delete())Log.w(TAG, "Failed to delete shared preferences backup file after restore");
+        } catch (IOException | RuntimeException e) {
+            Log.e(TAG, "Error copying the backup", e);
+            String message = appContext.getString(R.string.error_file_copy);
+            showNotificationMessage(message);
+            throw new IOException(message, e);
         }
     }
 
@@ -573,39 +625,26 @@ public class  DBServer {
 			throw new FileNotFoundException("Restore source file not found: " + srcFilePath);
 		}
 
-		// Validate the archive contains a lime.db entry before touching the live database.
-		// Prevents wiping the running DB when the user picks an unrelated/corrupted zip.
-		if (!zipContainsLimeDbEntry(check)) {
-			showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-			throw new IOException("Restore failed: backup archive does not contain a lime.db entry");
-		}
-
-		datasource.holdDBConnection(); //Jeremy '15,5,23
-		closeDatabase();
 		//restore shared preference
 		File sharedPref = new File(dataDir, LIME.SHARED_PREFS_BACKUP_NAME);
 		File preferenceManifest = new File(dataDir, PreferenceBackupAdapter.MANIFEST_PATH);
 
+		// Everything that can fail happens with a copy beside the live database.
+		File copy = new File(ctx.getDatabasePath(LIME.DATABASE_NAME).getPath() + ".restore_tmp");
 		boolean restoreSucceeded = false;
-		IOException restoreError = null;
 		try {
-			restoreFullBackupEntries(check, sharedPref, preferenceManifest);
-			if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) {
-				LimeDB.sanitizeRestoredEmojiFts(ctx.getDatabasePath(LIME.DATABASE_NAME));
-			}
+			deleteRestoreFiles(copy, sharedPref, preferenceManifest);
+			restoreFullBackupEntries(check, copy, sharedPref, preferenceManifest);
+			datasource.restoreFrom(copy);
 			restoreSucceeded = true;
 		} catch (Exception e) {
-			Log.e(TAG, "Error extracting restore file", e);
-			showNotificationMessage(appContext.getText(R.string.l3_initial_restore_error) + "");
-			restoreError = new IOException("Restore failed: unable to extract backup archive", e);
-		}
-
-		datasource.unHoldDBConnection(); //Jeremy '15,5,23
-		datasource.openDBConnection(true);
-		datasource.ensureCurrentDatabase();
-
-		if (!restoreSucceeded) {
-			throw restoreError;
+			Log.e(TAG, "Error restoring the database, the old one stays", e);
+			int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId
+					: isDamagedZip(e) ? R.string.error_restore_file : R.string.error_restore_failed;
+			showNotificationMessage(appContext.getString(message));
+			throw new IOException(appContext.getString(message), e);
+		} finally {
+			if (!restoreSucceeded) deleteRestoreFiles(copy, sharedPref, preferenceManifest);
 		}
 
 		showNotificationMessage(appContext.getText(R.string.l3_initial_restore_end) + "");
@@ -625,9 +664,22 @@ public class  DBServer {
 		datasource.ensureCurrentDatabase();
 	}
 
-	private void restoreFullBackupEntries(File zipFile, File sharedPref, File preferenceManifest) throws IOException {
-		File databaseFile = ctx.getDatabasePath(LIME.DATABASE_NAME);
-		File journalFile = ctx.getDatabasePath(LIME.DATABASE_JOURNAL);
+	/** Errors of reading the ZIP. A failed write, for example on a full disk, is a plain IOException. */
+	private static boolean isDamagedZip(Exception e) {
+		return e instanceof net.lingala.zip4j.exception.ZipException || e instanceof EOFException
+				|| e.getCause() instanceof DataFormatException;
+	}
+
+	private void deleteRestoreFiles(File copy, File sharedPref, File preferenceManifest) {
+		for (File file : new File[]{copy, new File(copy.getPath() + "-journal"), new File(copy.getPath() + "-wal"),
+				new File(copy.getPath() + "-shm"), sharedPref, preferenceManifest}) {
+			if (file.exists() && !file.delete()) Log.w(TAG, "Failed to delete " + file);
+		}
+	}
+
+	private void restoreFullBackupEntries(File zipFile, File databaseFile, File sharedPref, File preferenceManifest) throws IOException {
+		// SQLite finds the journal of an old backup only under this name.
+		File journalFile = new File(databaseFile.getPath() + "-journal");
 		boolean restoredDatabase = false;
 
 		try (net.lingala.zip4j.ZipFile zip4jFile = new net.lingala.zip4j.ZipFile(zipFile)) {
@@ -655,13 +707,13 @@ public class  DBServer {
 					continue;
 				}
 				try (InputStream input = zip4jFile.getInputStream(fileHeader)) {
-					copyZipEntryToFile(input, target);
+					copyToFile(input, target);
 				}
 			}
 		}
 
 		if (!restoredDatabase) {
-			throw new IOException("Restore failed: backup archive does not contain a restorable lime.db entry");
+			throw new LimeFileException(R.string.error_restore_file, "no lime.db in the archive");
 		}
 	}
 
@@ -680,7 +732,7 @@ public class  DBServer {
 		return slash >= 0 ? path.substring(slash + 1) : path;
 	}
 
-	private void copyZipEntryToFile(InputStream input, File target) throws IOException {
+	private void copyToFile(InputStream input, File target) throws IOException {
 		File parent = target.getParentFile();
 		if (parent != null && !parent.exists() && !parent.mkdirs()) {
 			throw new IOException("Failed to create restore target directory: " + parent.getAbsolutePath());
@@ -693,18 +745,6 @@ public class  DBServer {
 				output.write(buffer, 0, read);
 			}
 		}
-	}
-
-	private boolean zipContainsLimeDbEntry(File zipFile) throws IOException {
-		try (net.lingala.zip4j.ZipFile zip4jFile = new net.lingala.zip4j.ZipFile(zipFile)) {
-			for (FileHeader fileHeader : zip4jFile.getFileHeaders()) {
-				String name = fileHeader.getFileName();
-				if (name != null && !fileHeader.isDirectory() && normalizeBackupEntryName(name).endsWith("lime.db")) {
-					return true;
-				}
-			}
-		}
-		return false;
 	}
 
     private void backupPreferenceCompatibilityManifest(File manifestFile) {
@@ -766,9 +806,14 @@ public class  DBServer {
 	{
         try (ObjectInputStream inputStream = new LegacyPreferenceObjectInputStream(new FileInputStream(sharePrefs))) {
             try {
-                SharedPreferences.Editor prefEdit = appContext.getSharedPreferences(appContext.getPackageName() + "_preferences", Context.MODE_PRIVATE).edit();
+                SharedPreferences present = appContext.getSharedPreferences(appContext.getPackageName() + "_preferences", Context.MODE_PRIVATE);
+                SharedPreferences.Editor prefEdit = present.edit();
                 prefEdit.clear();
                 Map<String, ?> entries = (Map<String, ?>) inputStream.readObject();
+                // An old backup may lack them. Then the present ones stay.
+                for (String key : new String[]{"keyboard_list", "keyboard_state"}) {
+                    if (!entries.containsKey(key) && present.contains(key)) prefEdit.putString(key, present.getString(key, null));
+                }
                 for (Map.Entry<String, ?> entry : entries.entrySet()) {
                     Object v = entry.getValue();
                     String key = entry.getKey();
@@ -989,46 +1034,8 @@ public class  DBServer {
 			return null;
 		}
 
-		try {
-			File cacheDir = appContext.getExternalCacheDir();
-			if (cacheDir == null) {
-				cacheDir = appContext.getCacheDir();
-			}
-
-			File dbFile = new File(cacheDir, tableName + LIME.DATABASE_EXT);
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting existing file");
-			}
-
-			if (targetDbFile.exists() && !targetDbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting existing zip file");
-			}
-
-			if (progressCallback != null) {
-				progressCallback.run();
-			}
-
-			// Copy blank database template from raw resources
-			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(org.limeime.R.raw.blank), dbFile);
-
-			// Prepare backup using LimeDB
-			List<String> tableNames = new ArrayList<>();
-			tableNames.add(tableName);
-			datasource.prepareBackup(dbFile, tableNames, false);
-
-			// Zip the database file
-			LIMEUtilities.zip(targetDbFile.getAbsolutePath(), dbFile.getAbsolutePath(), true);
-
-			// Clean up unzipped file
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDb(): Error deleting temp file");
-			}
-
-			return targetDbFile;
-		} catch (Exception e) {
-			Log.e(TAG, "exportZippedDb(): Error exporting database", e);
-			return null;
-		}
+		return exportZipped(tableName, org.limeime.R.raw.blank, targetDbFile, progressCallback,
+				file -> datasource.prepareBackup(file, Collections.singletonList(tableName), false));
 	}
 
 	/**
@@ -1055,43 +1062,38 @@ public class  DBServer {
 			return null;
 		}
 
+		return exportZipped(LIME.DB_TABLE_RELATED, org.limeime.R.raw.blankrelated, targetFile, progressCallback,
+				file -> datasource.prepareBackup(file, null, true));
+	}
+
+	/** @return null if the export is not complete or has no rows. Then no file stays. */
+	private File exportZipped(String table, int template, File target, Runnable progressCallback, Predicate<File> copyRows) {
+		File cacheDir = appContext.getExternalCacheDir();
+		File dbFile = new File(cacheDir != null ? cacheDir : appContext.getCacheDir(), table + LIME.DATABASE_EXT);
+		boolean complete = false;
 		try {
-			File cacheDir = appContext.getExternalCacheDir();
-			if (cacheDir == null) {
-				cacheDir = appContext.getCacheDir();
-			}
-
-			File dbFile = new File(cacheDir, LIME.DB_TABLE_RELATED + LIME.DATABASE_EXT);
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting existing file");
-			}
-
-			if (targetFile.exists() && !targetFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting existing zip file");
-			}
-
+			delete(dbFile);
+			delete(target);
 			if (progressCallback != null) {
 				progressCallback.run();
 			}
-
-			// Copy blank database template from raw resources
-			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(org.limeime.R.raw.blankrelated), dbFile);
-
-			// Prepare backup using LimeDB
-			datasource.prepareBackup(dbFile, null, true);
-
-			// Zip the database file
-			LIMEUtilities.zip(targetFile.getAbsolutePath(), dbFile.getAbsolutePath(), true);
-
-			// Clean up unzipped file
-			if (dbFile.exists() && !dbFile.delete()) {
-				Log.e(TAG, "exportZippedDbRelated(): Error deleting temp file");
+			LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(template), dbFile);
+			if (datasource.countRecords(table, null, null) > 0 && copyRows.test(dbFile)) {
+				LIMEUtilities.zip(target.getAbsolutePath(), dbFile.getAbsolutePath(), true);
+				complete = true;
 			}
-
-			return targetFile;
 		} catch (Exception e) {
-			Log.e(TAG, "exportZippedDbRelated(): Error exporting database", e);
-			return null;
+			Log.e(TAG, "exportZipped(): Error exporting " + table, e);
+		} finally {
+			delete(dbFile);
+			if (!complete) delete(target);
+		}
+		return complete ? target : null;
+	}
+
+	private static void delete(File file) {
+		if (file.exists() && !file.delete()) {
+			Log.e(TAG, "Error deleting " + file.getName());
 		}
 	}
 
