@@ -207,3 +207,7 @@ android-search LIMEServiceTest/restartKeepsTypedKeys
 
 # Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
 android-search LIMEServiceTest/symbolPagesKeepHeight
+
+# Not LD/QP: 輕鬆 and the other tables do not use the setting of the 注音 keyboard
+ios-unit KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard
+ios-unit LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting

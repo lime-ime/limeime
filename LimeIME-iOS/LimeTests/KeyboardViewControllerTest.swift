@@ -1863,6 +1863,33 @@ final class KeyboardViewControllerTest: XCTestCase {
         }
     }
 
+    /// 輕鬆 has its own keys. With 倚天 41 for 注音, v and b gave 濟, not 好.
+    @MainActor
+    func testEzWritesTheSameWithEveryPhoneticKeyboard() throws {
+        let (db, searchServer) = try shippedTable("ez")
+        let keys = "abcdefghijklmnopqrstuvwxyz0123456789;,./'-[\\".map(String.init)
+        func words() -> [[String]] {
+            keys.map { (db.getMappingByCode($0, softKeyboard: true, getAllRecords: true) ?? []).map(\.word) }
+        }
+        searchServer.setPhoneticKeyboardType("standard")
+        let standard = words()
+        XCTAssertEqual(standard[0].first, "日")
+        let types = ["standard", "et_41", "eten26", "eten26_symbol", "hsu", "hsu_symbol"]
+        for type in types {
+            searchServer.setPhoneticKeyboardType(type)
+            XCTAssertEqual(words(), standard, type)
+        }
+        // A pick changes the order of the lists, so the picks come last.
+        for type in types {
+            searchServer.setPhoneticKeyboardType(type)
+            for (input, word) in [("vb", "好"), ("oy", "你"), ("ab", "明"), ("jm", "直")] {
+                let (controller, field) = typeKeys(input, searchServer, smart: false)
+                controller._testDriveKey(LimeKeyCode.space.rawValue)
+                XCTAssertEqual(field.text, word, "\(input) with \(type)")
+            }
+        }
+    }
+
     /// With 智慧組詞 off, a key costs at most one more lookup.
     func testGuessCostsAtMostOneLookupPerKey() {
         let spy = SpyLimeDB()

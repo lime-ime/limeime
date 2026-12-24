@@ -2710,6 +2710,33 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    /// The setting of the 注音 keyboard changes the keys of 注音 and of no other table.
+    func testOnlyPhoneticUsesThePhoneticKeyboardSetting() throws {
+        let db = try makeLimeDB()
+        let keys = (33...126).map { String(UnicodeScalar(UInt8($0))) }
+        // In a longer code the place of a key counts.
+        let codes = keys + keys.map { "a" + $0 } + keys.map { "ad" + $0 }
+        for table in ["phonetic", "ez", "dayi", "array", "array10", "cj", "cj4", "cj5", "scj", "ecj", "hs", "wb",
+                      "pinyin", "tricode", "custom", "imtable2", "imtable10"] {
+            db.setTableName(table)
+            db.phoneticKeyboardType = "standard"
+            let standard = codes.map { db.preProcessingRemappingCode($0) }
+            let names = codes.map { db.keyToKeyName($0, table, true) }
+            let imKeys = db.imKeysForTable(table)
+            for type in ["et_41", "eten", "eten26", "eten26_symbol", "et26", "hsu", "hsu_symbol"] {
+                db.phoneticKeyboardType = type
+                let changed = zip(codes, standard).filter { db.preProcessingRemappingCode($0) != $1 }.map(\.0)
+                if table == "phonetic" {
+                    XCTAssertFalse(changed.isEmpty, "\(type) must change the keys of 注音")
+                } else {
+                    XCTAssertEqual(changed, [], "\(table) with \(type)")
+                    XCTAssertEqual(codes.map { db.keyToKeyName($0, table, true) }, names, "\(table) with \(type)")
+                    XCTAssertEqual(db.imKeysForTable(table), imKeys, "\(table) with \(type)")
+                }
+            }
+        }
+    }
+
     func testHsuMultiKeyRemappingUsesFinalMapForTrailingExceptionKey() throws {
         let db = try makeLimeDB()
         db.setTableName(LIME.DB_TABLE_PHONETIC)
