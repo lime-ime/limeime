@@ -139,9 +139,16 @@ LIME until 6.1.38 accepted the database of another app in a restore. LIME now lo
 there that every version of LIME had, with the same check as in a restore. If not:
 
 - Android moves the file to `no_backup/lime.db.foreign` (then `.foreign2` and so on, all of them stay), starts with the
-  default database and shows the same message as for a damaged one. The words were lost in the restore already.
-- On iOS, 6.1.38 could not publish such a database, so the last snapshot (`cold.limedb`) and the keyboard still have the
-  words. The app puts the snapshot back before it publishes anything, and keeps the other file as `lime.db.foreign`.
+  default database and says that the restored file was not a LIME database. The notice is written before the file is
+  moved, also for a damaged one. The words were lost in the restore already.
+- On iOS, 6.1.38 could not publish such a database, because the table `custom` has other columns. So the last snapshot
+  (`cold.limedb`) and the keyboard still have the words. The app puts the snapshot back before it publishes anything,
+  keeps the other file as `lime.db.foreign`, and shows one message. There is one exception: when the user changed a
+  setting of an input method after the wrong restore (its name, version or keyboard, or on and off), 6.1.38 did publish
+  the database. The snapshot is then the wrong one too, the words are gone, and LIME changes nothing.
+- If iOS cannot put the snapshot back (storage full, keyboard busy, snapshot damaged), the database stays closed and the
+  list of the input methods says why. Nothing is published, so the keyboard keeps its words. With a damaged
+  snapshot, a restore or a reset by the user still works and is published.
 
 ## One Task at a Time (Android)
 
