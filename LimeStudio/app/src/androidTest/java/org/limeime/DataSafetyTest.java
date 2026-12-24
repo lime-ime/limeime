@@ -917,11 +917,9 @@ public class DataSafetyTest {
 
     @Test
     public void damagedLiveDatabaseIsKeptAndLimeStarts() throws Exception {
-        File live = liveFile();
-        File aside = new File(context.getNoBackupFilesDir(), "lime.db.damaged");
-        File newest = new File(aside.getPath() + "2");
-        try {
-            LimeDB.clearDamageNotice(context);
+        withoutFilesAside(() -> {
+            File live = liveFile();
+            File aside = asideFile("damaged");
             byte[] first = noise(20_001);
             assertStartsWithDefault(live, first);
             assertArrayEquals("the damaged file stays", first, readFile(aside));
@@ -931,14 +929,10 @@ public class DataSafetyTest {
             byte[] second = noise(5_000);
             assertStartsWithDefault(live, second);
             assertArrayEquals("the first damaged file stays", first, readFile(aside));
-            assertArrayEquals("the newest damaged file stays", second, readFile(newest));
+            assertArrayEquals("the newest damaged file stays", second, readFile(asideFile("damaged2")));
             assertStartsWithDefault(live, noise(20_003));
             assertArrayEquals("the first damaged file stays", first, readFile(aside));
-        } finally {
-            LimeDB.clearDamageNotice(context);
-            if (aside.exists()) assertTrue(aside.delete());
-            if (newest.exists()) assertTrue(newest.delete());
-        }
+        });
     }
 
     /** LIME until 6.1.38 restored the database of another app, and then stopped at each start. */
@@ -1803,7 +1797,7 @@ public class DataSafetyTest {
         try (SQLiteDatabase db = openLive()) {
             db.execSQL("alter table im rename to im_away");
         }
-        datasource.openDBConnection(true);
+        // Not opened again: LIME would set a database without this table aside.
         assertExportFailed(controller.exportZippedDb(TABLE, target, null), target);
         try (SQLiteDatabase db = openLive()) {
             db.execSQL("drop table if exists im");
