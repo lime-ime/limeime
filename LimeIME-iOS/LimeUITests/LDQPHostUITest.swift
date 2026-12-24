@@ -788,8 +788,9 @@ final class LDQPHostUITest: XCTestCase {
     private func candidateItems() -> [Item] {
         let all = items()
         guard let top = all.filter(\.isKey).map(\.frame.minY).min() else { return [] }
+        let right = host.frame.maxX  // Read once: each read asks the app again and needs about 0.14 s.
         return all.filter {
-            !$0.isKey && $0.frame.midY < top && $0.frame.midY > top - 70 && $0.frame.minX < host.frame.maxX
+            !$0.isKey && $0.frame.midY < top && $0.frame.midY > top - 70 && $0.frame.minX < right
                 && $0.label.unicodeScalars.contains { $0.value > 0x3000 && $0.value < 0x1F000 }
         }
     }
