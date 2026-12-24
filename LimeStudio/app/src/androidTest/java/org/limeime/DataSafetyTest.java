@@ -24,6 +24,7 @@ import android.database.sqlite.SQLiteDatabaseLockedException;
 import android.net.Uri;
 import android.os.FileObserver;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
@@ -1763,6 +1764,10 @@ public class DataSafetyTest {
                 DialogFragment again = (DialogFragment) activity.getSupportFragmentManager().findFragmentByTag("sheet");
                 assertNotNull(again);
                 assertNotSame(sheet, again);
+            });
+            waitForFocusOfTheSheet(scenario);
+            scenario.onActivity(activity -> {
+                DialogFragment again = (DialogFragment) activity.getSupportFragmentManager().findFragmentByTag("sheet");
                 giveDatabaseTo(activity.getManageImController());
                 assertTrue(again.requireDialog().findViewById(R.id.btn_save).performClick());
             });
@@ -1770,6 +1775,34 @@ public class DataSafetyTest {
             if (asks) onView(withText(R.string.dialog_confirm)).inRoot(withDecorView(hasDescendant(withText(R.string.dialog_confirm)))).perform(click());
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         }
+    }
+
+    /** Without the focus nobody can use the sheet. Espresso would only say that its window has no focus, not which one has it. */
+    private static void waitForFocusOfTheSheet(ActivityScenario<LIMESettings> scenario) {
+        AtomicBoolean focus = new AtomicBoolean();
+        long end = SystemClock.elapsedRealtime() + 10_000;
+        while (true) {
+            scenario.onActivity(activity -> {
+                DialogFragment sheet = (DialogFragment) activity.getSupportFragmentManager().findFragmentByTag("sheet");
+                focus.set(sheet.requireDialog().getWindow().getDecorView().hasWindowFocus());
+            });
+            if (focus.get()) return;
+            if (SystemClock.elapsedRealtime() > end) fail("the sheet has no focus after the turn, but: " + windowsWithFocus());
+            SystemClock.sleep(50);
+        }
+    }
+
+    private static String windowsWithFocus() {
+        StringBuilder found = new StringBuilder();
+        try (InputStream windows = new ParcelFileDescriptor.AutoCloseInputStream(
+                InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("dumpsys window"))) {
+            for (String line : new String(readAll(windows), StandardCharsets.UTF_8).split("\n")) {
+                if (line.contains("mCurrentFocus")) found.append(line.trim()).append(' ');
+            }
+        } catch (IOException e) {
+            found.append(e);
+        }
+        return found.toString();
     }
 
     /** The settings have no database while a test runs. See LIMESettings.isRunningInTestMode. */

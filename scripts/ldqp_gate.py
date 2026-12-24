@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 
 from check_tests import FOLDERS, test_names
@@ -31,6 +32,7 @@ SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-hos
 CLIENT = "org.limeime.ldqphost"
 KEYBOARD = "org.limeime.keyboard"
 START_TRIES, START_SECONDS = 3, 120
+DIALOG_TRIES = 10
 XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[|.*LDQP note: ")
 
 
@@ -310,6 +312,36 @@ def ios(args):
 
 # Android
 
+ERROR_DIALOG = re.compile(r"(?:Application Not Responding|Application Error): [\w.:]+")
+
+
+@contextmanager
+def no_error_dialogs(adb):
+    """An app of a slow new emulator, such as its launcher, can stop answering. The dialog about it then stays open and keeps
+    the focus, so a test that needs the focus fails. Android ends such an app without a question while the setting is on.
+    This does not hide a fault of LIME: the tests run in its process, so they end with it and the gate fails."""
+    def shell(*command):
+        return subprocess.run([str(adb), "shell", *command], check=True, text=True, stdout=subprocess.PIPE, timeout=60).stdout
+
+    before = shell("settings", "get", "global", "hide_error_dialogs").strip()
+    try:
+        shell("settings", "put", "global", "hide_error_dialogs", "1")
+        # The setting does not close a dialog that is open already. The home key does.
+        for _ in range(DIALOG_TRIES):
+            dialogs = sorted(set(ERROR_DIALOG.findall(shell("dumpsys", "window", "windows"))))
+            if not dialogs:
+                break
+            print("LDQP note: closing a dialog of the system:", ", ".join(dialogs), flush=True)
+            shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+        else:
+            raise GateError(f"a dialog of the system stays open: {', '.join(dialogs)}. This is a problem of the machine")
+        yield
+    finally:
+        shell("settings", *(["delete", "global", "hide_error_dialogs"] if before == "null"
+                            else ["put", "global", "hide_error_dialogs", before]))
+
+
 def android(args):
     out = args.out / "android"
     shutil.rmtree(out, ignore_errors=True)
@@ -332,16 +364,21 @@ def android(args):
     unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in selection("android-unit")]
     suite("android-unit", build / "test-results/testDebugUnitTest",
           gradle + [":app:testDebugUnitTest", "--rerun", *unit])
-    # Separate processes, because the host suite replaces the running keyboard service.
-    for name in ("android-search", "android-host"):
-        classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in selection(name))
-        suite(name, build / "outputs/androidTest-results/connected",
-              gradle + [":app:connectedDebugAndroidTest",
-                        f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
-    # Pictures of the keyboard are evidence only, so their absence is no failure.
+    if args.only == "android-unit":
+        return problems
     adb = shutil.which("adb") or Path(os.environ.get("ANDROID_HOME", "")) / "platform-tools/adb"
-    if Path(adb).exists():
-        subprocess.run([adb, "pull", "/data/local/tmp/ldqp-captures", out], check=False)
+    try:
+        with no_error_dialogs(adb):
+            # Separate processes, because the host suite replaces the running keyboard service.
+            for name in ("android-search", "android-host"):
+                classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in selection(name))
+                suite(name, build / "outputs/androidTest-results/connected",
+                      gradle + [":app:connectedDebugAndroidTest",
+                                f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
+            # Pictures of the keyboard are evidence only, so their absence is no failure.
+            subprocess.run([adb, "pull", "/data/local/tmp/ldqp-captures", out], check=False)
+    except (GateError, OSError, subprocess.SubprocessError) as error:
+        problems.append(f"android emulator: {error}")
     return problems
 
 
