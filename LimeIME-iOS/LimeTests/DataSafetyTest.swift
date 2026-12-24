@@ -1141,6 +1141,78 @@ final class DataSafetyTest: XCTestCase {
                                    in: hotURL), ["好|8|cl"])
     }
 
+    /// Every released table of 注音 names the layout of 標準. The keyboard then showed 標準, and LIME read 許氏 or 倚天 26.
+    func testImportedPhoneticTableGetsTheLayoutOfTheChosenType() throws {
+        let cases: [(String?, String)] = [
+            (nil, "phonetic"), ("standard", "phonetic"), ("et_41", "phoneticet41"), ("phoneticet41", "phoneticet41"),
+            ("eten26", "limenum"), ("eten26_symbol", "et26"), ("hsu", "limenum"), ("hsu_symbol", "hsu"),
+        ]
+        let text = try file("phonetic.txt", Data("su3|你\ncl3|好\n".utf8))
+        for (type, expected) in cases {
+            let defaults = try usePhoneticType(type)
+            for keepLearned in [false, true] {
+                for named in ["phonetic", "lime_phonetic", nil] {
+                    let name = "\(type ?? "new user"), file with \(named ?? "no layout"), keep learned words: \(keepLearned)"
+                    let table = try phoneticTable(layout: named)
+                    try importDatabaseFile(server: server, url: table, tableName: "phonetic", restoreLearning: keepLearned)
+                    XCTAssertEqual(try phoneticLayouts(), [expected], name)
+
+                    try server.performTableLifecycleMutation(.delete(table: "phonetic", preserveLearning: keepLearned,
+                                                                     publishImmediately: true))
+                    XCTAssertEqual(try phoneticLayouts(), [], name)
+                    try importDatabaseFile(server: server, url: table, tableName: "phonetic", restoreLearning: keepLearned)
+                    XCTAssertEqual(try phoneticLayouts(), [expected], "\(name), installed again")
+                }
+                try server.importTxtFile(at: text.path, tableName: "phonetic", preserveLearning: keepLearned, progress: nil)
+                XCTAssertEqual(try phoneticLayouts(), [expected], "\(type ?? "new user"), text file")
+            }
+            XCTAssertEqual(defaults.string(forKey: "phonetic_keyboard_type"), type)
+        }
+    }
+
+    /// A table can name another layout on purpose. It stays, and LIME reads the keys as they show.
+    func testLayoutThatAPhoneticTableNamesOnPurposeStays() throws {
+        let cases: [(String?, String, String?)] = [
+            ("standard", "hsu", "hsu_symbol"), (nil, "hsu", "hsu_symbol"), ("hsu", "hsu", "hsu"),
+            ("hsu", "phoneticet41", "et_41"), ("et_41", "et26", "eten26_symbol"),
+            ("hsu", "lime", "hsu"), ("standard", "limenum", "standard"),
+        ]
+        for (type, layout, expected) in cases {
+            let defaults = try usePhoneticType(type)
+            try importDatabaseFile(server: server, url: phoneticTable(layout: layout), tableName: "phonetic")
+            XCTAssertEqual(try phoneticLayouts(), [layout], "\(type ?? "new user")")
+            XCTAssertEqual(defaults.string(forKey: "phonetic_keyboard_type"), expected, "\(type ?? "new user") with \(layout)")
+        }
+    }
+
+    private func usePhoneticType(_ type: String?) throws -> UserDefaults {
+        let name = "test.data.safety.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        if let type { defaults.set(type, forKey: "phonetic_keyboard_type") }
+        server.preferences = LimeIME.LIMEPreferenceManager(defaults: defaults)
+        return defaults
+    }
+
+    private func phoneticTable(layout: String?) throws -> URL {
+        let row = layout.map {
+            "INSERT INTO im (code, title, desc, keyboard) VALUES ('phonetic', 'keyboard', 'x', '\($0)');"
+        }
+        let name = UUID().uuidString
+        return try file("\(name).limedb", database("\(name).db", """
+            CREATE TABLE phonetic (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, word TEXT, score INTEGER, basescore INTEGER);
+            CREATE TABLE im (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, title TEXT, desc TEXT,
+                             keyboard TEXT, disable BOOLEAN, selkey TEXT, endkey TEXT, spacestyle TEXT);
+            INSERT INTO phonetic (code, word, score, basescore) VALUES ('su3', '你', 0, 1);
+            INSERT INTO im (code, title, desc) VALUES ('phonetic', 'name', '注音輸入法');
+            \(row ?? "")
+            """))
+    }
+
+    private func phoneticLayouts() throws -> [String] {
+        try strings("SELECT IFNULL(keyboard, '-') FROM im WHERE code = 'phonetic' AND title = 'keyboard'", in: coldURL)
+    }
+
     /// Import over an installed table with "keep learning", for words only the keyboard knows.
     func testFault14bImportOverInstalledTableKeepsWordsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()

@@ -3576,7 +3576,7 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
         try db.performTableLifecycleMutation(.replaceFromStaging(table: "custom", stagingDatabaseURL: staging,
                                                                  sourceTable: "custom", preserveLearning: false,
-                                                                 publishImmediately: false))
+                                                                 publishImmediately: false), phoneticType: "standard")
         XCTAssertEqual(db.countRecords("custom", nil, nil), count)
         XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
         try db.importFromAttachedDB(sourcePath: staging.path, tableName: "custom")

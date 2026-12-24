@@ -225,9 +225,12 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 
 # Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
 # The number is the least number of tests that the class must have. Raise it when tests are added.
-android-search DataSafetyTest/* 84
+android-search DataSafetyTest/* 87
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/* 74
+ios-unit DataSafetyTest/* 76
+android-search PreferenceBackupAdapterTest/restoreGivesThePhoneticTypesOfAnIphoneTheirAndroidNames
+android-search PreferenceBackupAdapterTest/phoneticTypesOfAnIphoneInTheSettingsTypeWithTheRightKeys
+ios-unit PreferenceBackupAdapterTest/testRestoreGivesThePhoneticTypesOfAndroidTheirNamesOnIOS
 
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
@@ -277,3 +280,22 @@ ios-unit LimeDBTest/testLicenseOfTheHanTableIsInTheApp
 # Not LD/QP: 輕鬆 and the other tables do not use the setting of the 注音 keyboard
 ios-unit KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard
 ios-unit LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting
+
+# Not LD/QP: the layout of the keyboard does not change how the keys of 注音 are read
+ios-unit ManageImControllerTest/testLayoutNeverChangesHowPhoneticKeysAreRead
+ios-unit ManageImControllerTest/testPickedLayoutIsShown
+ios-unit ManageImControllerTest/testPickedLayoutStoresThePhoneticType
+ios-host LDQPHostUITest/testHsuWithAnotherLayoutIsStillReadAsHsu
+
+# Not LD/QP: a picked layout never changes how the keys of 注音 are read against the keys that it shows (Android)
+android-unit PhoneticKeyboardTypeTest/aLayoutWithSymbolsSetsItsOwnType
+android-unit PhoneticKeyboardTypeTest/aGeneralLayoutKeepsTheReadingOfTheKeys
+android-unit PhoneticKeyboardTypeTest/aStoredPairIsRepairedOnlyWithoutADoubt
+android-search LimeDBTest/pickedLayoutIsReadAsItsKeysShow
+android-search LimeDBTest/storedPairOfLayoutAndTypeIsRepairedAtTheStart
+
+# Not LD/QP: after an install or import of a 注音 table, the layout fits the type that the user has chosen
+android-search DataSafetyTest/phonetic_importedTableGetsTheLayoutOfTheChosenType
+android-search DataSafetyTest/phonetic_layoutThatATableNamesOnPurposeStays
+ios-unit DataSafetyTest/testImportedPhoneticTableGetsTheLayoutOfTheChosenType
+ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays

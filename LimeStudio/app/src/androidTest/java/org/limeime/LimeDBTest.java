@@ -4016,6 +4016,83 @@ public class LimeDBTest {
         }
     }
 
+    /** The list of the layouts showed the keys of 許氏 or 倚天, and LIME still read them as 標準. */
+    @Test(timeout = 20000)
+    public void pickedLayoutIsReadAsItsKeysShow() {
+        String[][] ownTypes = {{"phonetic", "standard"}, {"phoneticet41", "eten"}, {"et26", "eten26"}, {"hsu", "hsu"}};
+        withPhoneticSetting((db, prefs) -> {
+            for (String type : new String[]{"standard", "eten", "eten26", "eten26_symbol", "hsu", "hsu_symbol"}) {
+                for (Keyboard layout : db.getKeyboardConfigList()) {
+                    String expected = type;
+                    for (String[] own : ownTypes) if (own[0].equals(layout.getCode())) expected = own[1];
+                    prefs.edit().putString("phonetic_keyboard_type", type).commit();
+                    db.setImConfigKeyboard(LIME.DB_TABLE_PHONETIC, layout);
+                    String after = prefs.getString("phonetic_keyboard_type", null);
+                    assertEquals(type + " with " + layout.getCode() + ": " + after,
+                            phoneticReading(db, prefs, expected), phoneticReading(db, prefs, after));
+                }
+            }
+            java.util.Set<List<String>> readings = new java.util.HashSet<>();
+            for (String[] own : ownTypes) readings.add(phoneticReading(db, prefs, own[1]));
+            assertEquals("the ways of reading differ", 4, readings.size());
+
+            prefs.edit().putString("phonetic_keyboard_type", "hsu_symbol").commit();
+            db.setImConfigKeyboard(LIME.DB_TABLE_CJ, db.getKeyboardConfig("lime"));
+            assertEquals("another input method", "hsu_symbol", prefs.getString("phonetic_keyboard_type", null));
+        });
+    }
+
+    /** The pair that LIME until 6.1.38 stored. The next start repairs it, if the layout leaves no doubt. */
+    @Test(timeout = 20000)
+    public void storedPairOfLayoutAndTypeIsRepairedAtTheStart() {
+        withPhoneticSetting((db, prefs) -> {
+            String[][] pairs = {{"standard", "hsu", "hsu_symbol"}, {"hsu", "phoneticet41", "eten"},
+                    {"phonetic", "et26", "eten26_symbol"}, {"hsu", "phonetic", "hsu"},
+                    {"hsu", "lime", "hsu"}, {"hsu", "hsu", "hsu"}};
+            for (String[] pair : pairs) {
+                db.setIMConfigKeyboard(LIME.DB_TABLE_PHONETIC, pair[1], pair[1]);
+                prefs.edit().putString("phonetic_keyboard_type", pair[0]).commit();
+                new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+                assertEquals(pair[0] + " with " + pair[1], pair[2], prefs.getString("phonetic_keyboard_type", null));
+                assertEquals(pair[1], db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD).get(0).getKeyboard());
+            }
+        });
+    }
+
+    private static List<String> phoneticReading(LimeDB db, android.content.SharedPreferences prefs, String type) {
+        prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        db.setTableName(LIME.DB_TABLE_PHONETIC);
+        List<String> result = new java.util.ArrayList<>();
+        result.add(db.getPhoneticImKeys(type));
+        for (String keys : new String[]{"nefhwf", "nejhzj", "ne3hz3", "su3cl3"}) {
+            result.add(db.preProcessingRemappingCode(keys));
+        }
+        return result;
+    }
+
+    /** Runs the body and puts the layout and the type of 注音 back. */
+    private void withPhoneticSetting(java.util.function.BiConsumer<LimeDB, android.content.SharedPreferences> body) {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String type = prefs.getString("phonetic_keyboard_type", null);
+        List<ImConfig> rows = db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+        List<ImConfig> cj = db.getImConfigList(LIME.DB_TABLE_CJ, LIME.DB_KEYBOARD);
+        try {
+            body.accept(db, prefs);
+        } finally {
+            putKeyboardBack(db, LIME.DB_TABLE_PHONETIC, rows);
+            putKeyboardBack(db, LIME.DB_TABLE_CJ, cj);
+            prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        }
+    }
+
+    private static void putKeyboardBack(LimeDB db, String im, List<ImConfig> rows) {
+        if (rows.isEmpty()) db.removeImConfig(im, LIME.DB_KEYBOARD);
+        else db.setIMConfigKeyboard(im, rows.get(0).getDesc(), rows.get(0).getKeyboard());
+    }
+
     /** 你 moves from su3 to ru3 in the list of the app. Input without tones must find it there. */
     @Test(timeout = 5000)
     public void editOfCodeWritesTonelessCode() {

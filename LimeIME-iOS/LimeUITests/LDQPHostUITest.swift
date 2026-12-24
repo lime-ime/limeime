@@ -205,7 +205,7 @@ final class LDQPHostUITest: XCTestCase {
         try expectLearned([])
     }
 
-    /// Bugs 3 and 8 on ETEN 41, with the value that the layout picker stores.
+    /// Bugs 3 and 8 on ETEN 41, with the value that the layout picker stored until 6.1.38.
     func testEtenKeepsSuffixAndSavesStandardKeys() throws {
         try configure(type: "phoneticet41")
         try reset()
@@ -244,6 +244,40 @@ final class LDQPHostUITest: XCTestCase {
             self.type("xmf")
             XCTAssertEqual(candidates().first, "晚")
         }
+    }
+
+    /// The page of the layouts must not change how 許氏 is read, and the page of 注音 must not take the picked layout back.
+    func testHsuWithAnotherLayoutIsStillReadAsHsu() throws {
+        try configure(type: "hsu_symbol")
+        let settings = XCUIApplication(bundleIdentifier: "org.limeime")
+        settings.launch()
+        func open(_ label: String) {
+            let item = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), "\(label):\n\(settings.debugDescription)")
+            item.tap()
+        }
+        settings.tabBars.buttons["輸入法"].tap()
+        open("注音")
+        open("鍵盤佈局")
+        open("LIME 預設鍵盤")
+        let type = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '許氏 (英文)' OR value CONTAINS '許氏 (英文)'")).firstMatch
+        XCTAssertTrue(type.waitForExistence(timeout: 15), settings.debugDescription)
+        Thread.sleep(forTimeInterval: 2) // The page wrote its own layout only after it was visible again.
+        settings.terminate()
+
+        settings.launch()
+        settings.tabBars.buttons["輸入法"].tap()
+        open("注音")
+        let layout = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'LIME 預設鍵盤' OR value CONTAINS 'LIME 預設鍵盤'")).firstMatch
+        XCTAssertTrue(layout.waitForExistence(timeout: 15), settings.debugDescription)
+        settings.terminate()
+
+        try reset()
+        startSession()
+        self.type("nefhwf")
+        XCTAssertEqual(candidates().first, "你好", "\(candidates())")
+        backspace(6)
+        endInput()
     }
 
     /// Review 1: the phrase replaces the lists of the same input that this keyboard process already has.

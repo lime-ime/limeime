@@ -736,7 +736,8 @@ final class LimeDB {
         }
     }
 
-    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
+    /// - Parameter phoneticType: the type of 注音 that the user has chosen. An imported 注音 table gets a layout that fits it.
+    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation, phoneticType: String) throws {
         guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
         switch mutation {
         case let .replaceFromStaging(table, stagingDatabaseURL, sourceTable, preserveLearning, _):
@@ -749,6 +750,7 @@ final class LimeDB {
                                             payload: payload,
                                             preserveLearning: preserveLearning,
                                             db: db)
+                if table == "phonetic" { try fitPhoneticLayout(to: phoneticType, db: db) }
             }
             createCodeIndexes([table])
         case let .delete(table, preserveLearning, _):
@@ -1015,6 +1017,46 @@ final class LimeDB {
                                  action: .install, preserveLearning: preserveLearning, db: db)
         try writeTableFence(table: table, action: .replace, revision: revision, db: db)
         try deleteSupersededRowFences(table: table, revision: revision, db: db)
+    }
+
+    /// Every released table of 注音 names the layout of 標準, and so does each text import. The keys must show what
+    /// the type of the user reads. Another layout in the file is there on purpose and stays.
+    private func fitPhoneticLayout(to type: String, db: Database) throws {
+        // The same order as in getAllImConfigs: another row counts only without a row of the keyboard.
+        let layout = try String.fetchOne(db, sql: """
+            SELECT keyboard FROM im WHERE code = 'phonetic' AND IFNULL(keyboard, '') <> ''
+            ORDER BY title = 'keyboard' DESC, _id LIMIT 1
+            """)
+        guard layout == nil || layout == "phonetic" || layout == "lime_phonetic" else { return }
+        let fitting = LimeDB.phoneticLayout(ofType: type)
+        guard fitting != layout else { return }
+        try db.execute(sql: "DELETE FROM im WHERE code = 'phonetic' AND title = 'keyboard'")
+        try db.execute(sql: """
+            INSERT INTO im (code, title, desc, keyboard)
+            VALUES ('phonetic', 'keyboard', IFNULL((SELECT desc FROM keyboard WHERE code = ?), ?), ?)
+            """, arguments: [fitting, fitting, fitting])
+    }
+
+    /// The layout that a type of 注音 gets. The same as resolvePhoneticKeyboardCode on Android.
+    /// LIME until 6.1.38 also stored the codes of layouts as the type.
+    static func phoneticLayout(ofType type: String) -> String {
+        switch type {
+        case "et_41", "eten", "phoneticet41": return "phoneticet41"
+        case "eten26", "hsu": return "limenum"
+        case "eten26_symbol", "et26": return "et26"
+        case "hsu_symbol": return "hsu"
+        default: return "phonetic"
+        }
+    }
+
+    /// The type for an imported layout with the symbols of 倚天 or 許氏: LIME must read the keys as they show.
+    static func phoneticType(_ present: String, forImportedLayout layout: String?) -> String {
+        switch layout {
+        case "phoneticet41": return ["et_41", "eten", "phoneticet41"].contains(present) ? present : "et_41"
+        case "et26": return ["eten26", "eten26_symbol", "et26"].contains(present) ? present : "eten26_symbol"
+        case "hsu": return ["hsu", "hsu_symbol"].contains(present) ? present : "hsu_symbol"
+        default: return present
+        }
     }
 
     private func deleteLifecycleTable(table: String,

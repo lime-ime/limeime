@@ -1454,8 +1454,7 @@ public class SearchServer {
             realCodeLen = currentCode.length();
         } else {
             if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                String selectedPhoneticKeyboardType =
-                        mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
+                String selectedPhoneticKeyboardType = mLIMEPref.getPhoneticKeyboardType();
                 String lcode = currentCode;
                 if (selectedPhoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
                     lcode = dbadapter.preProcessingRemappingCode(currentCode);

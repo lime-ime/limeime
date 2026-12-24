@@ -37,6 +37,7 @@ import android.service.notification.StatusBarNotification;
 import android.system.Os;
 import android.util.Log;
 
+import android.widget.Spinner;
 import android.widget.TextView;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
@@ -54,6 +55,7 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.limeime.data.ImConfig;
 import org.limeime.data.Mapping;
 import org.limeime.data.Record;
 import org.limeime.data.Related;
@@ -69,6 +71,7 @@ import org.limeime.ui.dialog.ManageImAddSheet;
 import org.limeime.ui.dialog.ManageImEditSheet;
 import org.limeime.ui.dialog.ManageRelatedAddSheet;
 import org.limeime.ui.dialog.ManageRelatedEditSheet;
+import org.limeime.ui.view.ImDetailFragment;
 import org.limeime.ui.view.LIMESettingsView;
 import org.limeime.ui.view.ManageImFragment;
 import org.limeime.ui.view.ManageImView;
@@ -770,6 +773,80 @@ public class DataSafetyTest {
 
         assertEquals(Arrays.asList("su|你|0", "zzq|測試|7"),
                 rows("select code3r || '|' || word || '|' || score from phonetic order by code"));
+    }
+
+    /** Every released table of 注音 names the layout of 標準. The keyboard then showed 標準, and LIME read 許氏 or 倚天. */
+    @Test
+    public void phonetic_importedTableGetsTheLayoutOfTheChosenType() throws Exception {
+        String[][] cases = {{null, "phonetic"}, {"phonetic", "phonetic"}, {"standard", "phonetic"},
+                {"eten", "phoneticet41"}, {"eten26", "limenum"}, {"eten26_symbol", "et26"},
+                {"hsu", "limenum"}, {"hsu_symbol", "hsu"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                for (String named : new String[]{"phonetic", null}) {
+                    for (boolean keepLearned : new boolean[]{false, true}) {
+                        prefs.edit().putString("phonetic_keyboard_type", test[0]).commit();
+                        String name = test[0] + ", file with " + named + ", keep learned words: " + keepLearned;
+                        importPhonetic(named, keepLearned);
+                        assertEquals(name, Collections.singletonList(test[1]), phoneticLayouts());
+
+                        assertTrue(new ManageImController(new SearchServer(context)).removeTable("phonetic", keepLearned));
+                        assertEquals(name, Collections.emptyList(), phoneticLayouts());
+                        importPhonetic(named, keepLearned);
+                        assertEquals(name + ", installed again", Collections.singletonList(test[1]), phoneticLayouts());
+                        assertEquals(name, test[0], prefs.getString("phonetic_keyboard_type", null));
+                    }
+                }
+            }
+        });
+    }
+
+    /** A table can name another layout on purpose. It stays, and LIME reads the keys as they show. */
+    @Test
+    public void phonetic_layoutThatATableNamesOnPurposeStays() throws Exception {
+        String[][] cases = {{"standard", "hsu", "hsu_symbol"}, {null, "hsu", "hsu_symbol"}, {"hsu", "hsu", "hsu"},
+                {"hsu", "phoneticet41", "eten"}, {"eten", "et26", "eten26_symbol"},
+                {"hsu_symbol", "lime", "hsu_symbol"}, {"standard", "limenum", "standard"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                prefs.edit().putString("phonetic_keyboard_type", test[0]).commit();
+                importPhonetic(test[1], false);
+                assertEquals(test[0], Collections.singletonList(test[1]), phoneticLayouts());
+                assertEquals(test[0] + " with " + test[1], test[2], prefs.getString("phonetic_keyboard_type", null));
+            }
+        });
+    }
+
+    private interface PhoneticBody {
+        void run(SharedPreferences prefs) throws Exception;
+    }
+
+    private void withPhoneticType(PhoneticBody body) throws Exception {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String type = prefs.getString("phonetic_keyboard_type", null);
+        try {
+            body.run(prefs);
+        } finally {
+            prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        }
+    }
+
+    private void importPhonetic(String layout, boolean keepLearned) throws IOException {
+        String name = "phonetic" + SystemClock.elapsedRealtimeNanos();
+        List<String> sql = new ArrayList<>(Arrays.asList("create table custom " + MAPPING_COLUMNS,
+                "create table im " + IM_COLUMNS,
+                "insert into custom (code, code3r, word, score, basescore) values ('su3', 'su', '你', 0, 1)",
+                "insert into im (code, title, desc) values ('phonetic', 'name', '注音輸入法')"));
+        if (layout != null) {
+            sql.add("insert into im (code, title, desc, keyboard) values ('phonetic', 'keyboard', 'x', '" + layout + "')");
+        }
+        byte[] table = readQuietly(database(name + ".db", 105, sql.toArray(new String[0])));
+        controller.importZippedDb(zip(name + ".limedb", "phonetic.db", table), "phonetic", keepLearned);
+        assertEquals("the table is there", Collections.singletonList("你"), rows("select word from phonetic"));
+    }
+
+    private List<String> phoneticLayouts() {
+        return rows("select keyboard from im where code = 'phonetic' and title = 'keyboard'");
     }
 
     private void assertRefused(String name) {
@@ -1841,6 +1918,39 @@ public class DataSafetyTest {
     private void assertNoSuccessMessage() {
         String success = context.getString(R.string.setup_im_import_complete);
         assertFalse("no success message after a refusal", view.messages.contains(success));
+    }
+
+    // ---------------------------------------------------------------- settings of another phone
+
+    /** The page of 注音 stored 標準 without a question if it did not know the type, and changed the layout too. */
+    @Test
+    public void openPage_keepsThePhoneticTypeOfAnIphone() {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String old = prefs.getString("phonetic_keyboard_type", null);
+        SearchServer search = new SearchServer(context);
+        ImConfig phonetic = new ImConfig();
+        phonetic.setCode(LIME.DB_TABLE_PHONETIC);
+        phonetic.setDesc("注音");
+        try {
+            assertTrue(prefs.edit().putString("phonetic_keyboard_type", "et_41").commit());
+            search.setIMKeyboard(LIME.DB_TABLE_PHONETIC, "注音倚天41鍵", "phoneticet41");
+            try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+                scenario.onActivity(activity -> {
+                    giveDatabaseTo(activity.getManageImController());
+                    activity.getSupportFragmentManager().beginTransaction()
+                            .add(android.R.id.content, ImDetailFragment.newInstance(phonetic), "phonetic").commitNow();
+                });
+                settle();
+                SystemClock.sleep(1000); // A change of the layout has its own thread.
+                scenario.onActivity(activity -> assertEquals("倚天41鍵", ((Spinner) activity.getSupportFragmentManager()
+                        .findFragmentByTag("phonetic").requireView().findViewById(R.id.spinnerPhoneticType)).getSelectedItem()));
+            }
+            assertEquals("eten", prefs.getString("phonetic_keyboard_type", null));
+            assertEquals(Collections.singletonList("phoneticet41"),
+                    rows("select keyboard from im where code='phonetic' and title='keyboard'"));
+        } finally {
+            prefs.edit().putString("phonetic_keyboard_type", old).commit();
+        }
     }
 
     // ---------------------------------------------------------------- pages that were open before the data changed

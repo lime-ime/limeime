@@ -182,7 +182,20 @@ Examples:
 | `keyboard_size` | string | Store as string. | Store as string. |
 | `smart_chinese_input` | boolean | Store as boolean. | Store as boolean. |
 | `enable_emoji_position` | integer | Store as string or integer according to existing Android accessor expectations. | Store as integer. |
-| `phonetic_keyboard_type` | string | Store as string. | Store as string. |
+| `phonetic_keyboard_type` | string | Store as string, with the names of Android. | Store as string, with the names of iOS. |
+
+The names of `phonetic_keyboard_type` are not the same on both platforms, and a backup has those of the platform that made it:
+
+| Layout | Android | iOS |
+|---|---|---|
+| 標準 | `standard`, or `phonetic` if the user never changed it | `standard` |
+| 倚天 41 鍵 | `eten` | `et_41`, or `phoneticet41` from the picker for the layout |
+| 倚天 26 鍵 (符號) | `eten26_symbol` | `eten26_symbol`, or `et26` from the picker for the layout |
+| 倚天 26 鍵 (英文), 許氏 | `eten26`, `hsu`, `hsu_symbol` | the same |
+
+The picker for the layout on iOS can also store the code of any other layout, such as `limenum`. The keyboard then types as
+with 標準, so this is what a restore stores. Both apps change the names in a restore, and also when they read the setting:
+LIME until 6.1.38 stored them unchanged.
 
 The JSON manifest should use the canonical semantic type. Platform adapters handle storage conversion.
 

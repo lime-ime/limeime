@@ -159,7 +159,8 @@ enum PreferenceBackupAdapter {
                     defaults.set(intValue, forKey: spec.key)
                 }
             case .string:
-                if let stringValue = value as? String {
+                if var stringValue = value as? String {
+                    if spec.key == "phonetic_keyboard_type" { stringValue = PhoneticKeyboardType.normalized(stringValue) }
                     defaults.set(stringValue, forKey: spec.key)
                 }
             }
