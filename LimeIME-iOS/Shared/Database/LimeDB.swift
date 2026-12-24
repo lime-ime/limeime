@@ -194,7 +194,8 @@ final class LimeDB {
 
     // Current schema version (mirrors Android DB_VERSION = 105).
     private static let CURRENT_DB_VERSION = DatabaseFile.currentVersion
-    private static let EMOJI_DATA_VERSION = "17.0"
+    /// The version row of emoji.db (DATA_VERSION in scripts/build_emoji_db.py). Only another text brings a new file into lime.db.
+    static let EMOJI_DATA_VERSION = "17.0-2"
     private static let EMOJI_TABLE_DATA = "emoji_data"
     private static let EMOJI_TABLE_FTS = "emoji_fts"
     private static let EMOJI_TABLE_USER = "emoji_user"
