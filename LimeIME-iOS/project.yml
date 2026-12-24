@@ -51,8 +51,13 @@ targets:
           if [ -f "$SRC" ]; then
             cp -f "$SRC" "$DST"
           fi
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvert_license.txt"
+        inputFiles:
+          - $(SRCROOT)/../LimeStudio/app/src/main/res/raw/hanconvertv2.db
+          - $(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt
         outputFiles:
           - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvertv2.db
+          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvert_license.txt
     dependencies:
       - package: GRDB
       - package: ZIPFoundation
