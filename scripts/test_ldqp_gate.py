@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The LD/QP gate must fail closed. Run: python3 scripts/test_ldqp_gate.py"""
 import io
+import subprocess
 import tempfile
 import time
 import unittest
@@ -78,6 +79,73 @@ class GateTest(unittest.TestCase):
         source.write_text("class A { @Test public void one() {} @Test public void two() {} }")
         self.list.write_text("android-unit A/one\nandroid-unit A/* 2\nandroid-unit B/one\n")
         self.assertEqual(gate.selection("android-unit", self.list, self.folder), ["A", "B/one"])
+
+    def start(self, *answers, services="77\t0\tUIKitApplication:org.limeime[ab][rb-legacy]", hangs=()):
+        """Runs start_app. An answer is the output of one `simctl launch`, or None if it takes too long."""
+        answers, hangs, self.steps = list(answers), list(hangs), []
+
+        def run(command, **options):
+            step = command[2]
+            self.steps.append(step)
+            answer = {"terminate": "", "spawn": services}.get(step)
+            if step == "launch":
+                self.assertEqual(command[3:], ["--terminate-running-process", "DEVICE", "org.limeime"])
+                answer = answers.pop(0)
+            if answer is None or step in hangs:
+                if step in hangs:
+                    hangs.remove(step)
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return subprocess.CompletedProcess(command, 0, answer)
+
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep"), \
+                redirect_stdout(io.StringIO()) as self.printed:
+            gate.start_app("DEVICE", "org.limeime")
+
+    def test_only_a_start_that_did_not_happen_is_repeated(self):
+        self.start("org.limeime: 77\n")
+        self.assertEqual(self.steps, ["launch", "spawn", "terminate"])
+        self.start(None, "An error was encountered", "org.limeime: 77\n")
+        self.assertEqual(self.steps, ["launch", "launch", "terminate", "launch", "spawn", "terminate"])
+        self.assertIn("no answer to launch in", self.printed.getvalue())
+        self.assertIn("An error was encountered", self.printed.getvalue())
+        for step in ("spawn", "terminate"):
+            self.start("org.limeime: 77\n", "org.limeime: 77\n", hangs=[step])
+            self.assertEqual(self.steps.count("launch"), 2)
+
+    def test_a_start_that_never_works_is_a_problem_of_the_machine(self):
+        with self.assertRaisesRegex(gate.GateError, "did not start org.limeime in 3 tries. This is a problem of the machine"):
+            self.start(None, None, None, "org.limeime: 77\n")
+        self.assertEqual(self.steps, ["launch"] * 3)
+
+    def test_an_app_that_ends_again_is_not_started_again(self):
+        for services in ("", "-\t0\tUIKitApplication:org.limeime[ab]", "78\t0\tUIKitApplication:org.limeime[ab]",
+                         "77\t0\tUIKitApplication:org.limeime.ldqphost[ab]"):
+            with self.subTest(services), self.assertRaisesRegex(gate.GateError, "started and ended again"):
+                self.start("org.limeime: 77\n", "org.limeime: 77\n", services=services)
+            self.assertEqual(self.steps, ["launch", "spawn"])
+
+    def test_the_host_tests_need_a_start_and_run_once(self):
+        """The apps start before the keyboard tests. A failed start keeps the unit result, and a failed test is not repeated."""
+        for broken, failing in ((None, None), ("org.limeime", None), (None, "ios-host"), ("org.limeime", "ios-unit")):
+            steps = []
+
+            def start(device, app):
+                steps.append(app)
+                if app == broken:
+                    raise gate.GateError("a problem of the machine")
+
+            def test(suite, *_, **__):
+                steps.append(suite)
+                return f"{suite} is red" if suite == failing else None
+
+            args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only=None, full=False, xcode=None)
+            with self.subTest(broken=broken, failing=failing), mock.patch.multiple(
+                    gate, run=mock.DEFAULT, build_client=mock.DEFAULT, prepare_simulator=mock.DEFAULT, start_app=start,
+                    run_and_check=test), redirect_stdout(io.StringIO()):
+                problems = [problem for problem in gate.ios(args) if problem]
+                self.assertEqual(steps, ["ios-unit", gate.CLIENT, "org.limeime"] + ([] if broken else ["ios-host"]))
+                self.assertEqual(problems, ([f"{failing} is red"] if failing else [])
+                                 + (["ios-host: a problem of the machine"] if broken else []))
 
     def test_missing_or_broken_reports_fail(self):
         (self.folder / "none").mkdir()

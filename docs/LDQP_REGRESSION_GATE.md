@@ -18,6 +18,8 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
   become shorter: after a correction run `check_tests.py --shorten`. A pull request that adds a line fails.
 - The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
+- Before the iOS keyboard tests the gate starts the test host app and LIME one time. Only this start may be repeated (three tries of two
+  minutes), never a test. If an app does not start at all, the gate fails with "This is a problem of the machine".
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
 - The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
   `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
@@ -162,6 +164,9 @@ as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is 
 - iOS 27.2 draws a keyboard of its own while LIME starts. If LIME needs more than about five seconds, that keyboard can stay
   visible under the keys of LIME. The released code `1ec43469` shows it too. The iOS keyboard tests open the keyboard again before they
   type, and the log of the gate says so each time (`LDQP note`).
+- On iOS 27.2 XCUITest sometimes sees no keys of LIME although the keyboard is completely drawn. The test then opens the keyboard again and
+  says so in the log (`LDQP note`). When a field is opened again, it does that only if the same keyboard process still runs and the keys are
+  on the screen. A keyboard process that ended by itself fails the test. The cause is not known, and VoiceOver was not tested in this state.
 - Limit of T5: the copy waits up to five seconds for the other write. If it still fails, the keyboard keeps its old table without a
   message, and the start clears the saved error. The next time the keyboard opens, it copies again.
 - How a user can get T5: only if the related words of the keyboard are empty when it starts and a new table waits. Clearing them in the

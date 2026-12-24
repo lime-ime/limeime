@@ -30,6 +30,7 @@ REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
 SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
 CLIENT = "org.limeime.ldqphost"
 KEYBOARD = "org.limeime.keyboard"
+START_TRIES, START_SECONDS = 3, 120
 XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[|.*LDQP note: ")
 
 
@@ -227,6 +228,37 @@ def prepare_simulator(device, apps, created):
         run("xcrun", "simctl", "install", device, app)
 
 
+def start_app(device, app):
+    """Starts an app one time before the tests. A slow machine can need minutes for the first start on a new simulator,
+    and then XCUITest gives up. Only a start that did not happen is repeated. An app that started and ended again
+    can be a fault of the app, so that is reported at once."""
+    def simctl(*command):
+        result = subprocess.run(["xcrun", "simctl", *command], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=START_SECONDS)
+        return result.stdout.strip() or f"status {result.returncode}"
+
+    for number in range(1, START_TRIES + 1):
+        print(f"first start of {app}, try {number} of {START_TRIES}", flush=True)
+        try:
+            answer = simctl("launch", "--terminate-running-process", device, app)
+            started = re.search(rf"^{re.escape(app)}: (\d+)$", answer, re.M)
+            if started:
+                time.sleep(5)
+                services = simctl("spawn", device, "launchctl", "list")
+                if not re.search(rf"^{started[1]}\s.*UIKitApplication:{re.escape(app)}\[", services, re.M):
+                    raise GateError(f"{app} started and ended again before the first test. No keyboard test ran.")
+            # The next try, or the first test, begins with a new start.
+            simctl("terminate", device, app)
+            if started:
+                print(f"{app} runs", flush=True)
+                return
+        except subprocess.TimeoutExpired as error:
+            answer = f"no answer to {error.cmd[2]} in {START_SECONDS} seconds"
+        print(f"it did not start: {answer}", flush=True)
+    raise GateError(f"the simulator did not start {app} in {START_TRIES} tries. This is a problem of the machine, not a "
+                    f"failed test. No keyboard test ran. Last answer: {answer}")
+
+
 def ios(args):
     out = args.out / "ios"
     shutil.rmtree(out, ignore_errors=True)
@@ -253,6 +285,12 @@ def ios(args):
                     # Install LIME too: on a new device only the unit suite would have done it.
                     lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
                     prepare_simulator(device, [lime, build_client(Path(folder))], not args.device)
+                try:
+                    for app in (CLIENT, "org.limeime"):
+                        start_app(device, app)
+                except GateError as error:
+                    problems.append(f"{suite}: {error}")  # Keep the result of the unit tests.
+                    break
             only = [f"-only-testing:{target}/{name}" for name in selection(suite)]
             if suite == "ios-unit" and args.full:
                 only = [f"-only-testing:{target}"]
