@@ -21,6 +21,8 @@ final class LDQPHostUITest: XCTestCase {
     private var keys: [Character: CGRect] = [:]
     /// A snapshot reports keyboard elements relative to the keyboard, not to the screen.
     private var keyboardOrigin = CGPoint.zero
+    /// The keyboard process that startSession started.
+    private var keyboardProcess: Int32?
 
     /// Real readings and base scores from Database/phonetic.zip, in table order.
     private static let dictionary: [(code: String, word: String, base: Int)] = [
@@ -655,6 +657,8 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertTrue(key("s").exists, "LIME phonetic keyboard is not visible:\n\(host.debugDescription)")
         // Wait for the first appearance to finish loading its table.
         Thread.sleep(forTimeInterval: 1.5)
+        keyboardProcess = processes(Self.keyboardProgram).first
+        XCTAssertNotNil(keyboardProcess, "LIME has no process")
     }
 
     private func selectLIME() {
@@ -680,7 +684,18 @@ final class LDQPHostUITest: XCTestCase {
     private func openField() {
         for attempt in 1...3 {
             host.textFields["ldqp_field"].tap()
-            XCTAssertTrue(waitUntil(8, isKeyboardVisible), "no keyboard:\n\(host.debugDescription)")
+            let visible = waitUntil(8, isKeyboardVisible)
+            XCTAssertTrue(processes(Self.keyboardProgram).contains { $0 == keyboardProcess },
+                          "the keyboard process ended by itself:\n\(host.debugDescription)")
+            if !visible {
+                // On iOS 27 LIME is sometimes drawn while XCUITest does not see its keys. Longer waits do not help.
+                XCTAssertTrue(host.screenshot().image.cgImage.map(Self.showsKeys) == true, "no keyboard:\n\(host.debugDescription)")
+                note("LIME is drawn, but it has no keyboard elements in the open field, attempt \(attempt)")
+                XCTAssertLessThan(attempt, 3, "no keyboard elements:\n\(host.debugDescription)")
+                host.buttons["ldqp_end"].tap()
+                Thread.sleep(forTimeInterval: 1)
+                continue
+            }
             Thread.sleep(forTimeInterval: 1)
             keys = [:]
             if !isAppleKeyboardUnderLIME() { return }
@@ -722,6 +737,20 @@ final class LDQPHostUITest: XCTestCase {
         // One snapshot, because the key can go away between two questions while the keyboard closes.
         guard host.keys.firstMatch.exists, let first = try? host.keys.firstMatch.snapshot() else { return false }
         return first.frame.minY < host.frame.maxY
+    }
+
+    /// The four rows of keys have dark letters on light keys. An empty keyboard or no keyboard has none there.
+    nonisolated static func showsKeys(_ screen: CGImage) -> Bool {
+        let width = 200, height = 400
+        var pixels = [UInt8](repeating: 255, count: width * height)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        context.draw(screen, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return stride(from: 0.64, to: 0.84, by: 0.05).allSatisfy { top in
+            let row = pixels[(Int(top * 400) * width)..<(Int((top + 0.05) * 400) * width)]
+            let dark = row.filter { $0 < 130 }.count
+            return dark > row.count / 100 && dark < row.count / 3
+        }
     }
 
     /// A label can continue with a second one, such as "123 EN".
@@ -788,8 +817,9 @@ final class LDQPHostUITest: XCTestCase {
     private func candidateItems() -> [Item] {
         let all = items()
         guard let top = all.filter(\.isKey).map(\.frame.minY).min() else { return [] }
+        let right = host.frame.maxX  // Read once: each read asks the app again and needs about 0.14 s.
         return all.filter {
-            !$0.isKey && $0.frame.midY < top && $0.frame.midY > top - 70 && $0.frame.minX < host.frame.maxX
+            !$0.isKey && $0.frame.midY < top && $0.frame.midY > top - 70 && $0.frame.minX < right
                 && $0.label.unicodeScalars.contains { $0.value > 0x3000 && $0.value < 0x1F000 }
         }
     }
@@ -1017,29 +1047,34 @@ final class LDQPHostUITest: XCTestCase {
         XCTAssertTrue(reached, "\(code)/\(word) has score \(String(describing: found))")
     }
 
-    private func killKeyboard() { end("/LimeKeyboard.appex/LimeKeyboard") }
+    private static let keyboardProgram = "/LimeKeyboard.appex/LimeKeyboard"
+
+    private func killKeyboard() { end(Self.keyboardProgram) }
 
     private func end(_ program: String) {
+        processes(program).forEach { kill($0, SIGKILL) }
+        XCTAssertTrue(waitUntil(30) { processes(program).isEmpty }, "\(program) is still running")
+    }
+
+    /// The running processes of a program on this simulator.
+    private func processes(_ program: String) -> [Int32] {
         typealias ListPids = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
         typealias PidPath = @convention(c) (Int32, UnsafeMutableRawPointer?, UInt32) -> Int32
         guard let list = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_listallpids"),
               let path = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_pidpath") else {
-            return XCTFail("cannot list processes")
+            XCTFail("cannot list processes")
+            return []
         }
         let listPids = unsafeBitCast(list, to: ListPids.self)
         let pidPath = unsafeBitCast(path, to: PidPath.self)
         let device = String(NSHomeDirectory().components(separatedBy: "/data/Containers/")[0])
-        func running() -> [Int32] {
-            var pids = [Int32](repeating: 0, count: 8192)
-            let count = Int(listPids(&pids, Int32(pids.count * MemoryLayout<Int32>.size)))
-            return pids.prefix(max(0, count)).filter { pid in
-                var buffer = [CChar](repeating: 0, count: 4096)
-                guard pidPath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
-                let executable = String(cString: buffer)
-                return executable.contains(device) && executable.hasSuffix(program)
-            }
+        var pids = [Int32](repeating: 0, count: 8192)
+        let count = Int(listPids(&pids, Int32(pids.count * MemoryLayout<Int32>.size)))
+        return pids.prefix(max(0, count)).filter { pid in
+            var buffer = [CChar](repeating: 0, count: 4096)
+            guard pidPath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+            let executable = String(cString: buffer)
+            return executable.contains(device) && executable.hasSuffix(program)
         }
-        running().forEach { kill($0, SIGKILL) }
-        XCTAssertTrue(waitUntil(30) { running().isEmpty }, "\(program) is still running")
     }
 }
