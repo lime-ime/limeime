@@ -657,6 +657,51 @@ public class LDQPHostTest {
         }
     }
 
+    /** A tone that is typed over: cl6 and then 3 is searched as cl3. The typed keys stay in the field. */
+    @Test(timeout = 300000)
+    public void lastToneCounts() throws Exception {
+        for (boolean smart : new boolean[]{false, true}) {
+            configure("phonetic", smart);
+            importDictionary("phonetic.zip", 30000);
+            startSession();
+            type("cl63");
+            assertEquals("ㄏㄠˊˇ", readingLine());
+            assertEquals("好", candidates().get(0));
+            backspace(1);
+            assertEquals("cl6", text());
+            assertEquals("號", candidates().get(0));
+            type("3");
+            pick("好");
+            assertEquals("好", text());
+            type("su3cl63");
+            assertEquals(smart ? "你好" : "你", candidates().get(0));
+            pick("你");
+            assertEquals("好你cl63", text());
+            expectFirst("好");
+            pick("好");
+            assertEquals("好你好", text());
+            // ㄋㄧ˙ has no character, so 你 stays within reach.
+            type("su37");
+            assertTrue(candidates().toString(), candidates().contains("你"));
+            backspace(4);
+            if (smart) {
+                type("su63cl3");
+                pick("你好");
+                assertEquals("好你好你好", text());
+            }
+            endInput();
+            waitFor("learned codes of 你好", () -> {
+                try (Cursor c = db.rawQuery("SELECT group_concat(code) FROM (SELECT code FROM phonetic WHERE word='你好' ORDER BY code)", null)) {
+                    return c.moveToFirst() && "sc,sucl".equals(c.getString(0));
+                }
+            });
+            try (Cursor c = db.rawQuery("SELECT count(*) FROM phonetic WHERE code GLOB '*[3467 ][3467 ]*'", null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("codes with two tones", 0, c.getInt(0));
+            }
+        }
+    }
+
     /** Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick. */
     @Test(timeout = 180000)
     public void pickedPhraseMovesUp() throws Exception {

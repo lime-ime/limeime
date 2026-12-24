@@ -43,6 +43,19 @@ public class PhraseLearningTest {
         assertEquals(4, PhraseLearning.consumed("5j", "56j4w"));
     }
 
+    /** The search uses only the last of several tones. The pick takes the others with it. */
+    @Test public void pickTakesReplacedTones() {
+        // Code of the row, typed keys, the keys that count, the keys that stay.
+        for (String[] pick : new String[][]{{"cl3", "cl63", "cl3", ""}, {"cl3", "cl33", "cl3", ""}, {"cl6", "cl36", "cl6", ""},
+                {"cl3", "cl 3", "cl3", ""}, {"su3", "su63cl3", "su3cl3", "cl3"}, {"su3", "su3cl63", "su3cl3", "cl63"},
+                {"sucl", "su3cl63wu0", "su3cl3wu0", "wu0"}, {"su3cl3", "su3cl63wu0", "su3cl3wu0", "wu0"},
+                {"cl3", "cl636w", "cl6w", "w"}, {"cl3", "cl63 ", "cl3 ", " "},
+                // The table has no character with the last tone, so all tones stay.
+                {"su3", "su37", "su37", "7"}, {"su3", "su372k", "su372k", "72k"}}) {
+            assertEquals(pick[1], pick[3], pick[1].substring(PhraseLearning.consumed(pick[0], pick[1], pick[2])));
+        }
+    }
+
     @Test public void partialRowsKeepPickedReadingAndOrder() {
         Mapping girl = row("女", "sm3");
         girl.setPartialMatchToCodeRecord();

@@ -84,6 +84,7 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | T4 | iOS did not cancel a running search when the input ended. Its late list appeared with no keys, and Space or Enter would insert the first word | `testSlowSearchShowsNothingAfterTheInputEnds` | Not checked |
 | T5 | iOS: the copy of an imported table into the keyboard ended with "database is locked" when another part of the keyboard wrote at the same time, and the new table was missing until the keyboard opened again. The released code `1ec43469` has the fault too | `testScanAndApplyWaitsForAnotherWriterOfHot`, every host test that imports a table | Not checked |
 | T6 | iOS 26 and later drew the candidates blurred: the system puts an effect on the edges of every scroll view | `testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects`, checks nothing before iOS 26 | Not affected |
+| V1 | A tone that was typed over took away every tone: `cl6` and then `3` gave 蒿, and 好 stood at about place 20. `cl33` gave 蒿 too. The released code has the fault, with 好 at place 5 for `cl63` | Host `testLastToneCounts`, `testDictionaryLastToneCounts` | Host `lastToneCounts`, dictionary `lastToneCounts`, `pickTakesReplacedTones` |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
@@ -116,6 +117,18 @@ first tone:
   first tone is enough, because the table can have no phrases. `wk4fm` and a space builds 特區.
 - Between two syllables that would join without it, it always stays: `5 ul4` is 只要, `5ul4` is one syllable.
 
+Of several tones in a row the last one counts, if the syllable has a character with it. `cl63` is searched as `cl3`, `su3cl63`
+as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is `cl3`. The typed keys stay in the field:
+
+- If the table has no such character, all typed tones stay and the list is the one of the released order: `su37` and `su372k`
+  keep 你, because ㄋㄧ˙ has no character. This is also the case for somebody who types the dot of ㄉㄜ˙ before its syllable.
+- The search, the phrase that LIME builds and the pick ask the same method, `LimeDB.lastTones`. A pick of 好 takes all of
+  `cl63`. A built phrase is saved without tones. Backspace gives the list of `cl6` again.
+- It looks into the table only after two tones in a row: two short lookups in the index of the codes for such a key. All other
+  input has the same number of lookups as before.
+- Standard keys and ETEN 41: the rule applies. ETEN 41 has its own tone keys 1 2 3 4, so `hz23` is searched as `hz3`.
+- Hsu and ETEN26: nothing changes. The key after a tone is a consonant there.
+
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.
 
 ## Exceptions
@@ -124,6 +137,11 @@ first tone:
 - LD and this order need a suggestion count (建議字顯示數量 in the settings) that is not 0. With 0 only exact rows are searched, so `56j4` offers neither 植物 nor 植.
 - A first tone that is typed without its key can join two syllables into one. `5ul4` does not offer 只要. With a space for the first tone it does. This limit is older than the fixes here.
 - The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
+- If the syllable has no character with the last tone, all typed tones stay, also in the learned code of a single character: a pick of
+  the phrase that LIME builds for `su37cl3` can save 你 with `su37`. The released code does this for every double tone.
+- The last tone also counts if it was the slip: `cl36` gives 號, and 好 comes back with Backspace.
+- With smart input the parts of an input are searched on their own. If the last syllable has no character with its last tone, but
+  its last keys have one, the phrase that LIME builds can use that one: `-4yj036` gives 二資完, before it was 二資灣.
 - The space rule does not apply to Hsu and ETEN26, which keep their own order.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
 - A key that is no root, such as `?`, commits the word, and on iOS its related words do not appear after that key. The

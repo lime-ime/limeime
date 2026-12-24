@@ -1249,7 +1249,7 @@ final class LimeDB {
         let extraExactClause  = extra?.1 ?? ""
 
         if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
-            queryCode = withoutPickingSpace(queryCode, table: table, needsPhrase: true)
+            queryCode = withoutPickingSpace(lastTones(queryCode), table: table, needsPhrase: true)
         }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
@@ -1417,15 +1417,47 @@ final class LimeDB {
         return String(code[..<rest.startIndex])
     }
 
-    /// The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
-    /// with the first tone is enough. Every other decision is the one of the lookup.
+    /// Of several tones in a row the last one counts, if the syllable has a character with it: cl63 is searched as
+    /// cl3. Otherwise they stay as typed: su37, because ㄋㄧ˙ has no character. The space is the first tone.
+    ///
+    /// The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
+    /// a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
+    func lastTones(_ code: String) -> String {
+        let table = currentTableName
+        guard code.range(of: "[^3467 ][3467 ]+[3467]", options: .regularExpression) != nil, table == "phonetic",
+              !LimeDB.isDualCodeKeyboard(phoneticKeyboardType), !checkDBConnection() else { return code }
+        var kept = "", rest = Substring(code)
+        while !rest.isEmpty {
+            var syllable = rest.prefix(max(1, LimeDB.firstSyllable(String(rest)).count))
+            var tones = rest.dropFirst(syllable.count).prefix { LimeDB.tones.contains($0) }
+            while tones.last == " " { tones.removeLast() }
+            rest = rest.dropFirst(syllable.count)
+            if let last = tones.last, syllable.count > 1, LimeDB.tones.contains(syllable.last!) {
+                let toned = String(syllable.dropLast()) + String(last)
+                let known = !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
+                syllable = known ? Substring(toned) : syllable + tones
+                rest = rest.dropFirst(tones.count)
+            }
+            kept += syllable
+        }
+        return kept
+    }
+
+    /// The typed keys that say something, for the runtime phrase: no space that is no tone, and only the last of
+    /// several tones in a row, see `lastTones`. The table can have no phrases, so here a character with the first tone is enough.
+    /// Every other decision is the one of the lookup.
     func searchKeys(_ typed: String) -> String {
         let table = currentTableName
-        guard typed.contains(" "), table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType),
-              !checkDBConnection() else { return typed }
+        guard table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) else { return typed }
         let standard = preProcessingRemappingCode(typed).lowercased()
         guard standard.count == typed.count else { return typed }
-        var kept = Substring(withoutPickingSpace(standard, table: table, needsPhrase: false)), keys = ""
+        var said = lastTones(standard)
+        if said.contains(" ") {
+            guard !checkDBConnection() else { return typed }
+            said = withoutPickingSpace(said, table: table, needsPhrase: false)
+        }
+        guard said.count < typed.count else { return typed }
+        var kept = Substring(said), keys = ""
         for (key, standardKey) in zip(typed, standard) where standardKey == kept.first {
             keys.append(key)
             kept = kept.dropFirst()
