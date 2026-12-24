@@ -4194,7 +4194,7 @@ public class SearchServerTest {
         StubLimeDBRecords stub = new StubLimeDBRecords(appContext);
         stub.imConfigValues.put(LIME.DB_TABLE_PHONETIC + "|selkey", "ABCDEFGHIJ");
         setStatic("dbadapter", stub);
-        HashMap<String, String> selKeyMap = getInstanceField("selKeyMap", HashMap.class);
+        Map<String, String> selKeyMap = getInstanceField("selKeyMap", Map.class);
         selKeyMap.clear();
         setStatic("tablename", LIME.DB_TABLE_PHONETIC);
         setStatic("hasNumberMapping", true);
@@ -4221,7 +4221,7 @@ public class SearchServerTest {
         StubLimeDBRecords stub = new StubLimeDBRecords(appContext);
         stub.imConfigValues.put(LIME.DB_TABLE_PHONETIC + "|selkey", "!!!!!!!!!!");
         setStatic("dbadapter", stub);
-        HashMap<String, String> selKeyMap = getInstanceField("selKeyMap", HashMap.class);
+        Map<String, String> selKeyMap = getInstanceField("selKeyMap", Map.class);
         selKeyMap.clear();
         setStatic("tablename", LIME.DB_TABLE_PHONETIC);
         setStatic("hasNumberMapping", true);
@@ -4247,7 +4247,7 @@ public class SearchServerTest {
         StubLimeDBRecords stub = new StubLimeDBRecords(appContext);
         stub.imConfigValues.put(LIME.DB_TABLE_PHONETIC + "|selkey", "abc123defg");
         setStatic("dbadapter", stub);
-        HashMap<String, String> selKeyMap = getInstanceField("selKeyMap", HashMap.class);
+        Map<String, String> selKeyMap = getInstanceField("selKeyMap", Map.class);
         selKeyMap.clear();
         setStatic("tablename", LIME.DB_TABLE_PHONETIC);
         setStatic("hasNumberMapping", false);
@@ -4266,7 +4266,7 @@ public class SearchServerTest {
         StubLimeDBRecords stub = new StubLimeDBRecords(appContext);
         stub.imConfigValues.put(LIME.DB_TABLE_PHONETIC + "|selkey", "!@#$%^&*()");
         setStatic("dbadapter", stub);
-        HashMap<String, String> selKeyMap = getInstanceField("selKeyMap", HashMap.class);
+        Map<String, String> selKeyMap = getInstanceField("selKeyMap", Map.class);
         selKeyMap.clear();
         setStatic("tablename", LIME.DB_TABLE_PHONETIC);
         setStatic("hasNumberMapping", true);
