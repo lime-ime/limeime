@@ -73,8 +73,10 @@ public class LDQPRegressionTest {
         volatile CountDownLatch expectedWrites = new CountDownLatch(0);
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
-        /** Runs once, after the next lookup has read its rows and before it returns them. */
+        /** Runs once, after the next lookup of the test has read its rows and before it returns them. */
         volatile Runnable afterRead;
+        /** LIME also searches in the background. Those lookups must not use up {@link #afterRead}. */
+        volatile Thread test;
         /** Runs once, between the table switch of the database and the one of the search server. */
         volatile Runnable afterTableSwitch;
         final List<String> scored = Collections.synchronizedList(new ArrayList<>());
@@ -83,9 +85,11 @@ public class LDQPRegressionTest {
 
         @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
             List<Mapping> found = rows.get(getTableName() + ":" + code);
-            Runnable hook = afterRead;
-            afterRead = null;
-            if (hook != null) hook.run();
+            Runnable hook = Thread.currentThread() == test ? afterRead : null;
+            if (hook != null) {
+                afterRead = null;
+                hook.run();
+            }
             return found == null ? new ArrayList<>() : new ArrayList<>(found);
         }
 
@@ -355,6 +359,7 @@ public class LDQPRegressionTest {
     public void slowSearchDoesNotRestoreOldRows() throws Exception {
         db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你", "su3", 100)));
         phrase(row("你", "su3", 100), row("好", "cl3", 100));
+        db.test = Thread.currentThread();
         db.afterRead = () -> {
             try {
                 finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
@@ -450,6 +455,7 @@ public class LDQPRegressionTest {
     @Test(timeout = 10000)
     public void resetDuringSearchDropsItsRows() throws Exception {
         db.rows.put("phonetic:ab", Collections.singletonList(row("舊", "ab", 100)));
+        db.test = Thread.currentThread();
         db.afterRead = () -> server.initialCache();
         search("ab");
         db.rows.put("phonetic:ab", Collections.singletonList(row("新", "ab", 100)));

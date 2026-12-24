@@ -3327,8 +3327,11 @@ final class SpyLimeDB: LimeDBProtocol {
     var phoneticKeyboardType: String = "phonetic"
 
     // MARK: Stub responses
-    /// Keyed by the raw code string passed to getMappingByCode.
-    var getMappingByCodeResponses: [String: [Mapping]] = [:]
+    /// Keyed by the raw code string passed to getMappingByCode. A background search can read it while a test writes it.
+    var getMappingByCodeResponses: [String: [Mapping]] {
+        get { spyLock.withLock { responses } }
+        set { spyLock.withLock { responses = newValue } }
+    }
     /// Return value for getCodeListStringByWord.
     var codeListResponse: String? = nil
     /// When true, getMappingByCode returns nil (simulates DB error).
@@ -3337,6 +3340,7 @@ final class SpyLimeDB: LimeDBProtocol {
 
     // MARK: Spy state (protected by spyLock)
     private let spyLock = NSLock()
+    private var responses: [String: [Mapping]] = [:]
     private(set) var getMappingByCodeCallArgs: [String] = []
     private(set) var updateScoreCalled: Bool = false
     private(set) var updateScoreCallCount: Int = 0
@@ -3379,7 +3383,7 @@ final class SpyLimeDB: LimeDBProtocol {
         let key = code ?? ""
         spyLock.lock()
         getMappingByCodeCallArgs.append(key)
-        let r = getMappingByCodeResponses[key]
+        let r = responses[key]
         spyLock.unlock()
         onGetMappingByCode?()
         return r

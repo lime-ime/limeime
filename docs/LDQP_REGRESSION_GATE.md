@@ -21,8 +21,14 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
   become shorter: after a correction run `check_tests.py --shorten`. A pull request that adds a line fails.
 - The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
-- Before the iOS keyboard tests the gate starts the test host app and LIME one time. Only this start may be repeated (three tries of two
-  minutes), never a test. If an app does not start at all, the gate fails with "This is a problem of the machine".
+- Before the iOS keyboard tests the gate starts the test host app and LIME one time (three tries of two minutes). Then `testWarmUp`, which
+  does not count, switches the keyboard on, types one key, ends the test app and starts it again. It must pass twice in a row, with at most
+  6 rounds and no new round after 25 minutes. If the start or the warm-up never works, the gate fails with "This is a problem of the machine".
+  If LIME itself fails or crashes in the warm-up, the gate is red and the warm-up is not repeated.
+- An iOS keyboard test runs once more only if XCUITest itself failed: a timeout at the launch, no process ID, the test app cannot be
+  ended, or a lost connection (`XCUITEST_FAILURE` in `ldqp_gate.py`). The second result counts, and the summary names the test (`GATE NOTE`).
+  A failed check of LIME and a crash of LIME are never repeated. Nothing is repeated if LIME left a crash report or if more than 3 tests
+  failed this way. All other suites run once.
 - Before the Android tests on the emulator the gate closes dialogs of the system such as "Launcher isn't responding", and Android opens no
   new ones until the end (`hide_error_dialogs`). Such a dialog keeps the focus, and one failed `openSheet_savesTheEntryAfterATurnOfThePhone`.
   The log names a closed dialog (`LDQP note`). If it stays open, the gate fails with "This is a problem of the machine".
