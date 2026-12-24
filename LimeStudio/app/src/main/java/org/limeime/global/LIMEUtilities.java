@@ -79,15 +79,6 @@ public class LIMEUtilities {
 	/**
 	 * Return the filepath if the file not exist in the target path
 	 */
-	public static File isFileNotExist(String filepath){
-		
-		File mfile = new File(filepath);
-		if(mfile.exists())
-			return null;
-		else
-			return mfile;
-	}
-	
 	public static File isFileExist(String filepath){
 		
 		File mfile = new File(filepath);
