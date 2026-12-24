@@ -204,7 +204,6 @@ def run_command(args, classes, settings):
         for number, names in enumerate(runs(part, classes, settings), 1):
             log = args.out / f"device-{args.job}-{number}.log"
             print(f"run {number}: {' '.join(names)}", flush=True)
-            names = [name for name in names if not name.endswith(".CandidateMarkTest")]
             instrument(adb, names, log)
             results, wrong = device_results(log)
             found += results
