@@ -506,6 +506,26 @@ public class LDQPDictionaryTest {
         return LIMEService.defaultHighlightedCandidateIndex(all, false);
     }
 
+    /** The rows of the main query without the phrases or the characters of an extra query are no result to keep. */
+    @Test(timeout = 60000)
+    public void failedExtraLookupIsNotCached() throws Exception {
+        withServer(server -> {
+            server.initialCache();
+            sql.execSQL("DROP VIEW temp.phonetic");
+            // Reading the frequency of 你 fails. Only the query for the characters of the first syllable reads it.
+            sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT _id, code, code3r, word, score, CASE WHEN code = 'su3'"
+                    + " THEN abs(-9223372036854775807 - 1) ELSE basescore END AS basescore FROM dictionary.phonetic");
+            try {
+                assertFalse(words(server.getMappingByCode("su3cl3", true, false)).contains("你"));
+            } finally {
+                sql.execSQL("DROP VIEW temp.phonetic");
+                sql.execSQL("CREATE TEMP VIEW phonetic AS SELECT * FROM dictionary.phonetic");
+            }
+            List<String> rows = words(server.getMappingByCode("su3cl3", true, false));
+            assertTrue("the failed search stayed in the cache: " + rows, rows.contains("你") && rows.contains("你好"));
+        });
+    }
+
     /** Searches as the keyboard does, for every key after {@code typed}. Returns the last list without the typed code. */
     private static List<Mapping> typeKeys(SearchServer server, String input, String typed) throws Exception {
         if (typed.isEmpty()) server.initialCache();

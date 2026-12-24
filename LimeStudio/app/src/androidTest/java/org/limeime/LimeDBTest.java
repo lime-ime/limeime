@@ -45,10 +45,12 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.*;
 
+import android.database.Cursor;
 import android.util.Log;
 
 /**
@@ -1177,6 +1179,131 @@ public class LimeDBTest {
                 assertTrue("Score should increase or remain same", 
                           updatedMapping.getScore() >= originalScore);
             }
+        }
+    }
+
+    private static String codeIndexes(android.database.sqlite.SQLiteDatabase sql, String... tables) {
+        StringBuilder found = new StringBuilder();
+        for (String table : tables) {
+            try (Cursor plan = sql.rawQuery("EXPLAIN QUERY PLAN SELECT * FROM " + table
+                    + " WHERE word IS NOT NULL AND code = 'a' OR (code >= 'ab' AND code < 'ac')", null)) {
+                boolean used = false;
+                while (plan.moveToNext()) used |= plan.getString(plan.getColumnCount() - 1).contains(table + "_idx_code");
+                if (used) found.append(table).append(' ');
+            }
+        }
+        return found.toString();
+    }
+
+    /** The shipped tables cj5, ecj and wb have no index. The app creates it, opening the database does not. */
+    @Test(timeout = 60000)
+    public void missingCodeIndexesAreCreatedByTheApp() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        android.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        String[] tables = {"cj5", "ecj", "wb"};
+        String[][] rows = {{"zzqb", "乙"}, {"zzqa", "甲"}, {"zzqb", "丙"}};
+        for (String table : tables) sql.execSQL("DROP INDEX IF EXISTS " + table + "_idx_code");
+        limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
+        try {
+            for (String[] row : rows) sql.execSQL("INSERT INTO wb (code, word, score, basescore) VALUES (?, ?, 0, 0)", row);
+            assertTrue(limeDB.openDBConnection(true));
+            sql = limeDB.getWritableDatabase();
+            assertEquals("opening the database must not write an index", "", codeIndexes(sql, tables));
+            limeDB.setTableName("wb");
+            List<String> before = new ArrayList<>(), after = new ArrayList<>();
+            for (Mapping m : limeDB.getMappingByCode("zzq", true, true)) before.add(m.getWord());
+            assertEquals(Arrays.asList("乙", "甲", "丙"), before);
+
+            limeDB.createMissingCodeIndexes();
+
+            assertEquals("cj5 ecj wb ", codeIndexes(sql, tables));
+            for (Mapping m : limeDB.getMappingByCode("zzq", true, true)) after.add(m.getWord());
+            assertEquals("rows with equal scores keep the order of the table", before, after);
+        } finally {
+            limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void importCreatesMissingCodeIndex() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.getWritableDatabase().execSQL("DROP INDEX IF EXISTS custom_idx_code");
+        File file = new File(context.getCacheDir(), "index-import.db");
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (android.database.sqlite.SQLiteDatabase source = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES ('zzq', '測', 0, 0)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+        }
+        try {
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(1, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(limeDB.getWritableDatabase(), "custom"));
+        } finally {
+            limeDB.deleteRecord("custom", "code = ?", new String[]{"zzq"});
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        }
+    }
+
+    /** An import stays when the storage has room for its words, but not for the index. The import after it creates the index. */
+    @Test(timeout = 120000)
+    public void importStaysWithoutRoomForTheIndex() throws Exception {
+        final int count = 20000;
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        android.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        File text = new File(context.getCacheDir(), "no-room.lime"), file = new File(context.getCacheDir(), "no-room.db");
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (java.io.PrintWriter lines = new java.io.PrintWriter(text, "UTF-8");
+             android.database.sqlite.SQLiteDatabase source = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+            source.beginTransaction();
+            for (int i = 0; i < count; i++) {
+                String code = "zzq" + (100000 + i);
+                lines.println(code + "|測|0|0");
+                source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES (?, '測', 0, 0)", new Object[]{code});
+            }
+            source.setTransactionSuccessful();
+            source.endTransaction();
+        }
+        long before = sql.getMaximumSize();
+        try {
+            // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+            sql.execSQL("DROP INDEX custom_idx_code");
+            sql.execSQL("VACUUM");
+            long pages = android.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
+            sql.setMaximumSize((pages + 20) * sql.getPageSize());
+
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals("import of a database", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            limeDB.setFilename(text);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals("import of a text", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            sql.setMaximumSize(before);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+        } finally {
+            sql.setMaximumSize(before);
+            limeDB.deleteRecord("custom", "code like ?", new String[]{"zzq%"});
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            text.delete();
         }
     }
 
