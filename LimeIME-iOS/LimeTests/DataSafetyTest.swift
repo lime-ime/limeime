@@ -14,8 +14,11 @@ final class DataSafetyTest: XCTestCase {
     // The test target compiles Shared as well. Without these names the tests would mix two copies.
     private typealias DBServer = LimeIME.DBServer
     private typealias LimeDB = LimeIME.LimeDB
+    private typealias SearchServer = LimeIME.SearchServer
+    private typealias Mapping = LimeIME.Mapping
     private typealias TableSyncEngine = LimeIME.TableSyncEngine
     private typealias SyncMetaStore = LimeIME.SyncMetaStore
+    private typealias ColdPublisher = LimeIME.ColdPublisher
     private typealias SyncPaths = LimeIME.SyncPaths
     private typealias ExportRequest = LimeIME.ExportRequest
     private typealias ExportReceipt = LimeIME.ExportReceipt
@@ -48,6 +51,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        ColdPublisher.testHook = nil
         server = nil
         try FileManager.default.removeItem(at: root)
         try super.tearDownWithError()
@@ -173,7 +177,7 @@ final class DataSafetyTest: XCTestCase {
 
     /// Unpacked on a computer, perhaps by the browser, and packed again: the folder comes first in all names.
     func testRestoreAcceptsABackupThatWasPackedAgain() async throws {
-        let settings = try XCTUnwrap(UserDefaults(suiteName: DBServer.appGroupID))
+        let settings = try XCTUnwrap(UserDefaults(suiteName: LIMEPreferenceManager.suiteName))
         let before = settings.string(forKey: "cj_im_reverselookup")
         defer { settings.set(before, forKey: "cj_im_reverselookup") }
         let manifest = Data(#"{"schema":1,"sourcePlatform":"android","preferences":{"cj_im_reverselookup":"dayi"}}"#.utf8)
@@ -1093,6 +1097,179 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertGreaterThan(score, 0, "the pick is lost")
     }
 
+    /// iOS can release the closed keyboard while an earlier learning job still waits.
+    func testWordsAreLearnedAfterTheKeyboardIsReleased() throws {
+        var hotServer: DBServer? = try makeHotCopy()
+        var search: SearchServer? = try searchServerWithPickedWords(XCTUnwrap(hotServer))
+        weak var released = search
+        let unlock = try lockForWriting(hotURL)
+        search?.learnRelatedPhraseAndUpdateScore(Mapping(id: 1, code: "zzq", word: "測試", score: 7, baseScore: 0))
+        let done = expectation(description: "the learning job ended")
+        search?.postFinishInput { done.fulfill() }
+        search = nil
+        hotServer = nil
+        unlock(0.3)
+        wait(for: [done], timeout: 30)
+        let end = Date() + 5
+        while released != nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNil(released, "the keyboard is not released, so this test proves nothing")
+        let rows = try tableRows(hotURL)
+        XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
+    }
+
+    /// The sync can write a large table for several seconds.
+    func testWordsAreLearnedAfterAnotherConnectionWroteForALongTime() throws {
+        let hotServer = try makeHotCopy()
+        let search = try searchServerWithPickedWords(hotServer)
+        for (id, code, word) in [(Int64(1), "zzq", "測試"), (2, "a", "甲")] {
+            search.learnRelatedPhraseAndUpdateScore(Mapping(id: id, code: code, word: word, score: 7, baseScore: 0,
+                                                            recordType: Mapping.RecordType.exactMatchToCode))
+        }
+        let unlock = try lockForWriting(hotURL)
+        let done = expectation(description: "the learning job ended")
+        search.postFinishInput { done.fulfill() }
+        unlock(12)
+        wait(for: [done], timeout: 40)
+        let rows = try tableRows(hotURL)
+        XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
+        let pairs = try relatedRows(hotURL)
+        XCTAssertTrue(pairs.contains("測試甲|1"), "the pair is lost: \(pairs)")
+    }
+
+    /// The keyboard opens again while the learning of the last input still waits.
+    func testSearchGoesOnWhileLearningWaits() throws {
+        let hotServer = try makeHotCopy()
+        let search = try searchServerWithPickedWords(hotServer)
+        for (id, code, word) in [(Int64(1), "zzq", "測試"), (2, "a", "甲")] {
+            search.learnRelatedPhraseAndUpdateScore(Mapping(id: id, code: code, word: word, score: 7, baseScore: 0,
+                                                            recordType: Mapping.RecordType.exactMatchToCode))
+        }
+        let unlock = try lockForWriting(hotURL)
+        let done = expectation(description: "the learning job ended")
+        search.postFinishInput { done.fulfill() }
+        Thread.sleep(forTimeInterval: 0.5)
+
+        let start = Date()
+        let next = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        next.setTableName("custom")
+        XCTAssertTrue(next.getMappingByCode("zzq").contains { $0.word == "測試" })
+        XCTAssertLessThan(Date().timeIntervalSince(start), 8, "the keyboard waits for the learning job")
+
+        unlock(0)
+        wait(for: [done], timeout: 40)
+    }
+
+    @MainActor
+    func testWordsAreLearnedWhenASyncReplacesTheSearchServer() throws {
+        _ = try makeHotCopy()
+        // Only the test target has the view controller, so it needs the classes of the test target.
+        let hotServer = LimeTests.DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        search.learnPhrasePref = true
+        search.addLDPhrase(LimeTests.Mapping(id: 1, code: "a", word: "甲", score: 1, baseScore: 1), ending: false)
+        search.addLDPhrase(LimeTests.Mapping(id: 2, code: "b", word: "乙", score: 1, baseScore: 1), ending: true)
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(
+            imkeys: "", limeendkey: "", composing: "",
+            candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+            searchServer: search)
+        controller.useSearchServer(try hotServer.prepareKeyboardRuntimeDatabase().searchServer)
+        let learned = expectation(for: NSPredicate { [self] _, _ in
+            (try? tableRows(hotURL))?.contains("ab|甲乙|1") == true
+        }, evaluatedWith: nil)
+        wait(for: [learned], timeout: 10)
+    }
+
+    /// A sync replaces the table while the pick waits. The row number of the picked word then belongs to another word.
+    func testPickRaisesItsOwnWordAfterASyncReplacedTheTable() throws {
+        let hotServer = try makeHotCopy()
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        // Within a second SQLite itself waits. After it, the learning job tries again.
+        for seconds in [0.3, 4] {
+            try execute("DELETE FROM custom; INSERT INTO custom (_id, code, word, score) VALUES (1, 'zzq', '測試', 7)", in: hotURL)
+            let unlock = try lockForWriting(hotURL, """
+                DELETE FROM custom;
+                INSERT INTO custom (_id, code, word, score) VALUES (1, 'other', '別', 3), (2, 'zz', '測試', 4), (3, 'zzq', '測試', 5);
+                """)
+            search.learnRelatedPhraseAndUpdateScore(Mapping(id: 1, code: "zzq", word: "測試", score: 7, baseScore: 0))
+            let done = expectation(description: "the learning job ended")
+            search.postFinishInput { done.fulfill() }
+            unlock(seconds)
+            wait(for: [done], timeout: 40)
+            XCTAssertEqual(try tableRows(hotURL), ["other|別|3", "zz|測試|4", "zzq|測試|6"], "after \(seconds) seconds")
+            XCTAssertEqual(try strings("SELECT k1 || k2 FROM learn_outbox", in: hotURL), ["zzq測試"], "the app gets another word")
+        }
+    }
+
+    /// The keyboard kept the scores of the pairs by row number.
+    func testPairKeepsItsOwnScoreAfterASyncReplacedTheTable() throws {
+        let keyboard = try XCTUnwrap(try makeHotCopy()._datasourceForTesting)
+        XCTAssertEqual(keyboard.addOrUpdateRelatedPhraseRecord("萊", "姆"), 10)
+        let row = try XCTUnwrap(try strings("SELECT CAST(_id AS TEXT) FROM related WHERE cword = '姆'", in: hotURL).first)
+        try execute("DELETE FROM related; INSERT INTO related (_id, pword, cword, score) VALUES (\(row), '萊', '加', 0)", in: hotURL)
+        XCTAssertEqual(keyboard.addOrUpdateRelatedPhraseRecord("萊", "加"), 1)
+        XCTAssertEqual(try relatedRows(hotURL), ["萊加|1"])
+    }
+
+    /// A row number of the related words must never be used in the table of the input method.
+    func testPickedRelatedWordRaisesNoWordOfTheInputMethod() throws {
+        let hotServer = try makeHotCopy()
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        try execute("""
+            DELETE FROM custom; INSERT INTO custom (_id, code, word, score) VALUES (1, 'other', '別', 3);
+            DELETE FROM related; INSERT INTO related (_id, pword, cword, score) VALUES (1, '萊', '姆', 5);
+            """, in: hotURL)
+        let picked = try XCTUnwrap(search.getRelatedByWord("萊").first)
+        XCTAssertEqual(picked.word, "姆")
+        search.learnRelatedPhraseAndUpdateScore(picked)
+        let done = expectation(description: "the learning job ended")
+        search.postFinishInput { done.fulfill() }
+        wait(for: [done], timeout: 40)
+        XCTAssertEqual(try tableRows(hotURL), ["other|別|3"])
+        // LIME makes the list of the learned words when it notes the first one.
+        if try !strings("SELECT name FROM sqlite_master WHERE name = 'learn_outbox'", in: hotURL).isEmpty {
+            XCTAssertEqual(try strings("SELECT k1 || k2 FROM learn_outbox WHERE tbl = 'custom'", in: hotURL), [])
+        }
+    }
+
+    /// The user has picked 甲 (a) and 乙 (b), and the keyboard has not learned the phrase yet.
+    private func searchServerWithPickedWords(_ hotServer: DBServer) throws -> SearchServer {
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        search.learnPhrasePref = true
+        search.addLDPhrase(Mapping(id: 1, code: "a", word: "甲", score: 1, baseScore: 1), ending: false)
+        search.addLDPhrase(Mapping(id: 2, code: "b", word: "乙", score: 1, baseScore: 1), ending: true)
+        return search
+    }
+
+    /// Another connection writes until the given number of seconds after the returned function is called.
+    private func lockForWriting(_ url: URL, _ sql: String = "") throws -> (TimeInterval) -> Void {
+        // LIME can still be writing at this moment.
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(4)
+        let other = try DatabaseQueue(path: url.path, configuration: configuration)
+        let locked = expectation(description: "locked"), goOn = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            do {
+                try other.writeWithoutTransaction { db in
+                    try db.inTransaction(.immediate) {
+                        if !sql.isEmpty { try db.execute(sql: sql) }
+                        locked.fulfill()
+                        _ = goOn.wait(timeout: .now() + 30)
+                        return .commit
+                    }
+                }
+            } catch {
+                print("The other connection cannot write: \(error)")
+            }
+        }
+        wait(for: [locked], timeout: 5)
+        return { seconds in DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { goOn.signal() } }
+    }
+
     /// The keyboard opens while a large table is taken over. Without the check before the write it had no input methods.
     func testFault11KeyboardOpensWhileAnotherConnectionWritesForALongTime() throws {
         let hotServer = try makeHotCopy()
@@ -1364,6 +1541,119 @@ final class DataSafetyTest: XCTestCase {
 
     private func numbersOfTables(_ url: URL) throws -> [String] {
         try strings("SELECT key || ' ' || value FROM sync_meta WHERE key LIKE 'rev:%' ORDER BY key", in: url)
+    }
+
+    // MARK: - Two publications at the same time
+
+    /// LIME publishes in the background at its start and when the user leaves it, and an import publishes too.
+    func testOlderCopyNeverReplacesTheOneOfAnImport() throws {
+        let hotServer = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+
+        try comeInBetween(.copyIsReady, of: { try self.server.publishPendingEditorChanges() }) {
+            try self.importNewWord(into: "phonetic")
+        }
+
+        let snapshot = SyncPaths.coldDB(coldDir)
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: snapshot), ["新"], "the import is gone again")
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"], "the keyboard has no new table")
+        XCTAssertEqual(try tableRows(hotURL), ["edit|改|3"] + userTable)
+    }
+
+    /// At the first start after an update from 6.1.37 or older, LIME compares all tables with the published file.
+    func testImportWorksWhileTheFirstStartAfterAnUpdateCompares() throws {
+        let hotServer = try makeHotCopy()
+        try server.publishColdSnapshot()
+        try execute("DELETE FROM sync_meta WHERE key = 'editor_fence_protocol'", in: coldURL)
+
+        try comeInBetween(.snapshotIsBeingRead, of: { try self.importNewWord(into: "phonetic") }) {
+            try self.server.publishPendingEditorChanges()
+        }
+
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: SyncPaths.coldDB(coldDir)), ["新"])
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"])
+    }
+
+    func testOldDataIsNotPublishedAgainAfterARestore() throws {
+        let backup = root.appendingPathComponent("backup.zip")
+        try server.backupDatabase(uri: backup)
+        let hotServer = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+
+        try comeInBetween(.copyIsReady, of: { try self.server.publishColdSnapshot() }) {
+            try self.server.restoreDatabase(srcFilePath: backup.path)
+            try self.server.publishColdSnapshot()
+        }
+
+        XCTAssertEqual(try tableRows(SyncPaths.coldDB(coldDir)), userTable, "the data from before the restore is back")
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+    }
+
+    func testRestoreWaitsForAPublicationThatReadsTheDatabase() throws {
+        let backup = root.appendingPathComponent("backup.zip")
+        try server.backupDatabase(uri: backup)
+        try server.publishColdSnapshot()
+        try execute("DELETE FROM sync_meta WHERE key = 'editor_fence_protocol'", in: coldURL)
+
+        try comeInBetween(.snapshotIsBeingRead, of: { try self.server.publishPendingEditorChanges() }) {
+            try self.server.restoreDatabase(srcFilePath: backup.path)
+            try self.server.publishColdSnapshot()
+        }
+        XCTAssertEqual(try tableRows(SyncPaths.coldDB(coldDir)), userTable)
+        try assertUserDataComplete()
+    }
+
+    func testOlderListOfInputMethodsNeverReplacesTheNewerOne() throws {
+        func names() throws -> [String] {
+            try JSONDecoder().decode(ImJsonFile.self, from: Data(contentsOf: SyncPaths.imJSON(coldDir))).im
+                .filter { $0.title == "name" }.map(\.desc)
+        }
+        try comeInBetween(.listIsReady, of: { self.server.publishImJson() }) {
+            self.server.setImConfig("custom", "name", "我的字根表")
+        }
+        let list = try names()
+        XCTAssertTrue(list.contains("我的字根表"), "the keyboard gets the old list: \(list)")
+    }
+
+    /// Runs `first` in the background until `step`. Then `second` runs, and `first` goes on when it has ended. If `second`
+    /// has to wait for `first`, as it should, `first` goes on after two seconds.
+    private func comeInBetween(_ step: ColdPublisher.Step, of first: @escaping () throws -> Void,
+                               _ second: () throws -> Void, line: UInt = #line) throws {
+        let reached = DispatchSemaphore(value: 0), secondEnded = DispatchSemaphore(value: 0)
+        let done = expectation(description: "the first one ended")
+        let lock = NSLock()
+        var isFirstCall = true, firstError: Error?
+        ColdPublisher.testHook = { now in
+            guard now == step else { return }
+            lock.lock()
+            let stops = isFirstCall
+            isFirstCall = false
+            lock.unlock()
+            guard stops else { return }
+            reached.signal()
+            _ = secondEnded.wait(timeout: .now() + 2)
+            Thread.sleep(forTimeInterval: 0.3) // SQLite learns a little later that its file was replaced.
+        }
+        defer { ColdPublisher.testHook = nil }
+        DispatchQueue.global().async {
+            do { try first() } catch { firstError = error }
+            done.fulfill()
+        }
+        XCTAssertEqual(reached.wait(timeout: .now() + 20), .success, "the first one did not come to this step", line: line)
+        var secondError: Error?
+        do { try second() } catch { secondError = error }
+        secondEnded.signal()
+        wait(for: [done], timeout: 30)
+        XCTAssertNil(firstError, "the first one failed", line: line)
+        XCTAssertNil(secondError, "the second one failed", line: line)
+    }
+
+    private func importNewWord(into table: String) throws {
+        try importDatabaseFile(server: server, url: zip("\(UUID().uuidString).limedb", [("custom.db", try mappingDatabase())]),
+                               tableName: table, restoreLearning: false)
     }
 
     // MARK: - What must be true after a refusal

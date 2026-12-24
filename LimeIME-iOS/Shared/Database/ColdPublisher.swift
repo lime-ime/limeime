@@ -29,6 +29,12 @@ final class ColdPublisher {
     private let liveColdDatabaseURL: URL
     private let appGroupBaseURL: URL
 
+#if DEBUG
+    enum Step { case snapshotIsBeingRead, copyIsReady, listIsReady }
+    /// A test can stop here, so that a second thread comes in between.
+    static var testHook: ((Step) -> Void)?
+#endif
+
     init(liveColdDatabaseURL: URL, appGroupBaseURL: URL) {
         self.liveColdDatabaseURL = liveColdDatabaseURL
         self.appGroupBaseURL = appGroupBaseURL
@@ -56,6 +62,9 @@ final class ColdPublisher {
             try db.execute(sql: "VACUUM INTO ?", arguments: [tempURL.path])
         }
 
+#if DEBUG
+        Self.testHook?(.copyIsReady)
+#endif
         try Self.renameReplacing(tempURL, with: snapshotURL)
         postSyncSignal(.tablesUpdated)
     }

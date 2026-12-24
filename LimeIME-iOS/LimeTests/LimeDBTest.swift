@@ -254,7 +254,8 @@ final class LimeDBTest: XCTestCase {
         }
 
         guard let scoreRowID = Int64(scoreRow.id) else { return XCTFail("seed row id not numeric") }
-        try db.updateScore(id: scoreRowID, score: 9, tableName: LIME.DB_TABLE_CUSTOM)
+        try db.updateScore(Mapping(id: scoreRowID, code: "score_key", word: "分數", score: 2, baseScore: 0),
+                           tableName: LIME.DB_TABLE_CUSTOM)
         try db.addOrUpdateMappingRecord(code: "map_key", word: "映射", tableName: LIME.DB_TABLE_CUSTOM)
         XCTAssertEqual(db.addOrUpdateRelatedPhraseRecord("父", "子"), 1)
 
@@ -290,7 +291,8 @@ final class LimeDBTest: XCTestCase {
             "word": nil,
             "score": 0
         ])
-        try db.updateScore(id: sentinelID, score: 10, tableName: LIME.DB_TABLE_CUSTOM)
+        try db.updateScore(Mapping(id: sentinelID, code: "sentinel_code", word: "", score: 0, baseScore: 0),
+                           tableName: LIME.DB_TABLE_CUSTOM)
         _ = db.addOrUpdateRelatedPhraseRecord("sentinel_parent", nil)
 
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, "code = ? AND word = ?",

@@ -431,9 +431,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /** The last text import replaced its table. */
     private volatile boolean importSucceeded = false;
 
-    // Cache for Related Score
-    private final HashMap<String, Integer> relatedScore = new HashMap<>();
-
     // Han and Emoji Databases
     private LimeHanConverter hanConverter;
     /** hanconvertv2.db was copied in this process. */
@@ -1004,9 +1001,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             }
         }
 
-        // Reset related phrase score cache
-        relatedScore.clear();
-
         if (force_reload) {
             try {
                 // Use the helper's own close() rather than a raw db.close(): a raw close
@@ -1063,6 +1057,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (type.equals(present)) return;
         mLIMEPref.setParameter("phonetic_keyboard_type", type);
         mLIMEPref.resetStartupConfigVersion();
+    }
+
+    /** The caller gives up then, so the log must show it. It must not show the word. */
+    private boolean cannotSaveWord() {
+        boolean unavailable = checkDBConnection();
+        if (unavailable) Log.w(TAG, "a word or score was not saved, because the database is not available");
+        return unavailable;
     }
 
     /**
@@ -1335,7 +1336,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public synchronized int addOrUpdateRelatedPhraseRecord(String pword, String cword) {
 
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return -1;
+        if (cannotSaveWord()) return -1;
 
         // Jeremy '11,6,12
         // Return if not learning related words and cword is not null (recording word frequency in IM relatedlist field)
@@ -1367,32 +1368,31 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         ContentValues cv = new ContentValues();
         try {
-            Mapping munit = this.isRelatedPhraseExistOnDB(db, pword, cword);
+            // An import between the search and the write could give the number of the row to another pair.
+            db.beginTransaction();
+            try {
+                Mapping munit = this.isRelatedPhraseExistOnDB(db, pword, cword);
 
-            if (munit == null) {
-                cv.put(LIME.DB_RELATED_COLUMN_PWORD, pword);
-                cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
-                cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                db.insert(LIME.DB_TABLE_RELATED, null, cv);
-                dictotal++;
-                mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal));
-                if (DEBUG)
-                    Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): new record, dictotal:" + dictotal);
-            } else {//the item exist in preload related database.
-                Integer existingScore = relatedScore.get(munit.getId());
-                if (existingScore == null) {
+                if (munit == null) {
+                    cv.put(LIME.DB_RELATED_COLUMN_PWORD, pword);
+                    cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
+                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
+                    db.insert(LIME.DB_TABLE_RELATED, null, cv);
+                    dictotal++;
+                    mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal));
+                    if (DEBUG)
+                        Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): new record, dictotal:" + dictotal);
+                } else {//the item exist in preload related database.
                     score = munit.getScore() + 1;
-                    relatedScore.put(munit.getId(), score);
-                } else {
-                    score = existingScore + 1;
-                    relatedScore.put(munit.getId(), score);
+                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
+                    db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + munit.getId(), null);
+
+                    if (DEBUG)
+                        Log.i(TAG, "addOrUpdateRelatedPhraseRecord():update score on existing record; score:" + score);
                 }
-                cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + munit.getId(), null);
-
-
-                if (DEBUG)
-                    Log.i(TAG, "addOrUpdateRelatedPhraseRecord():update score on existing record; score:" + score);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in addOrUpdateRelatedPhraseRecord() database operation", e);
@@ -1441,7 +1441,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "addOrUpdateMappingRecord(), code = '" + code + "'. word=" + word + ", score =" + score);
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return;
+        if (cannotSaveWord()) return;
 
         try {
             Mapping munit = isMappingExistOnDB(db, table, code, word);
@@ -1502,7 +1502,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public synchronized void addScore(Mapping srcUnit, String table) {
 
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return;
+        if (cannotSaveWord()) return;
 
         //Jeremy '11,7,31  even selected from related list, update the corresponding score in im table.
         // Jeremy '11,6,12 Id=null denotes selection from related list in im table
@@ -1515,23 +1515,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (DEBUG) Log.i(TAG, "addScore(): addScore on word:" + srcUnit.getWord());
 
                 if (srcUnit.isRelatedPhraseRecord()) {
-
-                    int score;
-                    Integer existingScore = relatedScore.get(srcUnit.getId());
-                    if (existingScore == null) {
-                        score = srcUnit.getScore() + 1;
-                        relatedScore.put(srcUnit.getId(), score);
-                    } else {
-                        score = existingScore + 1;
-                        relatedScore.put(srcUnit.getId(), score);
-                    }
-
-                    ContentValues cv = new ContentValues();
-                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                    db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + srcUnit.getId(), null);
-
-                    //Log.i("TAG RELATED B", srcUnit.getId() + " : Related ADD Score :" + score);
-
+                    // An import can have replaced the related words since the candidate was read, and then its row number
+                    // belongs to another pair. So the two words decide, and the number only between equal pairs.
+                    db.execSQL("UPDATE related SET score = IFNULL(score, 0) + 1 WHERE _id = (SELECT _id FROM related"
+                            + " WHERE pword = ? AND cword = ? ORDER BY _id = ? DESC, _id LIMIT 1)",
+                            new Object[]{srcUnit.getPword(), srcUnit.getWord(), srcUnit.getId()});
                 } else {
                     if (!isValidTableName(table)) return;
                     // Jeremy 11',7,29  update according to word instead of ID, may have multiple records matching word but with diff code/id
@@ -3855,7 +3843,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             repairPhoneticKeyboardType(); // The file can name the layout of 倚天 or 許氏.
             mLIMEPref.resetStartupConfigVersion();
         }
-        relatedScore.clear();
         if (blackListCache != null) blackListCache.clear();
         org.limeime.SearchServer.resetCache(true);
     }

@@ -66,9 +66,6 @@ final class LimeDB {
     private var _progressPercentageDone: Int = 0
     private static var _codeDualMapped: Bool = false
 
-    // Related phrase score cache (mirrors Android's relatedScore HashMap)
-    private var relatedScore: [Int64: Int] = [:]
-
     // Key mapping caches (mirrors Android's keysDefMap, keysReMap, keysDualMap)
     private var keysDefMap: [String: [String: String]] = [:]
 
@@ -485,7 +482,6 @@ final class LimeDB {
 
     func unHoldDBConnection() {
         LimeDB._databaseOnHold = false
-        relatedScore.removeAll()
     }
 
     func isDatabaseOnHold() -> Bool {
@@ -1968,17 +1964,13 @@ final class LimeDB {
             }
         }
         var score = 1
-        var relatedScoreUpdate: (rowId: Int64, score: Int)?
         do {
             try dbQueue.write { db in
                 let munit = try isRelatedPhraseExist(pword, effectiveCword, db: db)
                 if let m = munit {
-                    let rowId = m.id
-                    let cached = relatedScore[rowId]
-                    score = (cached ?? m.score) + 1
+                    score = m.score + 1
                     try db.execute(sql: "UPDATE related SET score = ? WHERE _id = ?",
-                                   arguments: [score, rowId])
-                    relatedScoreUpdate = (rowId, score)
+                                   arguments: [score, m.id])
                 } else {
                     try db.execute(
                         sql: "INSERT INTO related (pword, cword, score) VALUES (?, ?, ?)",
@@ -1989,15 +1981,27 @@ final class LimeDB {
                 }
             }
         } catch {
+            NSLog("LimeDB: a learned pair of words was not saved: %@", "\(error)")
             return -1
-        }
-        if let update = relatedScoreUpdate {
-            relatedScore[update.rowId] = update.score
         }
         return score
     }
 
     // MARK: - Score Update
+
+    /// It waits with a connection of its own, so that the search for candidates goes on meanwhile.
+    @discardableResult
+    func waitForOtherWriter() -> Bool {
+        guard FileManager.default.fileExists(atPath: databasePath) else { return false }
+        do {
+            try SyncDatabaseConnection(databaseURL: URL(fileURLWithPath: databasePath),
+                                       busyTimeoutMilliseconds: 20_000).write { _ in }
+            return true
+        } catch {
+            NSLog("LimeDB: the database is still busy: %@", "\(error)")
+            return false
+        }
+    }
 
     /// Increment score for a mapping or related phrase record.
     func addScore(_ mapping: Mapping) {
@@ -2006,7 +2010,6 @@ final class LimeDB {
         try? dbQueue.write { db in
             if mapping.isRelatedPhraseRecord {
                 let newScore = mapping.score + 1
-                relatedScore[mapping.id] = newScore
                 try db.execute(sql: "UPDATE related SET score = ? WHERE _id = ?",
                                arguments: [newScore, mapping.id])
             } else {
@@ -2017,25 +2020,18 @@ final class LimeDB {
         }
     }
 
-    func score(id: Int64, tableName: String) throws -> Int? {
+    /// Raises the saved score of a picked word. A sync can have replaced the table since the candidate was read, and then
+    /// its row number belongs to another word. So the code and the word decide, and the row number only between equal rows.
+    func updateScore(_ candidate: Mapping, tableName: String) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
-        return try dbQueue.read { db in
-            try Int.fetchOne(db, sql: "SELECT score FROM \(tableName) WHERE _id = ?", arguments: [id])
-        }
-    }
-
-    /// Direct score update by record ID (for SearchServer).
-    func updateScore(id: Int64, score: Int, tableName: String) throws {
-        guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
+        guard !candidate.code.isEmpty, !candidate.word.isEmpty else { return }
         try dbQueue.write { db in
-            guard let row = try Row.fetchOne(db,
-                sql: "SELECT code, word FROM \(tableName) WHERE _id = ? LIMIT 1",
-                arguments: [id]) else { return }
-            guard let code = row.optString("code"), !code.isEmpty,
-                  let word = row.optString("word"), !word.isEmpty else { return }
-            try db.execute(sql: "UPDATE \(tableName) SET score = ? WHERE _id = ?",
-                           arguments: [score, id])
-            try journalHotLearning(db, table: tableName, k1: code, k2: word)
+            try db.execute(sql: """
+                UPDATE \(tableName) SET score = COALESCE(score, 0) + 1
+                WHERE _id = (SELECT _id FROM \(tableName) WHERE code = ? AND word = ? ORDER BY _id = ? DESC, _id LIMIT 1)
+                """, arguments: [candidate.code, candidate.word, candidate.id])
+            guard db.changesCount > 0 else { return }
+            try journalHotLearning(db, table: tableName, k1: candidate.code, k2: candidate.word)
         }
     }
 
@@ -4418,7 +4414,6 @@ final class LimeDB {
             if case .writeFailed = DatabaseFile.backupError(error) { throw DBServerError.writeFailed }
             throw DBServerError.invalidRelatedFile
         }
-        relatedScore.removeAll()
         resetCache()
     }
 

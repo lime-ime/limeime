@@ -1025,6 +1025,69 @@ public class DataSafetyTest {
         assertNoError();
     }
 
+    /** The pick waits for the import. Afterwards the number of its row belongs to another pair. */
+    @Test
+    public void pickedRelatedPair_keepsItsScoreIfAnImportReplacesTheTable() throws Exception {
+        replaceRelatedDuring(picked -> datasource.addScore(picked));
+    }
+
+    /** The pairs of an input are learned at its end, also in the background. */
+    @Test
+    public void learnedRelatedPair_keepsItsScoreIfAnImportReplacesTheTable() throws Exception {
+        // The score of this pair was kept in the memory by its row number.
+        assertEquals(10, datasource.addOrUpdateRelatedPhraseRecord("萊", "姆"));
+        replaceRelatedDuring(picked -> datasource.addOrUpdateRelatedPhraseRecord("萊", "茵"), "加|0", "姆|5", "茵|4");
+    }
+
+    /** A pair that the new table does not have must not raise another one. */
+    @Test
+    public void pickedRelatedPair_thatTheImportRemovedRaisesNoOther() {
+        Mapping picked = datasource.isRelatedPhraseExist("萊", "姆");
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("delete from related where pword = '萊'");
+            db.execSQL("insert into related (_id, pword, cword, score) values (?, '萊', '茵', 3)", new Object[]{picked.getId()});
+        }
+        datasource.addScore(picked);
+        assertEquals(Collections.singletonList("茵|3"), pairsOfLai());
+    }
+
+    private interface Learning {
+        void learn(Mapping picked);
+    }
+
+    private void replaceRelatedDuring(Learning learning) throws Exception {
+        replaceRelatedDuring(learning, "加|0", "姆|6", "茵|3");
+    }
+
+    private void replaceRelatedDuring(Learning learning, String... expected) throws Exception {
+        Mapping picked = datasource.isRelatedPhraseExist("萊", "姆");
+        Thread learner = new Thread(() -> learning.learn(picked));
+        datasource.holdDBConnection();
+        try {
+            learner.start();
+            long end = SystemClock.elapsedRealtime() + 3_000;
+            while (learner.getState() != Thread.State.TIMED_WAITING && SystemClock.elapsedRealtime() < end) SystemClock.sleep(10);
+            assertEquals("the learning must wait for the import", Thread.State.TIMED_WAITING, learner.getState());
+            try (SQLiteDatabase db = openLive()) {
+                db.beginTransaction();
+                db.execSQL("delete from related where pword = '萊'");
+                db.execSQL("insert into related (_id, pword, cword, score) values (?, '萊', '茵', 3)", new Object[]{picked.getId()});
+                db.execSQL("insert into related (pword, cword, score) values ('萊', '加', 0), ('萊', '姆', 5)");
+                db.setTransactionSuccessful();
+                db.endTransaction();
+            }
+        } finally {
+            datasource.unHoldDBConnection();
+            learner.join(20_000);
+        }
+        assertFalse(learner.isAlive());
+        assertEquals(Arrays.asList(expected), pairsOfLai());
+    }
+
+    private List<String> pairsOfLai() {
+        return rows("select cword || '|' || score from related where pword = '萊' and cword in ('加', '姆', '茵') order by cword");
+    }
+
     @Test
     public void addedRelatedPair_neverLowersTheLearnedScore() {
         ManageImController manage = new ManageImController(new SearchServer(context));
