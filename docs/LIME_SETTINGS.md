@@ -760,6 +760,7 @@ NavigationStack (continued)
 - `.lime（文字）` export path: `SetupImController.exportIMAsText` → `DBServer.exportTxtTable`.
 - `.limedb（資料庫）` export path: `exportIMAsLimedb` / `exportRelatedAsLimedb` → `DBServer.exportZippedDb` / `DBServer.exportZippedDbRelated`.
 - A progress overlay shows during export; cancelling the picker performs no export.
+- An export that fails, or that has no rows, leaves no file and shows an alert (Android: a toast).
 
 > `keyboard_list` (last-used IM) is **not** cleared after remove — mirrors Android behaviour.
 > The keyboard extension will naturally find no candidates if the cleared IM is still active.
@@ -862,7 +863,9 @@ NavigationStack (continued)
         │       └── Button "匯入 .cin / .lime"  → beginImport(for: family.id, requestedType: .txt)
         │       // 自建 (custom): no cloud variants; after a successful import → seedCustomIM()
         ├── DisclosureGroup "關聯字庫"  systemImage: "text.bubble"
-        │   └── Button "匯入 .limedb" → beginImport(for: "related", .relatedDb)
+        │   │   // never locked and never "已安裝": LIME always has related words
+        │   └── Button "匯入 .limedb" → alert (supplied words are replaced, those of the user stay)
+        │         → "繼續" → beginImport(for: "related", .relatedDb)
         │         → DBServer.importDbRelated → manageRelatedController.invalidate()
         └── [if statusMessage non-empty] Section "狀態" → Text(statusMessage).font(.footnote).secondary
     // Import flow: beginImport → .fileImporter → handleSelectedImportURL →
@@ -997,6 +1000,10 @@ Form
 ```
 
 Validation on Save: code and word must not be empty.
+
+An edit or a delete finds its row by the words that the page shows, not by the row number: a restore can give the
+number to another row while the page is open. If the words are gone, nothing changes and the user sees a message.
+The same is true for related words (§6.2), and both lists load again after a restore or a reset.
 
 Android `ManageImEditSheet` mirrors the same content with title/subtitle
 `編輯資料列`, prefilled `字根`/`文字`, directly editable numeric score, framed

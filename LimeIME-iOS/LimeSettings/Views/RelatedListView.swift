@@ -223,8 +223,11 @@ struct RelatedListView: View {
 
     private func deletePhrase(_ phrase: Related) {
         guard canEdit else { return }
+        statusMessage = ""
         Task {
-            _ = await manageRelatedController.deleteRelated(id: phrase.id)
+            if case .failure(let error) = await manageRelatedController.deleteRelated(id: phrase.id, old: phrase) {
+                statusMessage = error.localizedDescription
+            }
             loadPhrases()
         }
     }
