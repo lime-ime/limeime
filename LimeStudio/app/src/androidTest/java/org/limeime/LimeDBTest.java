@@ -550,7 +550,7 @@ public class LimeDBTest {
                         "flag: Japan", "東洋旗", "flag|Japan", "國旗|國|旗|日|本", 0.6),
                 new LimeDB.EmojiDataRow("😢", "1F622", "Smileys & Emotion", "face-concerned", 2,
                         "crying face", "哭臉", "cry|crying|face", "哭臉|哭|臉", 1.0)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Panel search keeps bare ASCII", "c*", LimeDB.buildEmojiPanelSearchQueryForTest("c"));
         assertEquals("Panel search keeps two-char ASCII", "cr*", LimeDB.buildEmojiPanelSearchQueryForTest("cr"));
@@ -583,7 +583,7 @@ public class LimeDBTest {
         limeDB.replaceEmojiDataForTest(Arrays.asList(
                 new LimeDB.EmojiDataRow("🇯🇵", "1F1EF,1F1F5", "Flags", "country-flag", 1,
                         "flag: Japan", "日本國旗", "flag|Japan", "國旗|日本|國|旗|日|本", 0.6)
-        ), "17.0");
+        ), LimeDB.EMOJI_DATA_VERSION);
 
         assertEquals("Existing emoji user record should survive refresh", 1, limeDB.getEmojiUseCountForTest("🇯🇵"));
         assertEquals("Missing emoji user records should be absent", 0, limeDB.getEmojiUseCountForTest("😢"));

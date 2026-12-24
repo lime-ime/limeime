@@ -4,6 +4,8 @@
 
 import importlib.util
 import filecmp
+import hashlib
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -219,7 +221,7 @@ class BuildEmojiDbTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "emoji.db"
-            builder.write_database(db_path, rows, "17.0", "2026-05-09T00:00:00Z")
+            builder.write_database(db_path, rows, "17.0-2", "2026-05-09T00:00:00Z")
 
             with sqlite3.connect(db_path) as db:
                 tables = {
@@ -244,9 +246,74 @@ class BuildEmojiDbTests(unittest.TestCase):
                         "SELECT title, desc FROM im WHERE code = 'emoji'"
                     ).fetchall()
                 )
-                self.assertEqual("17.0", metadata["version"])
+                self.assertEqual("17.0-2", metadata["version"])
                 self.assertEqual("Emoji 17.0 Dataset", metadata["name"])
                 self.assertEqual("1", metadata["amount"])
+
+
+REPOSITORY = SCRIPT_PATH.parent.parent
+OLD_ROWS = """SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
+    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data
+    WHERE instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0 ORDER BY sort_order"""
+
+
+class VariationSelectorTests(unittest.TestCase):
+    """emojibase writes ❤️ as 2764, emoji-test.txt as 2764 FE0F. The builder left out these emoji until LIME 6.1.38."""
+
+    ORDER = "# group: Symbols\n# subgroup: heart\n2764 FE0F ; fully-qualified # ❤️ E0.6 red heart\n"
+
+    def test_emoji_gets_its_record_and_keeps_its_code(self):
+        builder = load_builder()
+        rows = builder.build_rows(builder.parse_emoji_test(self.ORDER),
+                                  {"2764": {"label": "red heart", "tags": ["love"], "version": 0.6}},
+                                  {"2764": {"label": "愛心", "tags": ["心"]}})
+        self.assertEqual([("❤️", "2764,FE0F", "red heart", "愛心")],
+                         [(row["value"], row["cp"], row["name_en"], row["name_tw"]) for row in rows])
+
+    def test_exact_record_comes_first(self):
+        records = {"2764": {"label": "without"}, "2764-FE0F": {"label": "exact"}}
+        self.assertEqual("exact", load_builder().find_record(records, "2764-FE0F")["label"])
+
+    def test_emoji_without_a_record_stops_the_build(self):
+        builder = load_builder()
+        with self.assertRaisesRegex(ValueError, "2764-FE0F"):
+            builder.build_rows(builder.parse_emoji_test(self.ORDER), {}, {})
+
+    def test_skin_tones_are_left_out(self):
+        order = "# group: People & Body\n# subgroup: hands\n1F44B 1F3FB ; fully-qualified # 👋🏻 E1.0 waving hand\n"
+        builder = load_builder()
+        self.assertEqual([], builder.build_rows(builder.parse_emoji_test(order), {}, {}))
+
+
+class ShippedFileTests(unittest.TestCase):
+    """The file in both apps."""
+
+    def query(self, sql):
+        path = REPOSITORY / "LimeStudio/app/src/main/res/raw/emoji.db"
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        self.addCleanup(connection.close)
+        return connection.execute(sql).fetchall()
+
+    def test_every_emoji_is_there_once(self):
+        self.assertEqual([(1914, 1914)], self.query(
+            "SELECT COUNT(*), COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"))
+        self.assertEqual({"❤️": "愛心", "☀️": "太陽", "✈️": "飛機"}, dict(self.query(
+            "SELECT value, name_tw FROM emoji_data WHERE value IN ('❤️', '☀️', '✈️')")))
+
+    def test_rows_of_lime_6_1_38_are_unchanged(self):
+        rows = [row[0] for row in self.query(OLD_ROWS)]
+        self.assertEqual(1707, len(rows))
+        self.assertEqual("542556c39cabbc3e2b0149c563e2c76236f8c59d69d301bfc2ae2d5692ccea7c",
+                         hashlib.sha256("\n".join(rows).encode()).hexdigest())
+
+    def test_apps_expect_the_version_of_the_file(self):
+        """With another text, LIME would never copy the file, or copy it each time."""
+        self.assertEqual([(load_builder().DATA_VERSION,)],
+                         self.query("SELECT desc FROM im WHERE code = 'emoji' AND title = 'version'"))
+        for source in ("LimeStudio/app/src/main/java/org/limeime/limedb/LimeDB.java",
+                       "LimeIME-iOS/Shared/Database/LimeDB.swift"):
+            text = (REPOSITORY / source).read_text(encoding="utf-8")
+            self.assertEqual([load_builder().DATA_VERSION], re.findall(r'EMOJI_DATA_VERSION = "(.*?)"', text), source)
 
 
 if __name__ == "__main__":

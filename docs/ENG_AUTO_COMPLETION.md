@@ -60,7 +60,7 @@ by `code`:
 
 | `code` | `title` | `desc` |
 | --- | --- | --- |
-| `emoji` | `version` | e.g. `17.0` (matches `EMOJI_DATA_VERSION`) |
+| `emoji` | `version` | e.g. `17.0-2` (matches `EMOJI_DATA_VERSION`) |
 | `dictionary` | `version` | the bundled `dictionary.db` payload version |
 
 The `im` table is a core LIME table that travels with backup/restore, so this row survives
