@@ -883,7 +883,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
             }
         }
-        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name = 'related_idx_pword'", null, null, null, null)) {
+        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name like 'related_idx_pword%'", null, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) {
                 try {
                     db.execSQL("create index 'related_idx_pword' on related (pword)");
@@ -893,7 +893,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             }
         }
-        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name = 'related_idx_cword'", null, null, null, null)) {
+        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name like 'related_idx_cword%'", null, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) {
                 try {
                     db.execSQL("create index 'related_idx_cword' on related (cword)");
@@ -1039,6 +1039,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         refreshEmojiDataIfNeeded();
         refreshDictionaryDataIfNeeded();
         repairPhoneticKeyboardType();
+        RelatedUpdate.startIfNeeded(db, mContext, () -> org.limeime.SearchServer.resetCache(true));
+    }
+
+    @Override
+    public void close() {
+        RelatedUpdate.stop();
+        super.close();
     }
 
     /** Until 6.1.38, a layout with 注音 symbols could stand beside another type. A table of 注音 can still name one. */

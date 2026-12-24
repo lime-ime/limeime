@@ -245,6 +245,8 @@ final class DBServer {
     private let database: SharedDatabase
     /// Holds the type of 注音. Tests set their own.
     var preferences = LIMEPreferenceManager.shared
+    /// The default database of this LIME, with the present related words. Tests set their own.
+    var defaultDatabaseURL = Bundle.main.url(forResource: "lime", withExtension: "db")
 
     // Internal (not private) so @testable import LimeIME tests can construct fresh
     // instances for isolation. Production code should use DBServer.shared.
@@ -1811,6 +1813,15 @@ final class DBServer {
 
     private func copyBundledDatabase(to destinationURL: URL) throws {
         try database.copyBundledDatabase(to: destinationURL)
+    }
+
+    /// Gives the related words of a new LIME to the database of the app, and then to the keyboard. If the app stops
+    /// before the second step, its next start publishes them. The start of the app also publishes, so one waits for the other.
+    func updateRelatedIfNeeded() throws {
+        guard !database.tracksHotLearning, let defaultDatabaseURL else { return }
+        try database.withPublication { ds in
+            if try ds.updateSuppliedRelated(from: defaultDatabaseURL) { try publishPendingEditorChanges() }
+        }
     }
 
     private func importRelatedIfNeeded() {

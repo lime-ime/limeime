@@ -33,8 +33,13 @@ targets:
           if [ -f "$SRC" ]; then
             cp -f "$SRC" "$DST"
           fi
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/related_released.bin"
+        inputFiles:
+          - $(SRCROOT)/../LimeStudio/app/src/main/res/raw/lime.db
+          - $(SRCROOT)/../LimeStudio/app/src/main/res/raw/related_released.bin
         outputFiles:
           - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/lime.db
+          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/related_released.bin
       - name: Copy emoji.db to bundle
         script: |
           SRC="${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db"

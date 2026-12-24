@@ -4425,12 +4425,21 @@ final class LimeDB {
         var numbers: [Int]
         /// Those of the numbers that LIME did not supply
         var ownNumbers: [Int]
+        /// The numbers that LIME released for the pair. Only `updateSuppliedRelated` fills it.
+        var released: [Int] = []
         var isInFile = false
+
+        var isIncomplete: Bool { second?.isEmpty != false }
+        /// The number of the user, or 0. The default table has a row without a second word: no edit.
+        var edited: Int { isIncomplete ? 0 : max(ownNumbers.max() ?? 0, 0) }
+        /// LIME gives 0 to a pair that it learned. For a pair with a released number, 0 is from the user.
+        var isSetToZero: Bool { !ownNumbers.isEmpty && edited == 0 && !released.isEmpty }
+        /// LIME supplied it, and the user never picked it.
+        var isUnused: Bool { learned <= 0 && (ownNumbers.isEmpty || isIncomplete) }
     }
 
-    private func replaceRelated(from sourceDB: Database, columns: Set<String>, db: Database) throws {
-        // GRDB stops the app if a value has an unexpected type, so everything from a file is cast.
-        let key = { (first: String?, second: String?) in "\(first ?? "")\t\(second ?? "")" }
+    /// The pairs of the present table by `relatedKey`, and their order
+    private func presentRelated(_ db: Database) throws -> (pairs: [String: PresentPair], order: [String]) {
         var present: [String: PresentPair] = [:]
         var order: [String] = []
         let rows = try Row.fetchCursor(db, sql: """
@@ -4440,7 +4449,7 @@ final class LimeDB {
         while let row = try rows.next() {
             let first = row[0] as String?, second = row[1] as String?
             let learned = row[2] as Int? ?? 0, number = row[3] as Int? ?? 0
-            let name = key(first, second)
+            let name = Self.relatedKey(first, second)
             if present[name] == nil {
                 present[name] = PresentPair(first: first, second: second, learned: learned,
                                             numbers: [], ownNumbers: [])
@@ -4450,6 +4459,179 @@ final class LimeDB {
             present[name]!.numbers.append(number)
             present[name]!.ownNumbers.append(number)
         }
+        return (present, order)
+    }
+
+    private static func relatedKey(_ first: String?, _ second: String?) -> String {
+        "\(first ?? "")\t\(second ?? "")"
+    }
+
+    /// Hands the new related words to the keyboard, which has its own copy of the default words and publishes nothing.
+    private func markRelatedReplaced(_ db: Database) throws {
+        guard !tracksHotLearning else { return }
+        try ensureColdIntentTables(db)
+        let revision = try bumpTableRevision("related", db: db)
+        try writeTableFence(table: "related", action: .replace, revision: revision, db: db)
+        try deleteSupersededRowFences(table: "related", revision: revision, db: db)
+    }
+
+    // MARK: The new table of related words for a database that exists already
+
+    /// The number of the supplied related table that a database has. Without one it is the first table, from 2015: a
+    /// restored old backup says that too, so it gets the update again.
+    static func suppliedRelatedVersion(_ db: Database) throws -> Int {
+        guard try db.tableExists("supplied_version") else { return 1 }
+        return try Int.fetchOne(db, sql: "SELECT version FROM supplied_version WHERE name = 'related'") ?? 1
+    }
+
+    static func setSuppliedRelatedVersion(_ version: Int, db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS supplied_version (name TEXT PRIMARY KEY, version INTEGER NOT NULL)
+            """)
+        try db.execute(sql: "INSERT OR REPLACE INTO supplied_version VALUES ('related', ?)", arguments: [version])
+    }
+
+    /// Gives the app's database the new table of related words, one time for each table that LIME releases (Android:
+    /// `RelatedUpdate`). The pairs that LIME supplied and the user never picked go. Learned and added pairs stay, and
+    /// a pair whose number the user changed keeps its place.
+    ///
+    /// It is one transaction, so a stop in the middle leaves the old table, and the next start begins again. The
+    /// keyboard has its own database: it does not wait, and later it takes the table together with the words that it
+    /// learned and the app does not have yet.
+    /// - Parameters:
+    ///   - source: a database with the new table and its number, usually the default database in the app
+    ///   - beforeCommit: for tests
+    /// - Returns: false if nothing was to do
+    func updateSuppliedRelated(from source: URL, beforeCommit: () throws -> Void = {}) throws -> Bool {
+        guard !tracksHotLearning, !checkDBConnection() else { return false }
+        var configuration = Configuration()
+        configuration.readonly = true
+        let supplied = try DatabaseQueue(path: source.path, configuration: configuration)
+        defer { try? supplied.close() }
+        let version = try supplied.read(Self.suppliedRelatedVersion)
+        guard try dbQueue.read(Self.suppliedRelatedVersion) < version else { return false }
+
+        let table: [(first: String, second: String?, number: Int)] = try supplied.read { db in
+            try Row.fetchAll(db, sql: "SELECT pword, cword, basescore FROM related WHERE pword IS NOT NULL ORDER BY rowid")
+                .map { ($0[0], $0[1], $0[2] as Int? ?? 0) }
+        }
+        let released = try Self.releasedRelated()
+
+        let isUpdated = try dbQueue.write { db in
+            // An empty table gets the default words in another way.
+            guard try Self.suppliedRelatedVersion(db) < version,
+                  try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM related)") == true else { return false }
+            let rows = try updatedRelated(table, released: released, db: db)
+            try db.execute(sql: "DELETE FROM related")
+            let insert = try db.makeStatement(sql: "INSERT INTO related (pword, cword, score, basescore) VALUES (?, ?, ?, ?)")
+            for row in rows { try insert.execute(arguments: [row.first, row.second, row.learned, row.number]) }
+            try Self.setSuppliedRelatedVersion(version, db: db)
+            try markRelatedReplaced(db)
+            try beforeCommit()
+            return true
+        }
+        if isUpdated {
+            resetCache()
+        }
+        return isUpdated
+    }
+
+    private typealias RelatedRow = (first: String?, second: String?, learned: Int, number: Int)
+
+    /// All present pairs with one first word, and all new ones
+    private struct RelatedGroup {
+        var edited: [String] = []
+        var old: [Int] = []
+        var table: [Int] = []
+        var others: [Int] = []
+        var changes = false
+    }
+
+    private func updatedRelated(_ table: [(first: String, second: String?, number: Int)],
+                                released: [(name: String, number: Int)], db: Database) throws -> [RelatedRow] {
+        var (present, order) = try presentRelated(db)
+        var newNumbers: [String: [Int]] = [:]
+        for row in table {
+            let name = Self.relatedKey(row.first, row.second)
+            newNumbers[name, default: []].append(row.number)
+            present[name]?.ownNumbers.removeAll { $0 == row.number }
+        }
+        for (name, number) in released {
+            guard let pair = present[name], !pair.ownNumbers.isEmpty else { continue }
+            // The list also has the numbers of the new table. They do not show what the user saw before.
+            if newNumbers[name]?.contains(number) != true, pair.numbers != [number] {
+                present[name]!.released.append(number)
+            }
+            present[name]!.ownNumbers.removeAll { $0 == number }
+        }
+
+        var groups: [String: RelatedGroup] = [:]
+        for name in order {
+            if let pair = present[name], pair.edited > 0 { groups[pair.first ?? "", default: .init()].edited.append(name) }
+        }
+        for name in order {
+            guard let pair = present[name], groups[pair.first ?? ""] != nil else { continue }
+            groups[pair.first ?? ""]!.old += pair.edited > 0 ? [pair.edited] : pair.numbers
+            if pair.edited == 0, newNumbers[name] == nil, !pair.isUnused {
+                groups[pair.first ?? ""]!.others += pair.numbers
+            }
+        }
+
+        var result: [RelatedRow] = []
+        for row in table {
+            let name = Self.relatedKey(row.first, row.second)
+            let pair = present[name]
+            if let pair, pair.edited > 0 || pair.isSetToZero { continue }
+            result.append((row.first, row.second, max(pair?.learned ?? 0, 0), row.number))
+            present[name]?.isInFile = true
+            guard groups[row.first] != nil else { continue }
+            groups[row.first]!.table.append(row.number)
+            // If no other pair changes, the number of the user already has the scale of this table.
+            if pair.map({ Set($0.numbers) }) != Set(newNumbers[name] ?? []) { groups[row.first]!.changes = true }
+        }
+        for group in groups.values {
+            let edits = group.edited.map { name in
+                RelatedPlaces.Edit(old: present[name]!.edited, released: present[name]!.released,
+                                   new: newNumbers[name] ?? [])
+            }
+            if group.changes {
+                RelatedPlaces.place(edits, old: group.old, table: group.table, others: group.others)
+            }
+            for (name, edit) in zip(group.edited, edits) {
+                let pair = present[name]!
+                result.append((pair.first, pair.second, pair.learned, group.changes ? edit.number : pair.edited))
+                present[name]!.isInFile = true
+            }
+        }
+        for name in order {
+            guard let pair = present[name], !pair.isInFile, !pair.isUnused else { continue }
+            for number in pair.numbers { result.append((pair.first, pair.second, pair.learned, number)) }
+        }
+        return result
+    }
+
+    /// The numbers of all related pairs that LIME released since 2015 (Android: `R.raw.related_released`). Each line
+    /// has the first word, the second word and the number. Only the app has this file.
+    static func releasedRelated() throws -> [(name: String, number: Int)] {
+        guard let url = Bundle.main.url(forResource: "related_released", withExtension: "bin") else { return [] }
+        let file = try Data(contentsOf: url)
+        // gzip without optional fields: 10 bytes before the data and 8 bytes behind it
+        guard file.count > 18, file.starts(with: [0x1f, 0x8b, 8, 0]) else { throw CocoaError(.fileReadCorruptFile) }
+        let lines = try (file.subdata(in: 10..<file.count - 8) as NSData).decompressed(using: .zlib) as Data
+        return lines.split(separator: UInt8(ascii: "\n")).compactMap { line in
+            guard let tab = line.lastIndex(of: UInt8(ascii: "\t")),
+                  let number = Int(String(decoding: line[(tab + 1)...], as: UTF8.self)) else { return nil }
+            return (String(decoding: line[..<tab], as: UTF8.self), number)
+        }
+    }
+
+    private func replaceRelated(from sourceDB: Database, columns: Set<String>, db: Database) throws {
+        // GRDB stops the app if a value has an unexpected type, so everything from a file is cast.
+        let key = Self.relatedKey
+        var (present, order) = try presentRelated(db)
+        // The default words say which table they are. A file of the user does not.
+        let version = try Self.suppliedRelatedVersion(sourceDB)
+        if present.isEmpty, version > 1 { try Self.setSuppliedRelatedVersion(version, db: db) }
 
         // The words that come with LIME. The keyboard imports only into an empty table and needs no list.
         if !present.isEmpty, let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
@@ -4467,6 +4649,9 @@ final class LimeDB {
                 }
             }
             try bundled.close()
+            for (name, number) in try Self.releasedRelated() {
+                present[name]?.ownNumbers.removeAll { $0 == number }
+            }
         }
 
         try db.execute(sql: "DELETE FROM related")
@@ -4492,12 +4677,7 @@ final class LimeDB {
             }
         }
 
-        // The keyboard has its own copy of the default words and publishes nothing.
-        guard !tracksHotLearning else { return }
-        try ensureColdIntentTables(db)
-        let revision = try bumpTableRevision("related", db: db)
-        try writeTableFence(table: "related", action: .replace, revision: revision, db: db)
-        try deleteSupersededRowFences(table: "related", revision: revision, db: db)
+        try markRelatedReplaced(db)
     }
 
     // MARK: - Ensure mapping table exists

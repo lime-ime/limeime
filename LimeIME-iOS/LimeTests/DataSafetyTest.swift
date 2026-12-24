@@ -26,7 +26,10 @@ final class DataSafetyTest: XCTestCase {
     private var root: URL!
     private var coldDir: URL!
     private var hotDir: URL!
-    private var server: DBServer!
+    private var server: DBServer! {
+        // Otherwise every restore also brings the new related words of LIME.
+        didSet { server?.defaultDatabaseURL = nil }
+    }
 
     private var coldURL: URL { coldDir.appendingPathComponent("lime.db") }
     private var hotURL: URL { hotDir.appendingPathComponent("lime.db") }
@@ -1009,6 +1012,25 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try relatedRows(coldURL).sorted(), (["甲乙|0"] + userRelated + learned).sorted())
     }
 
+    /// The table of LIME 6 can come before `lime.db` has it. A file import must know its numbers too.
+    func testImportOfRelatedKnowsTheNumbersOfEveryReleasedTable() throws {
+        let numbers = try LimeDB.releasedRelated().filter { $0.name == "符\t合" }.map(\.number).sorted()
+        XCTAssertGreaterThan(numbers.count, 1, "the old and the new table have another number")
+        let source = try file("related.db", relatedDatabase(columns: "score INTEGER, basescore INTEGER",
+            "INSERT INTO related (pword, cword, score, basescore) VALUES ('甲', '乙', 0, 100)"))
+        let own = try XCTUnwrap(numbers.last) + 1
+
+        for (number, stays) in numbers.map({ ($0, false) }) + [(own, true)] {
+            try execute("""
+                DELETE FROM related WHERE pword = '符';
+                INSERT INTO related (pword, cword, score, basescore) VALUES ('符', '合', 0, \(number));
+                """, in: coldURL)
+            try server.importDbRelated(sourcedb: source)
+            XCTAssertEqual(try strings("SELECT basescore FROM related WHERE pword = '符'", in: coldURL),
+                           stays ? [String(own)] : [])
+        }
+    }
+
     /// Pairs that the keyboard has learned but not yet handed to the app are also of the user.
     func testFault14ImportKeepsPairsThatOnlyTheKeyboardHas() throws {
         let hotServer = try makeHotCopy()
@@ -1026,11 +1048,17 @@ final class DataSafetyTest: XCTestCase {
 
     // MARK: - The supplied related words
     //
-    // iOS has no button for the default related words. It takes them only into an empty table, so no
-    // number is calculated here. The number of an edit comes from an Android backup or from a file.
+    // iOS has no button for the default related words. It takes them into an empty table, or one time for each new
+    // table (below). The number of an edit comes from an Android backup or from a file.
 
     func testDefaultRelatedDoesNotTouchATableWithPairs() async throws {
         let rows = try putNumbers(in: coldURL)
+        // The app has given this database its table already.
+        server.defaultDatabaseURL = Bundle.main.url(forResource: "lime", withExtension: "db")
+        try execute("""
+            CREATE TABLE supplied_version (name TEXT PRIMARY KEY, version INTEGER NOT NULL);
+            INSERT INTO supplied_version VALUES ('related', 1000);
+            """, in: coldURL)
         let controller = await makeController()
         for _ in 0..<2 {
             await controller.seedRelatedIfNeeded()
@@ -1071,6 +1099,134 @@ final class DataSafetyTest: XCTestCase {
             SELECT cword || '|' || score || '|' || basescore FROM related
             WHERE pword = '符' ORDER BY basescore DESC
             """, in: url)
+    }
+
+    // MARK: - The new related words for a database that exists already
+    //
+    // The words after 符 have the numbers of the table since 2015: 合 6, 號 5, 碼 4, 咒 3. Those of the new table
+    // are made up.
+
+    private func newRelatedTable(version: Int = 100) throws -> URL {
+        try file("new-\(UUID().uuidString).db", relatedDatabase(columns: "score INTEGER, basescore INTEGER", """
+            INSERT INTO related (pword, cword, score, basescore) VALUES
+                ('符', '號', 0, 700), ('符', '甲', 0, 500), ('符', '碼', 0, 300), ('符', '咒', 0, 100);
+            CREATE TABLE supplied_version (name TEXT PRIMARY KEY, version INTEGER NOT NULL);
+            INSERT INTO supplied_version VALUES ('related', \(version));
+            """))
+    }
+
+    private func putOldRelated(_ changes: String = "") throws {
+        try execute("""
+            DELETE FROM related;
+            INSERT INTO related (pword, cword, score, basescore) VALUES
+                ('符', '合', 0, 6), ('符', '號', 0, 5), ('符', '碼', 0, 4), ('符', '咒', 0, 3);
+            """ + changes, in: coldURL)
+    }
+
+    private func relatedVersion(_ url: URL) throws -> [String] {
+        try strings("SELECT CAST(version AS TEXT) FROM supplied_version WHERE name = 'related'", in: url)
+    }
+
+    @discardableResult
+    private func updateRelated(from source: URL, beforeCommit: () throws -> Void = {}) throws -> Bool {
+        try XCTUnwrap(server._datasourceForTesting).updateSuppliedRelated(from: source, beforeCommit: beforeCommit)
+    }
+
+    func testNewRelatedTableReplacesOnlyPairsThatWereNeverPicked() throws {
+        try putOldRelated("""
+            UPDATE related SET score = 3 WHERE cword IN ('合', '號');
+            INSERT INTO related (pword, cword, score, basescore) VALUES
+                ('符', '水', 2, 0), ('符', '籙', 0, 0), ('萊', '姆', 0, 50);
+            """)
+
+        XCTAssertTrue(try updateRelated(from: newRelatedTable()))
+
+        XCTAssertEqual(try numbers(in: coldURL).sorted(), ["合|3|6", "號|3|700", "水|2|0", "籙|0|0", "甲|0|500",
+                                                           "碼|0|300", "咒|0|100"].sorted())
+        XCTAssertEqual(try strings("SELECT basescore FROM related WHERE pword = '萊'", in: coldURL), ["50"])
+        XCTAssertEqual(try relatedVersion(coldURL), ["100"])
+    }
+
+    func testNewRelatedTableKeepsThePlaceOfANumberOfTheUser() throws {
+        try putOldRelated("""
+            UPDATE related SET basescore = 9 WHERE cword = '咒';
+            UPDATE related SET basescore = 1 WHERE cword = '號';
+            """)
+
+        XCTAssertTrue(try updateRelated(from: newRelatedTable()))
+
+        XCTAssertEqual(try strings("SELECT cword FROM related WHERE pword = '符' ORDER BY basescore DESC", in: coldURL),
+                       ["咒", "甲", "碼", "號"])
+        XCTAssertEqual(try strings("""
+            SELECT basescore FROM related WHERE cword IN ('甲', '碼') ORDER BY basescore DESC
+            """, in: coldURL), ["500", "300"], "the other pairs get the new number")
+    }
+
+    func testEachRelatedTableComesOnce() throws {
+        try putOldRelated()
+        XCTAssertTrue(try updateRelated(from: newRelatedTable()))
+        try execute("DELETE FROM related WHERE cword = '甲'", in: coldURL)
+        let rows = try numbers(in: coldURL)
+
+        XCTAssertFalse(try updateRelated(from: newRelatedTable()), "a pair that the user removed stays away")
+        XCTAssertFalse(try updateRelated(from: newRelatedTable(version: 99)), "an older LIME")
+        XCTAssertEqual(try numbers(in: coldURL), rows)
+        XCTAssertTrue(try updateRelated(from: newRelatedTable(version: 101)))
+    }
+
+    func testStopDuringTheRelatedUpdateKeepsTheOldTable() throws {
+        try putOldRelated()
+        let rows = try numbers(in: coldURL)
+        struct Stop: Error {}
+
+        XCTAssertThrowsError(try updateRelated(from: newRelatedTable()) { throw Stop() })
+        XCTAssertEqual(try numbers(in: coldURL), rows)
+        XCTAssertTrue(try updateRelated(from: newRelatedTable()), "the next start begins again")
+    }
+
+    /// The keyboard has picks that the app does not have yet, also of pairs that the new table no longer has.
+    func testKeyboardGetsTheNewRelatedTableAndKeepsItsPicks() throws {
+        try putOldRelated()
+        try server.publishPendingEditorChanges()
+        let hotServer = try makeHotCopy(related: ["符合|0", "符咒|0", "符碼|0", "符號|0"])
+        let keyboard = try XCTUnwrap(hotServer._datasourceForTesting)
+        for second in ["合", "號", "水"] {
+            XCTAssertGreaterThanOrEqual(keyboard.addOrUpdateRelatedPhraseRecord("符", second), 0)
+        }
+
+        try updateRelated(from: newRelatedTable())
+        // The app stopped here. Its next start publishes the table.
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try strings("SELECT cword || '|' || score FROM related WHERE pword = '符'", in: hotURL).sorted(),
+                       ["合|1", "號|1", "水|1", "甲|0", "碼|0", "咒|0"].sorted())
+        XCTAssertEqual(try strings("SELECT basescore FROM related WHERE cword = '號'", in: hotURL), ["700"])
+        XCTAssertEqual(try relatedVersion(hotURL), ["100"], "a backup comes from the keyboard")
+    }
+
+    func testRestoredOldBackupGetsTheNewRelatedTable() async throws {
+        try putOldRelated("UPDATE related SET score = 3 WHERE cword = '合';")
+        let backup = root.appendingPathComponent("old.zip")
+        try server.backupDatabase(uri: backup)
+        let source = try newRelatedTable()
+        XCTAssertTrue(try updateRelated(from: source))
+        server.defaultDatabaseURL = source
+
+        if case .failure(let error) = await makeController().restoreDB(from: backup) {
+            XCTFail("restore must work: \(error)")
+        }
+
+        XCTAssertEqual(try relatedVersion(coldURL), ["100"])
+        XCTAssertEqual(try numbers(in: coldURL).sorted(), ["合|3|6", "號|0|700", "甲|0|500", "碼|0|300", "咒|0|100"].sorted())
+    }
+
+    /// The default words come into an empty table together with their number.
+    func testSeededRelatedTableNeedsNoUpdate() throws {
+        try execute("DELETE FROM related", in: coldURL)
+        try server.importDbRelated(sourcedb: newRelatedTable())
+        XCTAssertEqual(try relatedVersion(coldURL), ["100"])
+        XCTAssertFalse(try updateRelated(from: newRelatedTable()))
     }
 
     // MARK: - Faults 11 and 14b

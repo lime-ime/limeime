@@ -87,6 +87,13 @@ def selection(suite, path=REQUIRED, root=ROOT):
     return classes + [test for test in required(suite, path, root) if test.split("/")[0] not in classes]
 
 
+def java_class(folder, test):
+    """The complete name for Gradle: not every test class is in org.limeime itself."""
+    name = test.split("/")[0]
+    source = next((ROOT / FOLDERS[folder]).rglob(f"{name}.java")).read_text()
+    return re.search(r"^package (.+);", source, re.MULTILINE).group(1) + "." + test
+
+
 def junit_results(path):
     files = sorted(path.rglob("TEST-*.xml")) if path.is_dir() else [path]
     if not files:
@@ -361,11 +368,18 @@ def android(args):
             shutil.copytree(results, out / name)
         problems.append(problem)
 
-    unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in selection("android-unit")]
+    unit = [] if args.full else [f"--tests={java_class('android-unit', name).replace('/', '.')}" for name in selection("android-unit")]
     suite("android-unit", build / "test-results/testDebugUnitTest",
           gradle + [":app:testDebugUnitTest", "--rerun", *unit])
     if args.only == "android-unit":
         return problems
+    # Separate processes, because the host suite replaces the running keyboard service.
+    for name in ("android-search", "android-host"):
+        classes = ",".join(java_class("android", test).replace("/", "#") for test in selection(name))
+        suite(name, build / "outputs/androidTest-results/connected",
+              gradle + [":app:connectedDebugAndroidTest",
+                        f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
+    # Pictures of the keyboard are evidence only, so their absence is no failure.
     adb = shutil.which("adb") or Path(os.environ.get("ANDROID_HOME", "")) / "platform-tools/adb"
     try:
         with no_error_dialogs(adb):
