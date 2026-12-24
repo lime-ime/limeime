@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || '4918506fabd526c956a44f6b54dd1cabb122c5e4' }}
+          ref: ${{ inputs.ref || github.sha }}
           path: source
           persist-credentials: false
       - name: Test the script and divide the tests
