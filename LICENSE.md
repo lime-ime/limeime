@@ -72,7 +72,7 @@ Their licenses remain with their respective authors.
 | English word frequency dictionary (`dictionary.db` `basescore`) | Google Books Ngrams (<https://books.google.com/ngrams>), English 1-grams v3 (2020-02-17) | Creative Commons Attribution 3.0 Unported (CC BY 3.0) |
 | SmartCangJie6 / 快速倉頡第六代 table (`scj`) | SCJ2000 / 快倉2000 (`scj6.txt`, <https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt>) | GNU General Public License version 3 or later (GPL-3.0-or-later) |
 | 三碼輸入法 table (`tricode`) | 無書自通, 三碼輸入法 (<https://3code-type.github.io/>) | Free use, non-commercial (see 「輸入法碼表版權聲明」 above) |
-| Traditional/Simplified (繁簡) character table (`hanconvertv2.db`: `TCSC`, `SCTC`) | Traditional-to-Simplified mapping (`TCSC`) derived from `b2g_map.utf8` of the Perl module Encode::HanConvert 0.35 by Audrey Tang (Autrijus Tang) (<https://metacpan.org/dist/Encode-HanConvert>), with later changes. Module copyright: 2002-2009 Audrey Tang, 2006 Kuang-che Wu | Encode::HanConvert: same terms as Perl itself (Artistic License or GPL) |
+| Traditional/Simplified (繁簡) character table (`hanconvertv2.db`: `TCSC`, `SCTC`) | Traditional-to-Simplified mapping (`TCSC`) derived from `b2g_map.utf8` of the Perl module Encode::HanConvert 0.35 by Audrey Tang (<https://metacpan.org/dist/Encode-HanConvert>), with later changes. Module copyright: 2002-2009 Audrey Tang, 2006 Kuang-che Wu | Encode::HanConvert: same terms as Perl itself (Artistic License or GPL) |
 
 The bundled English `basescore` data is derived from Google Books Ngrams English
 1-gram frequency counts, aggregated and log-scaled to a word-frequency score by
