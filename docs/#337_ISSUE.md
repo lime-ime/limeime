@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/337
-- State: **seen on a simulator after our own tests; repaired and tested on the simulator; the pull request follows after #320. Not in a release yet**
+- State: **seen on a simulator after our own tests; repaired and tested on the simulator; the repair comes in the same pull request as this line. Not in a release yet**
 - Classification: wrong or old data in the keyboard, found in a picture test of another repair
 - Affected release: LIME 6.1.38 by reading its code; the state itself was seen on the code before the pull request with the repair of #306
 - Platforms: iOS
