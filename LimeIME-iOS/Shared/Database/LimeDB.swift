@@ -2839,9 +2839,9 @@ final class LimeDB {
 
         // Phonetic key remapping (ETEN / HSU etc.) only applies when the *current table*
         // is a phonetic-family IM. Without this guard, a saved phoneticKeyboardType of
-        // e.g. "eten26" would be applied to Dayi/Array codes and corrupt the query.
+        // e.g. "eten26" would be applied to Dayi/Array/EZ codes and corrupt the query.
         let isPhoneticFamily = table.hasPrefix("phonetic") || table.hasPrefix("et") ||
-                               table.hasPrefix("hsu") || table == "ez"
+                               table.hasPrefix("hsu")
         guard isPhoneticFamily else { return shiftedCode }
 
         // Match Android's startsWith-based branching so the `_symbol` variants
