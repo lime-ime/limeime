@@ -24,6 +24,7 @@
 package org.limeime;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -46,7 +47,10 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 import static org.junit.Assert.*;
 
@@ -7514,6 +7518,81 @@ public class LimeDBTest {
                 backupFile.delete();
             }
         }
+    }
+
+    /** Calls the check at the moment when a map of the keys becomes visible to the other threads. */
+    private static class WatchedMaps extends HashMap<String, HashMap<String, String>> {
+        private final Consumer<String> check;
+
+        WatchedMaps(Consumer<String> check) { this.check = check; }
+
+        @Override
+        public HashMap<String, String> put(String key, HashMap<String, String> map) {
+            HashMap<String, String> old = super.put(key, map);
+            check.accept(key);
+            return old;
+        }
+    }
+
+    private static java.lang.reflect.Field keyMaps(String name) throws Exception {
+        java.lang.reflect.Field field = LimeDB.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    /**
+     * 倚天26 and 許氏 have two maps, one for the first key of a syllable and one for the others. The candidate search, the
+     * cache and the screen share them. A thread that finds the first map must also find the second one.
+     */
+    @Test
+    public void searchDuringTheSetupOfTheKeyMapsReadsTheRightKeys() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(appContext);
+        String before = settings.getString("phonetic_keyboard_type", null);
+        String[] typed = {"q", "aq", "sdf", "jef", "dkl", "hwn"};
+        try {
+            for (String type : new String[]{"eten26", "hsu"}) {
+                assertTrue(settings.edit().putString("phonetic_keyboard_type", type).commit());
+                LimeDB ready = new LimeDB(appContext);
+                assertTrue(initializeDatabase(ready));
+                ready.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codes = new ArrayList<>(), names = new ArrayList<>();
+                for (String keys : typed) {
+                    codes.add(ready.preProcessingRemappingCode(keys));
+                    names.add(ready.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                }
+
+                LimeDB limeDB = new LimeDB(appContext);
+                assertTrue(initializeDatabase(limeDB));
+                limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codesOfOthers = new ArrayList<>(), namesOfOthers = new ArrayList<>();
+                keyMaps("keysReMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !codesOfOthers.isEmpty()) return;
+                    for (String keys : typed) codesOfOthers.add(limeDB.preProcessingRemappingCode(keys));
+                }));
+                keyMaps("keysDefMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !namesOfOthers.isEmpty()) return;
+                    namesOfOthers.add("");
+                    for (String keys : typed)
+                        namesOfOthers.add(limeDB.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                    namesOfOthers.remove(0);
+                }));
+                limeDB.keyToKeyName(typed[1], LIME.DB_TABLE_PHONETIC, true);
+                limeDB.preProcessingRemappingCode(typed[1]);
+                assertEquals("keys with " + type, codes, codesOfOthers);
+                assertEquals("names with " + type, names, namesOfOthers);
+            }
+        } finally {
+            settings.edit().putString("phonetic_keyboard_type", before).commit();
+        }
+    }
+
+    /** The maps of the keys are filled and read by several threads without a lock around them. */
+    @Test
+    public void keyMapsAreMadeForSeveralThreads() throws Exception {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        for (String name : new String[]{"keysDefMap", "keysReMap", "keysDualMap"})
+            assertTrue(name, keyMaps(name).get(limeDB) instanceof ConcurrentMap);
     }
 
 }

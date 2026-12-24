@@ -139,6 +139,55 @@ final class LimeDBTest: XCTestCase {
         }
     }
 
+    // MARK: - The keyboard, the search, the cache and the learning share the maps of the keys
+
+    /// The input method and the layout change while several threads read keys. Without a lock the dictionaries of the keys
+    /// break and the process ends.
+    func testTypingDuringChangesOfTheInputMethodKeepsTheKeyMaps() throws {
+        let db = try makeLimeDB()
+        let types = ["phonetic", "eten26", "hsu", "et_41"], tables = ["phonetic", "dayi", "array", "cj"]
+        let typed = ["q", "aq", "sdf", "jef", "dkl", "hwn"]
+        func read(_ table: String) -> [String] { typed.map { db.keyToKeyName($0, table, true) } }
+
+        // Every thread finds complete maps, also when all of them are the first.
+        db.setTableName("phonetic")
+        for type in types {
+            db.phoneticKeyboardType = type
+            let names = read("phonetic"), codes = typed.map { db.preProcessingRemappingCode($0) }
+            var wrong = 0
+            let lock = NSLock()
+            for _ in 0..<300 {
+                db.resetCache()
+                DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                    if read("phonetic") != names || typed.map({ db.preProcessingRemappingCode($0) }) != codes {
+                        lock.lock(); wrong += 1; lock.unlock()
+                    }
+                }
+            }
+            XCTAssertEqual(wrong, 0, type)
+        }
+
+        // One thread changes the input method and the layout, the others type.
+        let names = tables.dropFirst().map(read)
+        var wrong = 0
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 5) { thread in
+            for round in 0..<400 {
+                if thread == 0 {
+                    db.phoneticKeyboardType = types[round % types.count]
+                    db.setTableName(tables[round / 2 % tables.count])
+                    db.resetCache()
+                } else {
+                    let keys = typed[round % typed.count]
+                    _ = db.getMappingByCode(db.preProcessingRemappingCode(keys), softKeyboard: true, getAllRecords: false)
+                    _ = read("phonetic")
+                    if tables.dropFirst().map(read) != names { lock.lock(); wrong += 1; lock.unlock() }
+                }
+            }
+        }
+        XCTAssertEqual(wrong, 0, "names of the keys during the changes")
+    }
+
     // MARK: - 1. Initialization & Connection
 
     func testLimeDBInitialization() throws {
