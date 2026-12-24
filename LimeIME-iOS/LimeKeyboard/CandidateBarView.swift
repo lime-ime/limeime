@@ -1119,6 +1119,27 @@ final class CandidateButton: UIButton {
 /// prevent the candidate list from scrolling once the candidate buttons
 /// stretch to the full bar height (UIStackView `alignment = .fill`).
 final class CandidateScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        hideScrollEdgeEffects()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        hideScrollEdgeEffects()
+    }
+
+    private func hideScrollEdgeEffects() {
+        // System edge effects can cover this short row with blur. Candidate
+        // glyphs must stay sharp; the keyboard supplies its own backdrop.
+        if #available(iOS 26.0, *) {
+            topEdgeEffect.isHidden = true
+            bottomEdgeEffect.isHidden = true
+            leftEdgeEffect.isHidden = true
+            rightEdgeEffect.isHidden = true
+        }
+    }
+
     override func touchesShouldCancel(in view: UIView) -> Bool {
         return true
     }

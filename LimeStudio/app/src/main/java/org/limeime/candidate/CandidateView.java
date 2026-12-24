@@ -1469,7 +1469,8 @@ public class CandidateView extends View implements View.OnClickListener {
             mWordWidth[i] = wordWidth;
 
 
-            if (touchX + scrollX >= x && touchX + scrollX < x + wordWidth && !scrolled) {
+            // Without a touch, the old scroll position alone must not select anything in a new list.
+            if (touchX != OUT_OF_BOUNDS && touchX + scrollX >= x && touchX + scrollX < x + wordWidth && !scrolled) {
                 mSelectedIndex = i;
             }
             x += wordWidth;

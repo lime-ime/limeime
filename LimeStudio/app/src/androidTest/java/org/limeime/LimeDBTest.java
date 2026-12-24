@@ -623,6 +623,8 @@ public class LimeDBTest {
         
         // Test updating existing record with same code and word (should update, not create new)
         limeDB.addOrUpdateMappingRecord(testCode, testWord);
+        assertTrue(limeDB.getMappingByWord(testWord, "custom").stream()
+                .anyMatch(row -> testCode.equals(row.getCode()) && row.getScore() == 2));
         int countAfterUpdate = limeDB.countRecords("custom", null, null);
         assertEquals("Count should remain same after update with same word", countAfter, countAfterUpdate);
         
@@ -1121,6 +1123,32 @@ public class LimeDBTest {
                 assertTrue("Score should increase or remain same", 
                           updatedMapping.getScore() >= originalScore);
             }
+        }
+    }
+
+    /** Review 6: a pick of an old candidate must not lower the saved score, in the table that the caller names. */
+    @Test(timeout = 5000)
+    public void addScoreNeverLowersSavedScore() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        String code = "ldqpscore", word = "測試最高分";
+        limeDB.setTableName("custom");
+        limeDB.deleteRecord("custom", "code = ?", new String[]{code});
+        try {
+            limeDB.addOrUpdateMappingRecord(code, word);
+            Mapping candidate = new Mapping();
+            candidate.setId(1);
+            candidate.setCode(code);
+            candidate.setWord(word);
+            limeDB.setTableName("cj");
+            int[][] picks = {{30, 31}, {2, 32}, {0, 33}, {40, 41}};
+            for (int[] pick : picks) {
+                candidate.setScore(pick[0]);
+                limeDB.addScore(candidate, "custom");
+                assertEquals("candidate " + pick[0], pick[1], limeDB.getMappingByWord(word, "custom").get(0).getScore());
+            }
+        } finally {
+            limeDB.deleteRecord("custom", "code = ?", new String[]{code});
         }
     }
 
@@ -3772,6 +3800,39 @@ public class LimeDBTest {
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
+    public void tonedPrefixSurvivesPhraseLookupAndKeepsExactPhraseFirst() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String keyboard = prefs.getString("phonetic_keyboard_type", null);
+        String similar = prefs.getString("similiar_list", null);
+        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        sql.beginTransaction();
+        try {
+            prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20").apply();
+            db.setTableName("phonetic");
+            // Shadow any installed dictionary only for this transaction.
+            sql.execSQL("CREATE TEMP TABLE phonetic (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                    + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES "
+                    + "('s','s','ㄋ',0,0),('su3','su','你',0,43541),('cl3','cl','好',0,41078)");
+            List<Mapping> rows = db.getMappingByCode("su3cl3", true, false);
+            Mapping ni = rows.stream().filter(row -> "你".equals(row.getWord())).findFirst().get();
+            assertTrue(ni.isPartialMatchToCodeRecord());
+            assertEquals("cl3", "su3cl3".substring(PhraseLearning.consumed(ni.getCode(), "su3cl3")));
+            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES ('sucl','sucl','你好',1,0)");
+            assertEquals("你好", db.getMappingByCode("su3cl3", true, false).get(0).getWord());
+            // The learned row has no tones. The reading line still shows what was typed.
+            assertEquals("ㄋㄧˇㄏㄠˇ", db.keyToKeyName("su3cl3", "phonetic", true));
+            assertEquals("ㄋㄧㄏㄠ", db.keyToKeyName("sucl", "phonetic", true));
+        } finally {
+            sql.endTransaction();
+            prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
+        }
+    }
+
+    @Test(timeout = 5000)
     public void testLimeDBGetMappingByCodeWithPhoneticBranches() {
         // Test getMappingByCode with phonetic table specific branches
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();

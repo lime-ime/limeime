@@ -1,0 +1,153 @@
+name: LDQP regression gate
+
+# No path filter here: a required check of a filtered workflow would stay pending forever.
+# The scope job decides instead, and "LDQP gate" always reports.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ldqp-gate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: LDQP scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      android: ${{ steps.scope.outputs.android }}
+      ios: ${{ steps.scope.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            LimeIME-iOS/LimeTests
+            LimeIME-iOS/Shared/Database
+            LimeStudio/app/src/main/java/org/limeime/limedb
+          persist-credentials: false
+      - name: Test the gate itself
+        run: python3 scripts/test_ldqp_gate.py
+      - name: Check the iOS Hsu remapping of issue 257
+        run: python3 scripts/test_issue_257_ios_hsu_remap.py
+      - name: Find the affected platforms
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          android=true
+          ios=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the merge commit. Its first parent is the base branch.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            printf '%s\n' "$files"
+            shared='^(scripts/.*ldqp|\.github/workflows/ldqp-gate\.yml$)'
+            shared="$shared|^Database/phonetic(complete)?\.zip$"
+            grep -Eq "$shared|^LimeStudio/" <<<"$files" || android=false
+            grep -Eq "$shared|^LimeIME-iOS/" <<<"$files" || ios=false
+          fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
+  android:
+    name: LDQP Android
+    needs: scope
+    if: needs.scope.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      # Only this download may be repeated: Maven Central sometimes answers 429. The gate runs once, offline.
+      - name: Download the dependencies
+        run: |
+          for wait in 30 90 180 0; do
+            LimeStudio/gradlew -p LimeStudio --no-daemon -I "$PWD/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources && exit 0
+            sleep "$wait"
+          done
+          exit 1
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the gate
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: python3 scripts/ldqp_gate.py android --gradle=--offline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ldqp-android
+          path: |
+            build/ldqp-gate/android
+            LimeStudio/app/build/reports/tests
+            LimeStudio/app/build/reports/androidTests
+          if-no-files-found: error
+
+  ios:
+    name: LDQP iOS
+    needs: scope
+    if: needs.scope.outputs.ios == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 150
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Less than the limit of the job, so that the results are uploaded also when the time runs out.
+      - name: Run the gate
+        timeout-minutes: 135
+        run: python3 scripts/ldqp_gate.py ios --derived "$RUNNER_TEMP/DerivedData"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ldqp-ios
+          path: build/ldqp-gate/ios
+          if-no-files-found: error
+
+  # Make this name required. It fails unless every job passed or was out of scope.
+  gate:
+    name: LDQP gate
+    needs: [scope, android, ios]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every result
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          ANDROID: ${{ needs.scope.outputs.android }}:${{ needs.android.result }}
+          IOS: ${{ needs.scope.outputs.ios }}:${{ needs.ios.result }}
+        run: |
+          echo "scope=$SCOPE android=$ANDROID ios=$IOS"
+          [ "$SCOPE" = success ] || exit 1
+          for result in "$ANDROID" "$IOS"; do
+            case "$result" in
+              true:success | false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

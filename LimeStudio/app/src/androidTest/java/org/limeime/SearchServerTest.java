@@ -243,12 +243,17 @@ public class SearchServerTest {
         }
 
         @Override
+        public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+            addOrUpdateMappingRecord(code, word);
+        }
+
+        @Override
         public String getCodeListStringByWord(String word) {
             return codeListResponse;
         }
 
         @Override
-        public void addScore(Mapping mapping) {
+        public void addScore(Mapping mapping, String table) {
             addScoreCalled = true;
         }
     }
@@ -1095,10 +1100,9 @@ public class SearchServerTest {
     public void test_3_1_10_10_remapcache_appends_existing() throws Exception {
         ConcurrentHashMap<String, List<String>> coderemapcache = getStatic("coderemapcache", ConcurrentHashMap.class);
         coderemapcache.clear();
-        String remapped = "remapped";
-        String initial = "initial";
-        String query = "queryAppend";
-        coderemapcache.put(remapped, new LinkedList<>(Arrays.asList(remapped, initial)));
+        String remapped = "canonical" + System.nanoTime();
+        String initial = remapped + "first";
+        String query = remapped + "second";
 
         Mapping remap = new Mapping();
         remap.setWord("remapWord");
@@ -1111,14 +1115,16 @@ public class SearchServerTest {
         StubLimeDBSuccess stub = new StubLimeDBSuccess(appContext, stubResult);
         setStatic("dbadapter", stub);
 
-        List<Mapping> result = callGetMappingByCodeFromCacheOrDB(query, false);
-        assertNotNull(result);
-
-        List<String> updated = coderemapcache.get(remapped);
-        assertTrue(updated.contains(query));
-        assertTrue(updated.size() >= 3);
-
-        setStatic("dbadapter", original);
+        try {
+            assertNotNull(callGetMappingByCodeFromCacheOrDB(initial, false));
+            assertNotNull(callGetMappingByCodeFromCacheOrDB(query, false));
+            List<String> updated = coderemapcache.get(cacheKey(remapped));
+            assertNotNull(updated);
+            assertTrue(updated.toString(), updated.contains(initial));
+            assertTrue(updated.toString(), updated.contains(query));
+        } finally {
+            setStatic("dbadapter", original);
+        }
     }
 
     /**
@@ -1328,7 +1334,7 @@ public class SearchServerTest {
         seedList.add(new Pair<>(seedMap, "p"));
         suggestionLoL.add(seedList);
 
-        callMakeRunTimeSuggestion("zzz", new ArrayList<>());
+        callMakeRunTimeSuggestion("pzz", new ArrayList<>());
 
         assertFalse(suggestionLoL.isEmpty());
         assertTrue(suggestionLoL.get(0).stream().anyMatch(p -> "p".equals(p.second)));
@@ -1360,6 +1366,9 @@ public class SearchServerTest {
         low.setBasescore(220);
 
         callMakeRunTimeSuggestion("tt", Arrays.asList(top, mid, low));
+        assertEquals(400, top.getBasescore());
+        assertEquals(250, mid.getBasescore());
+        assertEquals(220, low.getBasescore());
 
         assertEquals(3, suggestionLoL.size());
         List<Pair<Mapping, String>> best = suggestionLoL.get(suggestionLoL.size() - 1);
@@ -1559,6 +1568,21 @@ public class SearchServerTest {
     }
 
     @Test(timeout = 5000)
+    public void testLDFrontPickClearsHistory() throws Exception {
+        setStatic("tablename", "phonetic");
+        Mapping ni = new Mapping();
+        ni.setCode("su3");
+        ni.setWord("你");
+        ni.setExactMatchToCodeRecord();
+        ni.setBasescore(100);
+        callMakeRunTimeSuggestion("su", Collections.singletonList(ni));
+        assertFalse(SearchServer.bestSuggestionStack.isEmpty());
+        assertEquals(2, searchServer.getRealCodeLength(ni, "suclwu0"));
+        assertTrue(SearchServer.bestSuggestionStack.isEmpty());
+        assertTrue(SearchServer.suggestionLoL.isEmpty());
+    }
+
+    @Test(timeout = 5000)
     public void test_3_2_3_1_getRealCodeLength_tone_stripping() {
         Mapping m = new Mapping();
         m.setCode("a3");
@@ -1614,6 +1638,35 @@ public class SearchServerTest {
             assertEquals(1, len);
             assertTrue(latch.await(1, TimeUnit.SECONDS));
             assertFalse(stub.added.isEmpty());
+        } finally {
+            setStatic("dbadapter", original);
+            setInstanceField(searchServer, "mLIMEPref", originalPref);
+        }
+    }
+
+    @Test(timeout = 5000)
+    public void testRuntimePhraseUsesOneStandardCodeAcrossToneVariants() throws Exception {
+        LimeDB original = getStatic("dbadapter", LimeDB.class);
+        Object originalPref = setLearnPhraseForTest(true);
+        StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext) {
+            @Override public String preProcessingRemappingCode(String code) {
+                return code.replace("ne", "su").replace("hz", "cl");
+            }
+        };
+        stub.latch = new CountDownLatch(1);
+        setStatic("dbadapter", stub);
+        try {
+            Mapping phrase = new Mapping();
+            phrase.setWord("你好");
+            phrase.setCode("ne3hz3");
+            phrase.setRuntimeBuiltPhraseRecord();
+            SearchServer.suggestionLoL.clear();
+            SearchServer.suggestionLoL.add(Arrays.asList(
+                    new Pair<>(phrase, "ne3hz"), new Pair<>(phrase, "ne3hz3")));
+            assertEquals(6, searchServer.getRealCodeLength(phrase, "ne3hz3"));
+            assertTrue(stub.latch.await(1, TimeUnit.SECONDS));
+            assertEquals("sucl", stub.added.get(0).first);
+            assertEquals("你好", stub.added.get(0).second);
         } finally {
             setStatic("dbadapter", original);
             setInstanceField(searchServer, "mLIMEPref", originalPref);
@@ -2045,7 +2098,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update score for m2 to trigger eviction + re-warm
         Class<?> clazz = SearchServer.class;
@@ -2062,7 +2115,7 @@ public class SearchServerTest {
 
         // Entry was evicted and re-warmed from the stub (which returns an empty list),
         // so the in-memory bubble-shift/score-bump is gone and cache.get is empty.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2125,27 +2178,23 @@ public class SearchServerTest {
 
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
-        // Update with related phrase record (id=null) - should trigger cache removal
+        // A phrase that LIME built has no row (id=null). Learning saves it and evicts its lists, so this writes nothing.
         Class<?> clazz = SearchServer.class;
         java.lang.reflect.Method method = clazz.getDeclaredMethod("updateScoreCache", Mapping.class);
         method.setAccessible(true);
 
         Mapping relatedPhrase = new Mapping();
-        relatedPhrase.setId(null); // null id indicates related phrase
+        relatedPhrase.setId(null); // a built phrase has no row
         relatedPhrase.setCode("ab");
         relatedPhrase.setWord("related");
         relatedPhrase.setRuntimeBuiltPhraseRecord();
 
         method.invoke(searchServer, relatedPhrase);
 
-        // Issue #49 follow-up: the unified evict-and-re-warm path always re-queries
-        // the DB after evicting. The stub returns an empty list, so cache.get may
-        // be null (eviction without re-populate) or [] (re-warmed empty). Either
-        // way the stale mapping is gone.
-        List<Mapping> resultList = cache.get("customab");
-        assertTrue(resultList == null || resultList.isEmpty());
+        assertFalse(stub.addScoreCalled);
+        assertSame(mappings, cache.get(cacheKey("ab")));
 
         setStatic("dbadapter", original);
     }
@@ -2176,7 +2225,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m2 - score becomes 4, still less than m1, so no reorder
         Class<?> clazz = SearchServer.class;
@@ -2193,7 +2242,7 @@ public class SearchServerTest {
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
         // Stub returns empty list so cache is empty; in-memory score-bump no longer happens.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2227,7 +2276,7 @@ public class SearchServerTest {
         // the full-code cache key from the DB. The stub returns an empty list,
         // so cache.get may be null OR an empty list. Either is acceptable — the
         // invariant is "no stale mapping is cached".
-        List<Mapping> resultList = cache.get("customzz");
+        List<Mapping> resultList = cache.get(cacheKey("zz"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2267,7 +2316,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m3 - score becomes 3, should stay in position (still less than m2)
         Class<?> clazz = SearchServer.class;
@@ -2283,7 +2332,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2316,7 +2365,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Update m2 - score goes from 5 to 6, still less than m1
         Class<?> clazz = SearchServer.class;
@@ -2332,7 +2381,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2372,7 +2421,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m3 - score becomes 11, verify score increment works
         Class<?> clazz = SearchServer.class;
@@ -2388,7 +2437,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2562,7 +2611,7 @@ public class SearchServerTest {
         m1.setWord("phrase1");
         m1.setScore(3);
         phraseList.add(m1);
-        cache.put("customphrase", phraseList);
+        cache.put(cacheKey("phrase"), phraseList);
 
         // Invoke updateScoreCache - should remove from cache
         Class<?> clazz = SearchServer.class;
@@ -2574,7 +2623,7 @@ public class SearchServerTest {
         // Issue #49 follow-up: unified evict-and-re-warm always re-queries the DB;
         // the stub returns empty so cache may be null or []. Either confirms the
         // stale mapping was removed.
-        List<Mapping> resultList = cache.get("customphrase");
+        List<Mapping> resultList = cache.get(cacheKey("phrase"));
         assertTrue(resultList == null || resultList.isEmpty());
 
         setStatic("dbadapter", original);
@@ -2606,7 +2655,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Update m1 - already at position 0, no reordering needed (j > 0 is false)
         Class<?> clazz = SearchServer.class;
@@ -2622,7 +2671,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2662,7 +2711,7 @@ public class SearchServerTest {
         mappings.add(m1);
         mappings.add(m2);
         mappings.add(m3);
-        cache.put("customab", mappings);
+        cache.put(cacheKey("ab"), mappings);
 
         // Update m2: score 50→51, but 51 is still < 100 (m1), so no reordering
         Class<?> clazz = SearchServer.class;
@@ -2678,7 +2727,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customab");
+        List<Mapping> resultList = cache.get(cacheKey("ab"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2722,7 +2771,7 @@ public class SearchServerTest {
             List<Mapping> mappings = new LinkedList<>();
             mappings.add(m1);
             mappings.add(m2);
-            cache.put("customkey", mappings);
+            cache.put(cacheKey("key"), mappings);
 
             // Update m2 - tests physical keyboard path (isPhysicalKeyboardPressed == true)
             Class<?> clazz = SearchServer.class;
@@ -2745,7 +2794,7 @@ public class SearchServerTest {
             //       entry is evicted and re-warmed to an empty list via the stub
             //   (B) prefetch did not race → physical=true → cacheKey mismatch → else branch,
             //       "customkey" entry is left untouched with the original 2 items
-            List<Mapping> resultList = cache.get("customkey");
+            List<Mapping> resultList = cache.get(cacheKey("key"));
             assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
             assertTrue(stub.addScoreCalled);
         } finally {
@@ -2794,7 +2843,7 @@ public class SearchServerTest {
         mappings.add(m2);
         mappings.add(m3);
         mappings.add(m4);
-        cache.put("customorder", mappings);
+        cache.put(cacheKey("order"), mappings);
 
         // Update m4: score 10→11, can move up but < m3.score (30), so inserts between m4 and m3
         Class<?> clazz = SearchServer.class;
@@ -2810,7 +2859,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customorder");
+        List<Mapping> resultList = cache.get(cacheKey("order"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2851,7 +2900,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customtest", mappings);
+        cache.put(cacheKey("test"), mappings);
 
         // Ensure not physical keyboard
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2872,7 +2921,7 @@ public class SearchServerTest {
         method.invoke(searchServer, updated);
 
         // After refactor: exact-match cache is evicted and re-warmed from DB.
-        List<Mapping> resultList = cache.get("customtest");
+        List<Mapping> resultList = cache.get(cacheKey("test"));
         assertTrue(resultList == null || resultList.isEmpty());
         assertTrue(stub.addScoreCalled);
 
@@ -2913,7 +2962,7 @@ public class SearchServerTest {
         List<Mapping> mappings = new LinkedList<>();
         mappings.add(m1);
         mappings.add(m2);
-        cache.put("customabc", mappings);
+        cache.put(cacheKey("abc"), mappings);
 
         // Set physical keyboard pressed
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2937,7 +2986,7 @@ public class SearchServerTest {
             // See comment in test_3_3_5_12: setTableName's background prefetch races with
             // the explicit physicalField=true. Either outcome (evict/re-warm or untouched)
             // is valid; assert both are acceptable.
-            List<Mapping> resultList = cache.get("customabc");
+            List<Mapping> resultList = cache.get(cacheKey("abc"));
             assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
             assertTrue(stub.addScoreCalled);
         } finally {
@@ -4702,10 +4751,12 @@ public class SearchServerTest {
     public void test_3_4_5_2_setTableName_valid_code_switches_table() throws Exception {
         String originalTable = searchServer.getTablename();
         try {
-            // Use a valid table (phonetic - should always be valid)
+            searchServer.setTableName("cj", false, false);
+            assertEquals(5, (int) getStatic("maxCodeLength", Integer.class));
             String validTable = "phonetic";
             searchServer.setTableName(validTable, false, false);
             assertEquals("setTableName should switch to new table", validTable, searchServer.getTablename());
+            assertEquals(4, (int) getStatic("maxCodeLength", Integer.class));
         } finally {
             // Restore original table
             searchServer.setTableName(originalTable, false, false);
@@ -6315,7 +6366,16 @@ public class SearchServerTest {
         setStatic("dbadapter", stub);
         setInstanceField(searchServer, "mLIMEPref", mockPref);
         try {
-            invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
+            List<Mapping> active = Collections.singletonList(m1);
+            Object originalActive = getStatic("LDPhraseList", Object.class);
+            try {
+                setStatic("LDPhraseList", active);
+                Object pairs = invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
+                assertEquals(Collections.singletonList(mockScorelist), pairs);
+                assertSame(active, getStatic("LDPhraseList", Object.class));
+            } finally {
+                setStatic("LDPhraseList", originalActive);
+            }
             // High score should trigger LD phrase learning
             assertTrue("High score should trigger LD learning", stub.relatedPhraseAddCount > 0);
         } finally {
@@ -7356,7 +7416,7 @@ public class SearchServerTest {
             
             arrayList4.add(phraseList4);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList4});
-            assertTrue("Should learn at least the first word", stub2.ldPhraseAddCount > 0);
+            assertEquals("Missing 果 invalidates the whole phrase", 0, stub2.ldPhraseAddCount);
             
         } finally {
             setStatic("dbadapter", originalDbadapter);
@@ -7874,7 +7934,7 @@ public class SearchServerTest {
             phraseList9.add(m9b);
             arrayList9.add(phraseList9);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList9});
-            assertTrue("Partial match unit2 should trigger reverse lookup", stub9.getMappingByWordCallCount > 0);
+            assertEquals("Use the selected partial row", 0, stub9.getMappingByWordCallCount);
 
             // Sub-test 10: Unit2 code2 empty (L1416)
             StubLimeDBForLearning stub10 = new StubLimeDBForLearning(appContext);
@@ -7969,7 +8029,7 @@ public class SearchServerTest {
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList13});
             assertEquals("Multi-char word2 pushing baseWord >= 5 should stop learning", 0, stub13.ldPhraseAddCount);
 
-            // Sub-test 14: Phonetic LDCode length <= 1 (L1458 false branch)
+            // Sub-test 14: LD and QP resolve to the same code.
             StubLimeDBForLearning stub14 = new StubLimeDBForLearning(appContext);
             stub14.setupMappingForReverseLookup("ㄅ", "b3", "1");
             stub14.setupMappingForReverseLookup("ㄆ", "p ", "2");
@@ -7992,8 +8052,7 @@ public class SearchServerTest {
             arrayList14.add(phraseList14);
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList14});
             // After tone removal "b3p " -> "bp" (length 2), LDCode should be saved
-            // But QPCode "bp" should also be length 2, so both should be saved
-            assertTrue("Phonetic should save codes when length > 1", stub14.ldPhraseAddCount >= 2);
+            assertEquals("Identical LD and QP codes must be saved once", 1, stub14.ldPhraseAddCount);
 
             // Sub-test 15: Phonetic QPCode length <= 1 (L1463 false branch)
             StubLimeDBForLearning stub15 = new StubLimeDBForLearning(appContext);
@@ -8096,6 +8155,11 @@ public class SearchServerTest {
         public void addOrUpdateMappingRecord(String code, String word) {
             ldPhraseAddCount++;
             lastLearnedLDPhrase = word;
+        }
+
+        @Override
+        public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+            addOrUpdateMappingRecord(code, word);
         }
 
         @Override
