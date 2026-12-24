@@ -98,6 +98,12 @@ android-host LDQPHostTest/spaceKeepsRuntimePhrase
 android-host LDQPHostTest/lastToneCounts
 android-host LDQPHostTest/pickedPhraseMovesUp
 android-host LDQPHostTest/everyKeyWritesTheSameGuess
+android-host LDQPHostTest/endInputLearnsThePair
+android-host LDQPHostTest/openingLimeKeepsThePair
+android-host LDQPHostTest/openingTheSettingsOfTheKeyboardKeepsThePair
+android-host LDQPHostTest/picksOfTwoFieldsAreNoPair
+android-host LDQPHostTest/newKeyboardServiceLearnsThePicksThatAreLeft
+android-search LDQPRegressionTest/picksStayUntilTheInputEnds
 
 ios-unit SearchServerTest/testLDConsumption
 ios-unit SearchServerTest/testLDSelectedReadingAndIncompleteLookup

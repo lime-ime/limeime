@@ -1975,14 +1975,15 @@ public class SearchServer {
 
 
     /**
-     * Clears all runtime caches (score list, mappings, english, emoji, key names).
+     * Clears all runtime caches (mappings, english, emoji, key names).
+     * <p>
+     * The picks of the present input are no cache: they exist only in {@link #scorelist} until {@link #postFinishInput}
+     * learns them. LIME and its settings make a SearchServer of their own in the process of the keyboard, also while the
+     * user is still in a field.
      *
      * @throws RemoteException If a database error occurs.
      */
     public void clear() throws RemoteException {
-        if (scorelist != null) {
-            scorelist.clear();
-        }
         if (cache != null) {
             cache.clear();
         }
