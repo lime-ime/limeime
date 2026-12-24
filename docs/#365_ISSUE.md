@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/365
-- State: **confirmed by tests on a simulator and an emulator; repaired in pull request #367, not merged and not in a release yet**
+- State: **confirmed by tests on a simulator and an emulator; repaired in pull request #367, which is merged; not in a release yet**
 - Repair: commit `23134fa6`
 - Classification: crash of the keyboard on iOS, keys read wrongly on Android. Saved data is not lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
