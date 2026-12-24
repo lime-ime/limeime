@@ -147,6 +147,77 @@ class GateTest(unittest.TestCase):
                 self.assertEqual(problems, ([f"{failing} is red"] if failing else [])
                                  + (["ios-host: a problem of the machine"] if broken else []))
 
+    LAUNCHER = "Window #3 Window{a6b1dad u0 Application Not Responding: com.android.launcher3}:"
+
+    def emulator(self, *windows, setting="null", inside=lambda: None):
+        """Runs no_error_dialogs. Each text in windows is what the emulator shows at one look, and the last one stays."""
+        windows, self.steps = list(windows), []
+
+        def run(command, **_):
+            self.assertEqual(command[:2], ["adb", "shell"])
+            step = " ".join(command[2:])
+            self.steps.append(step)
+            answer = ""
+            if step == "settings get global hide_error_dialogs":
+                answer = setting + "\n"
+            elif step == "dumpsys window windows":
+                answer = windows.pop(0) if len(windows) > 1 else windows[0]
+            return subprocess.CompletedProcess(command, 0, answer)
+
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep"), \
+                redirect_stdout(io.StringIO()) as self.printed, gate.no_error_dialogs("adb"):
+            self.steps.append("tests")
+            inside()
+
+    def test_no_dialog_of_the_system_is_open_during_the_android_tests(self):
+        read, hide, look, home, reset = ("settings get global hide_error_dialogs", "settings put global hide_error_dialogs 1",
+                                         "dumpsys window windows", "input keyevent KEYCODE_HOME",
+                                         "settings delete global hide_error_dialogs")
+        self.emulator("Window{1 u0 NotificationShade}")
+        self.assertEqual(self.steps, [read, hide, look, "tests", reset])
+        self.assertEqual(self.printed.getvalue(), "")
+        self.emulator(self.LAUNCHER, self.LAUNCHER, "")
+        self.assertEqual(self.steps, [read, hide, look, home, look, home, look, "tests", reset])
+        self.assertIn("Application Not Responding: com.android.launcher3", self.printed.getvalue())
+        self.emulator("", setting="0")
+        self.assertEqual(self.steps[-1], "settings put global hide_error_dialogs 0")
+
+    def test_a_dialog_that_stays_is_a_problem_of_the_machine(self):
+        with self.assertRaisesRegex(gate.GateError, "stays open: Application Error: com.x. This is a problem of the machine"):
+            self.emulator("Window{1 u0 Application Error: com.x}")
+        self.assertNotIn("tests", self.steps)
+        self.assertEqual(self.steps[-1], "settings delete global hide_error_dialogs")
+
+    def test_the_setting_goes_back_after_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.emulator("", inside=lambda: gate.sys.exit(143))
+        self.assertEqual(self.steps[-1], "settings delete global hide_error_dialogs")
+
+    def test_android_tests_run_once_and_only_without_a_dialog(self):
+        suites = ["android-unit", "android-search", "android-host"]
+        for broken, failing, only in ((False, None, None), (True, None, None), (False, "android-search", None),
+                                      (True, None, "android-unit")):
+            steps = []
+
+            @gate.contextmanager
+            def dialogs(_):
+                if broken:
+                    raise gate.GateError("a problem of the machine")
+                yield
+
+            def test(suite, *_):
+                steps.append(suite)
+                return f"{suite} is red" if suite == failing else None
+
+            args = mock.Mock(out=self.folder / "out", gradle=None, only=only, full=False)
+            with self.subTest(broken=broken, failing=failing, only=only), mock.patch.multiple(
+                    gate, ROOT=self.folder, no_error_dialogs=dialogs, run_and_check=test, selection=lambda _: ["A/one"]), \
+                    mock.patch.object(gate.subprocess, "run"):
+                problems = [problem for problem in gate.android(args) if problem]
+                self.assertEqual(steps, suites[:1] if broken else suites)
+                self.assertEqual(problems, ([f"{failing} is red"] if failing else [])
+                                 + (["android emulator: a problem of the machine"] if broken and not only else []))
+
     def test_missing_or_broken_reports_fail(self):
         (self.folder / "none").mkdir()
         for path in ("absent", "absent.xcresult", "none"):

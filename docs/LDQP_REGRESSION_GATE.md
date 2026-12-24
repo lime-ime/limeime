@@ -23,6 +23,9 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
 - The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
 - Before the iOS keyboard tests the gate starts the test host app and LIME one time. Only this start may be repeated (three tries of two
   minutes), never a test. If an app does not start at all, the gate fails with "This is a problem of the machine".
+- Before the Android tests on the emulator the gate closes dialogs of the system such as "Launcher isn't responding", and Android opens no
+  new ones until the end (`hide_error_dialogs`). Such a dialog keeps the focus, and one failed `openSheet_savesTheEntryAfterATurnOfThePhone`.
+  The log names a closed dialog (`LDQP note`). If it stays open, the gate fails with "This is a problem of the machine".
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
 - The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
   `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
