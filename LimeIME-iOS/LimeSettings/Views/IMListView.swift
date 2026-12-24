@@ -107,6 +107,9 @@ struct IMListView: View {
             .onReceive(NotificationCenter.default.publisher(for: .limeColdDatabaseAccessResumed)) { _ in
                 loadIMs()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if errorMessage != nil { loadIMs() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .limeExternalImport)) { _ in
                 showInstallScreenForExternalImport()
             }
@@ -121,7 +124,8 @@ struct IMListView: View {
             if isLoading {
                 ProgressView("載入中…")
             } else if let err = errorMessage {
-                Text(err).foregroundColor(.secondary)
+                Text(err).foregroundColor(.secondary).padding()
+                Spacer()
             } else {
                 List {
                     Section(header: Text("已安裝的輸入法")) {
@@ -252,8 +256,9 @@ struct IMListView: View {
                       keyboardId: c.keyboardId)
             }
             imList = rows
+            // Not an empty list if the words are only out of reach.
+            errorMessage = configs.isEmpty ? await manageImController.openProblem() : nil
             isLoading = false
-            errorMessage = nil
         }
     }
 
