@@ -204,3 +204,9 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 android-search DataSafetyTest/* 78
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
 ios-unit DataSafetyTest/* 67
+
+# Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
+android-search LIMEServiceTest/restartKeepsChinesePunctuation
+
+# Not LD/QP: the typed keys stay when a field starts the input again (#252)
+android-search LIMEServiceTest/restartKeepsTypedKeys
