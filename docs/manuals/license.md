@@ -58,6 +58,8 @@
 
 | SmartCangJie6／快速倉頡第六代字根（`scj`） | SCJ2000／快倉2000（`scj6.txt`，[github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)） | GPL v3 or later |
 
+| 繁簡字元對照表（`hanconvertv2.db` 的 `TCSC`、`SCTC`） | 繁轉簡對照（`TCSC`）衍生自 Perl 模組 [Encode::HanConvert](https://metacpan.org/dist/Encode-HanConvert) 0.35 的 `b2g_map.utf8`（作者 Audrey Tang），其後有所修改。模組版權：2002-2009 Audrey Tang、2006 Kuang-che Wu | Encode::HanConvert：與 Perl 本身相同的授權條款（Artistic License 或 GPL） |
+
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 
 ### Android 執行階段相依套件
