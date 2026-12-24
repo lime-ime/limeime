@@ -220,3 +220,4 @@ android-search HanTableTest/updateReplacesTheOldTableAndItsJournal
 android-search HanTableTest/openConnectionStillReadsAfterTheCopy
 android-search HanTableTest/errorKeepsTheText
 ios-unit LimeDBTest/testImportWithoutScoresGivesTheScoresOfAndroid
+ios-unit LimeDBTest/testLicenseOfTheHanTableIsInTheApp

@@ -1409,6 +1409,15 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(shi?.baseScore, 152789)
     }
 
+    /// The licenses of the table must go with the app.
+    func testLicenseOfTheHanTableIsInTheApp() throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "hanconvert_license", withExtension: "txt"))
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for part in ["OpenCC 1.4.2", "END OF TERMS AND CONDITIONS", "DIME 智慧選字詞庫", "CC BY 4.0"] {
+            XCTAssertTrue(text.contains(part), part)
+        }
+    }
+
     /// HanTableTest.importWithoutScoresTakesTheScoresOfTheTable has the same numbers on Android.
     func testImportWithoutScoresGivesTheScoresOfAndroid() throws {
         let expected = ["我": 123003, "也": 33788, "是": 152789, "愛": 12411, "我們": 1, "ㄅ": 0]
