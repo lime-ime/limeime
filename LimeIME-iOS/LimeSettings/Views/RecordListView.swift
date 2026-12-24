@@ -181,6 +181,7 @@ struct RecordListView: View {
                 loadRecords()
             }
         }
+        .onChange(of: manageImController.refreshToken) { _ in resetAndLoad() }
         .onChange(of: scenePhase) { _ in
             if scenePhase == .background {
                 publishEditorCloseIfNeeded()
@@ -238,8 +239,11 @@ struct RecordListView: View {
 
     private func deleteRecord(_ record: LimeRecord) {
         guard canEdit else { return }
+        statusMessage = ""
         Task {
-            _ = await manageImController.deleteRecord(table: tableName, id: record.id)
+            if case .failure(let error) = await manageImController.deleteRecord(table: tableName, id: record.id, old: record) {
+                statusMessage = error.localizedDescription
+            }
             loadRecords()   // count changed — full reload
         }
     }

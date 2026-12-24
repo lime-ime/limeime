@@ -50,6 +50,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
     private ManageRelatedFragment hostFragment;
     private Related related;
     private int score;
+    private static final String SAVED = "row";
 
     public static ManageRelatedEditSheet newInstance() {
         return new ManageRelatedEditSheet();
@@ -72,6 +73,16 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageRelatedFragment.class);
+        String[] saved = savedInstanceState == null ? null : savedInstanceState.getStringArray(SAVED);
+        if (related == null && saved != null) {
+            related = new Related();
+            related.setId(saved[0]);
+            related.setPword(saved[1]);
+            related.setCword(saved[2]);
+            related.setBasescore(Integer.parseInt(saved[3]));
+            score = related.getBasescore();
+        }
 
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);
         TextInputEditText edtRelated = view.findViewById(R.id.edt_related);
@@ -99,7 +110,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_delete_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.removeRelated(related.getIdAsInt());
+                        hostFragment.removeRelated(related);
                     }
                     dismiss();
                 })
@@ -120,13 +131,20 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_update_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.updateRelated(related.getIdAsInt(), pword, cword, score);
+                        hostFragment.updateRelated(related, pword, cword, score);
                     }
                     dismiss();
                 })
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
         });
+    }
+
+    /** The entry of the user must stay if Android makes the sheet again, for example after a turn of the phone. */
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        if (related != null) out.putStringArray(SAVED, new String[]{related.getId(), related.getPword(), related.getCword(), String.valueOf(related.getBasescore())});
     }
 
     @Override
