@@ -55,6 +55,7 @@ final class SharedDatabase {
     /// Why the database stays closed after the restore of a wrong file.
     private var repairError: Error?
     private let lock = NSLock()
+    private let publicationLock = NSRecursiveLock()
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
          tracksHotLearning: Bool = SyncDatabaseLocator.isKeyboardExtension()) {
@@ -102,6 +103,19 @@ final class SharedDatabase {
             throw unavailableError
         }
         return try operation(datasource)
+    }
+
+    /// Only one thread at a time may publish the database or replace it. Two at once disturb each other: iOS ends a
+    /// read with "disk I/O error" if the file is replaced, and the older copy could be put in place last.
+    func alone<T>(_ operation: () throws -> T) rethrows -> T {
+        publicationLock.lock()
+        defer { publicationLock.unlock() }
+        return try operation()
+    }
+
+    /// Like `withLiveAccess`. The database is looked up only after the wait, because a restore can replace it.
+    func withPublication<T>(_ operation: (LimeDB) throws -> T) throws -> T {
+        try alone { try withLiveAccess(operation) }
     }
 
     var unavailableError: Error {
@@ -229,6 +243,10 @@ final class DBServer {
     // MARK: - Singleton
     static let shared = DBServer(database: .shared)
     private let database: SharedDatabase
+    /// Holds the type of 注音. Tests set their own.
+    var preferences = LIMEPreferenceManager.shared
+    /// The default database of this LIME, with the present related words. Tests set their own.
+    var defaultDatabaseURL = Bundle.main.url(forResource: "lime", withExtension: "db")
 
     // Internal (not private) so @testable import LimeIME tests can construct fresh
     // instances for isolation. Production code should use DBServer.shared.
@@ -268,6 +286,7 @@ final class DBServer {
         guard !SyncDatabaseLocator.isKeyboardExtension() else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
+            self.datasource?.createMissingCodeIndexes()
             do {
                 try self.publishPendingEditorChanges()
                 // LIME may have been stopped after the snapshot and before the list of input methods.
@@ -427,7 +446,7 @@ final class DBServer {
 
     func markTableChangedAndPublish(_ table: String) throws {
         guard !table.isEmpty else { return }
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
@@ -463,7 +482,13 @@ final class DBServer {
 
     func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
         try database.withLiveAccess { datasource in
-            try datasource.performTableLifecycleMutation(mutation)
+            let type = preferences.phoneticKeyboardType
+            try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
+            if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
+                let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
+                let read = LimeDB.phoneticType(type, forImportedLayout: layout)
+                if read != type { preferences.phoneticKeyboardType = read }
+            }
         }
         if mutation.publishImmediately {
             try publishPendingEditorChanges()
@@ -471,7 +496,7 @@ final class DBServer {
     }
 
     func publishPendingEditorChanges() throws {
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
             guard try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
@@ -484,7 +509,7 @@ final class DBServer {
     }
 
     func publishColdSnapshot() throws {
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             try ColdPublisher(liveColdDatabaseURL: liveURL,
@@ -599,6 +624,9 @@ final class DBServer {
                                   revisions: revisionMap(in: db))
         } ?? BaselineReadState(tables: [], revisions: [:])
         let tables = liveState.tables.union(snapshotState.tables).sorted()
+#if DEBUG
+        ColdPublisher.testHook?(.snapshotIsBeingRead)
+#endif
 
         return try tables.map { table in
             let liveRevision = liveState.revisions[table] ?? 0
@@ -825,9 +853,10 @@ final class DBServer {
     /// rename, so the keyboard reads it FA-off without opening cold. Runs after every app-side
     /// cold publish. Reads via the concrete cold `datasource`, NOT `imConfigSource`.
     func publishImJson() {
-        guard let ds = datasource else { return }
-        let liveURL = liveDatabaseURL()
-        publishImJson(from: ds, liveURL: liveURL)
+        database.alone {
+            guard let ds = datasource else { return }
+            publishImJson(from: ds, liveURL: liveDatabaseURL())
+        }
     }
 
     private func publishImJson(from datasource: LimeDB, liveURL: URL) {
@@ -843,7 +872,7 @@ final class DBServer {
     /// `im` inbox writes and the wholesale hot mirror.
     // ponytail: publish per edit; debounce to screen-exit if VACUUM churn bites
     private func mutateAndPublishColdMetadata(_ mutation: (LimeDB) -> Void) {
-        try? database.withLiveAccess { datasource in
+        try? database.withPublication { datasource in
             mutation(datasource)
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             defer { publishImJson(from: datasource, liveURL: liveURL) }
@@ -1176,45 +1205,29 @@ final class DBServer {
                 print("[DBServer] restoreDatabase: cannot open archive at \(srcFilePath): \(error)")
                 throw DBServerError.invalidRestoreArchive(srcFilePath)
             }
-            // Extract the DB plus preference sidecars — skip directory entries and unknown files.
-            // The database is "lime.db" on iOS and "databases/lime.db" on Android. Keep scanning after the DB
-            // because iOS backups append preferences/lime_prefs.json after lime.db.
-            var dbExtracted = false
-            for entry in archive {
-                guard entry.type == .file else { continue }
-                let name = DBServer.backupEntryName(entry.path)
-                if name == DBServer.preferenceManifestPath {
-                    try? FileManager.default.createDirectory(
-                        at: preferenceManifest.deletingLastPathComponent(),
-                        withIntermediateDirectories: true)
-                    try? FileManager.default.removeItem(at: preferenceManifest)
-                    try archive.extractChecked(entry, to: preferenceManifest)
-                    continue
-                }
-                if name == DBServer.sharedPrefsBackupName {
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                    try archive.extractChecked(entry, to: sharedPrefBackup)
-                    continue
-                }
-                if [DBServer.databaseJournal, "databases/" + DBServer.databaseJournal].contains(name) {
-                    // SQLite finds the journal of an old backup only under this name.
-                    let journal = URL(fileURLWithPath: tempDBPath.path + "-journal")
-                    try? FileManager.default.removeItem(at: journal)
-                    try archive.extractChecked(entry, to: journal)
-                    continue
-                }
-                guard !dbExtracted, [DBServer.databaseName, "databases/" + DBServer.databaseName].contains(name)
-                else { continue }
-                try archive.extractChecked(entry, to: tempDBPath)
-                try? FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-                let size = ((try? FileManager.default.attributesOfItem(atPath: tempDBPath.path))?[.size] as? Int) ?? -1
-                print("[DBServer] restore: extracted '\(entry.path)' to temp, size=\(size)")
-                dbExtracted = true
-            }
-            guard dbExtracted else {
+            // The database is "lime.db" on iOS and "databases/lime.db" on Android. If the user packed the backup again,
+            // the folder of the backup comes first.
+            let files = archive.filter { $0.type == .file }.map { (name: DBServer.backupEntryName($0.path), entry: $0) }
+            let databases = files.filter { ($0.name as NSString).lastPathComponent == DBServer.databaseName }
+            guard databases.count < 2 else { throw DBServerError.severalDatabasesInRestoreArchive }
+            guard let backup = databases.first else {
                 print("[DBServer] restoreDatabase: lime.db not found in archive")
                 throw DBServerError.missingDatabaseInRestoreArchive
+            }
+            try archive.extractChecked(backup.entry, to: tempDBPath)
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
+            // SQLite finds the journal of an old backup only under this name.
+            if let journal = files.first(where: { $0.name == backup.name + "-journal" }) {
+                try archive.extractChecked(journal.entry, to: URL(fileURLWithPath: tempDBPath.path + "-journal"))
+            }
+            if let manifest = files.first(where: { ("/" + $0.name).hasSuffix("/" + DBServer.preferenceManifestPath) }) {
+                try? FileManager.default.createDirectory(
+                    at: preferenceManifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try archive.extractChecked(manifest.entry, to: preferenceManifest)
+            }
+            if let settings = files.first(where: { ($0.name as NSString).lastPathComponent == DBServer.sharedPrefsBackupName }) {
+                try archive.extractChecked(settings.entry, to: sharedPrefBackup)
             }
             try validateRestoreFile(at: tempDBPath.path)
             try DatabaseFile.checkBackup(tempDBPath)
@@ -1231,14 +1244,19 @@ final class DBServer {
         markDatabaseReplaced()
     }
 
-    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025.
+    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025. Some Windows programs write a backslash for "/".
     static func backupEntryName(_ path: String) -> String {
-        path.hasPrefix("/") ? String(path.dropFirst()) : path
+        let name = path.replacingOccurrences(of: "\\", with: "/")
+        return name.hasPrefix("/") ? String(name.dropFirst()) : name
     }
 
     /// Brings a checked database to the present version and puts it in the place of the live one.
     /// Not private, for the tests.
     func installRestoredDatabase(_ newFile: URL) throws {
+        try database.alone { try replaceDatabase(withRestored: newFile) }
+    }
+
+    private func replaceDatabase(withRestored newFile: URL) throws {
         // If the file is gone, SQLite makes a new and empty one under its name. That must never be restored.
         let number = try? DatabaseFile.fileNumber(newFile.path)
         guard let number else { throw DBServerError.fileNotFound(newFile.lastPathComponent) }
@@ -1265,6 +1283,7 @@ final class DBServer {
         clearForeignRestoreNotice()
         guard let datasource else { throw DBServerError.datasourceUnavailable }
         datasource.checkAndUpdateRelatedTable()
+        datasource.createMissingCodeIndexes()
     }
 
     // MARK: - After LIME 6.1.38 restored the database of another app
@@ -1796,6 +1815,15 @@ final class DBServer {
         try database.copyBundledDatabase(to: destinationURL)
     }
 
+    /// Gives the related words of a new LIME to the database of the app, and then to the keyboard. If the app stops
+    /// before the second step, its next start publishes them. The start of the app also publishes, so one waits for the other.
+    func updateRelatedIfNeeded() throws {
+        guard !database.tracksHotLearning, let defaultDatabaseURL else { return }
+        try database.withPublication { ds in
+            if try ds.updateSuppliedRelated(from: defaultDatabaseURL) { try publishPendingEditorChanges() }
+        }
+    }
+
     private func importRelatedIfNeeded() {
         guard !tableHasData("related") else { return }
         guard let sourceURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
@@ -1968,12 +1996,14 @@ enum DBServerError: Error {
     case invalidRestoreSource(String)
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
+    case severalDatabasesInRestoreArchive
     case damagedArchive
     case unusableBackup(String)
     case backupIsNewer
     case writeFailed
     case invalidRelatedFile
     case notOneImportDatabase
+    case notUTF8(line: Int)
     case databaseBusy
     case restoredButNotPublished
     case repairNeedsSpace
@@ -2029,6 +2059,8 @@ extension DBServerError: LocalizedError {
             return "備份檔格式不正確"
         case .missingDatabaseInRestoreArchive:
             return "備份檔內找不到 lime.db"
+        case .severalDatabasesInRestoreArchive:
+            return "無法還原：檔案內有兩個以上的 lime.db，無法確定要還原哪一個。原有資料沒有變更。"
         case .damagedArchive:
             return "檔案已毀損或不完整。原有資料沒有變更。"
         case .unusableBackup:
@@ -2037,6 +2069,8 @@ extension DBServerError: LocalizedError {
             return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
         case .notOneImportDatabase:
             return "壓縮檔內必須只有一個字根資料庫。如果是備份檔，請使用「還原」。原有資料沒有變更。"
+        case .notUTF8(let line):
+            return "檔案不是 UTF-8 編碼（第 \(line) 行）。原有資料沒有變更。"
         case .invalidRelatedFile:
             return "檔案毀損，或不是關聯字庫。原有資料沒有變更。"
         case .writeFailed:

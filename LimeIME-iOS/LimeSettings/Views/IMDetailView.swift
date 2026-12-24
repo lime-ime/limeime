@@ -195,13 +195,16 @@ struct IMDetailView: View {
             // affects the phonetic IM).
             if im.tableNick == "phonetic" {
                 Section(header: Text("注音鍵盤類型")) {
-                    Picker("鍵盤類型", selection: $phoneticKeyboardType) {
+                    // The stored type can be the name of an Android backup. It stays until the user picks another type.
+                    // Only a pick of the user sets the layout. The page of the layouts also changes the stored type.
+                    Picker("鍵盤類型", selection: Binding(get: { PhoneticKeyboardType.normalized(phoneticKeyboardType) }, set: { newType in
+                        guard newType != PhoneticKeyboardType.normalized(phoneticKeyboardType) else { return }
+                        phoneticKeyboardType = newType
+                        updatePhoneticKeyboard(type: newType)
+                    })) {
                         ForEach(0..<phoneticOptions.count, id: \.self) { i in
                             Text(phoneticLabels[i]).tag(phoneticOptions[i])
                         }
-                    }
-                    .onChange(of: phoneticKeyboardType) { newType in
-                        updatePhoneticKeyboard(type: newType)
                     }
                 }
                 .setupMatchedSectionBlock()
@@ -514,16 +517,7 @@ struct IMDetailView: View {
         Task {
             await Task.detached(priority: .userInitiated) {
                 let server = DBServer.shared
-                let targetCode: String
-                switch type {
-                case "standard":           targetCode = "phonetic"
-                case "et_41", "eten":      targetCode = "phoneticet41"
-                case "eten26":             targetCode = "limenum"
-                case "eten26_symbol":      targetCode = "et26"
-                case "hsu":                targetCode = "limenum"
-                case "hsu_symbol":         targetCode = "hsu"
-                default:                   targetCode = type
-                }
+                let targetCode = LimeDB.phoneticLayout(ofType: type)
                 guard let kbList = server.getKeyboardConfigList(),
                       let kb = kbList.first(where: { $0.code == targetCode }) else { return }
                 server.setImConfigKeyboard("phonetic", kb)

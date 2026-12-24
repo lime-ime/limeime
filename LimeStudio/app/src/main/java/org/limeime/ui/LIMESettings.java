@@ -171,6 +171,7 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         } else {
             searchServer = new SearchServer(this);
             dbServer = DBServer.getInstance(this);
+            dbServer.prepareDatabaseInBackground();
         }
         manageImController = new ManageImController(searchServer);
         setupImController = new SetupImController(this, dbServer, searchServer);

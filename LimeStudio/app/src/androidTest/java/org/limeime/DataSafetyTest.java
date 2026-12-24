@@ -2,7 +2,9 @@ package org.limeime;
 
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.replaceText;
 import static androidx.test.espresso.matcher.ViewMatchers.hasDescendant;
+import static androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom;
 import static androidx.test.espresso.matcher.RootMatchers.withDecorView;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertArrayEquals;
@@ -16,19 +18,31 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.junit.Assert.assertTrue;
 
+import android.app.NotificationManager;
+import android.content.ContentProvider;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabaseLockedException;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.system.Os;
 import android.util.Log;
 
+import android.view.View;
+import android.widget.EditText;
+import android.widget.Spinner;
 import android.widget.TextView;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
@@ -36,15 +50,19 @@ import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 import androidx.core.content.ContextCompat;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.espresso.Root;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.hamcrest.Matcher;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.limeime.data.ImConfig;
 import org.limeime.data.Mapping;
 import org.limeime.data.Record;
 import org.limeime.data.Related;
@@ -52,6 +70,7 @@ import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.LimeDB;
+import org.limeime.ui.IntentHandler;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.controller.DataTask;
@@ -60,6 +79,7 @@ import org.limeime.ui.dialog.ManageImAddSheet;
 import org.limeime.ui.dialog.ManageImEditSheet;
 import org.limeime.ui.dialog.ManageRelatedAddSheet;
 import org.limeime.ui.dialog.ManageRelatedEditSheet;
+import org.limeime.ui.view.ImDetailFragment;
 import org.limeime.ui.view.LIMESettingsView;
 import org.limeime.ui.view.ManageImFragment;
 import org.limeime.ui.view.ManageImView;
@@ -70,11 +90,14 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -312,20 +335,264 @@ public class DataSafetyTest {
         assertEquals(Collections.emptyList(), words());
     }
 
+    /** The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either. */
+    @Test
+    public void restoreOfAnOldBackupCreatesTheMissingCodeIndexes() throws Exception {
+        assertEquals(Collections.emptyList(), codeIndexes());
+
+        controller.performRestore(Uri.fromFile(zip("old.zip", "databases/lime.db", defaultDatabase())));
+
+        assertNoError();
+        assertEquals(Arrays.asList("cj5_idx_code", "ecj_idx_code", "wb_idx_code"), codeIndexes());
+    }
+
+    private List<String> codeIndexes() {
+        List<String> names = new ArrayList<>();
+        try (SQLiteDatabase db = openLive(); android.database.Cursor cursor = db.rawQuery("select name from sqlite_master"
+                + " where type = 'index' and tbl_name in ('cj5', 'ecj', 'wb') order by name", null)) {
+            while (cursor.moveToNext()) names.add(cursor.getString(0));
+        }
+        return names;
+    }
+
     /** LIME gave names with a slash at the start from 2015 to 2025, and iOS gives names without a folder. */
     @Test
     public void restoreAcceptsTheNamesOfAllVersionsOfLime() throws Exception {
         File copy = new File(dir, "names.zip");
         controller.performBackup(Uri.fromFile(copy));
-        byte[] database;
-        try (ZipFile zip = new ZipFile(copy); InputStream input = zip.getInputStream(zip.getEntry("databases/lime.db"))) {
-            database = readAll(input);
-        }
+        byte[] database = databaseIn(copy);
         for (String name : new String[]{"/databases/lime.db", "lime.db"}) {
             datasource.clearTable(TABLE);
             controller.performRestore(Uri.fromFile(zip("old-name.zip", name, database)));
             assertUserDataComplete();
         }
+    }
+
+    /** Unpacked on a computer, perhaps by the browser, and packed again: the folder comes first in all names. */
+    @Test
+    public void restoreAcceptsABackupThatWasPackedAgain() throws Exception {
+        File copy = new File(dir, "whole.zip");
+        controller.performBackup(Uri.fromFile(copy));
+        byte[] database = databaseIn(copy);
+        byte[] manifest = text("{\"schema\":1,\"sourcePlatform\":\"ios\",\"preferences\":{\"cj_im_reverselookup\":\"dayi\"}}");
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        Map<String, ?> before = prefs.getAll();
+        try {
+            for (String[] names : new String[][]{
+                    {"LimeBackup/lime.db", "LimeBackup/preferences/lime_prefs.json"},
+                    {"備份/2026/databases/lime.db", "備份/2026/preferences/lime_prefs.json"},
+                    {"LimeBackup\\databases\\lime.db", "LimeBackup\\preferences\\lime_prefs.json"}}) {
+                datasource.clearTable(TABLE);
+                assertTrue(prefs.edit().remove("cj_im_reverselookup").commit());
+                File backup = new File(dir, "again.zip");
+                try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(backup))) {
+                    // The Mac adds the files that start with "._".
+                    addEntry(out, "__MACOSX/LimeBackup/._lime.db", text("no database"));
+                    addEntry(out, names[0], database);
+                    addEntry(out, "__MACOSX/LimeBackup/preferences/._lime_prefs.json", text("no settings"));
+                    addEntry(out, names[1], manifest);
+                }
+                controller.performRestore(Uri.fromFile(backup));
+                assertUserDataComplete();
+                assertEquals(names[1], "dayi", prefs.getString("cj_im_reverselookup", null));
+            }
+        } finally {
+            putBack(prefs, before);
+        }
+    }
+
+    /** LIME must not guess which of them the user wants. Before, it took the last one without a word. */
+    @Test
+    public void restoreRefusesTwoDatabasesInOneFile() throws Exception {
+        File copy = new File(dir, "whole.zip");
+        controller.performBackup(Uri.fromFile(copy));
+        byte[] database = databaseIn(copy);
+        datasource.addOrUpdateMappingRecord(TABLE, "later", "後來", 1);
+        List<String> present = words();
+        for (String[] names : new String[][]{{"lime.db", "old/lime.db"}, {"databases/lime.db", "lime.db"},
+                {"2025/lime.db", "2026/databases/lime.db"}}) {
+            File backup = new File(dir, "two.zip");
+            try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(backup))) {
+                for (String name : names) addEntry(out, name, database);
+            }
+            view.clear();
+            assertThrows(Exception.class, () -> controller.performRestore(Uri.fromFile(backup)));
+            settle();
+            assertEquals(present, words());
+            assertTrue(view.errors.toString(), view.errors.toString().contains(context.getString(R.string.error_restore_several)));
+            assertNoSuccessMessage();
+        }
+    }
+
+    private static byte[] databaseIn(File backup) throws IOException {
+        try (ZipFile zip = new ZipFile(backup); InputStream input = zip.getInputStream(zip.getEntry("databases/lime.db"))) {
+            return readAll(input);
+        }
+    }
+
+    // ---------------------------------------------------------------- a backup over an older file
+
+    /** The end of a longer old file must not stay behind the new backup: a ZIP is read from its end. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_overAnOlderLargerFileCanBeRestored() throws Exception {
+        for (Storage storage : new Storage[]{Storage.USUAL, Storage.REFUSES_WT, Storage.IGNORES_T}) {
+            File document = file("document.zip", olderLargerBackup());
+            long before = document.length();
+            backUpInto(document, storage);
+            assertTrue(storage + ": " + document.length(), document.length() < before);
+
+            datasource.clearTable(TABLE);
+            controller.performRestore(Uri.fromFile(document));
+            assertUserDataComplete();
+            assertNoError();
+        }
+    }
+
+    /** Nothing says if the old content goes away, so the old backup must stay as it is. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_thatCouldDamageTheOldFileIsRefused() throws Exception {
+        byte[] older = olderLargerBackup();
+        File document = file("document.zip", older);
+        assertBackupFailed(document, Storage.REFUSES_WT_AND_HAS_NO_SIZE);
+        assertArrayEquals(older, readFile(document));
+    }
+
+    /** An incomplete or empty file would look like a good backup until the user needs it. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_thatFailsNeverSaysThatItIsComplete() throws Exception {
+        allowNotifications();
+        backUpInto(file("good.zip", new byte[0]), Storage.USUAL);
+        waitForNotification(R.string.l3_initial_backup_end);
+
+        for (byte[] old : new byte[][]{new byte[0], olderLargerBackup()}) {
+            File document = file("document.zip", old);
+            assertBackupFailed(document, Storage.BREAKS_WHILE_WRITING);
+            assertFalse("the incomplete file is still there", document.exists());
+            waitForNotification(R.string.l3_initial_backup_error);
+        }
+        File document = file("document.zip", new byte[0]);
+        assertBackupFailed(document, Storage.CANNOT_BE_OPENED);
+        assertFalse("the empty file is still there", document.exists());
+    }
+
+    private byte[] olderLargerBackup() throws IOException {
+        // Stored without compression, so it is much larger than a backup of LIME.
+        return readFile(zip("older.zip", "databases/lime.db", defaultDatabase()));
+    }
+
+    private void assertBackupFailed(File document, Storage storage) {
+        view.clear();
+        Exception error = assertThrows(Exception.class, () -> backUpInto(document, storage));
+        assertEquals(context.getString(R.string.error_backup_not_written), error.getMessage());
+        settle();
+        assertFalse("the user must see an error", view.errors.isEmpty());
+        assertUserDataComplete();
+    }
+
+    private void backUpInto(File document, Storage storage) throws Exception {
+        java.lang.reflect.Field field = DBServer.class.getDeclaredField("appContext");
+        field.setAccessible(true);
+        Context old = (Context) field.get(server);
+        ContentResolver resolver = ContentResolver.wrap(new OneDocument(document, storage));
+        field.set(server, new ContextWrapper(old) {
+            @Override public ContentResolver getContentResolver() { return resolver; }
+        });
+        try {
+            controller.performBackup(Uri.parse("content://org.limeime.test.documents/document/1"));
+        } finally {
+            field.set(server, old);
+        }
+    }
+
+    private void allowNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                    .grantRuntimePermission(context.getPackageName(), "android.permission.POST_NOTIFICATIONS");
+        }
+    }
+
+    /** All messages of LIME use one notification, so the newest one is the one that the user sees. */
+    private void waitForNotification(int message) {
+        String text = context.getString(message), found = null;
+        for (int i = 0; i < 50 && !text.equals(found); i++) {
+            SystemClock.sleep(100);
+            for (StatusBarNotification shown : context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+                found = String.valueOf(shown.getNotification().extras.getCharSequence("android.text"));
+            }
+        }
+        assertEquals(text, found);
+    }
+
+    /** What the app that stores the file does with "wt" and "w". */
+    private enum Storage { USUAL, REFUSES_WT, IGNORES_T, REFUSES_WT_AND_HAS_NO_SIZE, BREAKS_WHILE_WRITING, CANNOT_BE_OPENED }
+
+    private static class OneDocument extends ContentProvider {
+        private final File file;
+        private final Storage storage;
+
+        OneDocument(File file, Storage storage) {
+            this.file = file;
+            this.storage = storage;
+        }
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            int flags = ParcelFileDescriptor.parseMode(mode);
+            if (mode.startsWith("w")) {
+                switch (storage) {
+                    case REFUSES_WT:
+                    case REFUSES_WT_AND_HAS_NO_SIZE:
+                        if (mode.contains("t")) throw new IllegalArgumentException("mode " + mode);
+                        flags = ParcelFileDescriptor.MODE_WRITE_ONLY;
+                        break;
+                    case IGNORES_T:
+                        flags = ParcelFileDescriptor.MODE_WRITE_ONLY;
+                        break;
+                    case CANNOT_BE_OPENED:
+                        throw new FileNotFoundException("no network");
+                    default:
+                }
+                if (storage == Storage.REFUSES_WT_AND_HAS_NO_SIZE || storage == Storage.BREAKS_WHILE_WRITING) {
+                    try {
+                        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+                        if (storage == Storage.BREAKS_WHILE_WRITING) pipe[0].close(); // Each write fails.
+                        else new Thread(() -> writeOverTheStart(pipe[0])).start();
+                        return pipe[1];
+                    } catch (IOException e) {
+                        throw new FileNotFoundException(e.toString());
+                    }
+                }
+            } else if (storage == Storage.REFUSES_WT_AND_HAS_NO_SIZE) {
+                throw new FileNotFoundException("only for writing");
+            }
+            return ParcelFileDescriptor.open(file, flags);
+        }
+
+        /** As an app that sends the content on: the end of a longer old file stays. */
+        private void writeOverTheStart(ParcelFileDescriptor content) {
+            try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(content);
+                 RandomAccessFile output = new RandomAccessFile(file, "rw")) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override public Bundle call(String method, String argument, Bundle extras) {
+            assertEquals("android:deleteDocument", method);
+            assertTrue(file.delete());
+            return Bundle.EMPTY;
+        }
+        @Override public boolean onCreate() { return true; }
+        @Override public String getType(Uri uri) { return null; }
+        @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+        @Override public int delete(Uri uri, String where, String[] arguments) { return 0; }
+        @Override public int update(Uri uri, ContentValues values, String where, String[] arguments) { return 0; }
+        @Override public Cursor query(Uri uri, String[] columns, String where, String[] arguments, String order) { return null; }
     }
 
     // ---------------------------------------------------------------- files that cannot be read
@@ -517,6 +784,80 @@ public class DataSafetyTest {
                 rows("select code3r || '|' || word || '|' || score from phonetic order by code"));
     }
 
+    /** Every released table of 注音 names the layout of 標準. The keyboard then showed 標準, and LIME read 許氏 or 倚天. */
+    @Test
+    public void phonetic_importedTableGetsTheLayoutOfTheChosenType() throws Exception {
+        String[][] cases = {{null, "phonetic"}, {"phonetic", "phonetic"}, {"standard", "phonetic"},
+                {"eten", "phoneticet41"}, {"eten26", "limenum"}, {"eten26_symbol", "et26"},
+                {"hsu", "limenum"}, {"hsu_symbol", "hsu"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                for (String named : new String[]{"phonetic", null}) {
+                    for (boolean keepLearned : new boolean[]{false, true}) {
+                        prefs.edit().putString("phonetic_keyboard_type", test[0]).commit();
+                        String name = test[0] + ", file with " + named + ", keep learned words: " + keepLearned;
+                        importPhonetic(named, keepLearned);
+                        assertEquals(name, Collections.singletonList(test[1]), phoneticLayouts());
+
+                        assertTrue(new ManageImController(new SearchServer(context)).removeTable("phonetic", keepLearned));
+                        assertEquals(name, Collections.emptyList(), phoneticLayouts());
+                        importPhonetic(named, keepLearned);
+                        assertEquals(name + ", installed again", Collections.singletonList(test[1]), phoneticLayouts());
+                        assertEquals(name, test[0], prefs.getString("phonetic_keyboard_type", null));
+                    }
+                }
+            }
+        });
+    }
+
+    /** A table can name another layout on purpose. It stays, and LIME reads the keys as they show. */
+    @Test
+    public void phonetic_layoutThatATableNamesOnPurposeStays() throws Exception {
+        String[][] cases = {{"standard", "hsu", "hsu_symbol"}, {null, "hsu", "hsu_symbol"}, {"hsu", "hsu", "hsu"},
+                {"hsu", "phoneticet41", "eten"}, {"eten", "et26", "eten26_symbol"},
+                {"hsu_symbol", "lime", "hsu_symbol"}, {"standard", "limenum", "standard"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                prefs.edit().putString("phonetic_keyboard_type", test[0]).commit();
+                importPhonetic(test[1], false);
+                assertEquals(test[0], Collections.singletonList(test[1]), phoneticLayouts());
+                assertEquals(test[0] + " with " + test[1], test[2], prefs.getString("phonetic_keyboard_type", null));
+            }
+        });
+    }
+
+    private interface PhoneticBody {
+        void run(SharedPreferences prefs) throws Exception;
+    }
+
+    private void withPhoneticType(PhoneticBody body) throws Exception {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String type = prefs.getString("phonetic_keyboard_type", null);
+        try {
+            body.run(prefs);
+        } finally {
+            prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        }
+    }
+
+    private void importPhonetic(String layout, boolean keepLearned) throws IOException {
+        String name = "phonetic" + SystemClock.elapsedRealtimeNanos();
+        List<String> sql = new ArrayList<>(Arrays.asList("create table custom " + MAPPING_COLUMNS,
+                "create table im " + IM_COLUMNS,
+                "insert into custom (code, code3r, word, score, basescore) values ('su3', 'su', '你', 0, 1)",
+                "insert into im (code, title, desc) values ('phonetic', 'name', '注音輸入法')"));
+        if (layout != null) {
+            sql.add("insert into im (code, title, desc, keyboard) values ('phonetic', 'keyboard', 'x', '" + layout + "')");
+        }
+        byte[] table = readQuietly(database(name + ".db", 105, sql.toArray(new String[0])));
+        controller.importZippedDb(zip(name + ".limedb", "phonetic.db", table), "phonetic", keepLearned);
+        assertEquals("the table is there", Collections.singletonList("你"), rows("select word from phonetic"));
+    }
+
+    private List<String> phoneticLayouts() {
+        return rows("select keyboard from im where code = 'phonetic' and title = 'keyboard'");
+    }
+
     private void assertRefused(String name) {
         settle();
         assertUserDataComplete();
@@ -525,7 +866,7 @@ public class DataSafetyTest {
     }
 
     private List<String> words() {
-        return rows("select code || '|' || word || '|' || score from custom order by code");
+        return rows("select code || '|' || word || '|' || score from custom order by code, _id");
     }
 
     private File goodText() throws IOException {
@@ -612,6 +953,109 @@ public class DataSafetyTest {
         assertTextImportRefused(new File(dir, "gone.cin"));
     }
 
+    // A text of another encoding: a reader puts U+FFFD for wrong bytes and goes on.
+
+    private static final String CIN = "%cname 好\n%chardef begin\nabc 木\nabd 舊\n%chardef end\n";
+    /** In UTF-16, 木 has the bytes of two ASCII characters. */
+    private static final String LIME_TEXT = "abc|木\nabd|舊\n";
+
+    @Test
+    public void encoding_utf16WithBomKeepsTheOldTable() throws Exception {
+        for (String text : new String[]{LIME_TEXT, CIN}) {
+            assertNotUtf8(text, ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16LE), 1);
+            assertNotUtf8(text, ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16BE), 1);
+        }
+    }
+
+    @Test
+    public void encoding_utf16WithoutBomKeepsTheOldTable() throws Exception {
+        for (String text : new String[]{LIME_TEXT, CIN}) {
+            assertNotUtf8(text, text.getBytes(StandardCharsets.UTF_16LE), 1);
+            assertNotUtf8(text, text.getBytes(StandardCharsets.UTF_16BE), 1);
+        }
+    }
+
+    @Test
+    public void encoding_big5KeepsTheOldTable() throws Exception {
+        Charset big5 = Charset.forName("Big5");
+        assertNotUtf8(CIN, CIN.getBytes(big5), 1);
+        assertNotUtf8(LIME_TEXT, LIME_TEXT.getBytes(big5), 1);
+        // The first word is valid UTF-8 by chance.
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc \u00C4\u00A3\nabd \u00B7\u0073\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|\u00C4\u00A3\nabd|\u00B7\u0073\n"), 2);
+    }
+
+    @Test
+    public void encoding_oneWrongLineKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\nabd \u00A4\u00EB\nabe b\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|\u00A4\u00EB\nabe|b\n"), 2);
+        // The last line has no end, and its last character is not complete.
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|\u00E6\u009C"), 2);
+    }
+
+    @Test
+    public void encoding_wrongByteInCommentKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\n# \u00B5\u00F9\nabd b\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\n# \u00B5\u00F9\nabd|b\n"), 2);
+    }
+
+    @Test
+    public void encoding_nulKeepsTheOldTable() throws Exception {
+        assertNotUtf8(CIN, bytes("%chardef begin\nabc a\nabd b\u0000\n%chardef end\n"), 3);
+        assertNotUtf8(LIME_TEXT, bytes("abc|a\nabd|b\u0000\n"), 2);
+    }
+
+    @Test
+    public void encoding_utf8WithBomIsImported() throws Exception {
+        // The tag in the first line counts too.
+        String[][] files = {{"name.cin", CIN, "好"}, {"begin.cin", "%chardef begin\nabc 木\nabd 舊\n%chardef end\n", null},
+                {"name.lime", "@cname@|好\n" + LIME_TEXT, "好"}, {"words.lime", LIME_TEXT, null}};
+        for (String[] file : files) {
+            importText(file(file[0], text("\uFEFF" + file[1])));
+
+            assertNoError();
+            assertEquals(file[0], Arrays.asList("abc|木|0", "abd|舊|0"), words());
+            if (file[2] != null) {
+                assertEquals(file[0], Collections.singletonList(file[2]),
+                        rows("select desc from im where code='custom' and title='name'"));
+            }
+        }
+    }
+
+    /** Emoji and other characters above U+FFFF, also joined ones, come back from an export of LIME. */
+    @Test
+    public void encoding_exportOfLimeIsImported() throws Exception {
+        String[] special = {"😀", "👨‍👩‍👧", "𠮷", "a|b"};
+        for (String word : special) datasource.addOrUpdateMappingRecord(TABLE, "zzr", word, 1);
+        List<String> before = words();
+        assertEquals(special.length + 1, before.size());
+        File export = new File(dir, "export.lime");
+        assertTrue(server.exportTxtTable(TABLE, export, datasource.getImConfigList(TABLE, ""), null));
+
+        datasource.clearTable(TABLE);
+        importText(export);
+
+        assertNoError();
+        assertEquals(before, words());
+    }
+
+    private void assertNotUtf8(String kind, byte[] content, int line) throws Exception {
+        File source = file(CIN.equals(kind) ? "other.cin" : "other.lime", content);
+        for (boolean keepLearned : new boolean[]{false, true}) {
+            importText(source, keepLearned);
+            assertUserDataComplete();
+            assertEquals(source.getName(), Collections.singletonList(
+                    context.getString(R.string.error_import_not_utf8, line)), view.errors);
+            assertNoSuccessMessage();
+            write(source, content); // LIME deletes its own copies.
+        }
+    }
+
+    /** One byte for each character */
+    private static byte[] bytes(String content) {
+        return content.getBytes(StandardCharsets.ISO_8859_1);
+    }
+
     @Test
     public void importOfGoodTextReplacesTheTable() throws Exception {
         importText(goodText());
@@ -683,6 +1127,99 @@ public class DataSafetyTest {
         // Words of LIME itself that the user never picked are replaced, not mixed with the file.
         assertEquals(3, Integer.parseInt(rows("select count(*) from related").get(0)));
         assertNoError();
+    }
+
+    /** The pick waits for the import. Afterwards the number of its row belongs to another pair. */
+    @Test
+    public void pickedRelatedPair_keepsItsScoreIfAnImportReplacesTheTable() throws Exception {
+        replaceRelatedDuring(picked -> datasource.addScore(picked));
+    }
+
+    /** The pairs of an input are learned at its end, also in the background. */
+    @Test
+    public void learnedRelatedPair_keepsItsScoreIfAnImportReplacesTheTable() throws Exception {
+        // The score of this pair was kept in the memory by its row number.
+        assertEquals(10, datasource.addOrUpdateRelatedPhraseRecord("萊", "姆"));
+        replaceRelatedDuring(picked -> datasource.addOrUpdateRelatedPhraseRecord("萊", "茵"), "加|0", "姆|5", "茵|4");
+    }
+
+    /** A pair that the new table does not have must not raise another one. */
+    @Test
+    public void pickedRelatedPair_thatTheImportRemovedRaisesNoOther() {
+        Mapping picked = datasource.isRelatedPhraseExist("萊", "姆");
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("delete from related where pword = '萊'");
+            db.execSQL("insert into related (_id, pword, cword, score) values (?, '萊', '茵', 3)", new Object[]{picked.getId()});
+        }
+        datasource.addScore(picked);
+        assertEquals(Collections.singletonList("茵|3"), pairsOfLai());
+    }
+
+    private interface Learning {
+        void learn(Mapping picked);
+    }
+
+    private void replaceRelatedDuring(Learning learning) throws Exception {
+        replaceRelatedDuring(learning, "加|0", "姆|6", "茵|3");
+    }
+
+    private void replaceRelatedDuring(Learning learning, String... expected) throws Exception {
+        Mapping picked = datasource.isRelatedPhraseExist("萊", "姆");
+        Thread learner = new Thread(() -> learning.learn(picked));
+        datasource.holdDBConnection();
+        try {
+            learner.start();
+            long end = SystemClock.elapsedRealtime() + 3_000;
+            while (learner.getState() != Thread.State.TIMED_WAITING && SystemClock.elapsedRealtime() < end) SystemClock.sleep(10);
+            assertEquals("the learning must wait for the import", Thread.State.TIMED_WAITING, learner.getState());
+            try (SQLiteDatabase db = openLive()) {
+                db.beginTransaction();
+                db.execSQL("delete from related where pword = '萊'");
+                db.execSQL("insert into related (_id, pword, cword, score) values (?, '萊', '茵', 3)", new Object[]{picked.getId()});
+                db.execSQL("insert into related (pword, cword, score) values ('萊', '加', 0), ('萊', '姆', 5)");
+                db.setTransactionSuccessful();
+                db.endTransaction();
+            }
+        } finally {
+            datasource.unHoldDBConnection();
+            learner.join(20_000);
+        }
+        assertFalse(learner.isAlive());
+        assertEquals(Arrays.asList(expected), pairsOfLai());
+    }
+
+    private List<String> pairsOfLai() {
+        return rows("select cword || '|' || score from related where pword = '萊' and cword in ('加', '姆', '茵') order by cword");
+    }
+
+    /** The table of LIME 6 can come before {@code lime.db} has it. A file import must know its numbers too. */
+    @Test
+    public void importOfRelatedKnowsTheNumbersOfEveryReleasedTable() throws Exception {
+        List<Integer> numbers = releasedNumbers("符\t合\t");
+        assertTrue("the old and the new table have another number", numbers.size() > 1);
+        int own = Collections.max(numbers) + 1;
+        numbers.add(own);
+
+        for (int number : numbers) {
+            putRelated("符", new Object[][]{{"合", number}});
+            importRelated(relatedDatabase("score integer, basescore integer",
+                    "insert into related (pword, cword, score, basescore) values ('甲', '乙', 0, 100)"));
+            assertEquals(number == own ? Collections.singletonList("" + own) : Collections.emptyList(),
+                    rows("select basescore from related where pword='符'"));
+        }
+        assertNoError();
+    }
+
+    private List<Integer> releasedNumbers(String pair) throws IOException {
+        List<Integer> numbers = new ArrayList<>();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.util.zip.GZIPInputStream(context.getResources().openRawResource(R.raw.related_released)),
+                java.nio.charset.StandardCharsets.UTF_8))) {
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (line.startsWith(pair)) numbers.add(Integer.parseInt(line.substring(pair.length())));
+            }
+        }
+        return numbers;
     }
 
     @Test
@@ -874,6 +1411,20 @@ public class DataSafetyTest {
         assertEquals("the same import again changes nothing", all, rows(
                 "select pword || char(9) || cword || char(9) || basescore from related"
                 + " where cword is not null order by 1"));
+    }
+
+    /** The list of released numbers has those of the new table too. They are no sign that the user changed a pair. */
+    @Test
+    public void defaultRelated_learnedPairOfTheNewTableGetsItsNumber() throws Exception {
+        List<Integer> numbers = releasedNumbers("符\t合規定\t");
+        assertEquals("only the new table has this pair", 1, numbers.size());
+        putRelated("符", new Object[][]{{"合規定", 0}, {"合", 6}});
+        setRelated("合規定", "score=2");
+
+        importDefaultRelated(new Object[][]{{"合規定", numbers.get(0)}, {"合", 900}});
+
+        assertEquals(Arrays.asList("合|0|900", "合規定|2|" + numbers.get(0)), rows("select cword || '|' || score"
+                + " || '|' || basescore from related where pword='符' order by score"));
     }
 
     private void assertNumbers(Object[][] before, Object[][] supplied, String... expected) throws Exception {
@@ -1588,6 +2139,93 @@ public class DataSafetyTest {
         assertFalse("no success message after a refusal", view.messages.contains(success));
     }
 
+    // ---------------------------------------------------------------- a word from another app
+
+    @Test
+    public void sharedText_isAddedToTheTable() {
+        share("  don't\n", R.id.btnImportCustom, "new");
+        assertEquals(Arrays.asList("new|don't|1", "zzq|測試|7"), words());
+        assertTrue(new SearchServer(context).hasRecord(TABLE, "new", "don't"));
+    }
+
+    /** Before, the score of 測試 became 1, so another word of the same code could come first. */
+    @Test
+    public void sharedText_neverLowersALearnedScore() {
+        share("測試", R.id.btnImportCustom, "zzq");
+        assertEquals(Collections.singletonList("zzq|測試|8"), words());
+    }
+
+    /** Any app can send any text. It must stay a text and never change another row. */
+    @Test
+    public void sharedText_isNeverReadAsSql() {
+        String text = "x' or '1'='1";
+        share(text, R.id.btnImportCustom, "zzq");
+        assertEquals(new HashSet<>(Arrays.asList("zzq|" + text + "|1", "zzq|測試|7")), new HashSet<>(words()));
+        assertEquals(1, datasource.getMappingByWord(text, TABLE).size());
+    }
+
+    @Test
+    public void sharedText_isAddedToTheRelatedWords() {
+        share("萊丙丁", R.id.btnImportRelated, null);
+        assertEquals(Arrays.asList("丙丁|1|0", "加|0|0", "姆|9|0"), pairsOfTheTest());
+        assertEquals(Collections.singletonList("zzq|測試|7"), words());
+    }
+
+    /** Another app shares the text, and the user picks a table, types the code and confirms. */
+    private void share(String text, int button, String code) {
+        try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+            scenario.onActivity(activity -> {
+                giveDatabaseTo(activity.getManageImController());
+                new IntentHandler(activity, activity.getSetupImController()).processIntent(
+                        new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text));
+                activity.getSupportFragmentManager().executePendingTransactions();
+                View dialog = activity.getSupportFragmentManager().findFragmentByTag("ImportDialog").requireView();
+                assertEquals("this is no file", View.GONE, dialog.findViewById(R.id.chkImportRestoreLearning).getVisibility());
+                assertTrue(dialog.findViewById(button).isEnabled());
+                assertTrue(dialog.findViewById(button).performClick());
+            });
+            Matcher<Root> question = withDecorView(hasDescendant(withText(R.string.dialog_confirm)));
+            if (code != null) onView(isAssignableFrom(EditText.class)).inRoot(question).perform(replaceText(code));
+            onView(withText(R.string.dialog_confirm)).inRoot(question).perform(click());
+            settle();
+            scenario.onActivity(activity ->
+                    assertNull("the dialog closes only after the word is saved", activity.getSupportFragmentManager().findFragmentByTag("ImportDialog")));
+        }
+    }
+
+    // ---------------------------------------------------------------- settings of another phone
+
+    /** The page of 注音 stored 標準 without a question if it did not know the type, and changed the layout too. */
+    @Test
+    public void openPage_keepsThePhoneticTypeOfAnIphone() {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String old = prefs.getString("phonetic_keyboard_type", null);
+        SearchServer search = new SearchServer(context);
+        ImConfig phonetic = new ImConfig();
+        phonetic.setCode(LIME.DB_TABLE_PHONETIC);
+        phonetic.setDesc("注音");
+        try {
+            assertTrue(prefs.edit().putString("phonetic_keyboard_type", "et_41").commit());
+            search.setIMKeyboard(LIME.DB_TABLE_PHONETIC, "注音倚天41鍵", "phoneticet41");
+            try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+                scenario.onActivity(activity -> {
+                    giveDatabaseTo(activity.getManageImController());
+                    activity.getSupportFragmentManager().beginTransaction()
+                            .add(android.R.id.content, ImDetailFragment.newInstance(phonetic), "phonetic").commitNow();
+                });
+                settle();
+                SystemClock.sleep(1000); // A change of the layout has its own thread.
+                scenario.onActivity(activity -> assertEquals("倚天41鍵", ((Spinner) activity.getSupportFragmentManager()
+                        .findFragmentByTag("phonetic").requireView().findViewById(R.id.spinnerPhoneticType)).getSelectedItem()));
+            }
+            assertEquals("eten", prefs.getString("phonetic_keyboard_type", null));
+            assertEquals(Collections.singletonList("phoneticet41"),
+                    rows("select keyboard from im where code='phonetic' and title='keyboard'"));
+        } finally {
+            prefs.edit().putString("phonetic_keyboard_type", old).commit();
+        }
+    }
+
     // ---------------------------------------------------------------- pages that were open before the data changed
 
     /** After a restore or a reset, the number of a row on an open page can belong to another pair or word. */
@@ -1696,6 +2334,16 @@ public class DataSafetyTest {
         assertTrue(page.addRecord(TABLE, "new", "新", 1));
         assertTrue(page.addRelatedPhrase("萊", "丙丁", 1));
         assertTrue("the pair is there already", page.addRelatedPhrase("萊", "丙丁", 1));
+    }
+
+    /** The word was looked up without its code, so an old row with the same word looked like the new one. */
+    @Test
+    public void add_saysIfOnlyAnotherCodeHasTheWord() {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("create trigger refuse before insert on custom begin select raise(abort, 'refused'); end");
+        }
+        assertFalse(new ManageImController(new SearchServer(context)).addRecord(TABLE, "new", "測試", 1));
+        assertUserDataComplete();
     }
 
     /** After a turn of the phone Android makes the page and the sheet again. The entry of the user must not be lost. */

@@ -324,7 +324,7 @@ public class ImInstallFragment extends Fragment {
 
         // 注音
         List<CloudVariant> phonetic = new ArrayList<>();
-        phonetic.add(new CloudVariant("OpenVanilla 注音字根", "34,838", "589 KB",
+        phonetic.add(new CloudVariant("OpenVanilla 注音字根", "97,925", "1.3 MB",
                 LIME.DATABASE_CLOUD_IM_PHONETIC));
         phonetic.add(new CloudVariant("OpenVanilla 注音字根 (BIG5字集)", "15,945", "465 KB",
                 LIME.DATABASE_CLOUD_IM_PHONETIC_BIG5));
@@ -337,11 +337,11 @@ public class ImInstallFragment extends Fragment {
 
         // 倉頡
         List<CloudVariant> cj = new ArrayList<>();
-        cj.add(new CloudVariant("倉頡字根", "28,596", "830 KB",
+        cj.add(new CloudVariant("倉頡字根", "37,244", "618 KB",
                 LIME.DATABASE_CLOUD_IM_CJ));
-        cj.add(new CloudVariant("倉頡字根 (BIG5字集)", "13,859", "506 KB",
+        cj.add(new CloudVariant("倉頡字根 (BIG5字集)", "16,692", "286 KB",
                 LIME.DATABASE_CLOUD_IM_CJ_BIG5));
-        cj.add(new CloudVariant("倉頡香港字字根", "30,278", "884 KB",
+        cj.add(new CloudVariant("倉頡香港字字根", "37,202", "617 KB",
                 LIME.DATABASE_CLOUD_IM_CJHK));
         list.add(new ImFamily(LIME.DB_TABLE_CJ, "倉頡", cj, true, false, false,
                 R.drawable.ic_grid_on_24));
@@ -355,7 +355,7 @@ public class ImInstallFragment extends Fragment {
 
         // 倉頡五代
         List<CloudVariant> cj5 = new ArrayList<>();
-        cj5.add(new CloudVariant("倉頡五代字根", "24,004", "491 KB",
+        cj5.add(new CloudVariant("倉頡五代字根", "35,871", "592 KB",
                 LIME.DATABASE_CLOUD_IM_CJ5));
         list.add(new ImFamily(LIME.DB_TABLE_CJ5, "倉頡五代", cj5, true, false, false,
                 R.drawable.ic_grid_on_24));

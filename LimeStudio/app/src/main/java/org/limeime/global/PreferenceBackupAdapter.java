@@ -141,7 +141,11 @@ public final class PreferenceBackupAdapter {
         for (Spec spec : SPECS.values()) {
             if (!values.has(spec.key)) continue;
             if ("keyboard_list".equals(spec.key) && values.optString(spec.key).trim().isEmpty()) continue;
-            restoreValue(editor, spec.key, spec.type, values.get(spec.key));
+            Object value = values.get(spec.key);
+            if ("phonetic_keyboard_type".equals(spec.key) && value instanceof String) {
+                value = LIMEPreferenceManager.phoneticKeyboardType((String) value);
+            }
+            restoreValue(editor, spec.key, spec.type, value);
         }
         java.util.Iterator<String> keys = values.keys();
         while (keys.hasNext()) {

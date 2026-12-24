@@ -133,7 +133,12 @@ android {
 def testDictionary = tasks.register('copyTestDictionary', Copy) {
     from "$rootDir/../Database/phoneticcomplete.zip", "$rootDir/../Database/phonetic.zip", "$rootDir/../Database/cj.zip",
             "$rootDir/../Database/array10.zip", "$rootDir/../Database/array.zip", "$rootDir/../Database/dayi.zip",
-            "$rootDir/../Database/ez.zip", "$rootDir/../Database/scj.zip"
+            "$rootDir/../Database/ez.zip", "$rootDir/../Database/scj.zip",
+            "$rootDir/../Database/phonetic.limedb"
+    // The text tables that the iOS tests use too.
+    from "$rootDir/../LimeIME-iOS/LimeTests/Fixtures", {
+        include "import_order*", "3code_v.20260816.2_utf8-corrected.cin"
+    }
     into "$buildDir/test-dictionary"
 }
 tasks.configureEach { task ->

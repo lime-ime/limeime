@@ -190,13 +190,22 @@ final class SetupImController: BaseController {
     // MARK: - Seed related phrases
 
     /// Seeds the related-phrase table from the bundled lime.db if it is currently empty.
-    /// Only runs when the App Group DB has no related rows (first launch or after a full wipe).
+    /// That is so at the first launch or after a full wipe. A table that LIME seeded before gets the words of a new LIME.
     func seedRelatedIfNeeded() async {
         let server = self.dbServer
         let needsSeed = await Task.detached(priority: .userInitiated) {
             !server.tableHasData("related")
         }.value
-        guard needsSeed else { return }
+        guard needsSeed else {
+            await Task.detached(priority: .utility) {
+                do {
+                    try server.updateRelatedIfNeeded()
+                } catch {
+                    NSLog("SetupImController: no new related words now, the next start tries again: \(error)")
+                }
+            }.value
+            return
+        }
         await MainActor.run { progress.show(status: "載入關聯字資料庫…") }
         await Task.detached(priority: .userInitiated) {
             guard let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
@@ -407,6 +416,11 @@ private func restoreBackupIntoCold(server: DBServer, from url: URL) throws {
     try server.restoreDatabase(srcFilePath: localURL.path)
     reregisterKnownIMs(server: server)
     try publishRestoredCold(server: server)
+    do {
+        try server.updateRelatedIfNeeded()
+    } catch {
+        NSLog("SetupImController: the restored related words stay, the next start tries again: \(error)")
+    }
 }
 
 private func requestKeyboardBackup(server: DBServer) throws -> URL {

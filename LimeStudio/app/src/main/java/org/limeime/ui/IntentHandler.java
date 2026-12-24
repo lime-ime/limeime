@@ -17,7 +17,7 @@ import java.io.File;
  * 
  * <p>This class encapsulates all intent-related logic, including:
  * <ul>
- *   <li>ACTION_SEND: text/plain file imports (.lime, .cin files)</li>
+ *   <li>ACTION_SEND: a word from another app</li>
  *   <li>ACTION_VIEW: file imports with URI scheme handling</li>
  *   <li>File validation and type checking</li>
  *   <li>Input stream to file conversion</li>
@@ -68,17 +68,19 @@ public class IntentHandler {
     }
     
     /**
-     * Handles ACTION_SEND intent with text/plain type.
-     * 
-     * <p>Extracts the shared text and initiates file import process
-     * by delegating to {@link #handleImportTxt(String)}.
+     * Handles ACTION_SEND intent with text/plain type: the user can add the shared text to a table.
      * 
      * @param intent The ACTION_SEND intent
      */
     private void handleSendText(Intent intent) {
+        if (intent.hasExtra(Intent.EXTRA_STREAM)) { // A file. Its text is only the name of the file.
+            showToast(activity.getResources().getString(R.string.error_file_format));
+            return;
+        }
         String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
-        if (sharedText != null) {
-            handleImportTxt(sharedText);
+        if (sharedText != null && !sharedText.trim().isEmpty()) {
+            activity.getSupportFragmentManager().beginTransaction()
+                    .add(ImportDialog.newInstance(sharedText.trim()), "ImportDialog").commitAllowingStateLoss();
         }
     }
     
@@ -143,17 +145,6 @@ public class IntentHandler {
         handleImportFile(fileToImport.getAbsolutePath());
     }
     
-    /**
-     * Handles text file import (.lime or .cin).
-     * 
-     * <p>Shows import dialog for user to select target IM table.
-     * 
-     * @param importFilepath The path to the text file to import
-     */
-    private void handleImportTxt(String importFilepath) {
-        handleImportFile(importFilepath);
-    }
-
     /**
      * Handles mapping/database file import (.lime, .cin, .limedb, or .zip).
      *

@@ -46,16 +46,16 @@
     </Row>
     
     <Row>
-		<Key limehd:codes="81" limehd:keyLabel="Q\n石" limehd:keyEdgeFlags="left" />
-		<Key limehd:codes="97" limehd:keyLabel="W\n山" />
-		<Key limehd:codes="69" limehd:keyLabel="E\n一" />
-		<Key limehd:codes="82" limehd:keyLabel="R\n工" />
-		<Key limehd:codes="84" limehd:keyLabel="T\n糸" />
-		<Key limehd:codes="89" limehd:keyLabel="Y\n火" />
-		<Key limehd:codes="85" limehd:keyLabel="U\n艸" />
-		<Key limehd:codes="73" limehd:keyLabel="I\n木" />
-		<Key limehd:codes="79" limehd:keyLabel="O\n口" />
-		<Key limehd:codes="80" limehd:keyLabel="P\n耳" limehd:keyEdgeFlags="right" />
+		<Key limehd:codes="81" limehd:keyLabel="Q\n手" limehd:keyEdgeFlags="left" />
+		<Key limehd:codes="87" limehd:keyLabel="W\n田" />
+		<Key limehd:codes="69" limehd:keyLabel="E\n水" />
+		<Key limehd:codes="82" limehd:keyLabel="R\n口" />
+		<Key limehd:codes="84" limehd:keyLabel="T\n廿" />
+		<Key limehd:codes="89" limehd:keyLabel="Y\n、" />
+		<Key limehd:codes="85" limehd:keyLabel="U\n山" />
+		<Key limehd:codes="73" limehd:keyLabel="I\n戈" />
+		<Key limehd:codes="79" limehd:keyLabel="O\n人" />
+		<Key limehd:codes="80" limehd:keyLabel="P\n心" limehd:keyEdgeFlags="right" />
 	</Row>
      
      

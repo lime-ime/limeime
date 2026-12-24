@@ -55,6 +55,11 @@ final class RelatedImport {
             return ownNumbers.isEmpty() || isIncomplete() ? 0 : Math.max(Collections.max(ownNumbers), 0);
         }
 
+        /** LIME supplied it, and the user never picked it. */
+        boolean isUnused() {
+            return learned <= 0 && (ownNumbers.isEmpty() || isIncomplete());
+        }
+
         boolean isIncomplete() {
             return second == null || second.isEmpty();
         }
@@ -65,7 +70,7 @@ final class RelatedImport {
         }
     }
 
-    private static final class Row {
+    static final class Row {
         final String first;
         final String second;
         int learned;
@@ -101,13 +106,32 @@ final class RelatedImport {
         new RelatedImport(db, context).run(keepUnused);
     }
 
+    /**
+     * The rows that {@link RelatedUpdate} gives to the table, with the new supplied table {@code source}. The pairs
+     * that LIME supplied and the user never picked are gone, and a pair whose number the user changed keeps its place.
+     * This only reads, and it needs no transaction.
+     */
+    static List<Row> updated(SQLiteDatabase db, SQLiteDatabase source, Context context) throws IOException {
+        RelatedImport update = new RelatedImport(db, context);
+        update.readPresent();
+        List<Row> rows = update.keepNumbersOfTheUser(readFile(source, "main"), true);
+        update.present.values().removeIf(Pair::isUnused);
+        update.addPresent(rows);
+        return rows;
+    }
+
     private void run(boolean keepUnused) throws IOException {
         readPresent();
         if (!keepUnused) removeUnused();
-        List<Row> rows = readFile();
+        List<Row> rows = readFile(db, "sourceDB");
 
-        if (keepUnused) rows = keepNumbersOfTheUser(rows);
+        if (keepUnused) rows = keepNumbersOfTheUser(rows, false);
+        addPresent(rows);
+        write(rows);
+    }
 
+    /** Adds the learned scores, and the present pairs that the new table does not have. */
+    private void addPresent(List<Row> rows) {
         for (Row row : rows) {
             Pair pair = present.get(key(row.first, row.second));
             if (pair != null) row.learned = Math.max(row.learned, pair.learned);
@@ -117,7 +141,6 @@ final class RelatedImport {
         for (Pair pair : present.values()) {
             for (int number : pair.numbers) rows.add(new Row(pair.first, pair.second, pair.learned, number));
         }
-        write(rows);
     }
 
     /** All present pairs with one first word, and all new ones. */
@@ -132,8 +155,10 @@ final class RelatedImport {
     /**
      * Gives each pair whose number the user changed a new number, so that it keeps its place among the pairs
      * with the same first word. These pairs are then in the result once, and no longer in {@link #present}.
+     *
+     * @param dropUnused the unused supplied pairs go, so only their old places count
      */
-    private List<Row> keepNumbersOfTheUser(List<Row> rows) throws IOException {
+    private List<Row> keepNumbersOfTheUser(List<Row> rows, boolean dropUnused) throws IOException {
         Map<String, List<Integer>> newNumbers = new HashMap<>();
         for (Row row : rows) {
             String key = key(row.first, row.second);
@@ -145,7 +170,10 @@ final class RelatedImport {
         readReleased((first, second, number) -> {
             Pair pair = present.get(key(first, second));
             if (pair == null || pair.ownNumbers.isEmpty()) return;
-            if (pair.numbers.size() > 1 || pair.numbers.get(0) != number) pair.released.add(number);
+            // The list also has the numbers of the new table. They do not show what the user saw before.
+            List<Integer> numbers = newNumbers.get(key(first, second));
+            boolean isNew = numbers != null && numbers.contains(number);
+            if (!isNew && (pair.numbers.size() > 1 || pair.numbers.get(0) != number)) pair.released.add(number);
             markSupplied(first, second, number);
         });
 
@@ -161,7 +189,9 @@ final class RelatedImport {
             Group group = groups.get(pair.first);
             if (group == null) continue;
             group.old.addAll(pair.edited() > 0 ? Collections.singletonList(pair.edited()) : pair.numbers);
-            if (pair.edited() == 0 && !newNumbers.containsKey(entry.getKey())) group.others.addAll(pair.numbers);
+            if (pair.edited() == 0 && !newNumbers.containsKey(entry.getKey()) && !(dropUnused && pair.isUnused())) {
+                group.others.addAll(pair.numbers);
+            }
         }
 
         List<Row> result = new ArrayList<>(rows.size());
@@ -201,28 +231,40 @@ final class RelatedImport {
         return result;
     }
 
+    /** In parts, so that the keyboard can read in between. */
     private void readPresent() {
-        try (Cursor cursor = db.rawQuery("SELECT pword, cword, score, basescore FROM related ORDER BY _id", null)) {
-            while (cursor.moveToNext()) {
-                String key = key(cursor.getString(0), cursor.getString(1));
-                Pair pair = present.get(key);
-                if (pair == null) {
-                    pair = new Pair(cursor.getString(0), cursor.getString(1));
-                    present.put(key, pair);
-                }
-                pair.learned = Math.max(pair.learned, cursor.getInt(2));
-                pair.numbers.add(cursor.getInt(3));
-                pair.ownNumbers.add(cursor.getInt(3));
+        long last = Long.MIN_VALUE;
+        while (true) {
+            long before = last;
+            try (Cursor cursor = db.rawQuery("SELECT pword, cword, score, basescore, _id FROM related WHERE _id > "
+                    + last + " ORDER BY _id LIMIT 2000", null)) {
+                last = readPairs(cursor, last);
             }
+            if (last == before) return;
         }
+    }
+
+    private long readPairs(Cursor cursor, long last) {
+        while (cursor.moveToNext()) {
+            last = cursor.getLong(4);
+            String key = key(cursor.getString(0), cursor.getString(1));
+            Pair pair = present.get(key);
+            if (pair == null) {
+                pair = new Pair(cursor.getString(0), cursor.getString(1));
+                present.put(key, pair);
+            }
+            pair.learned = Math.max(pair.learned, cursor.getInt(2));
+            pair.numbers.add(cursor.getInt(3));
+            pair.ownNumbers.add(cursor.getInt(3));
+        }
+        return last;
     }
 
     private void removeUnused() throws IOException {
         readReleased(this::markSupplied);
         // Only after the first list, because this one needs a copy of the whole default database.
         if (hasUnusedPairOfTheUser()) readDefault(this::markSupplied);
-        present.values().removeIf(pair -> pair.learned <= 0
-                && (pair.ownNumbers.isEmpty() || pair.isIncomplete()));
+        present.values().removeIf(Pair::isUnused);
     }
 
     private boolean hasUnusedPairOfTheUser() {
@@ -237,12 +279,12 @@ final class RelatedImport {
         if (pair != null) pair.ownNumbers.removeAll(Collections.singleton(number));
     }
 
-    private List<Row> readFile() {
+    private static List<Row> readFile(SQLiteDatabase source, String schema) {
         String[] scores = LimeDatabaseFile.relatedScores(
-                LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_RELATED));
+                LimeDatabaseFile.columns(source, schema, LIME.DB_TABLE_RELATED));
         List<Row> rows = new ArrayList<>();
-        try (Cursor cursor = db.rawQuery("SELECT pword, cword, " + scores[0] + ", " + scores[1]
-                + " FROM sourceDB.related WHERE pword IS NOT NULL ORDER BY rowid", null)) {
+        try (Cursor cursor = source.rawQuery("SELECT pword, cword, " + scores[0] + ", " + scores[1]
+                + " FROM " + schema + ".related WHERE pword IS NOT NULL ORDER BY rowid", null)) {
             while (cursor.moveToNext()) {
                 rows.add(new Row(cursor.getString(0), cursor.getString(1), cursor.getInt(2), cursor.getInt(3)));
             }

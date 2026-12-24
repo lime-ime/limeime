@@ -1,0 +1,25 @@
+﻿# Other usual names in Taiwan for countries and regions. The emoji data has only one Chinese name for each flag.
+# The library reads this file (src/emoji.rs), and LIME 6 can read it too. The rows are the same for both.
+# Fields with a tab between them: the name, and the flag
+# A name can come here if it clearly means only this country or region of today.
+# Do not add the single characters of a name as search words. If 韓國 added 國, each word that starts with 國 could show 🇰🇷.
+# lime-core treats 臺 and 台 as the same character, and also 祕 and 秘. LIME 6 needs the rows 臺灣 and 祕魯.
+臺灣	🇹🇼
+中華民國	🇹🇼
+韓國	🇰🇷
+大韓民國	🇰🇷
+香港	🇭🇰
+澳門	🇲🇴
+俄國	🇷🇺
+澳大利亞	🇦🇺
+祕魯	🇵🇪
+印度尼西亞	🇮🇩
+阿聯	🇦🇪
+阿聯酋	🇦🇪
+教廷	🇻🇦
+歐洲聯盟	🇪🇺
+波赫	🇧🇦
+塞普勒斯	🇨🇾
+巴紐	🇵🇬
+衣索匹亞	🇪🇹
+賽席爾	🇸🇨
