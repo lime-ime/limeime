@@ -751,6 +751,7 @@ public class SearchServer {
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
                                     suggestMapping.setCode(phraseCode);
                                     suggestMapping.setWord(phrase);
+                                    suggestMapping.setKnownPhrase(known > 0);
                                     bestKnown = known;
                                     highestRelatedScores[known] = relatedMapping.getBasescore();
                                     suggestMapping.setScore(relatedMapping.getBasescore());
@@ -771,6 +772,7 @@ public class SearchServer {
                                     suggestMapping.setRuntimeBuiltPhraseRecord();
                                     suggestMapping.setCode(phraseCode);
                                     suggestMapping.setWord(phrase);
+                                    suggestMapping.setKnownPhrase(known > 0);
                                     highestScore = averageScore;
                                     suggestMapping.setBasescore(highestScore * phraseLen);
 
@@ -1177,6 +1179,7 @@ public class SearchServer {
                 Log.i(TAG, "getMappingByCode() code=" + code + " resultlist.size()=" + resultlist.size() + ", abandonPhraseSuggestion:" + abandonPhraseSuggestion);
 
 
+            boolean hasRows = !resultlist.isEmpty();
             //if (i == 0) {
             if (resultlist.isEmpty() && code.length() > 1) {
                 //If the result list is empty we need to go back to last result list with nonzero result list
@@ -1206,13 +1209,18 @@ public class SearchServer {
 
             //Jeremy '15,7,16 check english suggestion if code length > maxCodeLength
             Mapping englishSuggestion = null;
-            if(keys.length() > maxCodeLength) {
-                List<Mapping> englishSuggestions = getEnglishSuggestions(keys);
+            boolean english = false;
+            boolean phonetic = tablename.equals(LIME.DB_TABLE_PHONETIC);
+            // In 注音 a last space can stay, because it can be a tone. It is no part of an English word.
+            String letters = keys.trim();
+            if (letters.length() > maxCodeLength) {
+                List<Mapping> englishSuggestions = getEnglishSuggestions(letters);
                 if(englishSuggestions!=null && !englishSuggestions.isEmpty()) {
                     englishSuggestion = englishSuggestions.get(0);
                     englishSuggestion.setRuntimeBuiltPhraseRecord();
                     englishSuggestion.setCode(code);
                 }
+                english = englishSuggestion != null || !prefetchCache && isEnglishWord(phonetic ? letters : withoutEndMark(letters));
             }
 
 
@@ -1227,39 +1235,71 @@ public class SearchServer {
                     averageScore = bestSuggestion.getBasescore() / bestSuggestionLength;
                 }
             }
-            boolean bestSuggestionDuplicatesResultList =
-                    bestSuggestion != null && mappingListContainsWord(resultlist, bestSuggestion.getWord());
-
             if (bestSuggestion != null    // the last element is run-time built suggestion from remaining code query
-                    && !abandonPhraseSuggestion
-                    && !bestSuggestion.isExactMatchToCodeRecord() //will be the first item of result list, dont' add duplicated item
-                    && !bestSuggestionDuplicatesResultList
-                    && bestSuggestionLength > 1
-                    && ( (englishSuggestion==null && averageScore  > MIN_SCORE_THRESHOLD) || (englishSuggestion!=null && averageScore > MAX_SCORE_THRESHOLD ))  ) {
-                result.add(self);
+                    && (abandonPhraseSuggestion
+                    || bestSuggestion.isExactMatchToCodeRecord() //will be the first item of result list, dont' add duplicated item
+                    || mappingListContainsWord(resultlist, bestSuggestion.getWord())
+                    || bestSuggestionLength <= 1
+                    || averageScore <= (englishSuggestion == null ? MIN_SCORE_THRESHOLD : MAX_SCORE_THRESHOLD))) {
+                bestSuggestion = null;
+            }
+            boolean takesEveryKey = false;
+            if (bestSuggestion != null) {
                 String phraseCode = bestSuggestion.getCode();
-                if (phraseCode != null && code.startsWith(phraseCode) && code.substring(phraseCode.length()).trim().isEmpty()) {
+                takesEveryKey = phraseCode != null && code.toLowerCase(Locale.US).startsWith(phraseCode)
+                        && code.substring(phraseCode.length()).trim().isEmpty();
+                if (takesEveryKey) {
                     // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
                     bestSuggestion = new Mapping(bestSuggestion);
                     bestSuggestion.setCode(code);
                 }
-                result.add(bestSuggestion);
-
-            } else if( !prefetchCache && englishSuggestion!=null && averageScore <= MAX_SCORE_THRESHOLD){
+            } else if (!prefetchCache && englishSuggestion != null && averageScore <= MAX_SCORE_THRESHOLD) {
                 // Prefetch queries are background cache warming, not real user input:
                 // they must not clear the runtime phrase suggestion state (mirrors the
                 // !prefetchCache guards above at the reset / makeRunTimeSuggestion paths).
                 clearRunTimeSuggestion(true);
-                result.add(self);
-                result.add(englishSuggestion);
             } else {
-                // put self into the first mapping for mixed input.
-                result.add(self);
+                englishSuggestion = null;
             }
-            // }
+
+            // The guess of issue 235: what Space, Enter, a symbol key and the end key write.
+            // The typed keys are the first record for mixed input. They carry the mark if they are the choice.
+            // Three common characters with short codes have an average of exactly 200.
+            boolean strongPhrase = averageScore >= MAX_SCORE_THRESHOLD;
+            boolean strongerThanEnglish = averageScore > MAX_SCORE_THRESHOLD;
+            // Every syllable of 注音 is a word, so a phrase of 連打 needs no other proof.
+            boolean goodPhrase = bestSuggestion != null
+                    && (strongPhrase || phonetic || bestSuggestion.isKnownPhrase());
+            Mapping row = resultlist.isEmpty() ? null : resultlist.get(0);
+            boolean chooseRow;
+            if (hasRows && (row.isExactMatchToCodeRecord() || code.equalsIgnoreCase(row.getCode()))) {
+                chooseRow = true;
+            } else if (row == null || prefetchCache
+                    || english && !(takesEveryKey && strongerThanEnglish)
+                    || takesEveryKey && goodPhrase) {
+                chooseRow = false;
+            } else if (phonetic) {
+                chooseRow = bestSuggestion == null; // The first syllable stays on offer.
+            } else if (hasRows && codeLength(row) >= keys.length()) {
+                chooseRow = true; // The user has only begun this code.
+            } else {
+                chooseRow = bestSuggestion == null && codeLength(row) < keys.length()
+                        && beginsCode(withoutEndMark(keys.substring(codeLength(row))));
+            }
+            boolean choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongerThanEnglish);
+
+            result.add(self);
+            result.addAll(resultlist);
+            Mapping suggestion = bestSuggestion != null ? bestSuggestion : englishSuggestion;
+            if (suggestion != null) {
+                int end = result.size();
+                if (result.get(end - 1).isHasMoreRecordsMarkRecord()) end--;
+                // A weak phrase comes behind the rows of the table.
+                result.add(bestSuggestion != null && !goodPhrase ? end : chooseRow ? 2 : 1, suggestion);
+            }
+            self.setDefaultChoice(!chooseRow && !choosePhrase && result.size() > 1);
 
             if (!resultlist.isEmpty()) {
-                result.addAll(resultlist);
                 /*
                 int rsize = result.size();
                 if (result.get(rsize - 1).isHasMoreRecordsMarkRecord()) {
@@ -1286,6 +1326,31 @@ public class SearchServer {
 
         return result;
 
+    }
+
+    /** Asks for the word itself. The English suggestions are only longer words. */
+    private boolean isEnglishWord(String keys) {
+        for (int i = 0; i < keys.length(); i++) {
+            char key = keys.charAt(i);
+            if (!(key >= 'a' && key <= 'z' || key >= 'A' && key <= 'Z')) return false;
+        }
+        return dbadapter.isEnglishWord(keys.toLowerCase(Locale.US));
+    }
+
+    /** These keys are a code, or a longer code begins with them. */
+    private boolean beginsCode(String keys) {
+        List<Mapping> rows = dbadapter.keepLastCode(() -> getMappingByCodeFromCacheOrDB(keys, false));
+        return rows != null && !rows.isEmpty()
+                && (rows.get(0).isExactMatchToCodeRecord() || codeLength(rows.get(0)) >= keys.length());
+    }
+
+    /** A comma or a full stop after the keys belongs to the sentence. A longer code with it begins with the other keys. */
+    private static String withoutEndMark(String keys) {
+        return keys.length() > 1 && (keys.endsWith(",") || keys.endsWith(".")) ? keys.substring(0, keys.length() - 1) : keys;
+    }
+
+    private static int codeLength(Mapping mapping) {
+        return mapping.getCode() == null ? 0 : mapping.getCode().length();
     }
 
     private static boolean mappingListContainsWord(List<Mapping> mappings, String word) {

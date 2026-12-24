@@ -69,6 +69,10 @@ public class Mapping {
 	//Jeremy '15,6,4 renamed to highLighted.
 	private Boolean highLighted = true;
 	private int recordType;
+	// On the record of the typed keys: the search server chose the keys, not the next record.
+	private boolean defaultChoice;
+	// On a runtime phrase: the related table knows the phrase or its end.
+	private boolean knownPhrase;
 
 	// ==================== Record Type Constants ====================
 	public static final int RECORD_COMPOSING_CODE = 1;
@@ -105,6 +109,8 @@ public class Mapping {
 		this.setBasescore(mapping.basescore);
 		this.setHighLighted(mapping.isHighLighted());
 		this.setRecordType(mapping.recordType);
+		this.defaultChoice = mapping.defaultChoice;
+		this.knownPhrase = mapping.knownPhrase;
 	}
 
 	// ==================== Identity Accessors ====================
@@ -299,6 +305,22 @@ public class Mapping {
 
 	public void setHighLighted(Boolean related) {
 		this.highLighted = related;
+	}
+
+	public boolean isDefaultChoice() {
+		return defaultChoice;
+	}
+
+	public void setDefaultChoice(boolean defaultChoice) {
+		this.defaultChoice = defaultChoice;
+	}
+
+	public boolean isKnownPhrase() {
+		return knownPhrase;
+	}
+
+	public void setKnownPhrase(boolean knownPhrase) {
+		this.knownPhrase = knownPhrase;
 	}
 
 	private void setRecordType(int recordType) {
