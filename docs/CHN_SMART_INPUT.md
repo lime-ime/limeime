@@ -80,6 +80,7 @@ Runtime phrase suggestion only controls whether runtime phrase candidates are bu
 
 Runtime phrase suggestion uses the same DB lookup path as normal candidate search. For phonetic lookup, the DB search handles tone keys specially:
 
+- Of several tone symbols in a row only the last one counts, if the syllable has a character with it: `cl63` is searched as `cl3`. Hsu and ETEN26 are excluded. See `LDQP_REGRESSION_GATE.md`, "Order of the candidates".
 - If the query has no tone symbol, phonetic search uses `code3r`, the no-tone code column.
 - If the query has a tone symbol in the middle, or has a tone symbol and the code is longer than a normal single phonetic syllable, the query strips tone symbols before searching.
 - If the tone symbol is only the final key of a normal single syllable, the original phonetic code is kept.

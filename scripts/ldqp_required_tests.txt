@@ -3,6 +3,7 @@
 
 android-unit PhraseLearningTest/commitsOnlyConsumedKeys
 android-unit PhraseLearningTest/longerPhraseTakesEveryTypedKey
+android-unit PhraseLearningTest/pickTakesReplacedTones
 android-unit PhraseLearningTest/partialRowsKeepPickedReadingAndOrder
 android-unit PhraseLearningTest/failedUnitsNeverWriteFragmentsOrSkipNextPhrase
 android-unit PhraseLearningTest/missingAndEmptyRowsRejectEachPositionAndResume
@@ -34,6 +35,7 @@ android-search LDQPDictionaryTest/spaceThatIsNoToneKeepsTheList
 android-search LDQPDictionaryTest/spaceKeepsTheRuntimePhrase
 android-search LDQPDictionaryTest/characterWithoutScoreComesFirst
 android-search LDQPDictionaryTest/firstToneBuildsTheRuntimePhrase
+android-search LDQPDictionaryTest/lastToneCounts
 android-search LDQPDictionaryTest/knownPhraseComesBeforeKnownTail
 android-search LDQPDictionaryTest/phraseTakesEveryPrefixOfItsKeys
 android-search LDQPDictionaryTest/tonelessInputAndScoresKeepTheirOrder
@@ -85,6 +87,7 @@ android-host LDQPHostTest/enterTakesFirstCandidateAfterScrolledPick
 android-host LDQPHostTest/spaceTwicePicksFirstCandidate
 android-host LDQPHostTest/fastSpacesPickHighlightedCandidate
 android-host LDQPHostTest/spaceKeepsRuntimePhrase
+android-host LDQPHostTest/lastToneCounts
 android-host LDQPHostTest/pickedPhraseMovesUp
 android-host LDQPHostTest/everyKeyWritesTheSameGuess
 
@@ -118,6 +121,7 @@ ios-unit LimeDBTest/testDictionarySpaceKeepsTheRuntimePhrase
 ios-unit LimeDBTest/testDictionaryPhraseWithoutScoreStartsAPhrase
 ios-unit LimeDBTest/testDictionaryCharacterWithoutScoreComesFirst
 ios-unit LimeDBTest/testDictionaryFirstToneBuildsTheRuntimePhrase
+ios-unit LimeDBTest/testDictionaryLastToneCounts
 ios-unit LimeDBTest/testDictionaryKnownPhraseComesBeforeKnownTail
 ios-unit LimeDBTest/testDictionaryPhraseTakesEveryPrefixOfItsKeys
 ios-unit LimeDBTest/testDictionaryPickedPhraseMovesUp
@@ -171,4 +175,5 @@ ios-host LDQPHostUITest/testDictionaryMainScenarios
 ios-host LDQPHostUITest/testSpaceTwicePicksFirstCandidate
 ios-host LDQPHostUITest/testFastSpacesPickHighlightedCandidate
 ios-host LDQPHostUITest/testSpaceKeepsRuntimePhrase
+ios-host LDQPHostUITest/testLastToneCounts
 ios-host LDQPHostUITest/testPickedPhraseMovesUp

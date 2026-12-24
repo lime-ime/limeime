@@ -513,7 +513,7 @@ public class SearchServer {
         makeRunTimeSuggestion(code, dbadapter == null ? code : dbadapter.searchKeys(code), completeCodeResultList);
     }
 
-    /** The chains use {@code code}, the keys without the spaces that are no first tone. A phrase carries the typed keys. */
+    /** The chains use {@code code}, the keys of {@link LimeDB#searchKeys}. A phrase carries the typed keys. */
     private synchronized void makeRunTimeSuggestion(String typed, String code, List<Mapping> completeCodeResultList) {
         // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
         int end = code.replaceAll(" +$", "").lastIndexOf(' ') + 1;
@@ -526,7 +526,7 @@ public class SearchServer {
                 makeRunTimeSuggestion(typed.substring(0, typedEnd), start, getMappingByCodeFromCacheOrDB(start, false));
             }
         }
-        // Only such a space came or went, so the phrases stay.
+        // Only a space that is no tone, or the same tone again, came or went, so the phrases stay.
         boolean sameKeys = code.equals(lastCode) && !typed.equals(lastTyped) && suggestionLoL != null && !suggestionLoL.isEmpty();
         lastTyped = typed;
         if (sameKeys) return;
@@ -1246,10 +1246,11 @@ public class SearchServer {
             boolean takesEveryKey = false;
             if (bestSuggestion != null) {
                 String phraseCode = bestSuggestion.getCode();
-                takesEveryKey = phraseCode != null && code.toLowerCase(Locale.US).startsWith(phraseCode)
+                takesEveryKey = keys.equals(bestPair.second)
+                        || phraseCode != null && code.toLowerCase(Locale.US).startsWith(phraseCode)
                         && code.substring(phraseCode.length()).trim().isEmpty();
                 if (takesEveryKey) {
-                    // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
+                    // The listed phrase takes every typed space and tone, so it is highlighted and the next space picks it.
                     bestSuggestion = new Mapping(bestSuggestion);
                     bestSuggestion.setCode(code);
                 }
@@ -1456,11 +1457,12 @@ public class SearchServer {
                 if (selectedPhoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
                     lcode = dbadapter.preProcessingRemappingCode(currentCode);
                 }
+                String last = dbadapter.lastTones(lcode);
                 // A runtime phrase carries the typed keys, other rows carry standard keys.
                 if (selectedMapping.isRuntimeBuiltPhraseRecord() && code != null && currentCode.startsWith(code)) {
-                    code = lcode.substring(0, code.length());
+                    code = dbadapter.lastTones(lcode.substring(0, code.length()));
                 }
-                realCodeLen = PhraseLearning.consumed(code, lcode);
+                realCodeLen = PhraseLearning.consumed(code, lcode, last);
             }
         }
 

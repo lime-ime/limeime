@@ -462,6 +462,43 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// A tone that is typed over: cl6 and then 3 is searched as cl3. The typed keys stay in the field.
+    func testLastToneCounts() throws {
+        for smart in [false, true] {
+            try importDictionary("phonetic.zip", rows: 30000, smart: smart)
+            startSession()
+            type("cl63")
+            XCTAssertEqual(text(), "cl63")
+            expectFirst("好", "cl63")
+            backspace(1)
+            XCTAssertEqual(text(), "cl6")
+            expectFirst("號", "cl63 and Backspace")
+            type("3")
+            pick("好")
+            XCTAssertEqual(text(), "好")
+            type("su3cl63")
+            expectFirst(smart ? "你好" : "你", "su3cl63, smart \(smart)")
+            pick("你")
+            XCTAssertEqual(text(), "好你cl63")
+            expectFirst("好", "the rest cl63")
+            pick("好")
+            XCTAssertEqual(text(), "好你好")
+            // ㄋㄧ˙ has no character, so 你 stays within reach.
+            type("su37")
+            XCTAssertTrue(candidates().contains("你"), "\(candidates())")
+            backspace(4)
+            if smart {
+                type("su63cl3")
+                pick("你好")
+                XCTAssertEqual(text(), "好你好你好")
+            }
+            endInput()
+            let codes = "SELECT code, word, 0 FROM phonetic WHERE word = '你好' ORDER BY code"
+            XCTAssertTrue(waitUntil(8) { (try? self.query(codes))?.map(\.code) == ["sc", "sucl"] }, "learned codes of 你好")
+            XCTAssertEqual(try query("SELECT code, word, 0 FROM phonetic WHERE code GLOB '*[3467 ][3467 ]*'").count, 0, "codes with two tones")
+        }
+    }
+
     /// Second review M1: a picked phrase moves up for the next toned input of the same keyboard process, at every pick.
     func testPickedPhraseMovesUp() throws {
         try importDictionary()

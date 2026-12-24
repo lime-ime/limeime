@@ -38,7 +38,9 @@ protocol LimeDBProtocol: AnyObject {
     var similarCodeCandidatesCap: Int { get set }
     var sortSuggestions: Bool { get set }
     func preProcessingRemappingCode(_ code: String?) -> String
-    /// The typed keys without the spaces that are no first tone.
+    /// The keys that count: the last of several tones in a row, if the syllable has it.
+    func lastTones(_ code: String) -> String
+    /// The typed keys without the replaced tones and the spaces that are no first tone.
     func searchKeys(_ typed: String) -> String
     var phoneticKeyboardType: String { get set }
 
