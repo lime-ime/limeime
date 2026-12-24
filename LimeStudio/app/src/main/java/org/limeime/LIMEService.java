@@ -5463,16 +5463,16 @@ public class LIMEService extends InputMethodService
             mEnglishOnly = true;
             mKeyboardSwitcher.toggleSymbols();
             // mFixedCandidateViewOn is always true
-            forceHideCandidateView();
+            showEmptyCandidateToolbar(); // Without the bar the keyboard gets lower (#250).
         } else if (primaryCode == LIMEKeyboardView.KEYCODE_PHONE_SIMPLE_LONGPRESS) {
             mEnglishOnly = true;
             mKeyboardSwitcher.switchToPhoneSimple();
-            forceHideCandidateView();
+            showEmptyCandidateToolbar();
         } else if (primaryCode == KEYCODE_SWITCH_SYMBOL_KEYBOARD) { //Symbol keyboard
             mEnglishOnly = true;
             mKeyboardSwitcher.switchSymbols();
             // mFixedCandidateViewOn is always true
-            forceHideCandidateView();
+            showEmptyCandidateToolbar();
         } else if (primaryCode == KEYCODE_SWITCH_TO_ENGLISH_MODE) { //Chi/phone_simple --> Eng
             mEnglishOnly = true;
             mLIMEPref.setLanguageMode(true);

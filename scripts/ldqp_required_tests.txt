@@ -204,3 +204,6 @@ android-search LIMEServiceTest/restartKeepsChinesePunctuation
 
 # Not LD/QP: the typed keys stay when a field starts the input again (#252)
 android-search LIMEServiceTest/restartKeepsTypedKeys
+
+# Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
+android-search LIMEServiceTest/symbolPagesKeepHeight

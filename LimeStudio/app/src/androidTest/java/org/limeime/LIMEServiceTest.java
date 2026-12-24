@@ -13569,4 +13569,59 @@ public class LIMEServiceTest {
         runOnMainAndRethrow(() -> service.onStartInputView(field, false));
         return service;
     }
+
+    /** Issue 250: some apps close a keyboard that gets lower, so 123 and the number pad must keep the height. */
+    @Test
+    public void symbolPagesKeepHeight() throws Exception {
+        EditorInfo field = new EditorInfo();
+        field.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        LIMEService service = startedService250(createMockInputConnection(), field);
+        LIMEKeyboardSwitcher switcher = getPrivateField(service, "mKeyboardSwitcher");
+        List<ImConfig> configs = new ArrayList<>();
+        configs.add(createImConfig(LIME.IM_PHONETIC, "注音", LIME.IM_PHONETIC));
+        org.limeime.data.Keyboard layout = new org.limeime.data.Keyboard();
+        layout.setCode(LIME.IM_PHONETIC);
+        layout.setImkb("lime_phonetic");
+        layout.setEngkb("lime_english_number");
+        runOnMainAndRethrow(() -> {
+            switcher.setKeyboardConfigList(java.util.Collections.singletonList(layout));
+            switcher.setImConfigKeyboardList(configs);
+            switcher.setKeyboardMode(LIME.IM_PHONETIC, 0, 0, true, false, false);
+        });
+        Method press = LIMEService.class.getDeclaredMethod("switchKeyboard", int.class);
+        press.setAccessible(true);
+        int letters = measuredHeight(service);
+        assertTrue("the keyboard is not shown, only the bar: " + letters, letters > 400);
+        for (int key : new int[]{-2, -15, -15, LIMEKeyboardView.KEYCODE_PHONE_SIMPLE_LONGPRESS, -2}) {
+            runOnMainAndRethrow(() -> press.invoke(service, key));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals("after key " + key, letters, measuredHeight(service));
+        }
+    }
+
+    private int measuredHeight(LIMEService service) throws Exception {
+        View all = getPrivateField(service, "mCandidateInInputView");
+        int[] height = new int[1];
+        runOnMainAndRethrow(() -> {
+            all.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            height[0] = all.getMeasuredHeight();
+        });
+        return height[0];
+    }
+
+    private LIMEService startedService250(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
 }
