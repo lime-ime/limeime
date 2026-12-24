@@ -1421,15 +1421,18 @@ final class LimeDBTest: XCTestCase {
 
     /// HanTableTest.importWithoutScoresTakesTheScoresOfTheTable has the same numbers on Android.
     func testImportWithoutScoresGivesTheScoresOfAndroid() throws {
-        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692, "我們": 1, "ㄅ": 0]
+        let expected = ["我": 91696, "也": 38855, "是": 140405, "愛": 6692]
         let db = try makeLimeDB()
         let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cin")
         defer { try? FileManager.default.removeItem(at: source) }
-        try ("%chardef begin\n" + expected.keys.sorted().map { "hx \($0)\n" }.joined() + "%chardef end\n")
+        // Each word has its own code, because the order of the rows of one code can limit their scores.
+        try ("%chardef begin\n" + zip("abcd", expected.keys.sorted()).map { "\($0) \($1)\n" }.joined() + "%chardef end\n")
             .write(to: source, atomically: true, encoding: .utf8)
         try db.importTxtFile(at: source.path, tableName: LIME.DB_TABLE_CUSTOM)
         let found = db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map { ($0.word, $0.baseScore) }
         XCTAssertEqual(Dictionary(found, uniquingKeysWith: { first, _ in first }), expected)
+        XCTAssertEqual(db.getBaseScore("我們"), 1)
+        XCTAssertEqual(db.getBaseScore("ㄅ"), 0)
     }
 
     /// Spec §2.5.1: a PRESENT basescore field is authoritative — an explicit `0` means
@@ -1573,6 +1576,120 @@ final class LimeDBTest: XCTestCase {
         check("export and import")
         // The table editor still sorts by the word.
         XCTAssertEqual(db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).map(\.word).joined(), "一中人土大水火金")
+    }
+
+    // MARK: A text table without scores keeps the order of its rows (#91), with sorting on, as it is by default.
+    // ImportOrderTest on Android uses the same files.
+
+    private func importFixture(_ name: String, _ type: String) throws -> URL {
+        try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: type), "\(name).\(type)")
+    }
+
+    private func exactWords(_ db: LimeDB, _ code: String) -> String {
+        (db.getMappingByCode(code, softKeyboard: true, getAllRecords: true) ?? [])
+            .filter { $0.isExactMatchToCodeRecord }.map(\.word).joined()
+    }
+
+    private func importedScores(_ db: LimeDB) -> [String] {
+        db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0)
+            .map { "\($0.code) \($0.word) \($0.score) \($0.baseScore)" }.sorted()
+    }
+
+    private func checkImportOrder(_ db: LimeDB, _ type: String, _ step: String) throws {
+        let lines = try String(contentsOf: importFixture("import_order_expected", "txt"), encoding: .utf8)
+            .split(separator: "\n").map { $0.split(separator: "|").map(String.init) }.filter { $0[0] == type }
+        XCTAssertGreaterThanOrEqual(lines.count, 8)
+        for line in lines { XCTAssertEqual(exactWords(db, line[1]), line[2], "\(step), \(type), \(line[1])") }
+    }
+
+    private func makeImportOrderDB() throws -> LimeDB {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        db.sortSuggestions = true
+        return db
+    }
+
+    func testImportWithoutScoresKeepsTheOrderOfTheFile() throws {
+        let db = try makeImportOrderDB()
+        for (type, rows) in [("cin", 30), ("lime", 19)] {
+            try db.importTxtFile(at: importFixture("import_order", type).path, tableName: LIME.DB_TABLE_CUSTOM)
+            XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), rows)
+            try checkImportOrder(db, type, "import")
+        }
+    }
+
+    func testExportAndImportKeepTheOrderOfTheFile() throws {
+        let db = try makeImportOrderDB()
+        let exported = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: exported) }
+        for (type, rows) in [("cin", 30), ("lime", 19)] {
+            try db.importTxtFile(at: importFixture("import_order", type).path, tableName: LIME.DB_TABLE_CUSTOM)
+            let scores = importedScores(db)
+            XCTAssertTrue(db.exportTxtTable(LIME.DB_TABLE_CUSTOM, targetFile: exported))
+            try db.importTxtFile(at: exported.path, tableName: LIME.DB_TABLE_CUSTOM)
+            XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), rows)
+            try checkImportOrder(db, type, "export and import")
+            XCTAssertEqual(importedScores(db), scores)
+        }
+    }
+
+    func testImportKeepsTheScoresInTheFile() throws {
+        let db = try makeImportOrderDB()
+        try db.importTxtFile(at: importFixture("import_order", "lime").path, tableName: LIME.DB_TABLE_CUSTOM)
+        let scores = importedScores(db)
+        for row in ["ga 火 0 5", "ga 土 0 9", "ga 金 0 5", "gz 你 0 0", "gz 人 0 0", "mix 你 0 50",
+                    "high 你 0 700", "zero 你 0 0", "gp 我們 0 9"] {
+            XCTAssertTrue(scores.contains(row), "\(row) in \(scores)")
+        }
+        // The first row of a code has the score of its word, but a rare one gets 2, so smart input can use the code.
+        XCTAssertTrue(scores.contains("three 你 0 \(db.getBaseScore("你"))"), "\(scores)")
+        XCTAssertLessThan(db.getBaseScore("ㄅ"), 2)
+        try db.importTxtFile(at: importFixture("import_order", "cin").path, tableName: LIME.DB_TABLE_CUSTOM)
+        XCTAssertTrue(importedScores(db).contains("no ㄅ 0 2"))
+    }
+
+    /// A complete table that people use. Its author sorted it.
+    func testEveryCodeOfARealTableKeepsItsOrder() throws {
+        let db = try makeImportOrderDB()
+        let table = try importFixture("3code_v.20260816.2_utf8-corrected", "cin")
+        var words: [String: [String]] = [:], rows = 0, inside = false
+        for line in try String(contentsOf: table, encoding: .utf8).split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("%chardef") { inside = line.hasSuffix("begin"); continue }
+            guard inside, !line.isEmpty, !line.hasPrefix("#") else { continue }
+            let row = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            if !words[row[0].lowercased(), default: []].contains(row[1]) { words[row[0].lowercased(), default: []].append(row[1]) }
+            rows += 1
+        }
+        try db.importTxtFile(at: table.path, tableName: LIME.DB_TABLE_CUSTOM)
+        XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), rows)
+        let several = words.filter { $0.value.count > 1 }
+        XCTAssertGreaterThan(several.count, 5000)
+        let wrong = several.filter { exactWords(db, $0.key) != $0.value.joined() }
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) codes in another order: \(wrong.prefix(5))")
+    }
+
+    /// The rules of CIN_LIME_SPEC 2.5.1. ImportScoresTest on Android has the same numbers.
+    func testImportScoresOfEachRule() {
+        func check(_ rows: [(code: String, word: String, given: Bool, score: Int, saved: Int)], line: UInt = #line) {
+            var scores = ImportScores()
+            for row in rows {
+                XCTAssertEqual(scores.next(code: row.code, word: row.word, given: row.given, score: row.score), row.saved,
+                               "\(row)", line: line)
+            }
+        }
+        // Never more than the row before, also when the rows of a code stand apart.
+        check([("a", "你", false, 50, 50), ("a", "我", false, 90, 50), ("b", "我", false, 70, 70), ("a", "的", false, 30, 30),
+               ("a", "是", false, 90, 30), ("a", "你", false, 50, 30)])
+        // The first row gets at least 2.
+        check([("a", "尒", false, 0, 2), ("a", "你", false, 50, 2), ("a", "ㄅ", false, 0, 0), ("b", "我們", false, 1, 2)])
+        // A character after a phrase gets 0. The last word is one character outside the BMP.
+        check([("a", "我們", false, 1, 2), ("a", "你們", false, 1, 1), ("a", "我", false, 90, 0), ("a", "他們", false, 1, 0),
+               ("b", "你", false, 50, 50), ("b", "你們", false, 1, 1), ("b", "\u{20000}", false, 1, 0)])
+        // Scores in the file never change.
+        check([("a", "你", true, 0, 0), ("a", "我", false, 90, 0), ("a", "他", true, 700, 700), ("a", "的", false, 90, 0),
+               ("b", "我們", true, 9, 9), ("b", "他", true, 700, 700), ("b", "我", false, 90, 0),
+               ("c", "他", true, 1, 1), ("c", "我", false, 90, 1)])
     }
 
     func testExportTxtTableWritesImKeyMetadataFromConfig() throws {

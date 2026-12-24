@@ -200,6 +200,21 @@ ios-unit KeyboardViewControllerTest/testShiftedLayoutsKeepTheKeyWidths
 android-search LimeDBTest/textExportAndImportKeepTheRowOrder
 ios-unit LimeDBTest/testTextExportAndImportKeepTheRowOrder
 
+# Not LD/QP: a text table without scores keeps the order of its rows (#91)
+android-unit ImportScoresTest/neverMoreThanTheRowBefore
+android-unit ImportScoresTest/firstRowGetsAtLeastTwo
+android-unit ImportScoresTest/characterAfterAPhraseGetsZero
+android-unit ImportScoresTest/scoresInTheFileNeverChange
+android-search ImportOrderTest/importWithoutScoresKeepsTheOrderOfTheFile
+android-search ImportOrderTest/exportAndImportKeepTheOrderOfTheFile
+android-search ImportOrderTest/scoresInTheFileStay
+android-search ImportOrderTest/everyCodeOfARealTableKeepsItsOrder
+ios-unit LimeDBTest/testImportWithoutScoresKeepsTheOrderOfTheFile
+ios-unit LimeDBTest/testExportAndImportKeepTheOrderOfTheFile
+ios-unit LimeDBTest/testImportKeepsTheScoresInTheFile
+ios-unit LimeDBTest/testEveryCodeOfARealTableKeepsItsOrder
+ios-unit LimeDBTest/testImportScoresOfEachRule
+
 # Not LD/QP: the keyboard and the settings page read a missing value in the same way (#284)
 ios-unit KeyboardViewControllerTest/testKeyboardReadsMissingSmartInputAsTheSettingsPage
 

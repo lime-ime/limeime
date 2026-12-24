@@ -1,0 +1,37 @@
+# A table without scores. Both apps must show the words of one code in this order: import_order_expected.txt
+%gen_inp
+%ename import_order
+%cname import_order
+%selkey 1234567890
+%chardef begin
+k 在
+k 大
+m 到
+m 一
+o 你
+at 尒
+at 你
+at 我
+dec 的
+dec 一
+dec 人
+ph 我們
+ph 我
+ph 你們
+ph 的
+two 到
+two 一
+two 到
+two 的
+ext 𠀀
+ext 一
+pe 的確
+pe 𠀀
+pe 是
+no ㄅ
+no 是
+UP 你
+up 人
+o 人
+o 的
+%chardef end
