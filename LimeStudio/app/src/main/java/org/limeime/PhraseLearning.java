@@ -35,7 +35,21 @@ import java.util.function.Function;
 final class PhraseLearning {
     private PhraseLearning() {}
 
-    /** The number of typed keys that belong to a picked code, with their tones. */
+    /**
+     * The number of typed keys that belong to a picked code, with their tones.
+     *
+     * @param input the typed keys as standard keys
+     * @param last  the keys that count, from {@link org.limeime.limedb.LimeDB#lastTones}
+     */
+    static int consumed(String code, String input, String last) {
+        int end = consumed(code, last), keys = input.length();
+        // The tones that were replaced stand before their last tone, so the keys are compared from the end.
+        for (int kept = last.length(); kept > end; keys--) {
+            if (input.charAt(keys - 1) == last.charAt(kept - 1)) kept--;
+        }
+        return keys;
+    }
+
     static int consumed(String code, String input) {
         int end = matched(code, input);
         // A tone belongs to the character before it, so it never stays alone.

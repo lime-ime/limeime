@@ -361,6 +361,73 @@ public class LDQPDictionaryTest {
         }
     }
 
+    /** Of several tones in a row the last one counts, if the syllable has a character with it. */
+    @Test(timeout = 300000)
+    public void lastToneCounts() throws Exception {
+        withServer(server -> checkLastTones(server, true));
+        withStandardTable(server -> checkLastTones(server, false));
+    }
+
+    private static void checkLastTones(SearchServer server, boolean phrases) throws Exception {
+        for (boolean smart : new boolean[]{true, false}) {
+            assertTrue(prefs.edit().putBoolean("smart_chinese_input", smart).commit());
+            for (String[] input : new String[][]{{"cl63", "cl3"}, {"cl33", "cl3"}, {"cl36", "cl6"}, {"cl 3", "cl3"}, {"cl63 ", "cl3 "},
+                    {"2k37", "2k7"}, {"su3cl63", "su3cl3"}, {"su3cl33", "su3cl3"}, {"su63cl3", "su3cl3"}, {"su3cl63wu0", "su3cl3wu0"}}) {
+                List<Mapping> once = typeKeys(server, input[1], ""), twice = typeKeys(server, input[0], "");
+                assertEquals(input[0], words(once), words(twice));
+                assertEquals(input[0] + " is highlighted", highlighted(input[1], once), highlighted(input[0], twice));
+                for (int i = 0; i < once.size(); i++) {
+                    if (once.get(i).isHasMoreRecordsMarkRecord()) continue;
+                    // A pick takes the replaced tones too, and leaves the same keys.
+                    assertEquals(input[0] + " after " + once.get(i).getWord(), rest(once.get(i), input[1]), db.lastTones(rest(twice.get(i), input[0])));
+                }
+            }
+            assertEquals("好", typeKeys(server, "cl63", "").get(0).getWord());
+            assertEquals("號", typeKeys(server, "cl36", "").get(0).getWord());
+            assertEquals("的", typeKeys(server, "2k37", "").get(0).getWord());
+            List<Mapping> hello = typeKeys(server, "su3cl63", "");
+            assertEquals(smart || phrases ? "你好" : "你", hello.get(0).getWord());
+            assertEquals(smart || phrases ? "" : "cl63", rest(hello.get(0), "su3cl63"));
+            // Backspace brings the tone before it back.
+            List<String> before = words(typeKeys(server, "cl6", ""));
+            typeKeys(server, "cl63", "");
+            assertEquals("cl63 and Backspace", before, words(typeKeys(server, "cl6", "cl")));
+            // ㄋㄧ˙ has no character, so the list stays as it was before this rule.
+            for (String input : new String[]{"su37", "su372k"}) {
+                assertEquals(input, db.lastTones(input));
+                List<Mapping> rows = typeKeys(server, input, "");
+                int you = words(rows).indexOf("你");
+                assertTrue(input + " has 你 at " + you, you >= 0 && you < 10);
+                assertEquals(input, input.substring(3), rest(rows.get(you), input));
+            }
+        }
+        try {
+            // 倚天 41 has its own tone keys: 1 is ˙, 2 is ˊ, 3 is ˇ and 4 is ˋ.
+            assertTrue(prefs.edit().putString("phonetic_keyboard_type", "eten").commit());
+            List<String> once = words(typeKeys(server, "hz3", ""));
+            assertEquals("好", once.get(0));
+            assertEquals(once, words(typeKeys(server, "hz23", "")));
+            // Here the key after a tone is a consonant, so every key counts.
+            for (String[] layout : new String[][]{{"hsu", "hwfd"}, {"eten26", "hzfj"}}) {
+                assertTrue(prefs.edit().putString("phonetic_keyboard_type", layout[0]).commit());
+                server.initialCache();
+                server.getMappingByCode(layout[1], true, false);
+                assertEquals(layout[1], db.searchKeys(layout[1]));
+                assertEquals("cl63", db.lastTones("cl63"));
+            }
+        } finally {
+            assertTrue(prefs.edit().putString("phonetic_keyboard_type", "phonetic").commit());
+            db.getMappingByCode("cl3", true, false);
+        }
+    }
+
+    /** The typed keys that stay after a pick. */
+    private static String rest(Mapping row, String input) {
+        String code = row.getCode();
+        if (row.isRuntimeBuiltPhraseRecord() && input.startsWith(code)) code = db.lastTones(code);
+        return input.substring(PhraseLearning.consumed(code, input, db.lastTones(input)));
+    }
+
     private interface ServerTest { void run(SearchServer server) throws Exception; }
 
     /** Database/phonetic.zip has no phrases. */
@@ -541,7 +608,7 @@ public class LDQPDictionaryTest {
     /** The separate search for the front must not slow down typing. The limit is generous for slow machines. */
     @Test(timeout = 60000)
     public void lookupsStayFast() {
-        String[] inputs = {"5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j"};
+        String[] inputs = {"5", "56", "56j", "56j4", "su3cl3", "suclwu0", "5j/sk6", "sc", "s", "5j", "cl63", "su3cl63"};
         long slowest = 0;
         String slow = "";
         for (String input : inputs) {

@@ -169,13 +169,14 @@ final class SearchServer {
     /// Match the stored reading against typed keys before trimming the host buffer.
     func getRealCodeLength(mapping: Mapping, composing: String) -> Int {
         // A runtime phrase carries the typed keys, other rows carry standard keys.
-        let mappingCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
+        let pickedCode = mapping.isRuntimeBuiltPhraseRecord && composing.hasPrefix(mapping.code)
             ? db.preProcessingRemappingCode(mapping.code) : mapping.code
+        let mappingCode = mapping.isRuntimeBuiltPhraseRecord ? db.lastTones(pickedCode) : pickedCode
         var realCodeLen = mappingCode.count
         if isPhoneticTable {
             let toneChars: Set<Character> = ["3", "4", "6", "7", " "]
             let noToneCode = mappingCode.filter { !toneChars.contains($0) }
-            let input = db.preProcessingRemappingCode(composing)
+            let typed = db.preProcessingRemappingCode(composing), input = db.lastTones(typed)
             if mappingCode == noToneCode && !mappingCode.isEmpty {
                 // Learned rows omit tones. Count the corresponding physical keys. If all of them match, the phrase
                 // takes them all, even if it has more characters than were typed.
@@ -206,6 +207,16 @@ final class SearchServer {
             let keys = Array(input)
             if realCodeLen > 0, realCodeLen < keys.count, "3467".contains(keys[realCodeLen]),
                !toneChars.contains(keys[realCodeLen - 1]) { realCodeLen += 1 }
+            // The tones that were replaced stand before their last tone, so the keys are compared from the end.
+            if input.count < typed.count {
+                let typedKeys = Array(typed)
+                var kept = keys.count, taken = typedKeys.count
+                while kept > realCodeLen {
+                    if typedKeys[taken - 1] == keys[kept - 1] { kept -= 1 }
+                    taken -= 1
+                }
+                realCodeLen = taken
+            }
         }
         // Dual-code layouts have no LD: one pick takes the whole buffer. Mirrors Android.
         if isPhoneticTable && LimeDB.isDualCodeKeyboard(db.phoneticKeyboardType) {
@@ -283,50 +294,98 @@ final class SearchServer {
                 score: 0, baseScore: 0, recordType: Mapping.RecordType.composingCode)
     }
 
-    /// Assemble final candidate list: echo at 0, optional bestSuggestion/englishSuggestion at 1,
-    /// then dbResults. Mirrors Android getMappingByCode lines 876-917.
+    /// Assembles the candidate list and decides what Space, Enter, a symbol key and the end key write (issue 235).
+    /// The echo of the typed keys is first. It carries the mark if the keys are the choice, otherwise the next
+    /// record is the choice. Mirrors Android getMappingByCode.
     private func assembleResultList(echo: Mapping, keys: String, dbResults: [Mapping]) -> [Mapping] {
         var englishSuggestion: Mapping? = nil
-        if keys.count > maxCodeLength {
-            if let es = getEnglishSuggestions(keys).first {
+        var english = false
+        // In 注音 a last space can stay, because it can be a tone. It is no part of an English word.
+        let letters = keys.trimmingCharacters(in: .whitespaces)
+        if letters.count > maxCodeLength {
+            let suggestions = getEnglishSuggestions(letters)
+            // Apple's list can have the typed word itself.
+            if let es = suggestions.first(where: { $0.word.lowercased() != letters.lowercased() }) {
                 englishSuggestion = Mapping(id: es.id, code: echo.code, word: es.word,
                                             score: es.score, baseScore: es.baseScore,
                                             recordType: Mapping.RecordType.englishSuggestion)
             }
+            english = !suggestions.isEmpty || isEnglishWord(isPhoneticTable ? letters : withoutEndMark(letters))
         }
 
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
-        let bestPair = bestSuggestionStack.last
-        let bestSuggestion = bestPair?.mapping
-        var averageScore = 0
-        var bestLen = 0
-        if let bs = bestSuggestion {
-            bestLen = bs.word.count
-            if bestLen > 0 { averageScore = bs.baseScore / bestLen }
+        var phrase = bestSuggestionStack.last?.mapping
+        let phraseLength = phrase?.word.count ?? 0
+        let averageScore = phraseLength > 0 ? (phrase?.baseScore ?? 0) / phraseLength : 0
+        if let bs = phrase,
+           abandonPhraseSuggestion || bs.isExactMatchToCodeRecord || phraseLength <= 1
+            || averageScore <= (englishSuggestion == nil ? minScoreThreshold : maxScoreThreshold)
+            || dbResults.contains(where: { $0.word == bs.word }) {
+            phrase = nil
         }
-        let bestSuggestionDuplicatesDbResult = bestSuggestion.map { bs in
-            dbResults.contains { $0.word == bs.word }
-        } ?? false
-
-        var result: [Mapping] = [echo]
-        if let bs = bestSuggestion,
-           !abandonPhraseSuggestion,
-           !bs.isExactMatchToCodeRecord,
-           !bestSuggestionDuplicatesDbResult,
-           bestLen > 1,
-           (englishSuggestion == nil && averageScore > minScoreThreshold)
-             || (englishSuggestion != nil && averageScore > maxScoreThreshold) {
-            // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
-            let takesAll = echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
-            result.append(Mapping(id: bs.id, code: takesAll ? echo.code : bs.code, word: bs.word, score: bs.score,
-                                  baseScore: bs.baseScore, recordType: bs.recordType))
-        } else if let es = englishSuggestion, averageScore <= maxScoreThreshold {
+        var takesEveryKey = false
+        if let bs = phrase {
+            takesEveryKey = bestSuggestionStack.last?.code == keys
+                || echo.code.hasPrefix(bs.code) && echo.code.dropFirst(bs.code.count).allSatisfy { $0 == " " }
+            if takesEveryKey {
+                // The listed phrase takes every typed space and tone, so it is highlighted and the next space picks it.
+                phrase = Mapping(id: bs.id, code: echo.code, word: bs.word, score: bs.score,
+                                 baseScore: bs.baseScore, recordType: bs.recordType)
+                phrase?.isKnownPhrase = bs.isKnownPhrase
+            }
+        } else if englishSuggestion != nil, averageScore <= maxScoreThreshold {
             clearRunTimeSuggestion(abandonSuggestion: true)
-            result.append(es)
+        } else {
+            englishSuggestion = nil
         }
-        result.append(contentsOf: dbResults)
+
+        // Three common characters with short codes have an average of exactly 200.
+        let strongPhrase = averageScore >= maxScoreThreshold
+        let strongerThanEnglish = averageScore > maxScoreThreshold
+        // Every syllable of 注音 is a word, so a phrase of 連打 needs no other proof.
+        let goodPhrase = phrase.map { strongPhrase || isPhoneticTable || $0.isKnownPhrase } ?? false
+        var chooseRow = false
+        if let row = dbResults.first {
+            if row.isExactMatchToCodeRecord || row.code.lowercased() == echo.code.lowercased() {
+                chooseRow = true
+            } else if (english && !(takesEveryKey && strongerThanEnglish)) || (takesEveryKey && goodPhrase) {
+                chooseRow = false
+            } else if isPhoneticTable {
+                chooseRow = phrase == nil   // The first syllable stays on offer.
+            } else if row.code.count >= keys.count {
+                chooseRow = true   // The user has only begun this code.
+            } else {
+                chooseRow = phrase == nil && beginsCode(withoutEndMark(String(keys.dropFirst(row.code.count))))
+            }
+        }
+        let choosePhrase = !chooseRow && takesEveryKey && goodPhrase && (!english || strongerThanEnglish)
+
+        var result = [echo] + dbResults
+        if let suggestion = phrase ?? englishSuggestion {
+            // A weak phrase comes behind the rows of the table.
+            let end = result.count - (result.last?.isHasMoreMarkRecord == true ? 1 : 0)
+            result.insert(suggestion, at: phrase != nil && !goodPhrase ? end : chooseRow ? 2 : 1)
+        }
+        result[0].isDefaultChoice = !chooseRow && !choosePhrase && result.count > 1
         return result
+    }
+
+    /// Asks for the word itself. The English suggestions are only longer words.
+    private func isEnglishWord(_ keys: String) -> Bool {
+        guard keys.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
+        return englishWordProvider?(keys.lowercased()) ?? false
+    }
+
+    /// A comma or a full stop after the keys belongs to the sentence. A longer code with it begins with the other keys.
+    private func withoutEndMark(_ keys: String) -> String {
+        keys.count > 1 && (keys.hasSuffix(",") || keys.hasSuffix(".")) ? String(keys.dropLast()) : keys
+    }
+
+    /// These keys are a code, or a longer code begins with them.
+    private func beginsCode(_ keys: String) -> Bool {
+        guard let first = getMappingByCodeFromCacheOrDB(keys, getAllRecords: false).first else { return false }
+        return first.isExactMatchToCodeRecord || first.code.count >= keys.count
     }
 
     // MARK: - Runtime Phrase Suggestion (spec §6, §13 makeRunTimeSuggestion)
@@ -350,7 +409,7 @@ final class SearchServer {
     /// Full port of Android SearchServer.makeRunTimeSuggestion(code, completeCodeResultList).
     /// Called internally from getMappingByCode. Updates suggestionLoL and bestSuggestionStack.
     /// Must be called with suggestionLock NOT held — acquires it internally.
-    /// The chains use `code`, the keys without the spaces that are no first tone. A phrase carries the typed keys.
+    /// The chains use `code`, the keys of `searchKeys`. A phrase carries the typed keys.
     private func makeRunTimeSuggestion(typed: String, code: String, completeCodeResultList: [Mapping]) {
         suggestionLock.lock()
         defer { suggestionLock.unlock() }
@@ -373,7 +432,7 @@ final class SearchServer {
             extendChains(typed: typedStart, code: String(start),
                          completeCodeResultList: getMappingByCodeFromCacheOrDB(String(start), getAllRecords: false))
         }
-        // Only such a space came or went, so the phrases stay.
+        // Only a space that is no tone, or the same tone again, came or went, so the phrases stay.
         let sameKeys = code == lastCode && typed != lastTyped && !suggestionLoL.isEmpty
         lastTyped = typed
         if sameKeys { return }
@@ -552,10 +611,11 @@ final class SearchServer {
                         bestKnown = known
                         highestRelatedScores[known] = rm.baseScore
                         highestScore = averageScore + scoreAdjustmentIncrement
-                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
+                        var suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: rm.baseScore,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
+                        suggest.isKnownPhrase = known > 0
                         var newList = seedSuggestionList
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
@@ -564,10 +624,11 @@ final class SearchServer {
                     } else if isBetter(averageScore) {
                         bestKnown = known
                         highestScore = averageScore
-                        let suggest = Mapping(id: 0, code: phraseCode, word: phrase,
+                        var suggest = Mapping(id: 0, code: phraseCode, word: phrase,
                                               score: 0,
                                               baseScore: highestScore * phraseLen,
                                               recordType: Mapping.RecordType.runtimeBuiltPhrase)
+                        suggest.isKnownPhrase = known > 0
                         var newList = seedSuggestionList
                         newList.append((mapping: suggest, code: code))
                         suggestionLoL.append(newList)
@@ -1112,6 +1173,8 @@ final class SearchServer {
     /// `(String) -> [String]` closure so SearchServer stays UIKit-free (Foundation only).
     /// Settings-context SearchServers leave this nil and fall back to the DB query.
     var englishCompletionProvider: ((String) -> [String])?
+    /// Tells if a word in small letters is English. The keyboard sets it together with the completions.
+    var englishWordProvider: ((String) -> Bool)?
     private var emojiCache: [String: [Mapping]] = [:]
     private var emojiCategoryPagesCache: [[Mapping]]?
     private var isEmojiCategoryPreloadInFlight = false

@@ -668,7 +668,6 @@ final class LimeDB {
         let word: String
         let score: Int
         let baseScore: Int
-        let code3r: String?
     }
 
     private struct StagedIMRow {
@@ -712,8 +711,10 @@ final class LimeDB {
     func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
         guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
         switch mutation {
-        case let .replaceFromStaging(table, stagingDatabaseURL, preserveLearning, _):
-            let payload = try readStagedTablePayload(stagingDatabaseURL, table: table)
+        case let .replaceFromStaging(table, stagingDatabaseURL, sourceTable, preserveLearning, _):
+            let payload = try readStagedTablePayload(stagingDatabaseURL,
+                                                     table: table,
+                                                     sourceTable: sourceTable)
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
                 try replaceTableFromPayload(table: table,
@@ -778,6 +779,11 @@ final class LimeDB {
         return EditorMutationResult(rowID: rowID, affectedRows: 1)
     }
 
+    /// Input without tones is searched with this code (column code3r of the phonetic table).
+    static func tonelessCode(_ code: String) -> String {
+        code.replacingOccurrences(of: "[3467 ]", with: "", options: .regularExpression)
+    }
+
     private func updateMapping(table: String, id: String, code: String, word: String, score: Int,
                                db: Database) throws -> EditorMutationResult {
         try validateMappingKey(table: table, code: code, word: word)
@@ -810,6 +816,11 @@ final class LimeDB {
                 SET score = ?
                 WHERE code = ? AND word = ? AND word IS NOT NULL
                 """, arguments: [score, code, word])
+        }
+
+        if table == "phonetic" {
+            try db.execute(sql: "UPDATE phonetic SET code3r = ? WHERE code = ? AND word = ?",
+                           arguments: [LimeDB.tonelessCode(code), code, word])
         }
 
         let revision = try bumpTableRevision(table, db: db)
@@ -937,13 +948,10 @@ final class LimeDB {
         try db.execute(sql: "DELETE FROM \(table)")
         for row in payload.rows {
             if table == "phonetic" {
-                let noTone = row.code3r ?? row.code.replacingOccurrences(of: "[3467 ]",
-                                                                          with: "",
-                                                                          options: .regularExpression)
                 try db.execute(sql: """
                     INSERT INTO \(table) (code, word, score, basescore, code3r)
                     VALUES (?, ?, ?, ?, ?)
-                    """, arguments: [row.code, row.word, row.score, row.baseScore, noTone])
+                    """, arguments: [row.code, row.word, row.score, row.baseScore, LimeDB.tonelessCode(row.code)])
             } else {
                 try db.execute(sql: """
                     INSERT INTO \(table) (code, word, score, basescore)
@@ -993,9 +1001,14 @@ final class LimeDB {
         try deleteSupersededRowFences(table: table, revision: revision, db: db)
     }
 
-    private func readStagedTablePayload(_ url: URL, table: String) throws -> StagedTablePayload {
+    private func readStagedTablePayload(_ url: URL,
+                                        table: String,
+                                        sourceTable explicitSourceTable: String?) throws -> StagedTablePayload {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw DBServerError.fileNotFound(url.path)
+        }
+        guard isValidTableName(table) else {
+            throw LimeDBError.invalidTableName(table)
         }
         var config = Configuration()
         config.readonly = true
@@ -1003,7 +1016,15 @@ final class LimeDB {
         defer { closeQueue(sourceQueue, label: url.path) }
         return try sourceQueue.read { db in
             let sourceTable: String
-            if try db.tableExists("custom") {
+            if let explicitSourceTable {
+                guard isValidTableName(explicitSourceTable) else {
+                    throw LimeDBError.invalidTableName(explicitSourceTable)
+                }
+                guard try db.tableExists(explicitSourceTable) else {
+                    throw DBServerError.invalidStagingDatabase(table)
+                }
+                sourceTable = explicitSourceTable
+            } else if try db.tableExists("custom") {
                 sourceTable = "custom"
             } else if try db.tableExists(table) {
                 sourceTable = table
@@ -1017,9 +1038,8 @@ final class LimeDB {
             }
             let scoreExpr = columns.contains("score") ? "COALESCE(score, 0)" : "0"
             let baseScoreExpr = columns.contains("basescore") ? "COALESCE(basescore, 0)" : "0"
-            let code3rExpr = columns.contains("code3r") ? "code3r" : "NULL"
             let rows = try Row.fetchAll(db, sql: """
-                SELECT code, word, \(scoreExpr) AS score, \(baseScoreExpr) AS basescore, \(code3rExpr) AS code3r
+                SELECT code, word, \(scoreExpr) AS score, \(baseScoreExpr) AS basescore
                 FROM \(sourceTable)
                 WHERE code IS NOT NULL AND code <> ''
                   AND word IS NOT NULL AND word <> ''
@@ -1027,22 +1047,32 @@ final class LimeDB {
                 StagedMappingRow(code: $0["code"] as String? ?? "",
                                  word: $0["word"] as String? ?? "",
                                  score: $0["score"] as Int? ?? 0,
-                                 baseScore: $0["basescore"] as Int? ?? 0,
-                                 code3r: $0["code3r"] as String?)
+                                 baseScore: $0["basescore"] as Int? ?? 0)
             }
             guard !rows.isEmpty else { throw DBServerError.invalidStagingDatabase(table) }
 
             let imRows: [StagedIMRow]
             if try db.tableExists("im") {
-                imRows = try Row.fetchAll(db, sql: """
-                    SELECT title, desc, keyboard, disable, selkey, endkey, spacestyle
-                    FROM im
-                    WHERE code = ? OR code = 'custom'
-                    """, arguments: [table]).map {
+                let metadataRows: [Row]
+                if explicitSourceTable != nil {
+                    metadataRows = try Row.fetchAll(db, sql: """
+                        SELECT title, desc, keyboard, disable, selkey, endkey, spacestyle
+                        FROM im
+                        WHERE code = ?
+                        """, arguments: [sourceTable])
+                } else {
+                    metadataRows = try Row.fetchAll(db, sql: """
+                        SELECT title, desc, keyboard, disable, selkey, endkey, spacestyle
+                        FROM im
+                        WHERE code = ? OR code = 'custom'
+                        """, arguments: [table])
+                }
+                imRows = metadataRows.map {
                     StagedIMRow(title: $0["title"] as String?,
                                 desc: $0["desc"] as String?,
                                 keyboard: $0["keyboard"] as String?,
-                                disable: $0["disable"] as Int? ?? 0,
+                                // Tables from an older Android LIME hold TEXT here, see parseBoolFlag.
+                                disable: Self.parseBoolFlag($0["disable"]) ? 1 : 0,
                                 selkey: $0["selkey"] as String? ?? "",
                                 endkey: $0["endkey"] as String? ?? "",
                                 spacestyle: $0["spacestyle"] as String? ?? "")
@@ -1223,7 +1253,7 @@ final class LimeDB {
         let extraExactClause  = extra?.1 ?? ""
 
         if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
-            queryCode = withoutPickingSpace(queryCode, table: table, needsPhrase: true)
+            queryCode = withoutPickingSpace(lastTones(queryCode), table: table, needsPhrase: true)
         }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
@@ -1391,15 +1421,47 @@ final class LimeDB {
         return String(code[..<rest.startIndex])
     }
 
-    /// The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
-    /// with the first tone is enough. Every other decision is the one of the lookup.
+    /// Of several tones in a row the last one counts, if the syllable has a character with it: cl63 is searched as
+    /// cl3. Otherwise they stay as typed: su37, because ㄋㄧ˙ has no character. The space is the first tone.
+    ///
+    /// The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
+    /// a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
+    func lastTones(_ code: String) -> String {
+        let table = currentTableName
+        guard code.range(of: "[^3467 ][3467 ]+[3467]", options: .regularExpression) != nil, table == "phonetic",
+              !LimeDB.isDualCodeKeyboard(phoneticKeyboardType), !checkDBConnection() else { return code }
+        var kept = "", rest = Substring(code)
+        while !rest.isEmpty {
+            var syllable = rest.prefix(max(1, LimeDB.firstSyllable(String(rest)).count))
+            var tones = rest.dropFirst(syllable.count).prefix { LimeDB.tones.contains($0) }
+            while tones.last == " " { tones.removeLast() }
+            rest = rest.dropFirst(syllable.count)
+            if let last = tones.last, syllable.count > 1, LimeDB.tones.contains(syllable.last!) {
+                let toned = String(syllable.dropLast()) + String(last)
+                let known = !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
+                syllable = known ? Substring(toned) : syllable + tones
+                rest = rest.dropFirst(tones.count)
+            }
+            kept += syllable
+        }
+        return kept
+    }
+
+    /// The typed keys that say something, for the runtime phrase: no space that is no tone, and only the last of
+    /// several tones in a row, see `lastTones`. The table can have no phrases, so here a character with the first tone is enough.
+    /// Every other decision is the one of the lookup.
     func searchKeys(_ typed: String) -> String {
         let table = currentTableName
-        guard typed.contains(" "), table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType),
-              !checkDBConnection() else { return typed }
+        guard table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) else { return typed }
         let standard = preProcessingRemappingCode(typed).lowercased()
         guard standard.count == typed.count else { return typed }
-        var kept = Substring(withoutPickingSpace(standard, table: table, needsPhrase: false)), keys = ""
+        var said = lastTones(standard)
+        if said.contains(" ") {
+            guard !checkDBConnection() else { return typed }
+            said = withoutPickingSpace(said, table: table, needsPhrase: false)
+        }
+        guard said.count < typed.count else { return typed }
+        var kept = Substring(said), keys = ""
         for (key, standardKey) in zip(typed, standard) where standardKey == kept.first {
             keys.append(key)
             kept = kept.dropFirst()
@@ -2352,7 +2414,12 @@ final class LimeDB {
         }
         let orderCol = searchByCode ? "code" : "word"
         let limitStr = maximum > 0 ? " LIMIT \(maximum) OFFSET \(offset)" : ""
-        let sql = "SELECT _id, code, word, score, basescore, code3r FROM \(table) WHERE \(whereClause) ORDER BY \(orderCol) ASC\(limitStr)"
+        return fetchRecords(table, where: whereClause, order: "\(orderCol) ASC\(limitStr)")
+    }
+
+    /// `table` must be a valid table name.
+    private func fetchRecords(_ table: String, where whereClause: String, order: String) -> [LimeRecord] {
+        let sql = "SELECT _id, code, word, score, basescore, code3r FROM \(table) WHERE \(whereClause) ORDER BY \(order)"
         let rows = try? dbQueue.read { db in try Row.fetchAll(db, sql: sql) }
         return (rows ?? []).map { row in
             let rowId = (row.optInt64("_id") ?? 0)
@@ -4322,7 +4389,7 @@ final class LimeDB {
                         row["title"]      as String?,
                         row["desc"]       as String?,
                         row["keyboard"]   as String?,
-                        row["disable"]    as Int? ?? 0,
+                        Self.parseBoolFlag(row["disable"]) ? 1 : 0,
                         row["selkey"]     as String? ?? "",
                         row["endkey"]     as String? ?? "",
                         row["spacestyle"] as String? ?? "",
@@ -4381,7 +4448,8 @@ final class LimeDB {
             }
             lines.append("%chardef end")
         } else {
-            let records = getRecordList(table, nil, searchByCode: false, 0, 0)
+            // The order of rows with equal scores is the order of the candidates.
+            let records = fetchRecords(table, where: "ifnull(word, '') <> ''", order: "_id ASC")
             var useEscapedFormat = records.contains {
                 needsEscaping($0.code, delimiter: "|", codeField: true) || needsEscaping($0.word, delimiter: "|")
             }

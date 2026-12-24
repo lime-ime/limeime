@@ -1222,6 +1222,10 @@ public class SearchServerTest {
         Mapping related = new Mapping();
         related.setBasescore(150);
         stub.related = related;
+        // The prefetch of setUp can store the rows of "b" from the table, and then the stub is not asked.
+        Thread prefetch = getStatic("prefetchThread", Thread.class);
+        if (prefetch != null) prefetch.join();
+        getStatic("cache", java.util.Map.class).clear();
         setStatic("dbadapter", stub);
 
         callMakeRunTimeSuggestion("ab", new ArrayList<>());

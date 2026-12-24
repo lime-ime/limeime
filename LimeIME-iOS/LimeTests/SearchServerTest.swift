@@ -3381,6 +3381,7 @@ final class SpyLimeDB: LimeDBProtocol {
         return r
     }
     func preProcessingRemappingCode(_ code: String?) -> String { code ?? "" }
+    func lastTones(_ code: String) -> String { code }
     func searchKeys(_ typed: String) -> String { typed }
     var readings: [String: [Mapping]] = [:]
     func getMappingByWord(_ keyword: String?, table: String) -> [Mapping]? { readings[keyword ?? ""] }
