@@ -2033,16 +2033,18 @@ public class LIMEService extends InputMethodService
                         if (shouldUpdateCandidates) {
                             updateCandidates();
                         } else {
-                            committedCandidate = new Mapping(selectedCandidate);
+                            // The search for related words clears the field from its own thread if it finds none.
+                            final Mapping committed = new Mapping(selectedCandidate);
+                            committedCandidate = committed;
                             selectedCandidate = null;
                             clearComposing(false);
                             updateRelatedPhrase(false);
 
-                            if (committedCandidate != null && committedCandidate.getWord() != null) {
-                                SearchSrv.learnRelatedPhraseAndUpdateScore(committedCandidate);
+                            if (committed.getWord() != null) {
+                                SearchSrv.learnRelatedPhraseAndUpdateScore(committed);
 
                                 //do reverse lookup and display notification if required.
-                                SearchSrv.getCodeListStringFromWord(committedCandidate.getWord());
+                                SearchSrv.getCodeListStringFromWord(committed.getWord());
                             }
                         }
 
