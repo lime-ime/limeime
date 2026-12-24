@@ -46,7 +46,7 @@ Splitting this way:
 
 - Simplified Chinese (`cn`) tags — dropped per v1 scope.
 - Pinyin / bopomofo phonetic search columns — dropped per v1 scope.
-- New IM-specific emoji curation — the rebuild uses CLDR/emojibase data verbatim.
+- New IM-specific emoji curation — the rebuild uses CLDR/emojibase data verbatim. The one addition is the short list of names in `scripts/emoji_names.txt` (step 4 of the build).
 - Schema versioning beyond `BuildConfig.VERSION_CODE` on Android (no `PRAGMA user_version`, no `SQLiteOpenHelper.onUpgrade` migration).
 
 ## Sources
@@ -127,7 +127,7 @@ New file: `scripts/build_emoji_db.py`.
 ```python
 #!/usr/bin/env python3
 # build_emoji_db.py — rebuild Database/emoji.db from CLDR/emojibase + emoji-test.txt
-# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db
+# Usage: python3 scripts/build_emoji_db.py --emoji-test .Codex/txt/emoji-test-17.0.txt --en-json .Codex/txt/emojibase-en-17.0.json --tw-json .Codex/txt/emojibase-zh-hant-17.0.json --names scripts/emoji_names.txt --output Database/emoji.db --copy-to LimeStudio/app/src/main/res/raw/emoji.db
 # Locales: en + zh-Hant (TW). Simplified Chinese is dropped per v1 scope.
 ```
 
@@ -136,9 +136,10 @@ Steps:
 1. Download or vendor pinned source inputs into `.Codex/txt/`: `emoji-test-17.0.txt`, `emojibase-en-17.0.json`, and `emojibase-zh-hant-17.0.json`. Use `emojibase-data@17.0.0` for the two locale JSON files and `https://unicode.org/Public/emoji/17.0/emoji-test.txt` for canonical order.
 2. Join by `hexcode` / codepoint sequence. emojibase leaves U+FE0F out of many codes (❤️ is `2764` there and `2764 FE0F` in `emoji-test.txt`), so the script looks for the code without U+FE0F if the exact one is missing, and it stops if an emoji without skin tone has no record. Until LIME 6.1.38 it skipped 207 emoji without a message; resolve missing TW translations via CLDR `zh_Hant.xml` fallback.
 3. Expand Traditional Chinese search keywords before writing `tags_tw`: keep the full CLDR/emojibase keywords (`國旗`, `日本`, `美國`) and add unique single-Han-character tokens from those keywords (`國`, `旗`, `日`, `本`, `美`). This makes one-character candidate-bar searches work with both iOS FTS5 and Android FTS4, because SQLite `unicode61` prefix matching does not find characters in the middle of a multi-character CJK token unless that character is indexed as its own token.
-4. Write `Database/emoji.db` containing one table named `emoji_data` with the same columns as `emoji_data` above (no FTS, no views, no user table — those all live in lime.db at runtime). The shipped emoji.db is purely a data source for the runtime import.
-5. Bump `LimeDB.DATABASE_VERSION` and the new `EMOJI_DATA_VERSION` constant (see "Upgrade path" below) so the next app launch triggers schema/data migration.
-6. Run once per emoji-version bump; commit the resulting `Database/emoji.db` plus the corresponding `LimeStudio/app/src/main/res/raw/emoji.db`. If an iOS bundle copy is later added as a standalone file, pass another `--copy-to <path>` for that destination.
+4. Add the names of `scripts/emoji_names.txt` (a name and its emoji in each line) at the end of `tags_tw`, each with the mark U+E000 before it and without single characters. emojibase has 南韓 for 🇰🇷, but not 韓國. As a usual keyword, 大韓民國 would bring 🇰🇷 to each candidate that begins with 大; with the mark, a name counts only as the complete word. The names get 台 and 秘 for 臺 and 祕, as the typed text does.
+5. Write `Database/emoji.db` containing one table named `emoji_data` with the same columns as `emoji_data` above (no FTS, no views, no user table — those all live in lime.db at runtime). The shipped emoji.db is purely a data source for the runtime import.
+6. Bump `LimeDB.DATABASE_VERSION` and the new `EMOJI_DATA_VERSION` constant (see "Upgrade path" below) so the next app launch triggers schema/data migration.
+7. Run once per emoji-version bump; commit the resulting `Database/emoji.db` plus the corresponding `LimeStudio/app/src/main/res/raw/emoji.db`. If an iOS bundle copy is later added as a standalone file, pass another `--copy-to <path>` for that destination.
 
 ## Keyword matching
 
@@ -172,6 +173,8 @@ Query construction has two entry points. They share sanitization and FTS escapin
 
 - Trim whitespace and split ASCII whitespace into terms.
 - Escape or drop FTS control characters from user/candidate text before building `MATCH`.
+- Change 臺 to 台 and 祕 to 秘, because the data has only 台 and 秘. This is only for the emoji search.
+- For a Chinese word of two or more characters, also look for the mark U+E000 and the word, without a star: `韓國` builds `韓國* OR <U+E000>韓國`. Sanitization drops U+E000, so nobody can type it, and an older LIME never finds these names. In the panel this is only for one word, because two words must both match.
 - If sanitization leaves no searchable token, return an empty result instead of running a broad query.
 
 **Emoji panel search field** (`searchEmoji(query, locale)`) is explicit search, so it starts matching from a single character:
@@ -183,7 +186,7 @@ Query construction has two entry points. They share sanitization and FTS escapin
 
 - English in the Chinese IM candidate bar or English keyboard candidate path: drop one-character ASCII alphabetic tokens before building the query (`c` returns no inline emoji); start at two characters (`cr` → `cr*`, `cry` → `cry*`, `flag` → `flag*`).
 - Chinese IM candidates: keep one-character CJK tokens because they are real IM candidates (`國` → `國*`, `笑` → `笑*`).
-- For multi-character Chinese candidates, query the full candidate first, and then the first Chinese character for the places that are left. Example: candidate `國旗` builds `國旗*` and `國*`; candidate `日本` builds `日本*` and `日*`. The emoji of the whole word always come first, even if one of the first character was used more recently: ✈️ is there for `飛機` although 😘 (`飛吻`) was used. Inside each group the order is the one above. No emoji appears two times. The second query does not run if the first one fills the limit.
+- For multi-character Chinese candidates, query the full candidate first, and then the first Chinese character for the places that are left. Example: candidate `國旗` builds `國旗*` (with the name term above) and `國*`; candidate `日本` builds `日本*` and `日*`. The emoji of the whole word always come first, even if one of the first character was used more recently: ✈️ is there for `飛機` although 😘 (`飛吻`) was used. Inside each group the order is the one above. No emoji appears two times. The second query does not run if the first one fills the limit.
 
 ### Path 2 — Candidate-bar emoji injection (rewired in v1)
 

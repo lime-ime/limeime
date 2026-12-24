@@ -5,6 +5,7 @@
 package org.limeime;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -271,8 +272,9 @@ public class LimeDB105IntegrationTest {
                 queryInt("SELECT COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"));
 
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        // Without the names, which come last in tags_tw. char(57344) is their mark.
         List<String> rows = queryStrings("SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw" +
-                "||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data WHERE " + OLD_EMOJI + " ORDER BY sort_order");
+                "||'|'||tags_en||'|'||substr(tags_tw,1,instr(tags_tw||'|'||char(57344),'|'||char(57344))-1)||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data WHERE " + OLD_EMOJI + " ORDER BY sort_order");
         assertEquals(1707, rows.size());
         StringBuilder hex = new StringBuilder();
         for (byte b : digest.digest(String.join("\n", rows).getBytes(StandardCharsets.UTF_8))) hex.append(String.format("%02x", b));
@@ -322,6 +324,56 @@ public class LimeDB105IntegrationTest {
         db.recordEmojiUsage("✈️", 2500);
         assertEquals(Arrays.asList("✈️", "🛬", "🧑‍✈️", "🛫", "🕊️", "😘", "👨‍✈️", "👩‍✈️"), bar(db, "飛機"));
         db.close();
+    }
+
+    /** LimeDBTest.testNamesFindTheirFlag has the same lists on iOS. */
+    @Test
+    public void namesFindTheirFlag() {
+        LimeDB db = new LimeDB(appContext);
+        // The names of scripts/emoji_names.txt. 臺灣 is in bothFormsOfACharacterFindTheSameEmoji.
+        String[][] names = {{"中華民國", "🇹🇼"}, {"韓國", "🇰🇷"}, {"大韓民國", "🇰🇷"}, {"香港", "🇭🇰"}, {"澳門", "🇲🇴"}, {"俄國", "🇷🇺"},
+                {"澳大利亞", "🇦🇺"}, {"祕魯", "🇵🇪"}, {"印度尼西亞", "🇮🇩"}, {"阿聯", "🇦🇪"}, {"阿聯酋", "🇦🇪"}, {"教廷", "🇻🇦"},
+                {"歐洲聯盟", "🇪🇺"}, {"波赫", "🇧🇦"}, {"塞普勒斯", "🇨🇾"}, {"巴紐", "🇵🇬"}, {"衣索匹亞", "🇪🇹"}, {"賽席爾", "🇸🇨"}};
+        for (String[] name : names) {
+            assertEquals(name[0], Arrays.asList(name[1]), panel(db, name[0]));
+            assertEquals(name[0], name[1], bar(db, name[0]).get(0));
+        }
+        db.close();
+    }
+
+    /** A user types a name step by step, and the first character fills the bar: a flag must not come from its names there. */
+    @Test
+    public void namesCountOnlyAsTheCompleteWord() {
+        LimeDB db = new LimeDB(appContext);
+        String[][] words = {{"韓", "🇰🇷"}, {"大", "🇰🇷"}, {"大韓", "🇰🇷"},
+                {"中", "🇹🇼"}, {"中華", "🇹🇼"}, {"中心", "🇹🇼"}, {"香", "🇭🇰"}, {"香蕉", "🇭🇰"}, {"澳", "🇲🇴"}};
+        for (int used = 0; used < 2; used++) {
+            for (String[] word : words) {
+                assertFalse(word[0] + " in the bar", bar(db, word[0]).contains(word[1]));
+                assertFalse(word[0] + " in the panel", panel(db, word[0]).contains(word[1]));
+            }
+            for (String[] word : words) db.recordEmojiUsage(word[1], 1000);
+        }
+        db.close();
+    }
+
+    /** emojibase writes only 台 and 秘. */
+    @Test
+    public void bothFormsOfACharacterFindTheSameEmoji() {
+        LimeDB db = new LimeDB(appContext);
+        assertEquals(Arrays.asList("🧋", "🇹🇼"), panel(db, "臺灣"));
+        assertEquals(Arrays.asList("🇵🇪"), panel(db, "祕魯"));
+        for (String[] pair : new String[][]{{"臺灣", "台灣"}, {"臺北", "台北"}, {"臺中", "台中"}, {"臺幣", "台幣"},
+                {"臺", "台"}, {"祕魯", "秘魯"}, {"神祕", "神秘"}, {"祕", "秘"}}) {
+            assertFalse(pair[1], bar(db, pair[1]).isEmpty());
+            assertEquals(pair[0], bar(db, pair[1]), bar(db, pair[0]));
+            assertEquals(pair[0], panel(db, pair[1]), panel(db, pair[0]));
+        }
+        db.close();
+    }
+
+    private static List<String> panel(LimeDB db, String word) {
+        return words(db.searchEmoji(word, LimeDB.EmojiLocale.TW, 200));
     }
 
     private static List<String> bar(LimeDB db, String word) {

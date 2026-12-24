@@ -252,8 +252,9 @@ class BuildEmojiDbTests(unittest.TestCase):
 
 
 REPOSITORY = SCRIPT_PATH.parent.parent
+# Without the names, which come last in tags_tw. char(57344) is their mark.
 OLD_ROWS = """SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
-    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data
+    ||'|'||tags_en||'|'||substr(tags_tw, 1, instr(tags_tw||'|'||char(57344), '|'||char(57344)) - 1)||'|'||CAST(ROUND(version*10) AS INTEGER) FROM emoji_data
     WHERE instr(value, char(65039)) = 0 OR instr(value, char(8205)) > 0 OR instr(value, char(8419)) > 0 ORDER BY sort_order"""
 
 
@@ -336,6 +337,16 @@ class ShippedFileTests(unittest.TestCase):
     def test_the_search_may_change_the_typed_characters(self):
         """The apps look for 台 and 秘 if somebody types 臺 and 祕. An emoji with 臺 or 祕 would never be found."""
         self.assertEqual([], self.query("SELECT value FROM emoji_data WHERE name_tw||tags_tw LIKE '%臺%' OR name_tw||tags_tw LIKE '%祕%'"))
+
+    def test_file_has_the_names_of_the_list(self):
+        """Somebody who changes the list must also build the file."""
+        builder = load_builder()
+        names = builder.parse_names((REPOSITORY / "scripts/emoji_names.txt").read_text(encoding="utf-8-sig"))
+        self.assertTrue(names)
+        found = {}
+        for value, tags in self.query("SELECT value, tags_tw FROM emoji_data"):
+            found.update((tag[1:], value) for tag in tags.split("|") if tag.startswith(builder.NAME_MARK))
+        self.assertEqual(names, found)
 
     def test_rows_of_lime_6_1_38_are_unchanged(self):
         rows = [row[0] for row in self.query(OLD_ROWS)]
