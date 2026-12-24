@@ -557,10 +557,10 @@ public class LimeDBTest {
         assertEquals("Panel search keeps bare ASCII", "c*", LimeDB.buildEmojiPanelSearchQueryForTest("c"));
         assertEquals("Panel search keeps two-char ASCII", "cr*", LimeDB.buildEmojiPanelSearchQueryForTest("cr"));
         assertEquals("Panel search keeps CJK", "國*", LimeDB.buildEmojiPanelSearchQueryForTest("國"));
-        assertEquals("Candidate search drops bare ASCII", "", LimeDB.buildEmojiCandidateQueryForTest("c"));
-        assertEquals("Candidate search keeps two-char ASCII", "cr*", LimeDB.buildEmojiCandidateQueryForTest("cr"));
-        assertEquals("Candidate search broadens 國旗", "國旗* OR 國*", LimeDB.buildEmojiCandidateQueryForTest("國旗"));
-        assertEquals("Candidate search broadens 日本", "日本* OR 日*", LimeDB.buildEmojiCandidateQueryForTest("日本"));
+        assertEquals("Candidate search drops bare ASCII", Collections.emptyList(), LimeDB.buildEmojiCandidateQueriesForTest("c"));
+        assertEquals("Candidate search keeps two-char ASCII", Arrays.asList("cr*"), LimeDB.buildEmojiCandidateQueriesForTest("cr"));
+        assertEquals("Candidate search broadens 國旗", Arrays.asList("國旗*", "國*"), LimeDB.buildEmojiCandidateQueriesForTest("國旗"));
+        assertEquals("Candidate search broadens 日本", Arrays.asList("日本*", "日*"), LimeDB.buildEmojiCandidateQueriesForTest("日本"));
 
         List<Mapping> flags = limeDB.findEmojiForCandidate("國旗", LimeDB.EmojiLocale.TW, 8);
         assertFalse("國旗 should find emoji candidates", flags.isEmpty());
