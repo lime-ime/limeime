@@ -182,3 +182,19 @@ ios-host LDQPHostUITest/testFastSpacesPickHighlightedCandidate
 ios-host LDQPHostUITest/testSpaceKeepsRuntimePhrase
 ios-host LDQPHostUITest/testLastToneCounts
 ios-host LDQPHostUITest/testPickedPhraseMovesUp
+
+# Not LD/QP: the keys of a layout stay in their place with Shift (#285)
+android-unit ShiftedLayoutWidthsTest/shiftedLayoutsKeepTheKeyWidths
+ios-unit KeyboardViewControllerTest/testShiftedLayoutsKeepTheKeyWidths
+
+# Not LD/QP: an export and import as text keeps the order of the rows (#286)
+android-search LimeDBTest/textExportAndImportKeepTheRowOrder
+ios-unit LimeDBTest/testTextExportAndImportKeepTheRowOrder
+
+# Not LD/QP: the keyboard and the settings page read a missing value in the same way (#284)
+ios-unit KeyboardViewControllerTest/testKeyboardReadsMissingSmartInputAsTheSettingsPage
+
+# Not LD/QP: the mark of the chosen candidate and its text can be seen in every theme (#282, #283)
+ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme
+ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
+ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
