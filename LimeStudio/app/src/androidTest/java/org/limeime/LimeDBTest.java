@@ -1195,6 +1195,64 @@ public class LimeDBTest {
         }
     }
 
+    /** An import stays when the storage has room for its words, but not for the index. The import after it creates the index. */
+    @Test(timeout = 120000)
+    public void importStaysWithoutRoomForTheIndex() throws Exception {
+        final int count = 20000;
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        android.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        File text = new File(context.getCacheDir(), "no-room.lime"), file = new File(context.getCacheDir(), "no-room.db");
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (java.io.PrintWriter lines = new java.io.PrintWriter(text, "UTF-8");
+             android.database.sqlite.SQLiteDatabase source = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+            source.beginTransaction();
+            for (int i = 0; i < count; i++) {
+                String code = "zzq" + (100000 + i);
+                lines.println(code + "|測|0|0");
+                source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES (?, '測', 0, 0)", new Object[]{code});
+            }
+            source.setTransactionSuccessful();
+            source.endTransaction();
+        }
+        long before = sql.getMaximumSize();
+        try {
+            // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+            sql.execSQL("DROP INDEX custom_idx_code");
+            sql.execSQL("VACUUM");
+            long pages = android.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
+            sql.setMaximumSize((pages + 20) * sql.getPageSize());
+
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals("import of a database", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            limeDB.setFilename(text);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals("import of a text", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            sql.setMaximumSize(before);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+        } finally {
+            sql.setMaximumSize(before);
+            limeDB.deleteRecord("custom", "code like ?", new String[]{"zzq%"});
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            text.delete();
+        }
+    }
+
     /** Review 6: a pick of an old candidate must not lower the saved score, in the table that the caller names. */
     @Test(timeout = 5000)
     public void addScoreNeverLowersSavedScore() {

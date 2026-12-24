@@ -505,10 +505,11 @@ final class TableSyncEngine {
             }
         }
 
-        // For a keyboard that has its tables from an older version. This runs only after a change in the app, when the
-        // keyboard writes anyway. A search works without the index too, so an error does not fail the synchronization.
-        try? connection.write { db in
-            for table in LimeDB.tablesShippedWithoutIndex { try LimeDB.ensureCodeIndexes(table, in: db) }
+        // For the new tables, and for a keyboard that has its tables from an older version. This runs only after a change
+        // in the app, when the keyboard writes anyway. Each index has its own transaction after the rows are saved: a
+        // search works without it, so a full storage or another error does not fail the synchronization.
+        for table in Set(tables).union(LimeDB.tablesShippedWithoutIndex) where Self.isSafeTableName(table) {
+            try? connection.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
         }
 
         // §1.5: `im` is NOT synced into hot. It is app-published as `im.json` and read by the
@@ -807,7 +808,6 @@ final class TableSyncEngine {
                 WHERE type='table' AND name=?
                 """, arguments: [table]) {
             try db.execute(sql: createSQL)
-            try LimeDB.ensureCodeIndexes(table, in: db)
         }
         try deleteRows(table: table, k1: k1, k2: k2, in: db)
 
@@ -1243,8 +1243,6 @@ final class TableSyncEngine {
                 """, arguments: [table]) {
             try db.execute(sql: createSQL)
         }
-        // The keyboard gets a new table here, so this is the time to create an index that it does not have.
-        try LimeDB.ensureCodeIndexes(table, in: db)
 
         let columns = try Row.fetchAll(db, sql: """
             PRAGMA \(quotedIdentifier(schema)).table_info(\(tableName))

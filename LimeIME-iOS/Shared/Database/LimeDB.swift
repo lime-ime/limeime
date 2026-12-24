@@ -721,6 +721,7 @@ final class LimeDB {
                                             preserveLearning: preserveLearning,
                                             db: db)
             }
+            createCodeIndexes([table])
         case let .delete(table, preserveLearning, _):
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
@@ -4235,7 +4236,6 @@ final class LimeDB {
                 code3r    TEXT
             )
         """)
-        try LimeDB.ensureCodeIndexes(tableName, in: db)
     }
 
     /// The shipped database has these tables without an index, so every search read all their rows.
@@ -4259,12 +4259,18 @@ final class LimeDB {
     /// For databases that exist already. It writes, so the keyboard must not call it when it opens.
     func createMissingCodeIndexes() {
         guard !checkDBConnection() else { return }
-        do {
-            try dbQueue.write { db in
-                for table in LimeDB.tablesShippedWithoutIndex { try LimeDB.ensureCodeIndexes(table, in: db) }
+        createCodeIndexes(LimeDB.tablesShippedWithoutIndex)
+    }
+
+    /// An import calls this after its rows are saved, never in its transaction: if the storage has no room for the
+    /// index, SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+    private func createCodeIndexes(_ tables: [String]) {
+        for table in tables {
+            do {
+                try dbQueue.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
+            } catch {
+                NSLog("LimeDB: creating the index of \(table) failed: \(error)")
             }
-        } catch {
-            NSLog("LimeDB: creating the missing indexes failed: \(error)")
         }
     }
 
@@ -4375,6 +4381,7 @@ final class LimeDB {
                 tableName,
             ])
         }
+        createCodeIndexes([tableName])
     }
 
     // MARK: - Export / Import Text
@@ -4675,6 +4682,7 @@ final class LimeDB {
             totalInserted += try flushBatch(&batch, tableName: tableName)
             progress?(totalInserted)
         }
+        createCodeIndexes([tableName])
         if !importCancelled {
             setImConfig(tableName, "source", sourceName)
             setImConfig(tableName, "version", version.isEmpty ? sourceName : version)
