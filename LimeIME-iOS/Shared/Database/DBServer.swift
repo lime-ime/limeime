@@ -232,6 +232,7 @@ final class DBServer {
         guard !SyncDatabaseLocator.isKeyboardExtension() else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
+            self.datasource?.createMissingCodeIndexes()
             do {
                 try self.publishPendingEditorChanges()
             } catch {
@@ -1091,6 +1092,7 @@ final class DBServer {
                     try? FileManager.default.removeItem(at: sharedPrefBackup)
                 }
                 datasource?.checkAndUpdateRelatedTable()
+                datasource?.createMissingCodeIndexes()
                 datasource?.ensureCurrentDatabase()
                 markDatabaseReplaced()
             }
@@ -1194,6 +1196,7 @@ final class DBServer {
             ds.unHoldDBConnection()
             if restoreSucceeded {
                 datasource?.checkAndUpdateRelatedTable()
+                datasource?.createMissingCodeIndexes()
                 datasource?.ensureCurrentDatabase()
                 markDatabaseReplaced()
             }

@@ -123,6 +123,11 @@ public class  DBServer {
 		return instance;
 	}
 
+	/** Starts the work on an existing database that can wait. It writes, so only the LIME app calls it, not the keyboard. */
+	public void prepareDatabaseInBackground() {
+		new Thread(() -> datasource.createMissingCodeIndexes(), "lime-indexes").start();
+	}
+
 	/**
 	 * Get the singleton instance if already initialized.
 	 * Use this when you're certain the instance has been created.
@@ -616,6 +621,7 @@ public class  DBServer {
 
 		// Check and upgrade the database table
 		datasource.checkAndUpdateRelatedTable();
+		datasource.createMissingCodeIndexes();
 		datasource.ensureCurrentDatabase();
 	}
 

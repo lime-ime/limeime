@@ -1162,8 +1162,11 @@ public class SearchServer {
                 try {
                     int generation = cacheGeneration();
                     cacheKey = cacheKey(code);
-                    cacheTemp = dbadapter.getMappingByCode(code, !isPhysicalKeyboardPressed, true);
-                    cacheIfCurrent(cacheKey, cacheTemp, generation);
+                    List<Mapping> all = dbadapter.getMappingByCode(code, !isPhysicalKeyboardPressed, true);
+                    if (all != null) { // After an error the short list stays.
+                        cacheTemp = all;
+                        cacheIfCurrent(cacheKey, all, generation);
+                    }
                 } catch (Exception e) {
                     Log.e(TAG, "Error in search operation", e);
                 }

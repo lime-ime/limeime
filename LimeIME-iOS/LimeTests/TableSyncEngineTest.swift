@@ -1973,6 +1973,47 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
     }
 
+    /// A table that the keyboard makes from the published one, and a table from an older version, get their index here.
+    func testScanAndApplyCreatesMissingCodeIndexes() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold, rows: [("a", "冷", 7)], epoch: "epoch-a", revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a", includeCustomTable: false)
+        try editCustomRows(in: hot) { try $0.execute(sql: "CREATE TABLE wb (_id INTEGER PRIMARY KEY, code TEXT, word TEXT)") }
+        try publish(cold, appGroup: appGroup)
+
+        try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply()
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        let queue = try DatabaseQueue(path: hot.path)
+        defer { try? queue.close() }
+        XCTAssertEqual(try queue.read { try String.fetchAll($0, sql: """
+            SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('custom', 'wb') ORDER BY 1
+            """) }, ["custom_idx_code", "wb_idx_code"])
+    }
+
+    /// The keyboard takes over a table also if its index cannot be created. A table with the name of the index stands
+    /// for a full storage, because the keyboard opens a connection of its own, which the test cannot limit.
+    func testScanAndApplyKeepsTheTableWithoutItsIndex() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold, rows: [("a", "冷", 7)], epoch: "epoch-a", revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a", includeCustomTable: false)
+        try editCustomRows(in: hot) { try $0.execute(sql: "CREATE TABLE custom_idx_code (_id INTEGER PRIMARY KEY)") }
+        try publish(cold, appGroup: appGroup)
+
+        XCTAssertTrue(try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply())
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
+    }
+
     func testCloseReconcileAppliesColdAddEditAndDeleteToHot() throws {
         let root = try tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
