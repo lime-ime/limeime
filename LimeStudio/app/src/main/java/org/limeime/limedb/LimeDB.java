@@ -47,15 +47,21 @@ import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEProgressListener;
 import org.limeime.global.LIMEUtilities;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -4287,9 +4293,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 // Base on first 100 line to identify the Delimiter
                 try {
+                    int wrongLine = firstLineThatIsNotUtf8(filename);
+                    if (wrongLine > 0) {
+                        Log.e(TAG, "importTxtTable(): line " + wrongLine + " is not UTF-8");
+                        if (progressListener != null) {
+                            progressListener.onError(-1, mContext.getString(R.string.error_import_not_utf8, wrongLine));
+                        }
+                        return;
+                    }
                     // Prepare Source File
-                    FileReader fr = new FileReader(filename);
-                    BufferedReader buf = new BufferedReader(fr);
+                    BufferedReader buf = openText(filename);
                     int i = 0;
                     final int maxLinesToProcess = 100; // Maximum lines to process in a batch
                     List<String> templist = new ArrayList<>();
@@ -4308,7 +4321,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     delimiter_symbol = identifyDelimiter(templist);
                     templist.clear();
                     buf.close();
-                    fr.close();
                 } catch (Exception e) {
                     failTextImport(progressListener, "source file reading error", e);
                     return;
@@ -4344,9 +4356,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     progressStatus = mContext.getString(R.string.l3_database_loading);
                     long fileLength = filename.length();
                     long processedLength = 0;
-                    FileReader fr = new FileReader(filename);
-                    BufferedReader buf = new BufferedReader(fr);
-                    boolean firstline = true;
+                    BufferedReader buf = openText(filename);
                     boolean inChardefBlock = false;
                     boolean inKeynameBlock = false;
                     ImportScores importScores = new ImportScores();
@@ -4430,20 +4440,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             }
                         }
 
-                        // Check if file contain BOM MARK at file header
-                        if (firstline) {
-                            byte[] srcstring = line.getBytes();
-                            if (srcstring.length > 3) {
-                                if (srcstring[0] == -17 && srcstring[1] == -69
-                                        && srcstring[2] == -65) {
-                                    byte[] tempstring = new byte[srcstring.length - 3];
-                                    //int a = 0;
-                                    System.arraycopy(srcstring, 3, tempstring, 0, srcstring.length - 3);
-                                    line = new String(tempstring);
-                                }
-                            }
-                            firstline = false;
-                        } else if (line.trim().isEmpty()) {
+                        if (line.trim().isEmpty()) {
                             continue;
                         }
                         if (!isCinFormat && line.trim().startsWith("#")) {
@@ -4708,7 +4705,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     }
 
                     buf.close();
-                    fr.close();
 
                     if (threadAborted) throw new IllegalStateException("the import was stopped");
                     if (count == 0) throw new IllegalStateException("no words in the file");
@@ -4845,6 +4841,40 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         reportProgressThread.start();
     }
 
+
+    /**
+     * The number of the first line that is not UTF-8 or contains a NUL, or 0 if the file is good. A reader would put
+     * another character there without an error, and a wrong table would replace the good one. The lines of UTF-16
+     * can be valid UTF-8 by chance, but they contain NUL.
+     */
+    private static int firstLineThatIsNotUtf8(File file) throws IOException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder(); // Reports wrong bytes.
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        try (InputStream input = new BufferedInputStream(new FileInputStream(file))) {
+            for (int number = 1; ; number++) {
+                line.reset();
+                int next;
+                while ((next = input.read()) != -1 && next != '\n') {
+                    if (next == 0) return number;
+                    line.write(next);
+                }
+                try {
+                    decoder.decode(ByteBuffer.wrap(line.toByteArray()));
+                } catch (CharacterCodingException e) {
+                    return number;
+                }
+                if (next == -1) return 0;
+            }
+        }
+    }
+
+    /** Opens a UTF-8 text after its BOM, if it has one. */
+    private static BufferedReader openText(File file) throws IOException {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
+        reader.mark(1);
+        if (reader.read() != 0xFEFF) reader.reset();
+        return reader;
+    }
 
     private void failTextImport(LIMEProgressListener listener, String detail, Exception cause) {
         Log.e(TAG, "importTxtTable(): " + detail, cause);

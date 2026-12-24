@@ -4974,13 +4974,14 @@ final class LimeDB {
     func importTxtFile(at path: String, tableName: String,
                        progress: ((Int) -> Void)? = nil) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
+        guard let reader = StreamReader(path: path) else { throw LimeDBError.fileNotFound(path) }
+        if let number = try StreamReader.firstLineThatIsNotUTF8(path) { throw DBServerError.notUTF8(line: number) }
         let isRelatedTable = tableName == "related"
         if !isRelatedTable { try ensureMappingTable(tableName) }
         // Mirror Android importTxtTable(): clear prior rows and IM config before
         // import so re-importing the same file replaces rather than duplicates.
         try dbQueue.write { db in try db.execute(sql: "DELETE FROM \(tableName)") }
         resetImConfig(tableName)
-        guard let reader = StreamReader(path: path) else { throw LimeDBError.fileNotFound(path) }
         importCancelled = false
 
         let sourceName = URL(fileURLWithPath: path).lastPathComponent
@@ -5681,6 +5682,15 @@ private final class StreamReader: Sequence {
         self.encoding = encoding
     }
     deinit { fileHandle.closeFile() }
+
+    /// The number of the first line that is not UTF-8 or contains a NUL, nil if the file is good. The iterator below
+    /// ends there like at the end of the file, and half a table would replace the good one. The lines of UTF-16 can be
+    /// valid UTF-8 by chance, but they contain NUL.
+    static func firstLineThatIsNotUTF8(_ path: String) throws -> Int? {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+        return lines.firstIndex { $0.contains(0) || String(data: $0, encoding: .utf8) == nil }.map { $0 + 1 }
+    }
 
     func makeIterator() -> AnyIterator<String> {
         AnyIterator {

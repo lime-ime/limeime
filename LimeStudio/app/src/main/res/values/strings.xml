@@ -291,6 +291,7 @@
     <string name="error_restore_failed">還原失敗，請確認儲存空間足夠後再試一次。原有資料沒有變更。</string>
     <string name="error_backup_not_written">沒有產生完整的備份檔。請選擇新的檔名或其他位置，並確認儲存空間足夠。</string>
     <string name="error_import_db">匯入失敗，可能是檔案毀損或格式錯誤，請再試一次</string>
+    <string name="error_import_not_utf8">檔案不是 UTF-8 編碼（第 %1$d 行）。原有資料沒有變更。</string>
     <string name="error_table_name">檔名對應輸入法錯誤</string>
     <string name="error_file_copy">無法讀取或複製檔案，請確認檔案可以開啟、空間足夠。原有資料沒有變更。</string>
     <string name="error_file_opening_error">無法開啓檔案</string>
