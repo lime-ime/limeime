@@ -198,3 +198,6 @@ ios-unit KeyboardViewControllerTest/testKeyboardReadsMissingSmartInputAsTheSetti
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
+
+# Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
+android-search LIMEServiceTest/symbolPagesKeepHeight

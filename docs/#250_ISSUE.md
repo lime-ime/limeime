@@ -2,9 +2,96 @@
 
 Issue: https://github.com/lime-ime/limeime/issues/250
 
+## Current status
+
+- **LIME gets lower on 123, and this is repaired.** In LIME 6.1.38 the keyboard loses 225 of 835 pixels when the user taps 123. With the repair it keeps its height. The repair is on the branch that also adds this section. It is not in a release yet.
+- **Pikmin was not tested.** A test field that closes a keyboard that gets lower shows the same picture as the report: the symbol page appears for a moment, then LIME closes. That Pikmin does the same is a guess. It must be checked in Pikmin before the issue is closed.
+
+The sections from "Classification" on are the analysis from before these tests.
+
+## What was found: 123 makes the keyboard lower
+
+### Problem statement
+
+A tap on 123, or a long press on it for the number pad, changes the height of LIME. An app sees each change. If an app understands a lower keyboard as a keyboard that is closing, it can end the input, and the user reaches no numbers and symbols.
+
+### Reproduction and evidence
+
+LIME 6.1.38 and the repair, Android 15 emulator, 1080 x 2220 pixels. Heights of the whole keyboard with the candidate bar, in pixels:
+
+| Keyboard | Letters | 123, before | 123, repaired | Number pad, before | Number pad, repaired |
+|---|---|---|---|---|---|
+| 倉頡 with number row | 835 | 610 | 835 | 738 | 835 |
+| 倉頡 without number row | 715 | 610 | 715 | 738 | 715 |
+| With number row, landscape | 579 | 380 | 579 | 612 | 579 |
+| Without number row, landscape | 485 | 380 | 485 | 612 | 485 |
+
+The height also stays the same with the split keyboard, the one-handed keyboard on the left, arrow keys, and the sizes 0.8 and 1.2, on all three symbol pages and on the way back to the letters.
+
+"Closing field" is a test field that closes the keyboard as soon as it gets lower:
+
+| Closing field, tap on 123 | 6.1.38 | With the repair |
+|---|---|---|
+| English and 注音 layouts, also while keys are being typed | LIME closes in less than a tenth of a second | LIME stays open and shows the symbols |
+
+One of the four runs on 6.1.38 ended with an error of the test before the tap. The other three closed.
+
+### Affected platforms
+
+Android, LIME 6.1.38. The report also names 5.2.4, which was not tested. iOS uses another keyboard and was not tested.
+
+### Root cause
+
+`LIMEService.switchKeyboard` did two things for the symbol pages and the number pad:
+
+- It called `forceHideCandidateView()`. The bar went away, with its 105 pixels.
+- `LIMEKeyboardSwitcher` loaded a page with four rows. A keyboard with a number row has five, so 120 more pixels went away.
+
+Whether this is the cause in Pikmin is not proven. It fits the report: the symbol page is visible for a moment, both input methods fail, and only some fields are affected.
+
+### Fix
+
+- The candidate bar stays, empty, on the symbol pages and the number pad (`showEmptyCandidateToolbar()`).
+- `LIMEKeyboardSwitcher.keepHeight()` remembers the height of the keyboard that is replaced, and `LIMEBaseKeyboard.fitHeight()` stretches or shrinks the rows of the new page to it.
+
+What the user sees:
+
+- After a keyboard with a number row, the symbol keys are a little taller.
+- The number pad is lower than before where it was higher than the letters.
+- The emoji and microphone buttons stay visible on these pages.
+
+What stays as it was: the letters, the English keyboard, and what every key does.
+
+### Why no regression test found it
+
+At 6.1.38 no app test ran on GitHub for pull requests. The tests existed, but none could find this:
+
+- **They tested only a part.** Tests of `switchKeyboard(-2)` in `LIMEServiceTest` use a keyboard switcher that does nothing, or ignore every exception. None measures the keyboard.
+- **Nobody had written down that the height must stay.** No document names it as a rule for Android.
+- **It needs a special app.** A normal text field accepts a lower keyboard.
+
+### Regression tests now
+
+`LIMEServiceTest/symbolPagesKeepHeight` measures the keyboard with the bar on each symbol page and on the number pad. It failed on the code without the repair (709 became 484) and passed with it. It is in the list of required tests, so it runs in the LDQP gate on GitHub for each pull request that changes Android.
+
+The test uses one 注音 layout in one size. The other sizes, landscape and the closing field were tested by hand-started tests on an emulator and do not run on GitHub.
+
+### Verification done and still open
+
+Confirmed on an Android 15 emulator, together with other repairs that are not part of this change: the tables above, with pictures before and after, and all tests of `LIMEServiceTest`.
+
+Still open:
+
+- The search field of Pikmin, before and after the repair.
+- A real phone and a tablet, and the one-handed keyboard on the right.
+
+### Known limits
+
+- Between EN and 中 the height still changes if only one of the two keyboards has a number row (715 and 835 pixels). An app that closes a lower keyboard can still do so there.
+
 ## Classification
 
-Confirmed reporter-visible Android defect, pending maintainer reproduction and root-cause isolation.
+Reporter-visible Android defect. It is not reproduced in Pikmin by the maintainers.
 
 The report was received privately and was reproduced on two Android devices in Pikmin 152.0's search field: Pixel 10 with Android 17 and LIME 6.1.38, and Pixel 5 with Android 14 and LIME 5.2.4. Both LIME installations came from Google Play. A maintainer-reviewed private recording shows the first symbol page appearing briefly before the entire IME closes and the host content expands. The reporter later confirmed that tapping the input field again immediately restores LIME, but another attempt to enter symbol/number mode still fails. Every `123` attempt reproduces on both devices, and the same failure occurs with both Daxin Cangjie and Zhuyin. Pikmin's name-entry field does not reproduce it. The recording and reporter identity must remain private.
 
