@@ -311,6 +311,26 @@ public class DataSafetyTest {
         assertEquals(Collections.emptyList(), words());
     }
 
+    /** The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either. */
+    @Test
+    public void restoreOfAnOldBackupCreatesTheMissingCodeIndexes() throws Exception {
+        assertEquals(Collections.emptyList(), codeIndexes());
+
+        controller.performRestore(Uri.fromFile(zip("old.zip", "databases/lime.db", defaultDatabase())));
+
+        assertNoError();
+        assertEquals(Arrays.asList("cj5_idx_code", "ecj_idx_code", "wb_idx_code"), codeIndexes());
+    }
+
+    private List<String> codeIndexes() {
+        List<String> names = new ArrayList<>();
+        try (SQLiteDatabase db = openLive(); android.database.Cursor cursor = db.rawQuery("select name from sqlite_master"
+                + " where type = 'index' and tbl_name in ('cj5', 'ecj', 'wb') order by name", null)) {
+            while (cursor.moveToNext()) names.add(cursor.getString(0));
+        }
+        return names;
+    }
+
     /** LIME gave names with a slash at the start from 2015 to 2025, and iOS gives names without a folder. */
     @Test
     public void restoreAcceptsTheNamesOfAllVersionsOfLime() throws Exception {
