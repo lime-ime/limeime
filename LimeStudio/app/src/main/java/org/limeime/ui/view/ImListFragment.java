@@ -117,6 +117,7 @@ public class ImListFragment extends Fragment {
         adapter = new ImRowAdapter(new ArrayList<>());
         recyclerView.setAdapter(adapter);
 
+        org.limeime.ui.controller.DataTask.onFinish(getViewLifecycleOwner(), this::loadImList);
         loadImList();
 
         return rootView;

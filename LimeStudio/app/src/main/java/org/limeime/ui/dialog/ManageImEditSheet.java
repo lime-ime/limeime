@@ -50,6 +50,7 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
     private ManageImFragment hostFragment;
     private Record record;
     private int score;
+    private static final String SAVED = "row";
 
     public static ManageImEditSheet newInstance() {
         return new ManageImEditSheet();
@@ -72,13 +73,24 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageImFragment.class);
+        String[] saved = savedInstanceState == null ? null : savedInstanceState.getStringArray(SAVED);
+        if (record == null && saved != null) {
+            record = new Record();
+            record.setId(saved[0]);
+            record.setCode(saved[1]);
+            record.setCodeorig(saved[1]);
+            record.setWord(saved[2]);
+            record.setScore(Integer.parseInt(saved[3]));
+            score = record.getScore();
+        }
 
         TextInputEditText edtCode = view.findViewById(R.id.edt_code);
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);
         TextInputEditText edtScore = view.findViewById(R.id.edt_score);
 
         if (record != null) {
-            edtCode.setText(record.getCode());
+            edtCode.setText(record.getCodeorig()); // getCode() is in lower case
             edtWord.setText(record.getWord());
             ManageSheetScoreInput.setScore(edtScore, score);
         }
@@ -99,7 +111,7 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_delete_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && record != null) {
-                        hostFragment.removeRecord(record.getIdAsInt());
+                        hostFragment.removeRecord(record);
                     }
                     dismiss();
                 })
@@ -120,13 +132,20 @@ public class ManageImEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_update_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && record != null) {
-                        hostFragment.updateRecord(record.getIdAsInt(), code, score, word);
+                        hostFragment.updateRecord(record, code, score, word);
                     }
                     dismiss();
                 })
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
         });
+    }
+
+    /** The entry of the user must stay if Android makes the sheet again, for example after a turn of the phone. */
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        if (record != null) out.putStringArray(SAVED, new String[]{record.getId(), record.getCodeorig(), record.getWord(), String.valueOf(record.getScore())});
     }
 
     @Override

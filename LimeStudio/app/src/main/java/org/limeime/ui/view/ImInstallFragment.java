@@ -54,14 +54,12 @@ import org.limeime.R;
 import org.limeime.global.LIME;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
 
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -105,16 +103,9 @@ public class ImInstallFragment extends Fragment {
                             Activity act = activity;
                             SetupImController ctrl = setupImController;
                             String tbl = pendingTableName;
-                            boolean rel = pendingIsRelated;
-                            boolean restore = getRestorePref(tbl);
-                            new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
-                                    if (rel) ctrl.importZippedDbRelated(file);
-                                    else ctrl.importZippedDb(file, tbl, restore);
-                                    if (act != null) act.runOnUiThread(() -> onInstallComplete(tbl));
-                                }
-                            }).start();
+                            if (ctrl != null) ctrl.startImport(uri, () -> getFileName(uri, act),
+                                    pendingIsRelated ? LIME.DB_TABLE_RELATED : tbl, getRestorePref(tbl), false,
+                                    () -> onInstallComplete(tbl));
                         }
                     }
                 });
@@ -128,14 +119,8 @@ public class ImInstallFragment extends Fragment {
                             Activity act = activity;
                             SetupImController ctrl = setupImController;
                             String tbl = pendingTableName;
-                            boolean restore = getRestorePref(tbl);
-                            new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
-                                    ctrl.importTxtTable(file, tbl, restore,
-                                            () -> onInstallComplete(tbl));
-                                }
-                            }).start();
+                            if (ctrl != null) ctrl.startImport(uri, () -> getFileName(uri, act),
+                                    tbl, getRestorePref(tbl), true, () -> onInstallComplete(tbl));
                         }
                     }
                 });
@@ -171,6 +156,8 @@ public class ImInstallFragment extends Fragment {
         recyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         ScrollableTabHelper.applyToRecyclerView(activity, recyclerView);
 
+        // This page can open while an import runs, for example because the user turned the phone.
+        if (DataTask.isRunning()) DataTask.onFinish(getViewLifecycleOwner(), this::loadFamilyListAsync);
         // Load installed state async, then set adapter
         loadFamilyListAsync();
 
@@ -241,7 +228,12 @@ public class ImInstallFragment extends Fragment {
 
     // -------- File picker launchers --------
 
+    private boolean isBusy() {
+        return setupImController != null && setupImController.refuseIfBusy();
+    }
+
     private void launchLimedbPicker(String tableName, boolean isRelated) {
+        if (isBusy()) return;
         pendingTableName = tableName;
         pendingIsRelated = isRelated;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -251,6 +243,7 @@ public class ImInstallFragment extends Fragment {
     }
 
     private void launchTxtPicker(String tableName) {
+        if (isBusy()) return;
         pendingTableName = tableName;
         pendingIsRelated = false;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -260,26 +253,6 @@ public class ImInstallFragment extends Fragment {
     }
 
     // -------- URI → File helper --------
-
-    private File saveUriToFile(Uri uri, Activity act) {
-        if (act == null) return null;
-        try (InputStream inputStream = act.getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) return null;
-            String fileName = getFileName(uri, act);
-            File file = new File(act.getCacheDir(), fileName);
-            try (OutputStream outputStream = new FileOutputStream(file)) {
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_1KB];
-                int length;
-                while ((length = inputStream.read(buffer)) > 0) {
-                    outputStream.write(buffer, 0, length);
-                }
-            }
-            return file;
-        } catch (Exception e) {
-            Log.e(TAG, "Error saving file from URI", e);
-            return null;
-        }
-    }
 
     private String getFileName(Uri uri, Activity act) {
         if (act == null) return "tmpfile";
@@ -292,6 +265,8 @@ public class ImInstallFragment extends Fragment {
                         result = cursor.getString(nameIndex);
                     }
                 }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "The other app gives no name", e);
             }
         }
         if (result == null) {
@@ -698,14 +673,11 @@ public class ImInstallFragment extends Fragment {
     }
 
     private void showDefaultRelatedConfirmDialog(Runnable onSuccess) {
-        if (activity == null) return;
+        if (activity == null || isBusy()) return;
         new AlertDialog.Builder(activity)
                 .setMessage(R.string.setup_im_import_related_default_confirm)
                 .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
-                    if (setupImController != null) {
-                        setupImController.importDbDefaultRelated();
-                        if (onSuccess != null) onSuccess.run();
-                    }
+                    if (setupImController != null) setupImController.startDefaultRelatedImport(onSuccess);
                 })
                 .setNegativeButton(R.string.dialog_cancel, (dialog, which) -> dialog.dismiss())
                 .show();
