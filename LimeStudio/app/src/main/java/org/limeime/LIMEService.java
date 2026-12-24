@@ -426,6 +426,12 @@ public class LIMEService extends InputMethodService
         super.onCreate();
 
         SearchSrv = new SearchServer(this);
+        try {
+            // Android can end a keyboard service without the end of its input. Its picks are no part of the next input.
+            SearchSrv.postFinishInput();
+        } catch (RemoteException e) {
+            Log.e(TAG, "Error in postFinishInput", e);
+        }
         mEnglishOnly = false;
         mEnglishFlagShift = false;
 

@@ -402,6 +402,32 @@ public class LDQPHostTest {
         expectLearned();
     }
 
+    /** Android can end a keyboard service without the end of its input. The next service learns what is left. */
+    @Test(timeout = 90000)
+    public void newKeyboardServiceLearnsThePicksThatAreLeft() throws Exception {
+        startSession();
+        endInput();
+        db.execSQL("INSERT INTO related(pword,cword,score) VALUES('你','好',20)");
+        shell("input keyevent KEYCODE_HOME");
+        shell("ime disable " + IME);
+        waitFor("old keyboard service", () -> service() == null);
+        SearchServer left = new SearchServer(context);
+        for (String[] pick : new String[][]{{"su3", "你"}, {"cl3", "好"}}) {
+            Mapping mapping = new Mapping();
+            mapping.setCode(pick[0]);
+            mapping.setWord(pick[1]);
+            mapping.setExactMatchToCodeRecord();
+            left.learnRelatedPhraseAndUpdateScore(mapping);
+        }
+        SystemClock.sleep(800);
+        assertEquals("nothing is learned before the next service", 20, pairScore());
+        shell("ime enable " + IME);
+        shell("ime set " + IME);
+        openField();
+        // The keyboard is open and no input has ended.
+        expectPairLearned();
+    }
+
     /** One more pick of this pair makes it a phrase. */
     private static void pickFrequentPair() throws Exception {
         db.execSQL("INSERT INTO related(pword,cword,score) VALUES('你','好',20)");
