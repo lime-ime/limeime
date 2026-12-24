@@ -318,6 +318,11 @@ ios-unit ManageImControllerTest/testPickedLayoutIsShown
 ios-unit ManageImControllerTest/testPickedLayoutStoresThePhoneticType
 ios-host LDQPHostUITest/testHsuWithAnotherLayoutIsStillReadAsHsu
 
+# Not LD/QP: the search, the cache and the screen use the maps of the keys at the same time
+android-search LimeDBTest/searchDuringTheSetupOfTheKeyMapsReadsTheRightKeys
+android-search LimeDBTest/keyMapsAreMadeForSeveralThreads
+ios-unit LimeDBTest/testTypingDuringChangesOfTheInputMethodKeepsTheKeyMaps
+
 # Not LD/QP: a picked layout never changes how the keys of 注音 are read against the keys that it shows (Android)
 android-unit PhoneticKeyboardTypeTest/aLayoutWithSymbolsSetsItsOwnType
 android-unit PhoneticKeyboardTypeTest/aGeneralLayoutKeepsTheReadingOfTheKeys
