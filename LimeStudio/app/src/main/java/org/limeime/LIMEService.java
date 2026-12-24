@@ -204,6 +204,7 @@ public class LIMEService extends InputMethodService
     private CompletionInfo[] mCompletions;
 
     private StringBuilder mComposing = new StringBuilder();
+    private EditorInfo mLastEditor;
 
     private boolean mPredictionOn;
     private boolean mCompletionOn;
@@ -804,7 +805,8 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInput()");
         super.onStartInputView(attribute, restarting);
-        initOnStartInput(attribute);
+        if (keepsComposing(attribute, restarting)) return;
+        initOnStartInput(attribute, restarting);
 
         // Don't restore keyboard view here - only restore when user explicitly touches
         // the soft keyboard area (candidate view or InputView container)
@@ -815,6 +817,7 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInputView()");
         super.onStartInputView(attribute, restarting);
+        if (keepsComposing(attribute, restarting)) return;
         resetEmojiKeyboardState();
 
         // Ensure InputView container is visible
@@ -827,7 +830,7 @@ public class LIMEService extends InputMethodService
         // Save hasPhysicalKeyPressed state before initOnStartInput()
         boolean savedHasPhysicalKeyPressed = hasPhysicalKeyPressed;
 
-        initOnStartInput(attribute);
+        initOnStartInput(attribute, restarting);
 
         // Restore composing text if it was set by a physical key press before InputView was shown
         if (savedComposing != null && savedHasPhysicalKeyPressed) {
@@ -880,6 +883,34 @@ public class LIMEService extends InputMethodService
 
         // Issue #46: Tint nav bar to match active keyboard theme (re-apply in case theme changed)
         applyNavigationBarTheme();
+    }
+
+    /** Some fields start the input again when their text changes, and that must not take the 中文標點 away (#253). */
+    private void initOnStartInput(EditorInfo attribute, boolean restarting) {
+        boolean symbolsShown = restarting && !mEnglishOnly && hasChineseSymbolCandidatesShown;
+        initOnStartInput(attribute);
+        if (symbolsShown && !mEnglishOnly && mLIMEPref.getAutoChineseSymbol()) updateChineseSymbol();
+    }
+
+    /**
+     * Some fields start the input again after every key, and their text is still the same. The keys that are being
+     * composed then go on, else each key is a single letter without candidates (#252). A field that cleared or changed
+     * its text, or another field, starts from the beginning.
+     */
+    private boolean keepsComposing(EditorInfo attribute, boolean restarting) {
+        EditorInfo last = mLastEditor;
+        mLastEditor = attribute;
+        int length = mComposing == null ? 0 : mComposing.length();
+        if (!restarting || length == 0 || last == null || attribute == null || !mPredictionOn
+                || last.fieldId != attribute.fieldId || last.inputType != attribute.inputType
+                || !Objects.equals(last.packageName, attribute.packageName)) return false;
+        int end = attribute.initialSelEnd;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || end < length || attribute.initialSelStart != end) return false;
+        CharSequence before = ic.getTextBeforeCursor(length, 0);
+        if (before == null || !mComposing.toString().contentEquals(before)) return false;
+        // The new connection does not know which text is still being composed.
+        return ic.setComposingRegion(end - length, end);
     }
 
     /**
