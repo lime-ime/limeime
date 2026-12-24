@@ -57,6 +57,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -5508,12 +5509,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return new LinkedList<>();
     }
 
+    /** The emoji of the whole word come first, always. Those of its first character fill the rest. */
     public List<Mapping> findEmojiForCandidate(String candidate, EmojiLocale locale, int limit) {
-        return queryEmojiFts(candidate, buildEmojiCandidateQuery(candidate), limit);
+        return queryEmojiFts(candidate, buildEmojiCandidateQueries(candidate), limit);
     }
 
     public List<Mapping> searchEmoji(String queryText, EmojiLocale locale, int limit) {
-        return queryEmojiFts(queryText, buildEmojiPanelSearchQuery(queryText), limit);
+        return queryEmojiFts(queryText, Collections.singletonList(buildEmojiPanelSearchQuery(queryText)), limit);
     }
 
     public List<Mapping> loadRecentEmoji(int limit) {
@@ -5580,9 +5582,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return pages;
     }
 
-    private List<Mapping> queryEmojiFts(String sourceCode, String query, int limit) {
+    /** The results of the first query, then those of the next one, until there are enough. No emoji two times. */
+    private List<Mapping> queryEmojiFts(String sourceCode, List<String> queries, int limit) {
         List<Mapping> output = new LinkedList<>();
-        if (query.isEmpty()) {
+        if (queries.isEmpty() || queries.get(0).isEmpty()) {
             return output;
         }
         if (checkDBConnection()) {
@@ -5595,19 +5598,25 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 "LEFT JOIN " + EMOJI_TABLE_USER + " u ON u.value = d.value " +
                 "WHERE " + EMOJI_TABLE_FTS + " MATCH ? " +
                 "ORDER BY (u.last_used IS NULL), u.last_used DESC, d.sort_order ASC LIMIT ?";
-        try (Cursor cursor = db.rawQuery(sql, new String[]{query, String.valueOf(safeLimit)})) {
-            while (cursor != null && cursor.moveToNext()) {
-                String word = cursor.getString(0);
-                if (word != null && !word.isEmpty()) {
-                    Mapping mapping = new Mapping();
-                    mapping.setCode(sourceCode == null ? "" : sourceCode);
-                    mapping.setWord(word);
-                    mapping.setEmojiRecord();
-                    output.add(mapping);
-                }
+        Set<String> seen = new HashSet<>();
+        for (String query : queries) {
+            if (output.size() >= safeLimit) {
+                break;
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error querying emoji FTS", e);
+            try (Cursor cursor = db.rawQuery(sql, new String[]{query, String.valueOf(safeLimit)})) {
+                while (cursor != null && output.size() < safeLimit && cursor.moveToNext()) {
+                    String word = cursor.getString(0);
+                    if (word != null && !word.isEmpty() && seen.add(word)) {
+                        Mapping mapping = new Mapping();
+                        mapping.setCode(sourceCode == null ? "" : sourceCode);
+                        mapping.setWord(word);
+                        mapping.setEmojiRecord();
+                        output.add(mapping);
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error querying emoji FTS", e);
+            }
         }
         return output;
     }
@@ -6484,20 +6493,27 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return builder.toString();
     }
 
-    private static String buildEmojiCandidateQuery(String input) {
-        List<String> tokens = sanitizedEmojiTokens(input);
-        StringBuilder builder = new StringBuilder();
-        for (String token : tokens) {
+    /** The query for the whole word and, for a longer Chinese word, the one for its first character. */
+    private static List<String> buildEmojiCandidateQueries(String input) {
+        StringBuilder whole = new StringBuilder(), first = new StringBuilder();
+        for (String token : sanitizedEmojiTokens(input)) {
             if (isSingleAsciiAlphabeticToken(token)) {
                 continue;
             }
-            appendEmojiQueryTerm(builder, token + "*");
+            appendEmojiQueryTerm(whole, token + "*");
             String firstCjk = firstCjkCharacter(token);
             if (firstCjk != null && !firstCjk.equals(token)) {
-                appendEmojiQueryTerm(builder, firstCjk + "*");
+                appendEmojiQueryTerm(first, firstCjk + "*");
             }
         }
-        return builder.toString();
+        List<String> queries = new ArrayList<>();
+        if (whole.length() > 0) {
+            queries.add(whole.toString());
+        }
+        if (first.length() > 0) {
+            queries.add(first.toString());
+        }
+        return queries;
     }
 
     private static List<String> sanitizedEmojiTokens(String input) {
@@ -6527,8 +6543,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return buildEmojiPanelSearchQuery(input);
     }
 
-    public static String buildEmojiCandidateQueryForTest(String input) {
-        return buildEmojiCandidateQuery(input);
+    public static List<String> buildEmojiCandidateQueriesForTest(String input) {
+        return buildEmojiCandidateQueries(input);
     }
 
     private static boolean isSingleAsciiAlphabeticToken(String token) {
