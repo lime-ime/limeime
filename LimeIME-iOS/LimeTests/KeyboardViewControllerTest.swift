@@ -1620,6 +1620,30 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("currentSearchID &+= 1"))
     }
 
+    func testComposingResetInvalidatesInFlightCandidateQuery() throws {
+        let source = try String(
+            contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),
+            encoding: .utf8
+        )
+
+        // Each composing-reset helper must bump the search ID so that an in-flight
+        // stage-1/stage-2 candidate callback (which checks currentSearchID == sid)
+        // is dropped instead of repopulating the candidate bar after input ended.
+        for signature in [
+            "private func clearComposing(force: Bool) {",
+            "private func cancelComposing() {",
+            "private func finishComposing() {",
+        ] {
+            let start = try XCTUnwrap(source.range(of: signature), "missing \(signature)")
+            let rest = source[start.upperBound...]
+            let end = rest.range(of: "\n    }\n")?.lowerBound ?? rest.endIndex
+            XCTAssertTrue(
+                rest[..<end].contains("currentSearchID &+= 1"),
+                "\(signature) must invalidate the in-flight candidate query"
+            )
+        }
+    }
+
     func testNormalCandidateSelectionDoesNotUseLimeEndkeyPolicy() throws {
         let source = try String(
             contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"),

@@ -2604,6 +2604,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Clear composing state. `force=true` removes inline chars from the document.
     private func clearComposing(force: Bool) {
+        // Invalidate any in-flight candidate query so its late callbacks cannot repopulate the bar.
+        currentSearchID &+= 1
         if force {
             isSelfUpdate = true
             for _ in 0..<composingLength { textDocumentProxy.deleteBackward() }
@@ -2620,6 +2622,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Cancel composing without touching the document (cursor moved externally).
     private func cancelComposing() {
         hideLimeToast()
+        // Invalidate any in-flight candidate query so stale results are not shown after cancel.
+        currentSearchID &+= 1
         mComposing       = ""
         composingLength  = 0
         selectedCandidate = nil
@@ -2647,6 +2651,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     /// Reset composing tracking after text has been committed or cleared.
     private func finishComposing() {
+        // Invalidate any in-flight candidate query so stale results are not shown after commit/end.
+        currentSearchID &+= 1
         mComposing       = ""
         composingLength  = 0
         selectedCandidate = nil
