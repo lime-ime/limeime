@@ -1495,6 +1495,84 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    /// The same cases as learnedPairsOfEveryKindOfPick on Android. 甲乙 is a typed word, 甲乙>丙 the suggestion 丙 after 甲乙,
+    /// and =cl are typed keys. The pair of a suggestion rises at the pick, and each two words are a pair at the end of the input.
+    func testLearnedPairsOfEveryKindOfPick() throws {
+        let hotServer = try makeHotCopy()
+        let start = "甲乙丙5 乙丁5 丙戊5"
+        let cases: [(picks: String, learns: Bool, atPick: String, atEnd: String)] = [
+            ("甲乙 甲乙>丙", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙7 乙丁5 丙戊5"),
+            ("甲乙 甲乙>丁", true, "甲乙丙5 乙丁6 丙戊5", "甲乙丙5 乙丁6 丙戊5 甲乙丁1"),
+            ("甲乙 甲乙>丙 丙>戊", true, "甲乙丙6 乙丁5 丙戊6", "甲乙丙7 乙丁5 丙戊7"),
+            ("甲乙>丙", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙>丙 己", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5 丙己1"),
+            ("甲乙>丙 =cl", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 丙", true, start, "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 己", true, start, start + " 甲乙己1"),
+            ("甲乙 =cl", true, start, start),
+            // Without 啟動自建關聯字 LIME makes no pairs, but a pick still counts, as in the table of the input method.
+            ("甲乙 甲乙>丙", false, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 丙", false, start, start),
+        ]
+        for (picks, learns, atPick, atEnd) in cases {
+            let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+            search.setTableName("custom")
+            search.candidateSuggestion = learns
+            try execute("""
+                DELETE FROM related;
+                INSERT INTO related (_id, pword, cword, score) VALUES (1, '甲乙', '丙', 5), (2, '乙', '丁', 5), (3, '丙', '戊', 5);
+                """, in: hotURL)
+            func pairs() throws -> String {
+                try strings("SELECT pword || cword || score FROM related ORDER BY _id", in: hotURL).joined(separator: " ")
+            }
+            for pick in picks.components(separatedBy: " ") {
+                let parts = pick.components(separatedBy: ">")
+                if parts.count == 2 {
+                    search.learnRelatedPhraseAndUpdateScore(
+                        try XCTUnwrap(search.getRelatedByWord(parts[0]).first { $0.word == parts[1] }, picks))
+                } else {
+                    let isKeys = pick.hasPrefix("="), word = isKeys ? String(pick.dropFirst()) : pick
+                    search.learnRelatedPhraseAndUpdateScore(Mapping(
+                        id: 0, code: isKeys ? word : "zz", word: word, score: 0, baseScore: 0,
+                        recordType: isKeys ? Mapping.RecordType.composingCode : Mapping.RecordType.exactMatchToCode))
+                }
+            }
+            let name = picks + (learns ? "" : ", no new pairs")
+            let end = Date().addingTimeInterval(2)
+            while try pairs() != atPick, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
+            XCTAssertEqual(try pairs(), atPick, "at the pick: \(name)")
+            let done = expectation(description: "the learning job ended")
+            search.postFinishInput { done.fulfill() }
+            wait(for: [done], timeout: 40)
+            XCTAssertEqual(try pairs(), atEnd, "at the end: \(name)")
+        }
+        XCTAssertEqual(try strings("SELECT k1 || k2 FROM learn_outbox WHERE tbl = 'related'", in: hotURL).sorted(),
+                       ["甲乙丙", "甲乙丁", "丙戊", "丙己", "甲乙己", "乙丁"].sorted(), "the app gets other pairs")
+    }
+
+    /// The default table of LIME 6.1.38 has some pairs twice. A pair that a sync removed after the search must not come back.
+    func testPickedSuggestionRaisesOnlyTheShownPair() throws {
+        let hotServer = try makeHotCopy()
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        try execute("""
+            DELETE FROM related;
+            INSERT INTO related (_id, pword, cword, score, basescore) VALUES
+                (1, '咖', '啡', 0, 5), (2, '咖', '啡', 0, 100), (3, '咖', '哩', 0, 50);
+            """, in: hotURL)
+        let shown = search.getRelatedByWord("咖")
+        XCTAssertEqual(shown.map(\.word), ["啡", "哩"])
+        try execute("UPDATE related SET cword = '廳' WHERE _id = 3", in: hotURL)
+        for picked in shown {
+            search.learnRelatedPhraseAndUpdateScore(picked)
+            let done = expectation(description: "the learning job ended")
+            search.postFinishInput { done.fulfill() }
+            wait(for: [done], timeout: 40)
+        }
+        XCTAssertEqual(try strings("SELECT cword || basescore || '|' || score FROM related ORDER BY _id", in: hotURL),
+                       ["啡5|0", "啡100|1", "廳50|0"])
+    }
+
     /// The user has picked 甲 (a) and 乙 (b), and the keyboard has not learned the phrase yet.
     private func searchServerWithPickedWords(_ hotServer: DBServer) throws -> SearchServer {
         let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer

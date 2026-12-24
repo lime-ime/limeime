@@ -145,7 +145,7 @@ Items are grouped by priority. Check off each item when done.
 - [x] Related phrase chaining — selecting from the related phrase list re-enters Path 2 commit (candidate `!isComposingCodeRecord && mComposing.isEmpty`), triggering another `updateRelatedPhrase()` call
 - [x] Empty-result path — when `getRelatedByWord()` returns empty: clear `committedCandidate` and call `clearSuggestions()`
 - [ ] `learnRelatedWord` (`candidate_suggestion`) preference gate — RP learning in `SearchServer.learnRelatedPhraseAndUpdateScore()` must be skipped when `candidate_suggestion` is `false`; currently runs unconditionally
-- [ ] RP learning pair record-type guard — spec §9 requires `unit` to be exact/partial/related record and `unit2` to be exact/partial/related/punctuation/emoji; current `isRealCandidate` check is broader (also allows English suggestions and runtimeBuiltPhrase as valid pair members)
+- [x] RP learning pair record-type guard — spec §9 requires `unit` to be exact/partial/related record and `unit2` to be exact/partial/related/punctuation/emoji; current `isRealCandidate` check is broader (also allows English suggestions and runtimeBuiltPhrase as valid pair members)
 
 ### Runtime Phrase Suggestion (spec §6, §13)
 
