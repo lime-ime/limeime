@@ -3,11 +3,11 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/358
-- State: **confirmed defect; repaired in pull request #349 and tested on the simulator, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
 - Repair: commit `f786fff6`, in the point "iOS publishes the database only once at a time". The other points of this commit are other faults.
 - Classification: wrong error message, and old data in the keyboard for a while. No data of the user is lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
-- Platforms: iOS
+- Platforms: iOS. On Android the app and the keyboard use the same database, so there is no copy
 - Related: [#337](./%23337_ISSUE.md), a keyboard that takes over no new table because the app has an older number. That is another fault, but an older copy that comes last also has a lower number.
 - Last reconciled: 2026-12-24
 
@@ -29,7 +29,7 @@ This part is from reading the code.
 - The next copy is written when the user leaves LIME, when it starts again, or after the next change. So the state ends by itself.
 - After the error, a second import works. A downloaded table is not shown as installed before that, because LIME stops before it adds the table to the list.
 
-## Evidence
+## Reproduction and evidence
 
 **Seen without a test for it.** In the GitHub run of the keyboard tests for #341, on an iPhone simulator, the real app imported a table right after its start. The log shows for `cold.limedb`: "vnode unlinked while in use", and 0.2 seconds later the import ended with "SQLite error 10: disk I/O error". The app crashed there, but only because the import of the keyboard tests stops the app after an error. A user gets the message. In the run for #323, the copy at the start of LIME failed in the same way.
 
@@ -43,12 +43,7 @@ This part is from reading the code.
 | `testRestoreWaitsForAPublicationThatReadsTheDatabase` | the copy that was running ends with "disk I/O error" |
 | `testOlderListOfInputMethodsNeverReplacesTheNewerOne` | the list has the old name |
 
-The old code here is the state of `master` on 24 December 2026 with #339, #344, #345 and #348, not the released 6.1.38. The code that writes the copy has no lock in 6.1.38 either.
-
-## Affected platforms
-
-- iOS: yes.
-- Android: no. The app and the keyboard use the same database, so there is no copy.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. LIME 6.1.38 itself was not run. The code that writes the copy has no lock in 6.1.38 either.
 
 ## Root cause
 
@@ -56,7 +51,7 @@ The old code here is the state of `master` on 24 December 2026 with #339, #344, 
 - `compareEditorTables` opens `cold.limedb` and reads it for a longer time. `ColdPublisher.publish` replaces this file by a rename. iOS then refuses to read the replaced file, and SQLite reports "disk I/O error".
 - `ColdPublisher.publish` makes the copy first and puts it in place afterwards. Between these steps, a newer copy can already be there. `publishImJson` has the same order for the list.
 
-## Fix
+## Repair
 
 - One lock for each database (`SharedDatabase.withPublication`). Every writer of the copy and of the list takes it, and also the step of a restore that replaces the database.
 - The database is looked up only after the wait, because a restore can replace it in the meantime.
@@ -72,23 +67,21 @@ Cost: a change waits until the copy that is running is ready. The time was not m
 - The fault depends on the time. The keyboard tests met it only by chance, and it looked like a problem of the simulator.
 - A copy that failed in the background at the start of LIME gave only a line in the log, and no test looks at it.
 
-## Regression tests now
+## Regression tests
 
-The five tests of the table above. The gate for pull requests runs all tests of `DataSafetyTest`.
+The five tests of the table above. All are in `DataSafetyTest`, and the gate requires the class.
 
 ## Results
 
-iPhone simulator with iOS 18.1.
-
-| Run | Result |
-|---|---|
-| Old code with the five tests | all five fail, for the reasons in the table |
-| Repaired code, complete unit tests | 1,413 passed, 5 skipped, no failure; the five tests are among the passed ones |
+- All five tests are red on the old code, for the reasons in the table, and green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
 
 In a first run, the old code had no places for the stops. The five tests then failed only after a timeout. This run proves nothing and does not count here.
 
 ## Still open
 
+- [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] The steps by hand on an iPhone. They depend on the time, so a try without the error proves little.
 - [ ] Merge and release.
 

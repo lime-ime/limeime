@@ -42,7 +42,7 @@ If the page was opened with the old version after the restore, 標準 is stored 
 
 All tests of the settings in a backup used the type `standard`, which has the same name on both platforms. One iOS test had `eten` in a list of values and did not look at the result for the keyboard. No test restored the type of one platform on the other.
 
-## Regression tests now
+## Regression tests
 
 All are in the list of required tests.
 
@@ -53,14 +53,17 @@ All are in the list of required tests.
 | `DataSafetyTest/openPage_keepsThePhoneticTypeOfAnIphone` | Android | red: the page shows 標準 instead of 倚天41鍵 |
 | `PreferenceBackupAdapterTest/testRestoreGivesThePhoneticTypesOfAndroidTheirNamesOnIOS` | iOS | red: `eten` stays `eten` |
 
-## Verification done and still open
+## Results
 
-- [x] The old code in the app: the restore succeeds and the page shows 標準 (pictures).
-- [x] All four tests are red on the old code and green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The old code in the app: the restore succeeds and the page shows 標準 (pictures).
+- All four tests are red on the old code and green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] A backup from a real iPhone, restored on a real Android phone.
 - [ ] Merge and release.

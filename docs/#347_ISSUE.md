@@ -109,7 +109,8 @@ Before and after, nothing used yet:
 
 臺北 finds nothing in the panel, the same as 台北, because no emoji has this word. The lists of the bar are from Android.
 
-## Done later and still open
+`LDQPHostUITest` on iOS, which types in a real text field, in the state of #349 before the repair of #357: all 27 required tests pass on the iOS 18.1 simulator.
 
-- [x] `LDQPHostUITest` on iOS, which types in a real text field, in the state of #349 before the repair of #357: all 27 required tests pass on the iOS 18.1 simulator.
+## Still open
+
 - [ ] Merge and release.

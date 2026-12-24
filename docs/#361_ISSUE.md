@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/361
-- State: **confirmed defect; repaired in pull request 349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
 - Repair: commit `a02a04a2`, which also repairs the other layout faults of #359 and #360
 - Classification: keys missing in the layout files
 - Affected release: LIME 6.1.38
@@ -11,7 +11,11 @@
 - Related: design notes in `docs/HS_KB_ISSUE.md`, section 7
 - Last reconciled: 2026-12-24
 
-## Reproduction
+## Problem statement
+
+The keyboards of 華象 did not have a key for every root: `'` was missing on the iPhone, `'` and `;` on the iPad, and `\` on Android. Characters whose every code needs one of them could not be typed.
+
+## Reproduction and evidence
 
 The codes of 華象 use 46 characters: the letters, the digits and `' , - . / ; = [ \ ]`.
 
@@ -79,11 +83,18 @@ The native tests are in the gate list, and `database-integrity.yml` runs the scr
 |---|---|
 | `scripts/test_layout_roots.py` with the old key files (parent of `a02a04a2`) | fails with 40 missing keys in all: 12 of 倚天 41, 4 of 輕鬆, 24 of 華象 |
 | The same script with the repaired files | passes |
-| Complete unit tests of pull request 349, Android 15 emulator and iPhone simulator with iOS 18.1 | no failure, as the pull request states |
 
 The 24 missing keys are six for each of the four tables: `\` on Android, `'` on the iPhone, and `'` and `;` in both iPad files.
 
+- On the old code `testHSLayoutsHaveAKeyForEveryRoot` and `HsLayoutRootsTest/everyRootHasAKey` are red. Both are green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. LIME 6.1.38 itself was not run.
+
 ## Still open
 
+- [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] Type the keys on a real iPhone, iPad and Android device.
 - [ ] Merge and release.

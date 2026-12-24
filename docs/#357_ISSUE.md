@@ -54,7 +54,7 @@ All 11 text tables in `Database/` and in the test files pass the new check.
 - All other imports of a text in the tests use correct UTF-8.
 - No test had a file with some good lines and one wrong line.
 
-## Regression tests now
+## Regression tests
 
 All are in `DataSafetyTest`, and the gate requires the class. "Data" means that the old table was lost or the wrong file was accepted. "Message" means that the old table stayed and only the new message was missing.
 
@@ -69,13 +69,16 @@ All are in `DataSafetyTest`, and the gate requires the class. "Data" means that 
 | `testEncodingUTF8WithBOMIsImported` | green, a control | `encoding_utf8WithBomIsImported` | red: the first line is lost, so the table has the name 自建輸入法 |
 | `testEncodingExportOfLimeIsImported` | green, a control | `encoding_exportOfLimeIsImported` | green, a control |
 
-## Verification done and still open
+## Results
 
-- [x] The tests on the old code, with the results of the table. All 16 are green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The tests on the old code, with the results of the table. All 16 are green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] The import of such a file by hand in the app.
 - [ ] Merge and release.

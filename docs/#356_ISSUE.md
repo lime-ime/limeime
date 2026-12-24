@@ -47,7 +47,7 @@ What the tests saw on the old code:
 
 The tests of the scores pick a word and save its score in the same table. No test replaced the table between the two steps, and no test used a row number that belonged to another word afterwards.
 
-## Regression tests now
+## Regression tests
 
 All are in `DataSafetyTest`, and the gate requires the class.
 
@@ -62,13 +62,16 @@ All are in `DataSafetyTest`, and the gate requires the class.
 
 In its first run, the control was red only because the test expected a list that LIME makes at the first learned word. The test was corrected and passes on the old code.
 
-## Verification done and still open
+## Results
 
-- [x] The five other tests are red on the old code, and all six are green with the repair.
-- [x] iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
-- [x] iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
-- [x] Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
-- [x] Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+- The five other tests are red on the old code, and all six are green with the repair.
+- iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
+- iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
+- Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
+- Android 15 emulator, files of #349: all 110 tests of `DataSafetyTest` and `IntentHandlerTest` pass.
+
+## Still open
+
 - [ ] The gate of #349 on GitHub, which runs the required tests on the final files.
 - [ ] Merge and release.
 
