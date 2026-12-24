@@ -312,6 +312,77 @@ final class ManageImControllerTest: XCTestCase {
             "an im-metadata edit must publish cold.limedb so the keyboard re-mirrors im")
     }
 
+    // MARK: - The layout of 注音
+
+    /// The page of the layouts stored the code of the layout as the type, so 許氏 with "LIME 預設鍵盤" was read as 標準.
+    @MainActor
+    func testLayoutNeverChangesHowPhoneticKeysAreRead() throws {
+        let (db, layouts) = try shippedDatabase()
+        let ownTypes = ["phonetic": "standard", "phoneticet41": "et_41", "et26": "eten26_symbol", "hsu": "hsu_symbol"]
+        XCTAssertTrue(Set(layouts.map(\.code)).isSuperset(of: ownTypes.keys))
+        XCTAssertGreaterThan(layouts.count, 15)
+
+        // The last ones are names that LIME until 6.1.38 stored for the same types.
+        for type in ["standard", "et_41", "eten26", "eten26_symbol", "hsu", "hsu_symbol", "phonetic", "phoneticet41", "et26"] {
+            for layout in layouts {
+                let after = LimeIME.ManageImController.phoneticType(type, withLayout: layout.code)
+                XCTAssertEqual(reading(of: after, in: db), reading(of: ownTypes[layout.code] ?? type, in: db),
+                               "\(type) with \(layout.code): \(after)")
+            }
+        }
+        // The four ways of reading must differ, or the comparison above says nothing.
+        XCTAssertEqual(Set(["standard", "et_41", "eten26", "hsu"].map { reading(of: $0, in: db) }).count, 4)
+    }
+
+    /// The keyboard shows the layout that the user picked. Only 倚天 41 鍵 always shows its own.
+    @MainActor
+    func testPickedLayoutIsShown() throws {
+        let (_, layouts) = try shippedDatabase()
+        for type in ["standard", "eten26", "eten26_symbol", "hsu", "hsu_symbol"] {
+            for layout in layouts {
+                let after = LimeIME.ManageImController.phoneticType(type, withLayout: layout.code)
+                XCTAssertEqual(KeyboardViewController.phoneticVisibleLayoutId(for: after, persistedLayoutId: layout.imkb),
+                               layout.imkb, "\(type) with \(layout.code): \(after)")
+            }
+        }
+    }
+
+    /// The type is stored together with the layout, and only for 注音.
+    @MainActor
+    func testPickedLayoutStoresThePhoneticType() async throws {
+        let (db, layouts) = try shippedDatabase()
+        for (table, before, code, expected) in [("phonetic", "hsu", "lime", "hsu"), ("phonetic", "hsu_symbol", "limenum", "hsu"),
+                                                ("phonetic", "standard", "phoneticet41", "et_41"), ("cj", "hsu_symbol", "lime", "hsu_symbol")] {
+            let name = "test.layout.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            defaults.set(before, forKey: "phonetic_keyboard_type")
+            let controller = LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db),
+                                                        prefs: LimeIME.LIMEPreferenceManager(defaults: defaults))
+            await controller.setKeyboard(forIM: table, keyboard: try XCTUnwrap(layouts.first { $0.code == code }))
+            XCTAssertEqual(db.getImConfigList(table, "keyboard").first?.keyboard, code, table)
+            XCTAssertEqual(defaults.string(forKey: "phonetic_keyboard_type"), expected, "\(table), \(before) with \(code)")
+        }
+    }
+
+    private func shippedDatabase() throws -> (LimeIME.LimeDB, [LimeIME.KeyboardConfig]) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        tempDirs.append(dir)
+        let url = dir.appendingPathComponent("lime.db")
+        try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db")), to: url)
+        let db = try LimeIME.LimeDB(path: url.path)
+        return (db, try XCTUnwrap(db.getKeyboardConfigList()).filter { !$0.isDisabled })
+    }
+
+    /// The keys that the keyboard takes for 注音, and what it searches for some inputs.
+    @MainActor
+    private func reading(of storedType: String, in db: LimeIME.LimeDB) -> [String] {
+        db.setTableName("phonetic")
+        db.phoneticKeyboardType = KeyboardViewController.phoneticPreferenceType(storedType)
+        return [db.imKeysForTable("phonetic")] + ["nefhwf", "nejhzj", "ne3hz3", "su3cl3"].map { db.preProcessingRemappingCode($0) }
+    }
+
     // MARK: - updateRecord
 
     func testUpdateRecordAfterAdd() async throws {

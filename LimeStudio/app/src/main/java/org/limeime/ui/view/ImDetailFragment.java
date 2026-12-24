@@ -33,6 +33,7 @@ import org.limeime.R;
 import org.limeime.data.ImConfig;
 import org.limeime.data.Keyboard;
 import org.limeime.global.LIME;
+import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 
@@ -61,6 +62,7 @@ public class ImDetailFragment extends Fragment {
     private TextView txtImVersion;
     private TextView txtImEndkey;
     private TextView tvKeyboardValue;
+    private Spinner spinnerPhonetic;
     private TextView tvHeading;
 
     public static ImDetailFragment newInstance(ImConfig im) {
@@ -271,26 +273,20 @@ public class ImDetailFragment extends Fragment {
         if ("phonetic".equals(tableCode)) {
             rootView.findViewById(R.id.section_phonetic).setVisibility(View.VISIBLE);
             // TODO §7 backport — spinner wiring for phonetic_keyboard_type
-            Spinner spinnerPhonetic = rootView.findViewById(R.id.spinnerPhoneticType);
+            spinnerPhonetic = rootView.findViewById(R.id.spinnerPhoneticType);
             String[] phoneticLabels = getResources().getStringArray(R.array.phonetic_keyboard_type);
             String[] phoneticValues = getResources().getStringArray(R.array.phonetic_keyboard_type_values);
             ArrayAdapter<String> phoneticAdapter = new ArrayAdapter<>(requireContext(),
                     android.R.layout.simple_spinner_item, phoneticLabels);
             phoneticAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
             spinnerPhonetic.setAdapter(phoneticAdapter);
-            String savedPhonetic = sp.getString("phonetic_keyboard_type", "standard");
-            for (int i = 0; i < phoneticValues.length; i++) {
-                if (phoneticValues[i].equals(savedPhonetic)) {
-                    spinnerPhonetic.setSelection(i);
-                    break;
-                }
-            }
+            showStoredPhoneticType();
             final String[] phoneticValuesFinal = phoneticValues;
             spinnerPhonetic.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
                 public void onItemSelected(AdapterView<?> parent, View v, int pos, long id) {
                     String newType = phoneticValuesFinal[pos];
-                    String oldType = sp.getString("phonetic_keyboard_type", "standard");
+                    String oldType = LIMEPreferenceManager.phoneticKeyboardType(sp.getString("phonetic_keyboard_type", "standard"));
                     sp.edit().putString("phonetic_keyboard_type", newType).apply();
                     if (!newType.equals(oldType)) {
                         applyPhoneticKeyboardType(newType);
@@ -360,6 +356,17 @@ public class ImDetailFragment extends Fragment {
         loadCurrentKeyboard();
 
         return rootView;
+    }
+
+    /** The list of the layouts can change the stored type too. */
+    private void showStoredPhoneticType() {
+        if (spinnerPhonetic == null || !isAdded()) return;
+        String stored = LIMEPreferenceManager.phoneticKeyboardType(PreferenceManager.getDefaultSharedPreferences(requireContext())
+                .getString("phonetic_keyboard_type", "standard"));
+        String[] values = getResources().getStringArray(R.array.phonetic_keyboard_type_values);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(stored)) spinnerPhonetic.setSelection(i);
+        }
     }
 
     /**
@@ -614,7 +621,10 @@ public class ImDetailFragment extends Fragment {
                             if (tvKeyboardValue != null) {
                                 tvKeyboardValue.setText(selected.getDesc());
                             }
-                            new Thread(() -> ctrl.setIMKeyboard(tbl, selected)).start();
+                            new Thread(() -> {
+                                ctrl.setIMKeyboard(tbl, selected);
+                                act.runOnUiThread(this::showStoredPhoneticType);
+                            }).start();
                             dialog.dismiss();
                         })
                         .setNegativeButton(android.R.string.cancel, null)
@@ -689,6 +699,7 @@ public class ImDetailFragment extends Fragment {
         tvImRecords = null;
         txtImVersion = null;
         tvKeyboardValue = null;
+        spinnerPhonetic = null;
         tvHeading = null;
     }
 }

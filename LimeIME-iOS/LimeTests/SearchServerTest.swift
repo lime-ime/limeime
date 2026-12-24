@@ -3206,16 +3206,20 @@ final class SearchServerTest: XCTestCase {
     }
 
     /// Review 6: a pick of an old candidate must not lower the score that is saved now.
-    func testLDPickNeverLowersSavedScore() {
-        for (saved, candidate, expected) in [(30, 2, 31), (2, 2, 3), (0, 5, 6)] {
-            let spy = SpyLimeDB()
-            spy.savedScore = saved
-            let ss = makeSearchServerWithSpy(spy, tableName: "phonetic")
+    func testLDPickNeverLowersSavedScore() throws {
+        let db = try LimeDB(path: tempURL.path)
+        for (saved, candidate, expected) in [(30, 2, 31), (2, 2, 3), (1, 5, 2)] {
+            let word = "字\(saved)"
+            db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "su3", word, saved)
+            var picked = try XCTUnwrap(db.getMappingByWord(word, table: LIME.DB_TABLE_CUSTOM)?.first)
+            picked.score = candidate
+            let ss = SearchServer(db: db)
+            ss.setTableName(LIME.DB_TABLE_CUSTOM)
+            ss.learnRelatedPhraseAndUpdateScore(picked)
             let written = expectation(description: "score")
-            spy.onUpdateScore = { written.fulfill() }
-            ss.learnRelatedPhraseAndUpdateScore(Mapping(id: 7, code: "su3", word: "你", score: candidate, baseScore: 1))
+            ss.postFinishInput { written.fulfill() }
             wait(for: [written], timeout: 5)
-            XCTAssertEqual(spy.updatedScores, [expected])
+            XCTAssertEqual(db.getMappingByWord(word, table: LIME.DB_TABLE_CUSTOM)?.map(\.score), [expected])
         }
     }
 
@@ -3323,8 +3327,11 @@ final class SpyLimeDB: LimeDBProtocol {
     var phoneticKeyboardType: String = "phonetic"
 
     // MARK: Stub responses
-    /// Keyed by the raw code string passed to getMappingByCode.
-    var getMappingByCodeResponses: [String: [Mapping]] = [:]
+    /// Keyed by the raw code string passed to getMappingByCode. A background search can read it while a test writes it.
+    var getMappingByCodeResponses: [String: [Mapping]] {
+        get { spyLock.withLock { responses } }
+        set { spyLock.withLock { responses = newValue } }
+    }
     /// Return value for getCodeListStringByWord.
     var codeListResponse: String? = nil
     /// When true, getMappingByCode returns nil (simulates DB error).
@@ -3333,6 +3340,7 @@ final class SpyLimeDB: LimeDBProtocol {
 
     // MARK: Spy state (protected by spyLock)
     private let spyLock = NSLock()
+    private var responses: [String: [Mapping]] = [:]
     private(set) var getMappingByCodeCallArgs: [String] = []
     private(set) var updateScoreCalled: Bool = false
     private(set) var updateScoreCallCount: Int = 0
@@ -3375,7 +3383,7 @@ final class SpyLimeDB: LimeDBProtocol {
         let key = code ?? ""
         spyLock.lock()
         getMappingByCodeCallArgs.append(key)
-        let r = getMappingByCodeResponses[key]
+        let r = responses[key]
         spyLock.unlock()
         onGetMappingByCode?()
         return r
@@ -3396,17 +3404,14 @@ final class SpyLimeDB: LimeDBProtocol {
     }
 
     // MARK: LimeDBProtocol — score / learning
-    var savedScore: Int? = nil
-    private(set) var updatedScores: [Int] = []
-    func score(id: Int64, tableName: String) throws -> Int? { savedScore }
-    func updateScore(id: Int64, score: Int, tableName: String) throws {
+    func updateScore(_ candidate: Mapping, tableName: String) throws {
         spyLock.lock()
-        updatedScores.append(score)
         updateScoreCalled = true
         updateScoreCallCount += 1
         spyLock.unlock()
         onUpdateScore?()
     }
+    func waitForOtherWriter() -> Bool { true }
     func addOrUpdateRelatedPhraseRecord(_ pword: String, _ cword: String?) -> Int {
         spyLock.lock()
         addOrUpdateRelatedPhraseRecordCalled = true

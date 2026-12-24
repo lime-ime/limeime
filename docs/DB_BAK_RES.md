@@ -86,6 +86,18 @@ On iOS the keyboard has the current data, so it makes the backup. It first appli
 example a restore. If it cannot, the user sees an error and there is no backup file. The list of input methods in the
 backup is the one of the app.
 
+### Writing the Backup on Android
+
+The user can choose an existing file. `openOutputStream(uri)` does not cut it since Android 10, so the end of a longer old
+file would stay behind the new ZIP and damage it. `LIMEUtilities.writeDocument` writes every backup and export:
+
+- It opens the document with `wt`. If the app that stores the file refuses that, it opens it with `w`.
+- Before the first byte is written, it checks that the document is empty, and cuts it if not. If that is not possible or not
+  known, nothing is written, the old file stays and the user sees an error.
+- If the writing fails half way, the incomplete document is deleted. Success is shown only after the document is closed.
+
+iOS makes the ZIP as a new temporary file and gives it to the system, so it never writes over an old one.
+
 ## Restore Compatibility
 
 Restore should be more tolerant than export.
@@ -97,11 +109,19 @@ databases/lime.db
 lime.db
 ```
 
-The same two forms are accepted for `lime.db-journal`. `shared_prefs.bak` and `preferences/lime_prefs.json` have only
-this one name. LIME for Android wrote all names with a slash at the start from 2015 to 2025 (`/databases/lime.db`), so
-one slash at the start is ignored.
+Folders may come before all these names, for example `LimeBackup/databases/lime.db`: a computer or a browser unpacks the
+backup by itself, and the user packs the folder again. So both apps compare only the end of the name:
 
-An archive without an accepted `lime.db` is refused.
+- `lime.db`: the last part of the name.
+- `lime.db-journal`: only the one in the same folder as this `lime.db`.
+- `shared_prefs.bak`: the last part, and `preferences/lime_prefs.json`: the last two parts.
+
+LIME for Android wrote all names with a slash at the start from 2015 to 2025 (`/databases/lime.db`), so one slash at the
+start is ignored. A `\` counts as `/`, because some Windows programs write it. The files that a Mac adds
+(`__MACOSX/.../._lime.db`) have another last part, so they are not used.
+
+An archive without `lime.db` is refused. An archive with two or more is refused too, with a message of its own: LIME does
+not guess which one the user wants.
 
 ## A Restore Never Loses The Present Data
 

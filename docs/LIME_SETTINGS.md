@@ -788,7 +788,10 @@ NavigationStack (continued)
 ```
 
 - Selection is persisted via `db.setIMKeyboard(table:description:code:)`.
-- For the **注音** IM specifically, changing the layout here must also update the `phonetic_keyboard_type` preference so the keyboard extension picks up the correct layout.
+- For **注音**, `phonetic_keyboard_type` says how LIME reads the keys. A layout must never change that, except the four
+  layouts that stand for a type: `phonetic` (標準), `phoneticet41` (倚天 41 鍵), `et26` (倚天 26 鍵, 符號) and `hsu` (許氏, 符號).
+  With any other layout the type stays. Only 倚天 26 鍵 (符號) and 許氏 (符號) become their type (英文), because the types (符號)
+  always show their own layout. 倚天 41 鍵 also always shows its own layout. See `ManageImController.phoneticType`.
 
 #### 5.2.2 注音鍵盤類型 (Phonetic Keyboard Type)
 
@@ -809,19 +812,18 @@ Shown only when `im.tableNick == "phonetic"`. A single `Picker` bound to the `ph
 | `hsu` | 許氏 (英文) |
 | `hsu_symbol` | 許氏 (符號) |
 
-**Live update**: when this picker value changes, call `DBServer.setImConfigKeyboard("phonetic", kb)` to update the `im` table immediately (mirrors Android's `onSharedPreferenceChanged` in `LIMEPreference`). Use SwiftUI's `.onChange(of: phoneticKeyboardType)`:
-
-```swift
-.onChange(of: phoneticKeyboardType) { newType in
-    updatePhoneticKeyboard(type: newType)   // writes im table
-}
-```
+**Live update**: when the user picks a type here, call `DBServer.setImConfigKeyboard("phonetic", kb)` to update the `im`
+table immediately (mirrors Android's `onSharedPreferenceChanged` in `LIMEPreference`). Do this in the setter of the
+picker, not in `.onChange(of: phoneticKeyboardType)`: the page of the layouts can change the stored type too, and then
+the layout that the user has just picked would be replaced.
 
 The keyboard extension re-reads both the pref and the DB row at the top of `initOnStartInput()` via `refreshPhoneticKeyboardPrefs()`, so the visible layout and the DB-level remap update on the next keyboard show — no extension restart required.
 
 ### 5.3 IM Install Screen — Download & Import
 
 Entry point reachable from the "下載 / 匯入輸入法" NavigationLink in §5.1. Each IM is a top-level `DisclosureGroup`; cloud download options appear only for built-in IMs.
+
+After an install, a download or an import of a 注音 table, the layout fits the stored `phonetic_keyboard_type` (the routing of §5.2.2; 標準 for a new user). Every released table names the layout of 標準, so this name does not count. A table that names another layout keeps it. If that layout shows the symbols of 倚天 or 許氏, the type follows it. Android has the same rule.
 
 > **No manual refresh action.** The install screen has **no refresh button** in the
 > top bar (the former upper-right ↻ was removed on both platforms). Installed state is

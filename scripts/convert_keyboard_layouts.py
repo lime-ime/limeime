@@ -29,6 +29,7 @@
 import os
 import sys
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -171,7 +172,7 @@ def parse_label(raw_label):
         result = []
         i = 0
         while i < len(s):
-            if s[i] == '\\' and i + 1 < len(s) and s[i+1] in ('@', '#', '?', '\\'):
+            if s[i] == '\\' and i + 1 < len(s) and s[i+1] in ('@', '#', '?', "'", '\\'):
                 result.append(s[i+1])
                 i += 2
             else:
@@ -225,8 +226,6 @@ def convert_key(key_elem, default_width_pct=10.0, sublabel_map=None, infer_code_
             sub = "／"
         elif code == 62:
             sub = "＼"
-    if layout_id in {"lime_hs", "lime_hs_shift"} and raw_label == "\\'":
-        code, label = 92, "\\"
     if not codes and infer_code_from_label and len(label) == 1 and not label.startswith("@"):
         code = ord(label)
 
@@ -253,7 +252,8 @@ def convert_key(key_elem, default_width_pct=10.0, sublabel_map=None, infer_code_
     if raw_popup_chars in ALTERNATES_STRINGS:
         popup_chars = ALTERNATES_STRINGS[raw_popup_chars]
     else:
-        popup_chars = raw_popup_chars
+        # As AAPT reads it: \\n divides the codes from the labels, and a backslash hides the next sign.
+        popup_chars = re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n" else m.group(1), raw_popup_chars)
 
     # If popupKeyboard is @xml/popup_template, it is only meaningful when
     # popupCharacters is non-empty. Clear both when chars are empty.

@@ -88,11 +88,7 @@ public class IntegrationTestUIDBServer {
                 tableName + "_cloud_" + System.currentTimeMillis() + ".limedb");
         try {
             // Directly download the cloud zipped DB
-            java.net.URL u = new java.net.URL(url);
-            java.net.URLConnection conn = u.openConnection();
-            conn.setConnectTimeout(30000);
-            conn.setReadTimeout(30000);
-            try (java.io.InputStream in = conn.getInputStream();
+            try (java.io.InputStream in = CloudTables.open(url);
                  java.io.FileOutputStream out = new java.io.FileOutputStream(tmpFile)) {
                 byte[] buf = new byte[8192];
                 int n;

@@ -95,6 +95,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         shared.synchronize()
 #if DEBUG
         if let zip = args.string(forKey: "LimeUITestImportPhonetic") {
+            // The table stays for tests with other types, so it gets the layout of 標準.
+            let type = shared.string(forKey: "phonetic_keyboard_type")
+            shared.set("standard", forKey: "phonetic_keyboard_type")
+            defer { shared.set(type, forKey: "phonetic_keyboard_type") }
             do {
                 try DBServer.shared.importFromZip(at: URL(fileURLWithPath: zip), tableName: "phonetic")
                 try DBServer.shared.registerIM(imName: "phonetic", tableName: "phonetic",

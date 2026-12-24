@@ -182,6 +182,7 @@ public class LimeHanConverter extends SQLiteOpenHelper {
 				}
             } catch (Exception e) {
 				Log.e(TAG, "Error in Han conversion", e);
+				output = new StringBuilder(input);	// never lose a part of the text
 			} finally {
 				// Ensure cursor is closed even if exception occurs
 				if (cursor != null) {

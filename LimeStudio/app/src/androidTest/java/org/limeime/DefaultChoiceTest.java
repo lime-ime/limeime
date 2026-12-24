@@ -203,7 +203,7 @@ public class DefaultChoiceTest {
             {"cj", "onfvnd", "你好", null},
             {"cj", "ONFVND", "你好", null},
             {"cj", "amyoo", "是人", "是|o"},
-            {"cj", "irevfno", "台灣人", null}, // Its average is exactly 200, and the related table does not know it.
+            {"cj", "irevfno", "台灣人", null}, // Its average is exactly 200.
             {"scj", "vdo", "好人", null},
             {"scj", "jjnohegi", "輸入法", null},
             {"array", "lokjc", "我你", "我|kjc"},
@@ -213,7 +213,7 @@ public class DefaultChoiceTest {
             {"ez", "vbo", "好人", "好|o"},
             {"ez", "9d..7/", "陳承宏", null}, // Also exactly 200.
             {"phonetic", "su3cl3", "你好", "你|cl3"},
-            {"phonetic", "w96j0bp6", "臺灣人", "台|j0bp6"},
+            {"phonetic", "w96j0bp6", "台灣人", "台|j0bp6"},
             {"phonetic", "56j4", null, "直|j4"},
             {"phonetic:eten", "ne3hz3", "你好", "你|hz3"},
     };
@@ -226,6 +226,20 @@ public class DefaultChoiceTest {
     @Test(timeout = 120000)
     public void endKeyWritesWhatSpaceWrites() throws Exception {
         check(true, CHINESE);
+    }
+
+    /** The related table has 台灣 136838 and 臺灣 24053 times, so 台灣人 comes first. With 臺 the user still gets 臺灣人. */
+    @Test(timeout = 60000)
+    public void taiwanCanBeWrittenWithTheOtherCharacter() throws Exception {
+        String input = "w96j0bp6";
+        for (String word : new String[]{"臺", "灣", "人"}) {
+            Mapping found = null;
+            List<Mapping> list = type("phonetic", input, true);
+            for (Mapping row : list.subList(0, Math.min(4, list.size()))) if (word.equals(row.getWord())) found = row;
+            assertNotNull(word + " for " + input, found);
+            input = input.substring(server.getRealCodeLength(found, input));
+        }
+        assertEquals("", input);
     }
 
     /** With 智慧組詞 off, a comma or a full stop does not change the guess for two characters. */
