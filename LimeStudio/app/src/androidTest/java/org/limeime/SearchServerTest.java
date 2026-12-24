@@ -73,7 +73,7 @@ public class SearchServerTest {
     }
 
     @Before
-    public void setUp() {
+    public void setUp() throws Exception {
         appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         setStatic("dbadapter", new LimeDB(appContext));
         searchServer = new SearchServer(appContext);
@@ -82,6 +82,13 @@ public class SearchServerTest {
             searchServer.setTableName(LIME.DB_TABLE_PHONETIC, true, true);
         } catch (Exception ignore) {
             // If table setup fails, tests using cache-only paths still run.
+        }
+        // setTableName starts a search in the background. If an earlier test asked for a reset of the caches, this search
+        // carries it out and replaces the lists that a test already holds.
+        Thread prefetch = getStatic("prefetchThread", Thread.class);
+        if (prefetch != null) {
+            prefetch.join(10000);
+            assertFalse("the search of setUp has not ended", prefetch.isAlive());
         }
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(appContext);
         prefs.edit().putString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC).apply();

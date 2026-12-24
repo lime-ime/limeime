@@ -83,6 +83,16 @@ jobs:
             sleep "$wait"
           done
           exit 1
+      # The tables of the tested commit. Otherwise the tests download those of master, and that can fail.
+      - name: Give the test app the tables that its tests import
+        working-directory: source
+        run: |
+          set -euo pipefail
+          mkdir -p LimeStudio/app/src/androidTest/assets
+          # An old commit can miss one of them. Its tests know only the download.
+          for table in phonetic.limedb dayi.zip pinyin.zip; do
+            if [ -f "Database/$table" ]; then cp "Database/$table" LimeStudio/app/src/androidTest/assets/; else echo "no $table"; fi
+          done
       - name: Build the app and the test app
         run: |
           set -euo pipefail

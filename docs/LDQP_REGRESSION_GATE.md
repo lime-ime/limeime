@@ -48,6 +48,7 @@ if a pull request changes the workflow or `scripts/android_full_tests.*`.
   minutes. With 6 it takes about seven and a half, and the gates need machines too.
 - The totals are a table on the page of the run. The logs of the tests and of the emulators are files at the end of that page.
 - The app is built one time, and every emulator gets the same two files.
+- Some tests import the published tables 注音, 大易 and 拼音. They get them from `Database/` of the tested commit, not from the network.
 - The list of tests comes from the source, so a new class needs no line anywhere. The run fails if a test failed, if a test has no
   result, if a test ran two times, if a run ended early or if an emulator is missing. No test is repeated.
 - `scripts/android_full_tests.txt` has the tests that are known not to run, each with its reason, and the least number of tests. A known

@@ -115,8 +115,10 @@ def runs(part, classes, settings):
 
 
 def instrument(adb, names, log):
-    """Each line of the log gets the second in which it came. The runner itself reports no times."""
-    command = [str(adb), "shell", "am", "instrument", "-w", "-r", "-e", "class", "'" + ",".join(names) + "'", RUNNER]
+    """Each line of the log gets the second in which it came. The runner itself reports no times.
+    localTables: the workflow puts the tables of the tested commit into the test app, so that no test needs a download."""
+    command = [str(adb), "shell", "am", "instrument", "-w", "-r", "-e", "localTables", "true",
+               "-e", "class", "'" + ",".join(names) + "'", RUNNER]
     start = time.monotonic()
     with log.open("w", encoding="utf-8") as file, \
             subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as process:
