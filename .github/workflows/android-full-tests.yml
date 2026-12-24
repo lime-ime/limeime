@@ -53,9 +53,10 @@ jobs:
       - name: Test the script and divide the tests
         id: plan
         env:
-          COUNT: ${{ inputs.jobs || '6' }}
+          COUNT: ${{ inputs.jobs || '4' }}
         run: |
           set -euo pipefail
+          python3 tools/scripts/test_android_full_tests.py
           python3 tools/scripts/android_full_tests.py plan --root source --jobs "$COUNT"
           commit=$(git -C source rev-parse HEAD)
           git -C source log -1 --format='Tested commit: %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
