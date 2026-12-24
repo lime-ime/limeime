@@ -508,6 +508,13 @@ final class TableSyncEngine {
             }
         }
 
+        // For the new tables, and for a keyboard that has its tables from an older version. This runs only after a change
+        // in the app, when the keyboard writes anyway. Each index has its own transaction after the rows are saved: a
+        // search works without it, so a full storage or another error does not fail the synchronization.
+        for table in Set(tables).union(LimeDB.tablesShippedWithoutIndex) where Self.isSafeTableName(table) {
+            try? connection.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
+        }
+
         // §1.5: `im` is NOT synced into hot. It is app-published as `im.json` and read by the
         // keyboard directly (no mirror, no cold-DB open). A metadata-only edit changes no
         // per-table `rev`, so `tables` is empty and this loop no-ops — but the caller still

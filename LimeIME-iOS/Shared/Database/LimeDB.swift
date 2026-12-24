@@ -747,6 +747,7 @@ final class LimeDB {
                                             preserveLearning: preserveLearning,
                                             db: db)
             }
+            createCodeIndexes([table])
         case let .delete(table, preserveLearning, _):
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
@@ -1250,7 +1251,8 @@ final class LimeDB {
 
     // MARK: - Mapping Queries (spec §13 getMappingByCode)
 
-    /// Full port of Android getMappingByCode(). Returns nil on DB error.
+    /// Full port of Android getMappingByCode(). Returns nil on DB error, also when only an extra query fails: the
+    /// caller keeps every other list in its cache.
     func getMappingByCode(_ code: String?, softKeyboard: Bool, getAllRecords: Bool) -> [Mapping]? {
         // Jeremy '12,5,1 !checkDBConnection() when db is restoring or replaced.
         guard !checkDBConnection() else { return nil }
@@ -1278,7 +1280,8 @@ final class LimeDB {
         let extraExactClause  = extra?.1 ?? ""
 
         if table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) {
-            queryCode = withoutPickingSpace(lastTones(queryCode), table: table, needsPhrase: true)
+            guard let kept = try? withoutPickingSpace(typedTones(queryCode), table: table, needsPhrase: true) else { return nil }
+            queryCode = kept
         }
         // Step 3: Phonetic-specific tone handling (mirrors Java lines 1828–1842)
         // Jeremy '15,6,6 always search no tone code for phonetic
@@ -1430,8 +1433,8 @@ final class LimeDB {
         }
 
         guard !front.isEmpty, sLimit > 0 else { return result }
-        return withFrontCharacters(result, typed: typed, front: front, codeLength: codeLen, input: codeOrig,
-                                   table: table, getAllRecords: getAllRecords)
+        return try? withFrontCharacters(result, typed: typed, front: front, codeLength: codeLen, input: codeOrig,
+                                        table: table, getAllRecords: getAllRecords)
     }
 
     private static let tones: Set<Character> = ["3", "4", "6", "7", " "]
@@ -1451,7 +1454,10 @@ final class LimeDB {
     ///
     /// The search, the runtime phrase and the pick all ask here. It looks into the table only after two tones in
     /// a row. For standard keys. In 許氏 and 倚天 26 the key after a tone is a consonant, so nothing changes there.
-    func lastTones(_ code: String) -> String {
+    func lastTones(_ code: String) -> String { (try? typedTones(code)) ?? code }
+
+    /// `lastTones` for a search, which must not go on if the table could not be read.
+    private func typedTones(_ code: String) throws -> String {
         let table = currentTableName
         guard code.range(of: "[^3467 ][3467 ]+[3467]", options: .regularExpression) != nil, table == "phonetic",
               !LimeDB.isDualCodeKeyboard(phoneticKeyboardType), !checkDBConnection() else { return code }
@@ -1463,7 +1469,7 @@ final class LimeDB {
             rest = rest.dropFirst(syllable.count)
             if let last = tones.last, syllable.count > 1, LimeDB.tones.contains(syllable.last!) {
                 let toned = String(syllable.dropLast()) + String(last)
-                let known = !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
+                let known = try !lookUp("where code = ? and length(word) = 1 limit 1", [toned], table: table, input: code).isEmpty
                 syllable = known ? Substring(toned) : syllable + tones
                 rest = rest.dropFirst(tones.count)
             }
@@ -1479,11 +1485,11 @@ final class LimeDB {
         let table = currentTableName
         guard table == "phonetic", !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) else { return typed }
         let standard = preProcessingRemappingCode(typed).lowercased()
-        guard standard.count == typed.count else { return typed }
-        var said = lastTones(standard)
+        guard standard.count == typed.count, var said = try? typedTones(standard) else { return typed }
         if said.contains(" ") {
-            guard !checkDBConnection() else { return typed }
-            said = withoutPickingSpace(said, table: table, needsPhrase: false)
+            guard !checkDBConnection(),
+                  let kept = try? withoutPickingSpace(said, table: table, needsPhrase: false) else { return typed }
+            said = kept
         }
         guard said.count < typed.count else { return typed }
         var kept = Substring(said), keys = ""
@@ -1498,7 +1504,7 @@ final class LimeDB {
     /// other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
     /// space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
     /// A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
-    private func withoutPickingSpace(_ code: String, table: String, needsPhrase: Bool) -> String {
+    private func withoutPickingSpace(_ code: String, table: String, needsPhrase: Bool) throws -> String {
         guard code.contains(" ") else { return code }
         var kept = "", tonesTyped = true, rest = Substring(code)
         while let key = rest.first {
@@ -1520,8 +1526,8 @@ final class LimeDB {
             var firstTone = joined.count > keys.count
             if !firstTone, tonesTyped {
                 if kept.isEmpty || !needsPhrase {
-                    firstTone = !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
-                } else if let toned = tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
+                    firstTone = try !lookUp("where code = ? and length(word) = 1 limit 1", [keys], table: table, input: code).isEmpty
+                } else if let toned = try tonedPhrases(kept + syllable, order: "_id", limit: 1, table: table, input: code),
                           let phrase = toned.phrases.first {
                     // At the end, only a phrase of this length can use the tone.
                     firstTone = !next.isEmpty || phrase.word.count == toned.syllables
@@ -1542,14 +1548,14 @@ final class LimeDB {
     /// the whole input, then the front characters, then the others. If more than three rows would still stand before
     /// the first front character, five of them follow the third row.
     private func withFrontCharacters(_ rows: [Mapping], typed: String, front: String, codeLength: Int, input: String,
-                                     table: String, getAllRecords: Bool) -> [Mapping] {
+                                     table: String, getAllRecords: Bool) throws -> [Mapping] {
         let limit = LimeDB.INITIAL_RESULT_LIMIT
         let order = sortSuggestions ? "score desc, basescore desc, _id" : "_id"
         let column = LimeDB.tones.contains(front.last!) ? "code" : "code3r"
-        var fronts = lookUp("where \(column) = ? and length(word) = 1 order by \(order)",
+        var fronts = try lookUp("where \(column) = ? and length(word) = 1 order by \(order)",
                             [front.trimmingCharacters(in: .whitespaces)], table: table, input: input)
-        let toned = tonedPhrases(typed, order: order, limit: getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : limit,
-                                 table: table, input: input)
+        let toned = try tonedPhrases(typed, order: order, limit: getAllRecords ? LimeDB.FINAL_RESULT_LIMIT : limit,
+                                     table: table, input: input)
         if fronts.isEmpty, toned == nil { return rows }
         var known = Set(fronts.map(\.word))
         var more: Mapping?
@@ -1608,7 +1614,7 @@ final class LimeDB {
     /// the first syllable is often only a way to speak, so it fits every tone. A phrase must have the characters of all
     /// complete syllables that it covers: 56j4w first finds phrases of three characters, then 植物.
     private func tonedPhrases(_ typed: String, order: String, limit: Int, table: String,
-                              input: String) -> (phrases: [Mapping], syllables: Int)? {
+                              input: String) throws -> (phrases: [Mapping], syllables: Int)? {
         var conditions = "", readings: [String] = [], codes: [String] = [], all = "", rest = Substring(typed)
         while !rest.isEmpty {
             let syllable = LimeDB.firstSyllable(String(rest))
@@ -1634,7 +1640,7 @@ final class LimeDB {
             codeClause += " or (code3r = ? and length(word) = \(length))"
             arguments.append(codes[length - 1])
         }
-        var phrases = lookUp("where (\(codeClause))\(conditions) order by length(word) > \(count),"
+        var phrases = try lookUp("where (\(codeClause))\(conditions) order by length(word) > \(count),"
             + " min(length(code3r), \(all.count)) desc, code3r = ? desc, \(order) limit \(limit)",
             arguments + readings + [all], table: table, input: input)
         for index in phrases.indices where phrases[index].word.count == count && phrases[index].code3r == all {
@@ -1643,10 +1649,10 @@ final class LimeDB {
         return (phrases, count)
     }
 
-    /// Rows of the table as partial matches, each word once.
-    private func lookUp(_ clause: String, _ arguments: [String], table: String, input: String) -> [Mapping] {
+    /// Rows of the table as partial matches, each word once. An error is no empty result, so it is thrown.
+    private func lookUp(_ clause: String, _ arguments: [String], table: String, input: String) throws -> [Mapping] {
         let sql = "select _id, code, code3r, word, score, basescore from \(table) \(clause)"
-        let rows = (try? dbQueue.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(arguments)) }) ?? []
+        let rows = try dbQueue.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(arguments)) }
         var words = Set<String>()
         return rows.compactMap { row in
             guard let word = row.optString("word"), words.insert(word).inserted else { return nil }
@@ -4273,6 +4279,7 @@ final class LimeDB {
                 return .commit
             }
         }
+        createCodeIndexes(valid)
     }
 
     private func importFromSourceDB(_ valid: [String], includeRelated: Bool, db: Database) throws {
@@ -4470,6 +4477,42 @@ final class LimeDB {
         """)
     }
 
+    /// The shipped database has these tables without an index, so every search read all their rows.
+    static let tablesShippedWithoutIndex = ["cj5", "ecj", "wb"]
+
+    /// Creates the missing indexes for a search by code. The order of the candidates does not depend on them: every
+    /// search ends its order with `_id`. The tables have indexes with different names, so this looks at the columns.
+    static func ensureCodeIndexes(_ table: String, in db: Database) throws {
+        let columns = try Row.fetchAll(db, sql: "PRAGMA main.table_info(\"\(table)\")").compactMap { $0["name"] as String? }
+        let indexed = try Row.fetchAll(db, sql: "PRAGMA main.index_list(\"\(table)\")").compactMap { index -> String? in
+            guard let name = index["name"] as String? else { return nil }
+            return try Row.fetchOne(db, sql: "PRAGMA main.index_info(\"\(name)\")")?["name"]
+        }
+        // Only phonetic is searched without tones.
+        for column in table == "phonetic" ? ["code", "code3r"] : ["code"]
+        where columns.contains(column) && !indexed.contains(column) {
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS main.\"\(table)_idx_\(column)\" ON \"\(table)\" (\(column))")
+        }
+    }
+
+    /// For databases that exist already. It writes, so the keyboard must not call it when it opens.
+    func createMissingCodeIndexes() {
+        guard !checkDBConnection() else { return }
+        createCodeIndexes(LimeDB.tablesShippedWithoutIndex)
+    }
+
+    /// An import calls this after its rows are saved, never in its transaction: if the storage has no room for the
+    /// index, SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+    private func createCodeIndexes(_ tables: [String]) {
+        for table in tables {
+            do {
+                try dbQueue.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
+            } catch {
+                NSLog("LimeDB: creating the index of \(table) failed: \(error)")
+            }
+        }
+    }
+
     // MARK: - Import: separate-connection copy (was ATTACH DATABASE)
 
     func importFromAttachedDB(sourcePath: String, tableName: String) throws {
@@ -4577,6 +4620,7 @@ final class LimeDB {
                 tableName,
             ])
         }
+        createCodeIndexes([tableName])
     }
 
     // MARK: - Export / Import Text
@@ -4886,6 +4930,7 @@ final class LimeDB {
             totalInserted += try flushBatch(&batch, tableName: tableName)
             progress?(totalInserted)
         }
+        createCodeIndexes([tableName])
         if !importCancelled {
             setImConfig(tableName, "source", sourceName)
             setImConfig(tableName, "version", version.isEmpty ? sourceName : version)

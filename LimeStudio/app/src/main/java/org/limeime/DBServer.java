@@ -132,6 +132,11 @@ public class  DBServer {
 		return instance;
 	}
 
+	/** Starts the work on an existing database that can wait. It writes, so only the LIME app calls it, not the keyboard. */
+	public void prepareDatabaseInBackground() {
+		new Thread(() -> datasource.createMissingCodeIndexes(), "lime-indexes").start();
+	}
+
 	/**
 	 * Deletes copies that a restore, a backup or an import could not delete, because LIME was stopped. They
 	 * can be as big as the database. Only files with the names that LIME gives them.
@@ -655,6 +660,7 @@ public class  DBServer {
 
 		// Check and upgrade the database table
 		datasource.checkAndUpdateRelatedTable();
+		datasource.createMissingCodeIndexes();
 		datasource.ensureCurrentDatabase();
 	}
 

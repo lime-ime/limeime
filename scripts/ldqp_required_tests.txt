@@ -39,8 +39,12 @@ android-search LDQPDictionaryTest/lastToneCounts
 android-search LDQPDictionaryTest/knownPhraseComesBeforeKnownTail
 android-search LDQPDictionaryTest/phraseTakesEveryPrefixOfItsKeys
 android-search LDQPDictionaryTest/tonelessInputAndScoresKeepTheirOrder
+android-search LDQPDictionaryTest/failedExtraLookupIsNotCached
 android-search LDQPDictionaryTest/lookupsStayFast
 android-search LimeDBTest/testLimeDBAddOrUpdateMappingRecord
+android-search LimeDBTest/missingCodeIndexesAreCreatedByTheApp
+android-search LimeDBTest/importCreatesMissingCodeIndex
+android-search LimeDBTest/importStaysWithoutRoomForTheIndex
 android-search LimeDBTest/addScoreNeverLowersSavedScore
 android-search LimeDBTest/editOfCodeWritesTonelessCode
 android-search LimeDBTest/importWritesTonelessCode
@@ -128,6 +132,11 @@ ios-unit LimeDBTest/testDictionaryKnownPhraseComesBeforeKnownTail
 ios-unit LimeDBTest/testDictionaryPhraseTakesEveryPrefixOfItsKeys
 ios-unit LimeDBTest/testDictionaryPickedPhraseMovesUp
 ios-unit LimeDBTest/testDictionaryTonelessInputAndScoresKeepTheirOrder
+ios-unit LimeDBTest/testFailedExtraLookupIsNotCached
+ios-unit LimeDBTest/testCodeIndexIsCreatedByImportAndByTheApp
+ios-unit TableSyncEngineTest/testScanAndApplyCreatesMissingCodeIndexes
+ios-unit LimeDBTest/testImportStaysWithoutRoomForTheIndex
+ios-unit TableSyncEngineTest/testScanAndApplyKeepsTheTableWithoutItsIndex
 ios-unit LimeDBTest/testDictionaryLookupsStayFast
 ios-unit SearchServerTest/testLDIdenticalShortcut
 ios-unit KeyboardViewControllerTest/testETEN41LayoutPickerAndPhoneticTypeUseSameRemap
@@ -201,9 +210,9 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 
 # Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
 # The number is the least number of tests that the class must have. Raise it when tests are added.
-android-search DataSafetyTest/* 78
+android-search DataSafetyTest/* 79
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/* 67
+ios-unit DataSafetyTest/* 68
 
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
