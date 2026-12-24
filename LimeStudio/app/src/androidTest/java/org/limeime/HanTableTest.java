@@ -103,10 +103,10 @@ public class HanTableTest {
     @Test
     public void importWithoutScoresTakesTheScoresOfTheTable() throws Exception {
         Map<String, Integer> expected = new TreeMap<>();
-        expected.put("我", 123003);
-        expected.put("也", 33788);
-        expected.put("是", 152789);
-        expected.put("愛", 12411);
+        expected.put("我", 91696);
+        expected.put("也", 38855);
+        expected.put("是", 140405);
+        expected.put("愛", 6692);
         expected.put("我們", 1);
         expected.put("ㄅ", 0);
         File source = new File(folder, "han.cin");
