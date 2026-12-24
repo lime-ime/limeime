@@ -85,12 +85,11 @@ public class LDQPRegressionTest {
         TestDB(Context context) { super(context); }
 
         @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
+            if (code.length() == 1) android.os.SystemClock.sleep(3);
             List<Mapping> found = rows.get(getTableName() + ":" + code);
-            Runnable hook = code.length() > 1 ? afterRead : null;
-            if (hook != null) {
-                afterRead = null;
-                hook.run();
-            }
+            Runnable hook = afterRead;
+            afterRead = null;
+            if (hook != null) hook.run();
             return found == null ? new ArrayList<>() : new ArrayList<>(found);
         }
 
