@@ -2,9 +2,100 @@
 
 Issue: https://github.com/lime-ime/limeime/issues/253
 
+## Current status
+
+- **The reported case is not reproduced.** In a normal text field of LIME 6.1.38 with 行列30, the punctuation strip appeared 240 of 240 times: 120 times after the last composing code was deleted, and 120 times after a pick without related words. The issue stays open.
+- **A similar fault is confirmed and repaired.** In a field that starts the input again when its text gets empty, the strip was lost after Backspace and after X. The repair is on the branch that also adds this section. It is not in a release yet.
+- The similar fault does not explain the report. In that field X fails too, and a pick works. The report says the opposite for both.
+- Pull request #255 repairs another fault, a late search that replaces the strip. It does not change the result in the field that starts the input again.
+
+The sections from "Classification" on are the analysis from before these tests.
+
+## Similar fault: the strip is lost when a field starts the input again
+
+### Problem statement
+
+自動中文標點 is on. The user types one key and deletes it, or taps X. The field is empty now, and the strip should appear. If the field starts the input again at this moment, the bar stays empty.
+
+Android lets every app start the input of its field again, for example after a change of the text. Which apps do this when the field gets empty is not known. The fault was seen only in a test field that was written for this purpose.
+
+### Reproduction and evidence
+
+LIME 6.1.38, 行列30, Android 15 emulator. "Restarting field" is a text field that calls `restartInput` each time its text gets empty.
+
+| Field | Steps | 6.1.38 | With the repair |
+|---|---|---|---|
+| Normal | one key, Backspace | strip | strip |
+| Normal | two keys, Backspace twice | strip | strip |
+| Normal | pick without related words | strip | strip |
+| Normal | one key, X | strip | strip |
+| Normal | Backspace on related words (#78) | no strip, as wanted | no strip, as wanted |
+| Restarting | one key, Backspace | **no strip** | strip |
+| Restarting | one key, Backspace, 20 times fast | **0 of 20** | 20 of 20 |
+| Restarting | two keys, Backspace twice | **no strip** | strip |
+| Restarting | one key, X | **no strip** | strip |
+| Restarting | pick without related words | strip | strip |
+
+The restarting field was also tested with the change of #255 on a later development version. The results were the same as without it.
+
+The 240 rounds in the normal field used related words switched on and off, a key with many rows and one with few, and six waiting times from 0 to 1000 ms between the key and the next step, five rounds each.
+
+Other ways in the normal field of 6.1.38, four rounds each:
+
+- The strip appeared every time: without a cached search, pick with Space, pick from the open list, X, and the keys of a physical keyboard.
+- The strip was not there after a second Backspace, or after Backspace was held for 700 ms. This is case (e) in `docs/AUTO_CHINESE_PUNC.md`: Backspace on the visible strip closes it. It could explain the Backspace half of the report, but this is not proven, and it does not explain the pick.
+
+### Affected platforms
+
+Android, LIME 6.1.38. iOS was not tested for this.
+
+### Root cause
+
+`LIMEService.onStartInput` and `onStartInputView` call `initOnStartInput` for a new input and for a restart of the same field. That method sets `hasCandidatesShown` to false and then calls `clearComposing(false)`. `clearSuggestions()` shows the strip only after a list was visible, so it hides the strip instead of building it again.
+
+The order is: Backspace empties the text, LIME shows the strip, the field starts the input again, LIME clears the strip. After a pick the text is not empty, so this field does not start again and the strip stays.
+
+### Fix
+
+`initOnStartInput(attribute, restarting)` remembers whether the strip was visible. After a restart of the input it shows the strip again, if the setting is still on and the keyboard is still Chinese.
+
+What stays as it was: a new input starts without a strip, English mode has none, and Backspace or X on the visible strip closes it. The search, the pick and the related words are not changed.
+
+### Why no regression test found it
+
+At 6.1.38 no app test ran on GitHub for pull requests. The tests existed, but none could find this:
+
+- **They tested only a part.** The `autoChinesePunc_T_A_*` tests in `LIMEServiceTest` set the state by hand and call `clearSuggestions()`, `dismissCandidateComposing()` or `handleBackspace()`. None starts the input again while the strip is visible.
+- **The test that starts the input again checks nothing there.** It calls `onStartInputView(…, true)` and ignores every exception.
+- **The way of the user was left out.** T-A-b, a pick without related words, was postponed in `docs/AUTO_CHINESE_PUNC.md`.
+- **It needs a special field.** A normal text field does not start the input again when it gets empty.
+
+### Regression tests now
+
+`LIMEServiceTest/restartKeepsChinesePunctuation` shows the strip and starts the input again. The strip must stay after a restart, and must be gone after a new input. The test failed on the code without the repair and passed with it. It is in the list of required tests, so it runs in the LDQP gate on GitHub for each pull request that changes Android.
+
+The test uses the service without an app. The complete way with a restarting field was tested by hand-started tests on an emulator and does not run on GitHub.
+
+### Verification done and still open
+
+Confirmed on an Android 15 emulator, together with other repairs that are not part of this change:
+
+- the table above, with pictures before and after,
+- all tests of `LIMEServiceTest`.
+
+Still open:
+
+- The reported case. Useful from the reporter: the app and the field, whether Backspace is held or tapped once more, whether related words are on, and a video of the pick.
+- A real app that starts the input again when its field gets empty.
+- A real phone.
+
+### Known limits
+
+- If a field starts a completely new input instead of a restart, the strip is not shown. LIME cannot distinguish this from another field.
+
 ## Classification
 
-Confirmed Android defect in the automatic Chinese-punctuation candidate lifecycle. Draft PR #255 isolates and gates stale asynchronous callback mutations, but source acceptance remains pending review and exact signed-build runtime validation.
+Reported Android defect in the automatic Chinese-punctuation candidate lifecycle. It was classified as confirmed before the tests above, which did not reproduce it. Draft PR #255 isolates and gates stale asynchronous callback mutations, but source acceptance remains pending review and exact signed-build runtime validation.
 
 Android LIME 6.1.38 with Array 30 and `auto_chinese_symbol` enabled fails to show the Chinese-punctuation strip after either deleting the final composing code or selecting a candidate that has no related phrase. In the same environment, dismissing active composition with the candidate-row X does show the strip. The first two results violate the accepted candidate-cycle contract in `docs/AUTO_CHINESE_PUNC.md`; the working X path confirms that the preference, Chinese-mode gate, punctuation data, and basic strip renderer are available in the reported session.
 
