@@ -1435,6 +1435,9 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(Dictionary(found, uniquingKeysWith: { first, _ in first }), expected)
         XCTAssertEqual(db.getBaseScore("我們"), 1)
         XCTAssertEqual(db.getBaseScore("ㄅ"), 0)
+        // The later corrections gave 珏 a score and took the one of 薹.
+        XCTAssertEqual(db.getBaseScore("珏"), 6)
+        XCTAssertEqual(db.getBaseScore("薹"), 0)
     }
 
     /// Spec §2.5.1: a PRESENT basescore field is authoritative — an explicit `0` means
@@ -3424,7 +3427,7 @@ final class LimeDBTest: XCTestCase {
             return list
         }
         for (input, phrase) in [("ej/ yji4", "工作"), ("wu0 fu4", "天氣"), ("ji3ap6", "我們"), ("w8 ap6", "他們"), ("204g4", "但是"),
-                                ("ru.4g4", "就是"), ("ej/yji", "工作"), ("jiap", "我們"), ("ej/ yji4g4", "工作市")] {
+                                ("ru.4g4", "就是"), ("ej/yji", "工作"), ("jiap", "我們"), ("ej/ yji4ap6", "工作門")] {
             let list = type(input)
             XCTAssertEqual(list.dropFirst().first?.word, phrase, input)
             XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list), 1, "\(input) is highlighted")
@@ -3635,7 +3638,7 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
         try db.performTableLifecycleMutation(.replaceFromStaging(table: "custom", stagingDatabaseURL: staging,
                                                                  sourceTable: "custom", preserveLearning: false,
-                                                                 publishImmediately: false))
+                                                                 publishImmediately: false), phoneticType: "standard")
         XCTAssertEqual(db.countRecords("custom", nil, nil), count)
         XCTAssertEqual(try indexes(), [], "the test must leave no room for the index")
         try db.importFromAttachedDB(sourcePath: staging.path, tableName: "custom")

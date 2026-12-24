@@ -24,6 +24,9 @@ TO_TRADITIONAL = {"发": "發", "个": "個", "别": "別", "团": "團", "复":
                   "签": "簽", "获": "獲", "钟": "鐘", "与": "與", "爱": "愛", "台": "台", "里": "裡"}
 TO_SIMPLIFIED = {"發": "发", "檔": "档", "剎": "刹", "疊": "叠", "瀋": "沈", "纔": "才", "愛": "爱", "著": "着", "砲": "炮",
                  "佘": "佘", "𫫇": "𫫇"}
+# The words of the corrections of 24 December 2026
+WORDS_TO_TRADITIONAL = {"岳父": "岳父", "占卜": "占卜", "吉凶": "吉凶", "虱目魚": "虱目魚", "伙食": "伙食", "哗啦": "嘩啦", "凄凉": "淒涼"}
+WORDS_TO_SIMPLIFIED = {"復甦": "复苏", "糢糊": "模糊", "車伕": "车夫"}
 # Normal 繁 characters. 簡 to 繁 must not change them. LIME did.
 TRADITIONAL_TEXT = "出只台面系回球管表合考向板吃制念舍演曲照千效須注局佛克志核模夫致翻周幸背松欲彩欣升呆布秋巨"
 
@@ -117,7 +120,8 @@ class ShippedFileTests(unittest.TestCase):
         self.assertGreater(sum(row[2] > 0 for row in self.tcsc), 6000)
 
     def test_conversion(self):
-        for wanted, rows in ((TO_TRADITIONAL, self.sctc), (TO_SIMPLIFIED, self.tcsc)):
+        for wanted, rows in ((TO_TRADITIONAL, self.sctc), (TO_SIMPLIFIED, self.tcsc),
+                             (WORDS_TO_TRADITIONAL, self.sctc), (WORDS_TO_SIMPLIFIED, self.tcsc)):
             self.assertEqual(wanted, {code: self.convert(code, rows) for code in wanted})
 
     def test_traditional_text_stays(self):
