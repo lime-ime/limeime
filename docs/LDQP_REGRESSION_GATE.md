@@ -12,7 +12,7 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   true, all assertions in a `try` block with a `catch` that checks nothing, or a `return` before the first assertion. It does not
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
   become shorter: after a correction run `check_tests.py --shorten`. A pull request that adds a line fails.
-- The list also has some tests of `DataSafetyTest`: an export, and an edit on an open page, must not lose data of the user.
+- The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
 - The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
   `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
