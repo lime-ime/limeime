@@ -24,6 +24,10 @@
 
 | OpenVanilla 注音字根（BIG5 字集） | 感謝 openvanilla/openvanilla |
 
+| 倉頡字根、倉頡字根（BIG5 字集）、倉頡香港字字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡三代補完計劃修訂碼表：[Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)，MIT 授權。 |
+
+| 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。 |
+
 | OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
 
 | 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
@@ -63,6 +67,12 @@
 | 繁簡轉換字表（`hanconvertv2.db`） | OpenCC 1.4.2（[github.com/BYVoid/OpenCC，commit 025f371d](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8)），經 LIME 修改：一字對一字、略去部分字、更正 41 字 | Apache License 2.0，[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
 | 字頻分數（`hanconvertv2.db`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+
+| 倉頡字根、倉頡五代字根（`cj`、`cjbig5`、`cjhk`、`cj5`） | [Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)、[Cangjie5](https://github.com/Jackchows/Cangjie5) 等，經 LIME 修改 | MIT License，[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
+
+| 注音字根（`phonetic`） | OpenVanilla `bpmf-ext.cin`（[github.com/openvanilla/openvanilla](https://github.com/openvanilla/openvanilla)）、[McBopomofo](https://github.com/openvanilla/McBopomofo) 的讀音與詞頻，經 LIME 修改 | Public Domain；McBopomofo：MIT License，[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
+
+| 上列倉頡與注音字根的字頻分數（`basescore`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數並依字碼調整 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 
