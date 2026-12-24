@@ -30,7 +30,7 @@
 
 | OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
 
-| 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
+| 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀（gontera）持續提供行列碼表更新。碼表來源：[gontera/array30](https://github.com/gontera/array30)，v2026-1.11。 |
 
 | 老刀行列 10 字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
 
@@ -41,6 +41,8 @@
 | 哈哈倉頡字根 | 感謝尹卂提供哈哈倉頡碼表，依 CC BY 4.0 授權釋出。來源：ejsoon.vip/haha |
 
 | 快速倉頡第六代字根 | 快倉2000／快速倉頡輸入法第六代（SmartCangJie6）來源為 [github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)，Copyright (C) 2002-2009 麥志洪與 Quintus Leung，依 GPL version 3 or later 授權。 |
+
+| 三碼字元 | 感謝三碼輸入法作者無書自通（源自王堯世先生象形王碼輸入法二代之改編創作）授權，僅限免費使用，不得作商業用途。碼表來源：[3code-type.github.io](https://3code-type.github.io/)，v.20261222.1，[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，經 LIME 改變檔案格式並加上字頻分數。 |
 
 > 若您是碼表作者或提供者，希望修正致謝文字或提出版權異議，請透過 [GitHub Issue](https://github.com/lime-ime/limeime/issues) 提出，我們會儘快處理。
 
@@ -74,7 +76,7 @@
 
 | 注音字根（`phonetic`） | OpenVanilla `bpmf-ext.cin`（[github.com/openvanilla/openvanilla](https://github.com/openvanilla/openvanilla)）、[McBopomofo](https://github.com/openvanilla/McBopomofo) 的讀音與詞頻，經 LIME 修改 | Public Domain；McBopomofo：MIT License，[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
-| 上列倉頡與注音字根的字頻分數（`basescore`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數並依字碼調整 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
+| 上列倉頡與注音字根，以及三碼與行列30 字根的字頻分數（`basescore`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數並依字碼調整 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 

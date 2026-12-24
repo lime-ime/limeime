@@ -224,6 +224,33 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
+5. 三碼 (tricode.limedb)
+
+Author: 無書自通，改編自王堯世先生創作之象形王碼輸入法
+Source: https://3code-type.github.io/3code.cin
+Version: v.20261222.1, page last changed on 2026-12-21 (UTC)
+SHA-256: ffc9fca855ceceba7d5109c4e9c6d5b77e1b193ce52c7331c16753b3c300257d
+The file says: "授權宣告：CC BY-NC-SA 4.0（免費分享、禁止商用）"
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+In https://github.com/lime-ime/limeime/issues/159 the author also permits LIME to keep, convert, pack, distribute and
+update the table, for free use only.
+Changes: converted to a database table; one row that is in the file two times is there once; base scores added.
+The file tricode.limedb has the same license. The base scores alone have the license of section 4.
+
+------------------------------------------------------------------------
+6. 行列30 (array.limedb)
+
+Method: 廖明德
+File: gontera, https://github.com/gontera/array30, folder LIME, LIME_array30-regular.lime
+Version: v2026-1.11 of 2026-10-14
+SHA-256: b3cd517b91a9dcecfb7d99f9379f8057be6f6f3e9ac131a17668f0b4f884f20c
+Statement of 廖明德, from https://github.com/gontera/array30/wiki:
+"行列輸入法公開免費授權給各中文系統作者及廠商，歡迎把行列輸入法加入任何中文系統，不需另外要授權書，也不需付任何權利金，
+也沒有告知行列輸入法發明人的義務。"
+"行列輸入法的方法本身和對照表是免費授權的，就像倉頡、注音一樣，每一家廠商都可以植入系統"
+Changes: converted to a database table; base scores added.
+
+------------------------------------------------------------------------
 Tatoeba 例句作者名單
 
 DIME 的語言模型使用 Tatoeba 的華語例句統計相鄰詞。下列使用者是這些例句目前的作者或管理者，依例句數排列。

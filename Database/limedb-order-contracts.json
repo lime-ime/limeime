@@ -2,7 +2,25 @@
   "version": 1,
   "archives": {
     "array.limedb": {
-      "grandfathered_sha256": "cca7b08d2f908faf13f2b290c8ce17f8b3d2b8c4b90675241486d8e16b6fc866"
+      "source": "Database/array30-regular-2026-1.11.lime",
+      "source_format": "cin",
+      "source_sha256": "b3cd517b91a9dcecfb7d99f9379f8057be6f6f3e9ac131a17668f0b4f884f20c",
+      "inner_database": "array.db",
+      "mapping_table": "custom",
+      "metadata_code": "array",
+      "expected_metadata": {
+        "source": "廖明德 (行列輸入法), gontera (碼表), https://github.com/gontera/array30; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "ar30reg-v2026-1.11",
+        "name": "行列30",
+        "amount": "32851",
+        "import": "2026-12-25 00:00:00 +0800",
+        "selkey": "1234567890",
+        "endkey": "1234567890",
+        "spacestyle": "2",
+        "imkeys": "abcdefghijklmnopqrstuvwxyz./;,",
+        "imkeynames": "1-|5⇣|3⇣|3-|3⇡|4-|5-|6-|8⇡|7-|8-|9-|7⇣|6⇣|9⇡|0⇡|1⇡|4⇡|2-|5⇡|7⇡|4⇣|2⇡|2⇣|6⇡|1⇣|9⇣|0⇣|0-|8⇣",
+        "keyboard": "行列+數字列鍵盤"
+      }
     },
     "array10.limedb": {
       "grandfathered_sha256": "d6c5ab14dc85943a739bf557fe1719ac78caed3738d0d1ae500826db3039db12"
@@ -97,18 +115,18 @@
       "grandfathered_sha256": "35a776cf86f06925ddc01e23459e1aeccde24ea62cc2f8ffd4f46fe1c5f4bc52"
     },
     "tricode.limedb": {
-      "source": "Database/tricode-20260816.2.cin",
+      "source": "Database/tricode-20261222.1.cin",
       "source_format": "tricode-cin",
-      "source_sha256": "9240641bc03d73f5a2ed1aa41fda65307495db181e2d3ce5aecf13e692aff478",
+      "source_sha256": "ffc9fca855ceceba7d5109c4e9c6d5b77e1b193ce52c7331c16753b3c300257d",
       "inner_database": "tricode.db",
       "mapping_table": "custom",
       "metadata_code": "tricode",
       "expected_metadata": {
-        "source": "https://3code-type.github.io/3code.cin",
-        "version": "v.20260816.2",
+        "source": "無書自通 (CC BY-NC-SA 4.0), https://3code-type.github.io/3code.cin; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "v.20261222.1",
         "name": "三碼",
-        "amount": "23359",
-        "import": "2026-08-16 00:00:00 +0800",
+        "amount": "23614",
+        "import": "2026-12-25 00:00:00 +0800",
         "selkey": "1234567890",
         "imkeys": "',./;abcdefghijklmnopqrstuvwxyz",
         "imkeynames": "〃|，|．|／|；|Ａ|Ｂ|Ｃ|Ｄ|Ｅ|Ｆ|Ｇ|Ｈ|Ｉ|Ｊ|Ｋ|Ｌ|Ｍ|Ｎ|Ｏ|Ｐ|Ｑ|Ｒ|Ｓ|Ｔ|Ｕ|Ｖ|Ｗ|Ｘ|Ｙ|Ｚ"
