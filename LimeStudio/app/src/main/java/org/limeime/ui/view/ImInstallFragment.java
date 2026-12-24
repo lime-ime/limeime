@@ -389,7 +389,7 @@ public class ImInstallFragment extends Fragment {
 
         // 三碼
         List<CloudVariant> tricode = new ArrayList<>();
-        tricode.add(new CloudVariant("三碼字元", "23,359", "355 KB",
+        tricode.add(new CloudVariant("三碼字元", "23,614", "372 KB",
                 LIME.DATABASE_CLOUD_IM_TRICODE));
         list.add(new ImFamily(LIME.DB_TABLE_TRICODE, "三碼", tricode, true, false, false,
                 R.drawable.ic_textformat_alt));
@@ -403,7 +403,7 @@ public class ImInstallFragment extends Fragment {
 
         // 行列
         List<CloudVariant> array = new ArrayList<>();
-        array.add(new CloudVariant("老刀行列字根", "32,386", "524 KB",
+        array.add(new CloudVariant("老刀行列字根", "32,851", "596 KB",
                 LIME.DATABASE_CLOUD_IM_ARRAY));
         list.add(new ImFamily(LIME.DB_TABLE_ARRAY, "行列", array, true, false, false,
                 R.drawable.ic_grid_on_24));

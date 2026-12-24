@@ -184,7 +184,7 @@ public class SearchServer {
     private static boolean hasSymbolMapping;
 
     //Jeremy '11,6,6
-    private final HashMap<String, String> selKeyMap = new HashMap<>();
+    private final Map<String, String> selKeyMap = new ConcurrentHashMap<>();
 
     private static ConcurrentHashMap<String, List<Mapping>> cache = null;
     private static ConcurrentHashMap<String, List<Mapping>> engcache = null;

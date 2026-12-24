@@ -1369,6 +1369,10 @@ final class DataSafetyTest: XCTestCase {
         let end = Date() + 5
         while released != nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertNil(released, "the keyboard is not released, so this test proves nothing")
+        // The last thread of the keyboard can have background priority. It locks the database until it has closed it.
+        let closed = Date() + 30
+        while isOpen(hotURL), Date() < closed { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertFalse(isOpen(hotURL), "the released keyboard keeps its database open")
         let rows = try tableRows(hotURL)
         XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
     }
@@ -1491,6 +1495,84 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    /// The same cases as learnedPairsOfEveryKindOfPick on Android. 甲乙 is a typed word, 甲乙>丙 the suggestion 丙 after 甲乙,
+    /// and =cl are typed keys. The pair of a suggestion rises at the pick, and each two words are a pair at the end of the input.
+    func testLearnedPairsOfEveryKindOfPick() throws {
+        let hotServer = try makeHotCopy()
+        let start = "甲乙丙5 乙丁5 丙戊5"
+        let cases: [(picks: String, learns: Bool, atPick: String, atEnd: String)] = [
+            ("甲乙 甲乙>丙", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙7 乙丁5 丙戊5"),
+            ("甲乙 甲乙>丁", true, "甲乙丙5 乙丁6 丙戊5", "甲乙丙5 乙丁6 丙戊5 甲乙丁1"),
+            ("甲乙 甲乙>丙 丙>戊", true, "甲乙丙6 乙丁5 丙戊6", "甲乙丙7 乙丁5 丙戊7"),
+            ("甲乙>丙", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙>丙 己", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5 丙己1"),
+            ("甲乙>丙 =cl", true, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 丙", true, start, "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 己", true, start, start + " 甲乙己1"),
+            ("甲乙 =cl", true, start, start),
+            // Without 啟動自建關聯字 LIME makes no pairs, but a pick still counts, as in the table of the input method.
+            ("甲乙 甲乙>丙", false, "甲乙丙6 乙丁5 丙戊5", "甲乙丙6 乙丁5 丙戊5"),
+            ("甲乙 丙", false, start, start),
+        ]
+        for (picks, learns, atPick, atEnd) in cases {
+            let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+            search.setTableName("custom")
+            search.candidateSuggestion = learns
+            try execute("""
+                DELETE FROM related;
+                INSERT INTO related (_id, pword, cword, score) VALUES (1, '甲乙', '丙', 5), (2, '乙', '丁', 5), (3, '丙', '戊', 5);
+                """, in: hotURL)
+            func pairs() throws -> String {
+                try strings("SELECT pword || cword || score FROM related ORDER BY _id", in: hotURL).joined(separator: " ")
+            }
+            for pick in picks.components(separatedBy: " ") {
+                let parts = pick.components(separatedBy: ">")
+                if parts.count == 2 {
+                    search.learnRelatedPhraseAndUpdateScore(
+                        try XCTUnwrap(search.getRelatedByWord(parts[0]).first { $0.word == parts[1] }, picks))
+                } else {
+                    let isKeys = pick.hasPrefix("="), word = isKeys ? String(pick.dropFirst()) : pick
+                    search.learnRelatedPhraseAndUpdateScore(Mapping(
+                        id: 0, code: isKeys ? word : "zz", word: word, score: 0, baseScore: 0,
+                        recordType: isKeys ? Mapping.RecordType.composingCode : Mapping.RecordType.exactMatchToCode))
+                }
+            }
+            let name = picks + (learns ? "" : ", no new pairs")
+            let end = Date().addingTimeInterval(2)
+            while try pairs() != atPick, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
+            XCTAssertEqual(try pairs(), atPick, "at the pick: \(name)")
+            let done = expectation(description: "the learning job ended")
+            search.postFinishInput { done.fulfill() }
+            wait(for: [done], timeout: 40)
+            XCTAssertEqual(try pairs(), atEnd, "at the end: \(name)")
+        }
+        XCTAssertEqual(try strings("SELECT k1 || k2 FROM learn_outbox WHERE tbl = 'related'", in: hotURL).sorted(),
+                       ["甲乙丙", "甲乙丁", "丙戊", "丙己", "甲乙己", "乙丁"].sorted(), "the app gets other pairs")
+    }
+
+    /// The default table of LIME 6.1.38 has some pairs twice. A pair that a sync removed after the search must not come back.
+    func testPickedSuggestionRaisesOnlyTheShownPair() throws {
+        let hotServer = try makeHotCopy()
+        let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
+        search.setTableName("custom")
+        try execute("""
+            DELETE FROM related;
+            INSERT INTO related (_id, pword, cword, score, basescore) VALUES
+                (1, '咖', '啡', 0, 5), (2, '咖', '啡', 0, 100), (3, '咖', '哩', 0, 50);
+            """, in: hotURL)
+        let shown = search.getRelatedByWord("咖")
+        XCTAssertEqual(shown.map(\.word), ["啡", "哩"])
+        try execute("UPDATE related SET cword = '廳' WHERE _id = 3", in: hotURL)
+        for picked in shown {
+            search.learnRelatedPhraseAndUpdateScore(picked)
+            let done = expectation(description: "the learning job ended")
+            search.postFinishInput { done.fulfill() }
+            wait(for: [done], timeout: 40)
+        }
+        XCTAssertEqual(try strings("SELECT cword || basescore || '|' || score FROM related ORDER BY _id", in: hotURL),
+                       ["啡5|0", "啡100|1", "廳50|0"])
+    }
+
     /// The user has picked 甲 (a) and 乙 (b), and the keyboard has not learned the phrase yet.
     private func searchServerWithPickedWords(_ hotServer: DBServer) throws -> SearchServer {
         let search = try hotServer.prepareKeyboardRuntimeDatabase().searchServer
@@ -1502,7 +1584,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     /// Another connection writes until the given number of seconds after the returned function is called.
-    private func lockForWriting(_ url: URL, _ sql: String = "") throws -> (TimeInterval) -> Void {
+    private func lockForWriting(_ url: URL, _ sql: String = "", as kind: Database.TransactionKind = .immediate) throws -> (TimeInterval) -> Void {
         // LIME can still be writing at this moment.
         var configuration = Configuration()
         configuration.busyMode = .timeout(4)
@@ -1511,7 +1593,7 @@ final class DataSafetyTest: XCTestCase {
         DispatchQueue.global().async {
             do {
                 try other.writeWithoutTransaction { db in
-                    try db.inTransaction(.immediate) {
+                    try db.inTransaction(kind) {
                         if !sql.isEmpty { try db.execute(sql: sql) }
                         locked.fulfill()
                         _ = goOn.wait(timeout: .now() + 30)
@@ -1874,6 +1956,55 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertTrue(list.contains("我的字根表"), "the keyboard gets the old list: \(list)")
     }
 
+    // MARK: - The app publishes while the keyboard takes something over
+
+    /// While the keyboard saves a table of the snapshot, nobody else can read the snapshot for a moment.
+    func testImportIsPublishedWhileTheKeyboardLocksTheSnapshot() throws {
+        let hotServer = try makeHotCopy()
+        try server.publishPendingEditorChanges() // This publishes the marker, so the import only has to compare.
+
+        try lockForWriting(SyncPaths.coldDB(coldDir), as: .exclusive)(0.3)
+        XCTAssertNoThrow(try importNewWord(into: "phonetic"), "it did not wait")
+
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"], "the keyboard has no new table")
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+    }
+
+    func testSearchForUnpublishedChangesWaitsForTheKeyboard() throws {
+        try server.publishColdSnapshot()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+        let datasource = try XCTUnwrap(server._datasourceForTesting)
+        let snapshot = SyncPaths.coldDB(coldDir)
+
+        try lockForWriting(snapshot, as: .exclusive)(0.3)
+        XCTAssertTrue(try datasource.hasPendingEditorChanges(comparedToSnapshot: snapshot))
+    }
+
+    /// In this mode a reader never stops a writer. In another one, a reader in the same process that can only read lets a
+    /// write fail at once with "disk I/O error". The database in the app and a backup are not in this mode.
+    func testDatabaseIsInWALModeAfterTheFirstStartARestoreAndAReset() throws {
+        let mode = "PRAGMA journal_mode"
+        let backup = try file("other.db", otherLimeDatabase())
+        let bundled = try XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db"))
+        let copy = try file("bundled.db", Data(contentsOf: bundled))
+        XCTAssertEqual(try strings(mode, in: backup), ["delete"])
+        XCTAssertEqual(try strings(mode, in: copy), ["delete"])
+
+        let newDir = root.appendingPathComponent("new", isDirectory: true)
+        let firstStart = DBServer(_testDatabaseDirectory: newDir)
+        XCTAssertNotNil(firstStart._datasourceForTesting)
+        XCTAssertEqual(try strings(mode, in: newDir.appendingPathComponent("lime.db")), ["wal"], "first start")
+
+        try server.restoreDatabase(srcFilePath: zip("other.zip", [("lime.db", Data(contentsOf: backup))]).path)
+        XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
+        XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "restore")
+
+        try server.restoreBundledDatabase()
+        XCTAssertEqual(try tableRows(coldURL), [])
+        XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "reset")
+    }
+
     /// Runs `first` in the background until `step`. Then `second` runs, and `first` goes on when it has ended. If `second`
     /// has to wait for `first`, as it should, `first` goes on after two seconds.
     private func comeInBetween(_ step: ColdPublisher.Step, of first: @escaping () throws -> Void,
@@ -2157,6 +2288,14 @@ final class DataSafetyTest: XCTestCase {
         let queue = try DatabaseQueue(path: url.path)
         try queue.write { try $0.execute(sql: sql) }
         try queue.close()
+    }
+
+    /// SQLite closes the file as the last step, after it has given back every lock.
+    private func isOpen(_ url: URL) -> Bool {
+        guard let path = realpath(url.path, nil) else { return false }
+        defer { free(path) }
+        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return (0..<min(getdtablesize(), 10_240)).contains { fcntl($0, F_GETPATH, &name) != -1 && strcmp(name, path) == 0 }
     }
 
     /// Reads the file itself, so a lost lime.db cannot hide behind an open connection.

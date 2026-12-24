@@ -24,13 +24,13 @@
 
 | OpenVanilla 注音字根（BIG5 字集） | 感謝 openvanilla/openvanilla |
 
-| 倉頡字根、倉頡字根（BIG5 字集）、倉頡香港字字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡三代補完計劃修訂碼表：[Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)，MIT 授權。 |
+| 倉頡字根、倉頡字根（BIG5 字集）、倉頡香港字字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡三代補完計劃修訂碼表：[Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)，MIT 授權。部分舊有字碼取自數位發展部 2026 [CNS11643中文標準交換碼全字庫](https://www.cns11643.gov.tw)（依[政府資料開放授權條款](https://data.gov.tw/license)釋出）及其 94.2 舊版；另感謝 [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)（Public Domain）與 [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) 的倉頡之友碼表。 |
 
-| 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。 |
+| 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。舊有字碼來自[倉頡之友](http://www.chinesecj.com)第五代倉頡輸入法 ver.20110705；另感謝 [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)（Public Domain）。 |
 
 | OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
 
-| 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
+| 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀（gontera）持續提供行列碼表更新。碼表來源：[gontera/array30](https://github.com/gontera/array30)，v2026-1.11。 |
 
 | 老刀行列 10 字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
 
@@ -41,6 +41,8 @@
 | 哈哈倉頡字根 | 感謝尹卂提供哈哈倉頡碼表，依 CC BY 4.0 授權釋出。來源：ejsoon.vip/haha |
 
 | 快速倉頡第六代字根 | 快倉2000／快速倉頡輸入法第六代（SmartCangJie6）來源為 [github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)，Copyright (C) 2002-2009 麥志洪與 Quintus Leung，依 GPL version 3 or later 授權。 |
+
+| 三碼字元 | 感謝三碼輸入法作者無書自通（源自王堯世先生象形王碼輸入法二代之改編創作）授權，僅限免費使用，不得作商業用途。碼表來源：[3code-type.github.io](https://3code-type.github.io/)，v.20261222.1，[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，經 LIME 改變檔案格式並加上字頻分數。 |
 
 > 若您是碼表作者或提供者，希望修正致謝文字或提出版權異議，請透過 [GitHub Issue](https://github.com/lime-ime/limeime/issues) 提出，我們會儘快處理。
 
@@ -70,11 +72,11 @@
 
 | 字頻分數（`hanconvertv2.db`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
-| 倉頡字根、倉頡五代字根（`cj`、`cjbig5`、`cjhk`、`cj5`） | [Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)、[Cangjie5](https://github.com/Jackchows/Cangjie5) 等，經 LIME 修改 | MIT License，[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
+| 倉頡字根、倉頡五代字根（`cj`、`cjbig5`、`cjhk`、`cj5`） | [Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)、[Cangjie5](https://github.com/Jackchows/Cangjie5)；舊有字碼：[CNS11643 全字庫](https://www.cns11643.gov.tw)（數位發展部 2026，及 94.2 舊版）、[libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)、[ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese)（倉頡之友）、[Unihan](https://www.unicode.org/charts/unihan.html)；經 LIME 修改 | Cangjie3-Plus、Cangjie5：MIT License；CNS11643：[政府資料開放授權條款](https://data.gov.tw/license)；libcangjie：Public Domain；ibus-table-chinese 倉頡碼表：Freely redistributable without restriction；Unihan：[Unicode License V3](https://www.unicode.org/license.txt)；[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
 | 注音字根（`phonetic`） | OpenVanilla `bpmf-ext.cin`（[github.com/openvanilla/openvanilla](https://github.com/openvanilla/openvanilla)）、[McBopomofo](https://github.com/openvanilla/McBopomofo) 的讀音與詞頻，經 LIME 修改 | Public Domain；McBopomofo：MIT License，[授權全文與所有來源](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
-| 上列倉頡與注音字根的字頻分數（`basescore`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數並依字碼調整 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
+| 上列倉頡與注音字根，以及三碼與行列30 字根的字頻分數（`basescore`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數並依字碼調整 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源與 Tatoeba 例句作者名單](https://github.com/lime-ime/limeime/blob/master/Database/TABLES_NOTICE.txt) |
 
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 
