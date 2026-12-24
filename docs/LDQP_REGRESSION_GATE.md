@@ -10,6 +10,9 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
 - `suite Class/* N` in that list requires every test in the source file of the class, and at least N of them.
 - `LIMEServiceTest/restartKeepsChinesePunctuation` (Android) protects a fault similar to #253: the 中文標點 must stay when a field starts the input again.
 - `LIMEServiceTest/restartKeepsTypedKeys` (Android) protects #252: the typed keys must stay when a field starts the input again.
+- `LIMEServiceTest/symbolPagesKeepHeight` (Android) protects #250: the symbol pages and the number pad keep the height of the keyboard.
+- `KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard` and `LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting`
+  (iOS): 輕鬆 and the other tables must not use the setting of the 注音 keyboard.
 - `python3 scripts/check_tests.py` refuses the usual forms of tests that cannot fail: no assertion, an assertion that is always
   true, all assertions in a `try` block with a `catch` that checks nothing, or a `return` before the first assertion. It does not
   find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
