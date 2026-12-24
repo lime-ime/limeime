@@ -2795,6 +2795,51 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(very.contains { $0.word == "很" })
     }
 
+    private func mappingRows(_ table: String) throws -> [String] {
+        try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, code3r, word, score FROM \(table) ORDER BY _id").map {
+                "\($0["code"] as String? ?? "NULL")|\($0["code3r"] as String? ?? "NULL")|\($0["word"] as String? ?? "NULL")|\($0["score"] as Int? ?? -1)"
+            }
+        }
+    }
+
+    /// 你 moves from su3 to ru3 as in the list of the app. Input without tones must find it there.
+    func testEditOfCodeWritesTonelessCode() throws {
+        let ss = try phoneticServer([("su3", "你", 5, 9), ("su3", "妳", 4, 8)])
+        let db = try makeLimeDB()
+        for table in ["phonetic", "custom"] {
+            if table == "custom" {
+                try withRawDB { try $0.execute(sql: "INSERT INTO custom (_id, code, code3r, word, score) VALUES (1, 'su3', 'su', '你', 5)") }
+            }
+            _ = try db.performEditorMutation(.updateMapping(table: table, id: "1", code: "ru3", word: "你", score: 6))
+        }
+        XCTAssertEqual(try mappingRows("phonetic"), ["ru3|ru|你|6", "su3|su|妳|4"])
+        XCTAssertEqual(try mappingRows("custom"), ["ru3|su|你|6"])
+        ss.initialCache()
+        XCTAssertTrue(ss.getMappingByCode("ru", isSoftKeyboard: true, getAllRecords: true).contains { $0.word == "你" })
+        XCTAssertFalse(ss.getMappingByCode("su", isSoftKeyboard: true, getAllRecords: true).contains { $0.word == "你" })
+    }
+
+    /// A .limedb file can have no toneless code, or the old one of an edited row.
+    func testImportWritesTonelessCode() throws {
+        let db = try makeLimeDB()
+        for column in [true, false] {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let source = try DatabaseQueue(path: file.path)
+            try source.write { raw in
+                try raw.execute(sql: "CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER"
+                                + (column ? ", code3r TEXT)" : ")"))
+                for (row, old) in [("'ru3', '你', 6", "'su'"), ("'su3cl3', '你好', 5", "NULL"), ("'ji ', '窩', 4", "''")] {
+                    try raw.execute(sql: "INSERT INTO custom VALUES (NULL, \(row)" + (column ? ", \(old))" : ")"))
+                }
+            }
+            try source.close()
+            try DBServer(_testDatasource: db).importFromAttachedDB(sourcePath: file.path, tableName: "phonetic", publish: false)
+            XCTAssertEqual(try mappingRows("phonetic"), ["ru3|ru|你|6", "su3cl3|sucl|你好|5", "ji |ji|窩|4"])
+        }
+    }
+
     private func phoneticServer(_ rows: [(String, String, Int, Int)]) throws -> SearchServer {
         let db = try makeLimeDB()
         try withRawDB { raw in
