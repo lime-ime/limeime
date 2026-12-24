@@ -248,7 +248,7 @@ android-search DataSafetyTest/* 105
 android-search RelatedUpdateTest/* 11
 android-search IntentHandlerTest/sharedFile_isNotOfferedAsAWord
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/* 104
+ios-unit DataSafetyTest/* 107
 android-search PreferenceBackupAdapterTest/restoreGivesThePhoneticTypesOfAnIphoneTheirAndroidNames
 android-search PreferenceBackupAdapterTest/phoneticTypesOfAnIphoneInTheSettingsTypeWithTheRightKeys
 ios-unit PreferenceBackupAdapterTest/testRestoreGivesThePhoneticTypesOfAndroidTheirNamesOnIOS

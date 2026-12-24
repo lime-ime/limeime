@@ -1502,7 +1502,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     /// Another connection writes until the given number of seconds after the returned function is called.
-    private func lockForWriting(_ url: URL, _ sql: String = "") throws -> (TimeInterval) -> Void {
+    private func lockForWriting(_ url: URL, _ sql: String = "", as kind: Database.TransactionKind = .immediate) throws -> (TimeInterval) -> Void {
         // LIME can still be writing at this moment.
         var configuration = Configuration()
         configuration.busyMode = .timeout(4)
@@ -1511,7 +1511,7 @@ final class DataSafetyTest: XCTestCase {
         DispatchQueue.global().async {
             do {
                 try other.writeWithoutTransaction { db in
-                    try db.inTransaction(.immediate) {
+                    try db.inTransaction(kind) {
                         if !sql.isEmpty { try db.execute(sql: sql) }
                         locked.fulfill()
                         _ = goOn.wait(timeout: .now() + 30)
@@ -1872,6 +1872,55 @@ final class DataSafetyTest: XCTestCase {
         }
         let list = try names()
         XCTAssertTrue(list.contains("我的字根表"), "the keyboard gets the old list: \(list)")
+    }
+
+    // MARK: - The app publishes while the keyboard takes something over
+
+    /// While the keyboard saves a table of the snapshot, nobody else can read the snapshot for a moment.
+    func testImportIsPublishedWhileTheKeyboardLocksTheSnapshot() throws {
+        let hotServer = try makeHotCopy()
+        try server.publishPendingEditorChanges() // This publishes the marker, so the import only has to compare.
+
+        try lockForWriting(SyncPaths.coldDB(coldDir), as: .exclusive)(0.3)
+        XCTAssertNoThrow(try importNewWord(into: "phonetic"), "it did not wait")
+
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"], "the keyboard has no new table")
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+    }
+
+    func testSearchForUnpublishedChangesWaitsForTheKeyboard() throws {
+        try server.publishColdSnapshot()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+        let datasource = try XCTUnwrap(server._datasourceForTesting)
+        let snapshot = SyncPaths.coldDB(coldDir)
+
+        try lockForWriting(snapshot, as: .exclusive)(0.3)
+        XCTAssertTrue(try datasource.hasPendingEditorChanges(comparedToSnapshot: snapshot))
+    }
+
+    /// In this mode a reader never stops a writer. In another one, a reader in the same process that can only read lets a
+    /// write fail at once with "disk I/O error". The database in the app and a backup are not in this mode.
+    func testDatabaseIsInWALModeAfterTheFirstStartARestoreAndAReset() throws {
+        let mode = "PRAGMA journal_mode"
+        let backup = try file("other.db", otherLimeDatabase())
+        let bundled = try XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db"))
+        let copy = try file("bundled.db", Data(contentsOf: bundled))
+        XCTAssertEqual(try strings(mode, in: backup), ["delete"])
+        XCTAssertEqual(try strings(mode, in: copy), ["delete"])
+
+        let newDir = root.appendingPathComponent("new", isDirectory: true)
+        let firstStart = DBServer(_testDatabaseDirectory: newDir)
+        XCTAssertNotNil(firstStart._datasourceForTesting)
+        XCTAssertEqual(try strings(mode, in: newDir.appendingPathComponent("lime.db")), ["wal"], "first start")
+
+        try server.restoreDatabase(srcFilePath: zip("other.zip", [("lime.db", Data(contentsOf: backup))]).path)
+        XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
+        XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "restore")
+
+        try server.restoreBundledDatabase()
+        XCTAssertEqual(try tableRows(coldURL), [])
+        XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "reset")
     }
 
     /// Runs `first` in the background until `step`. Then `second` runs, and `first` goes on when it has ended. If `second`
