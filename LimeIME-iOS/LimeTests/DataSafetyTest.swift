@@ -1139,6 +1139,127 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "zzq|測試|7"])
     }
 
+    // MARK: - The app has an older database than the one that the keyboard took over last
+
+    func testKeyboardFollowsAnAppWhoseNumbersWentBack() throws {
+        let hotServer = try makeKeyboardAhead {
+            _ = try self.server.performEditorMutation(.addRelated(parentWord: "萊", childWord: "塢", score: 0))
+        }
+        let keyboard = try XCTUnwrap(hotServer._datasourceForTesting)
+        keyboard.addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+        XCTAssertGreaterThan(keyboard.addOrUpdateRelatedPhraseRecord("丙", "丁"), 0)
+        try publishSomethingNew()
+        try requestBackup()
+
+        try engine(hotServer).scanAndApply()
+
+        // The app has 測試 with its score. Only the keyboard has 熱 and 丙丁. 新 was in the lost import, nobody learned it.
+        let rows = ["hot|熱|8"] + userTable, related = try relatedRows(hotURL)
+        XCTAssertEqual(try tableRows(hotURL), rows)
+        XCTAssertEqual(related.filter { !$0.hasPrefix("丙丁|") }, userRelated)
+        XCTAssertEqual(related.count, userRelated.count + 1, "a learned pair is lost")
+        XCTAssertEqual(try tableRows(coldURL), rows, "the app must get the learned words")
+        XCTAssertEqual(try relatedRows(coldURL), related)
+        XCTAssertEqual(try numbersOfTables(hotURL), try numbersOfTables(coldURL))
+        XCTAssertEqual(try engine(hotServer).pendingLearningCount(), 0)
+        XCTAssertEqual(try tableRows(SyncPaths.backupSnapshot(coldDir)), rows, "a backup must work again")
+
+        // The next change arrives as always.
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改", score: 3))
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["edit|改|3"] + rows)
+    }
+
+    /// Seen on a simulator: the keyboard was ahead by one import of one table, and another new table never arrived.
+    /// Neither database had the mark of a restore, and the keyboard had not noted a generation.
+    func testNewTableArrivesAlthoughTheNumberOfAnotherOneWentBack() throws {
+        let hotServer = try makeKeyboardAhead()
+        try importMappings(into: "phonetic")
+        try execute("DELETE FROM sync_meta WHERE key = 'epoch_uuid'", in: coldURL)
+        try execute("DELETE FROM sync_meta WHERE key IN ('applied_epoch', 'applied_generation')", in: hotURL)
+        try server.publishColdSnapshot()
+
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"], "the new table is missing")
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        XCTAssertEqual(try numbersOfTables(hotURL), try numbersOfTables(coldURL))
+    }
+
+    /// The input method is gone in the app. It must not come back with a few words, but they are not lost.
+    func testLearnedWordsWaitIfTheAppHasRemovedTheirTable() throws {
+        let hotServer = try makeKeyboardAhead {
+            for _ in 0..<3 { try self.importMappings(into: "custom") }
+        }
+        try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        try publishSomethingNew()
+
+        try engine(hotServer).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try tableRows(coldURL), [])
+
+        try importMappings(into: "custom", restoreLearning: true)
+        try publishSomethingNew()
+        try engine(hotServer).scanAndApply()
+        XCTAssertTrue(try tableRows(hotURL).contains("hot|熱|8"), "a learned word is lost")
+        XCTAssertTrue(try tableRows(coldURL).contains("hot|熱|8"), "the app must get it too")
+    }
+
+    func testTableWithAnErrorDoesNotStopTheOthers() throws {
+        let hotServer = try makeHotCopy()
+        try execute("CREATE TRIGGER refuse BEFORE INSERT ON custom BEGIN SELECT RAISE(ABORT, 'refused'); END", in: hotURL)
+        try importMappings(into: "custom")
+        try importMappings(into: "phonetic")
+        try requestBackup()
+
+        XCTAssertThrowsError(try engine(hotServer).scanAndApply())
+
+        XCTAssertEqual(try strings("SELECT word FROM phonetic", in: hotURL), ["新"], "the table after the error is missing")
+        XCTAssertEqual(try tableRows(hotURL), userTable, "the table with the error must stay as it was")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.backupSnapshot(coldDir).path),
+                       "a backup without the new table must not look complete")
+
+        // It is tried again without a new change in the app.
+        try execute("DROP TRIGGER refuse", in: hotURL)
+        try engine(hotServer).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+    }
+
+    /// The keyboard takes over an import, then the app gets the database from before it.
+    private func makeKeyboardAhead(also change: () throws -> Void = {}) throws -> DBServer {
+        let hotServer = try makeHotCopy()
+        let old = root.appendingPathComponent("old.db")
+        try DatabaseQueue(path: coldURL.path).writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO ?", arguments: [old.path]) }
+        try importMappings(into: "custom")
+        try change()
+        try server.publishPendingEditorChanges()
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+
+        try XCTUnwrap(server._datasourceForTesting).closeForReplacement()
+        try DatabaseFile.replace(coldURL, with: old)
+        server = DBServer(_testDatabaseDirectory: coldDir)
+        XCTAssertEqual(try tableRows(coldURL), userTable)
+        return hotServer
+    }
+
+    /// The keyboard looks only at a generation that it has not noted yet. After the way back, the app can reach the same one.
+    private func publishSomethingNew() throws {
+        let noted = try SyncMetaStore(databaseURL: hotURL).appliedGeneration()
+        repeat { try server.publishColdSnapshot() } while try SyncMetaStore(databaseURL: coldURL).generation() == noted
+    }
+
+    private func importMappings(into table: String, restoreLearning: Bool = false) throws {
+        try importDatabaseFile(server: server, url: zip("\(UUID().uuidString).limedb", [("custom.db", try mappingDatabase())]),
+                               tableName: table, restoreLearning: restoreLearning)
+    }
+
+    private func numbersOfTables(_ url: URL) throws -> [String] {
+        try strings("SELECT key || ' ' || value FROM sync_meta WHERE key LIKE 'rev:%' ORDER BY key", in: url)
+    }
+
     // MARK: - What must be true after a refusal
 
     private func assertRestoreRefused(_ backup: URL, line: UInt = #line) async throws {

@@ -227,7 +227,7 @@ ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInE
 # The number is the least number of tests that the class must have. Raise it when tests are added.
 android-search DataSafetyTest/* 79
 android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
-ios-unit DataSafetyTest/* 68
+ios-unit DataSafetyTest/* 72
 
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
