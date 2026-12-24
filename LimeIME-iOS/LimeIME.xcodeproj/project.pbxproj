@@ -182,6 +182,7 @@
 		BD958D0BA5A814EF01A5C2AD /* RelatedListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4100A6E7F721B8C08183DAF3 /* RelatedListView.swift */; };
 		C01D2A000000000000000002 /* ColdPublisherTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000001 /* ColdPublisherTest.swift */; };
 		C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000003 /* TableSyncEngineTest.swift */; };
+		DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A5AFE0000000000000002 /* DataSafetyTest.swift */; };
 		C01D2A000000000000000006 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
 		C01D2A000000000000000007 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
 		C01D2A000000000000000008 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
@@ -499,6 +500,7 @@
 		BF5C2CE83CEB146D8C56CA62 /* lime_ez_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_ez_shift.json; sourceTree = "<group>"; };
 		C01D2A000000000000000001 /* ColdPublisherTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdPublisherTest.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000003 /* TableSyncEngineTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngineTest.swift; sourceTree = "<group>"; };
+		DA7A5AFE0000000000000002 /* DataSafetyTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSafetyTest.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000005 /* ColdPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdPublisher.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000009 /* TableSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngine.swift; sourceTree = "<group>"; };
 		C0A5FC3D6D44CBBA94E88C16 /* lime_number.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_number.json; sourceTree = "<group>"; };
@@ -655,6 +657,7 @@
 				D1B100000000000000000001 /* SyncMetaStoreTest.swift */,
 				C01D2A000000000000000001 /* ColdPublisherTest.swift */,
 				C01D2A000000000000000003 /* TableSyncEngineTest.swift */,
+				DA7A5AFE0000000000000002 /* DataSafetyTest.swift */,
 				06A7B8C9D0E1F20314253646 /* IntegrationTestBackupRestore.swift */,
 				F0BEEF0011223344556677A3 /* KeyDetectorTests.swift */,
 				F0BEEF0011223344556677C3 /* TouchTrackerTests.swift */,
@@ -1428,6 +1431,7 @@
 				D1B100000000000000000002 /* SyncMetaStoreTest.swift in Sources */,
 				C01D2A000000000000000002 /* ColdPublisherTest.swift in Sources */,
 				C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */,
+				DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */,
 				C01D2A000000000000000006 /* ColdPublisher.swift in Sources */,
 				C01D2A000000000000000010 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000004 /* SyncConnection.swift in Sources */,

@@ -102,7 +102,7 @@ struct EditRelatedView: View {
     private func savePhrase() {
         Task {
             let result = await manageRelatedController.updateRelated(
-                id: phrase.id, parentWord: parentWord, childWord: childWord, score: score)
+                id: phrase.id, old: phrase, parentWord: parentWord, childWord: childWord, score: score)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()
@@ -114,8 +114,12 @@ struct EditRelatedView: View {
 
     private func deletePhrase() {
         Task {
-            _ = await manageRelatedController.deleteRelated(id: phrase.id)
-            presentationMode.wrappedValue.dismiss()
+            switch await manageRelatedController.deleteRelated(id: phrase.id, old: phrase) {
+            case .success:
+                presentationMode.wrappedValue.dismiss()
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

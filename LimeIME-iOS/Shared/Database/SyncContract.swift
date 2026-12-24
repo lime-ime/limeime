@@ -208,11 +208,14 @@ enum IMTableLifecycleAction: String {
 
 enum EditorMutation {
     case addMapping(table: String, code: String, word: String, score: Int)
-    case updateMapping(table: String, id: String, code: String, word: String, score: Int)
-    case deleteMapping(table: String, id: String)
+    /// `old` is the word as the page shows it. See `updateRelated`.
+    case updateMapping(table: String, id: String, old: LimeRecord? = nil, code: String, word: String, score: Int)
+    case deleteMapping(table: String, id: String, old: LimeRecord? = nil)
     case addRelated(parentWord: String, childWord: String, score: Int)
-    case updateRelated(id: Int64, parentWord: String, childWord: String, score: Int)
-    case deleteRelated(id: Int64)
+    /// `old` is the pair as the page shows it. A restore or a reset can give its number to another pair
+    /// while the page is open, so the words decide.
+    case updateRelated(id: Int64, old: Related? = nil, parentWord: String, childWord: String, score: Int)
+    case deleteRelated(id: Int64, old: Related? = nil)
     case clearTable(String)
 }
 
@@ -602,6 +605,8 @@ struct ExportReceipt: Codable, Equatable {
     var requestUUID: String
     var epochUUID: String
     var at: TimeInterval
+    /// True if the keyboard could not make the backup. There is no snapshot then.
+    var failed: Bool?
 }
 
 struct KeyboardHeartbeat: Codable, Equatable {

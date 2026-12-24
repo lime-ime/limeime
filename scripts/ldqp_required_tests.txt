@@ -199,6 +199,12 @@ ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBack
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
 
+# Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
+# The number is the least number of tests that the class must have. Raise it when tests are added.
+android-search DataSafetyTest/* 78
+android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
+ios-unit DataSafetyTest/* 67
+
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
 
@@ -221,3 +227,7 @@ android-search HanTableTest/openConnectionStillReadsAfterTheCopy
 android-search HanTableTest/errorKeepsTheText
 ios-unit LimeDBTest/testImportWithoutScoresGivesTheScoresOfAndroid
 ios-unit LimeDBTest/testLicenseOfTheHanTableIsInTheApp
+
+# Not LD/QP: 輕鬆 and the other tables do not use the setting of the 注音 keyboard
+ios-unit KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard
+ios-unit LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting
