@@ -53,7 +53,7 @@ jobs:
       - name: Test the script and divide the tests
         id: plan
         env:
-          COUNT: ${{ inputs.jobs || '6' }}
+          COUNT: ${{ inputs.jobs || '4' }}
         run: |
           set -euo pipefail
           python3 tools/scripts/test_android_full_tests.py

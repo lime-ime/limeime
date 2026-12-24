@@ -85,7 +85,6 @@ public class LDQPRegressionTest {
         TestDB(Context context) { super(context); }
 
         @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
-            if (code.length() == 1) android.os.SystemClock.sleep(3);
             List<Mapping> found = rows.get(getTableName() + ":" + code);
             Runnable hook = code.length() > 1 ? afterRead : null;
             if (hook != null) {
@@ -368,7 +367,6 @@ public class LDQPRegressionTest {
                 throw new AssertionError(e);
             }
         };
-        android.os.SystemClock.sleep(30);
         assertEquals("你", last("su3cl3"));
         db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你好", "sucl", 0)));
         assertEquals("你好", last("su3cl3"));
