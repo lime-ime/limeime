@@ -56,11 +56,16 @@ def source_tests(root, folder):
     """{Class: (full name, [Class/test])}, in the order of the full names."""
     found = {}
     base = root / FOLDERS[folder]
+    for file in base.rglob("*.kt"):
+        if "@Test" in file.read_text(encoding="utf-8"):
+            raise GateError(f"{file.name}: tests in Kotlin are not read yet, so they would be forgotten")
     for file in sorted(base.rglob("*.java")):
+        # The folder can differ from the package.
+        package = re.search(r"^\s*package\s+([\w.]+)\s*;", file.read_text(encoding="utf-8"), re.M)
         for test in test_names(file):
             name = test.split("/")[0]
             # The name of a class inside another one has the outer class too.
-            full = ".".join(file.relative_to(base).with_suffix("").parts) + ("" if name == file.stem else f"${name}")
+            full = (f"{package[1]}." if package else "") + file.stem + ("" if name == file.stem else f"${name}")
             if found.setdefault(name, (full, []))[0] != full:
                 raise GateError(f"two test classes have the name {name}")
             found[name][1].append(test)

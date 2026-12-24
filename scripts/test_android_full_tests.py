@@ -41,7 +41,7 @@ class FullTest(unittest.TestCase):
     def source(self, folder, name, *tests):
         file = self.root / full.FOLDERS[folder] / "org/x" / f"{name}.java"
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(f"class {name} {{ {' '.join(f'@Test public void {test}() {{}}' for test in tests)} }}")
+        file.write_text(f"/* x */\npackage org.x;\nclass {name} {{ {' '.join(f'@Test public void {test}() {{}}' for test in tests)} }}")
 
     def list(self, text):
         file = self.root / "scripts/android_full_tests.txt"
@@ -137,6 +137,15 @@ class FullTest(unittest.TestCase):
     def test_a_new_class_is_required_without_a_line(self):
         self.source("android", "New", "n1")
         self.fails("New/n1: Not run")
+
+    def test_the_package_counts_and_not_the_folder(self):
+        file = self.root / full.FOLDERS["android"] / "org/x/A.java"
+        file.write_text(file.read_text().replace("org.x", "org.x.inner"))
+        self.assertEqual(full.source_tests(self.root, "android")["A"][0], "org.x.inner.A")
+
+    def test_kotlin_tests_are_not_forgotten(self):
+        (self.root / full.FOLDERS["android"] / "K.kt").write_text("class K { @Test fun k() {} }")
+        self.fails("K.kt")
 
     def test_fewer_tests_than_expected_fail(self):
         self.source("android", "A", "a1")
