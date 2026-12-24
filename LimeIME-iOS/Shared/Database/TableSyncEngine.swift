@@ -468,13 +468,20 @@ final class TableSyncEngine {
             }
         }
 
+        var firstError: Error?
         for table in tables where Self.isSafeTableName(table) {
             if coldState.marker {
-                try applyFencedTable(table,
-                                     coldRevision: coldRevisions[table],
-                                     hotRevision: hotRevisions[table] ?? 0,
-                                     state: coldState,
-                                     connection: connection)
+                do {
+                    try applyFencedTable(table,
+                                         coldRevision: coldRevisions[table],
+                                         hotRevision: hotRevisions[table] ?? 0,
+                                         state: coldState,
+                                         connection: connection)
+                } catch {
+                    // Each table has its own transaction, so this one is unchanged and the others can still arrive.
+                    NSLog("TableSyncEngine: \(table) is not taken over: \(error)")
+                    firstError = firstError ?? error
+                }
                 continue
             }
 
@@ -514,6 +521,10 @@ final class TableSyncEngine {
         for table in Set(tables).union(LimeDB.tablesShippedWithoutIndex) where Self.isSafeTableName(table) {
             try? connection.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
         }
+
+        // The caller then does not note this generation, so the next scan tries the missing table again. It also
+        // makes no backup and hands over no learned words, because both need all tables.
+        if let firstError { throw firstError }
 
         // §1.5: `im` is NOT synced into hot. It is app-published as `im.json` and read by the
         // keyboard directly (no mirror, no cold-DB open). A metadata-only edit changes no
@@ -608,6 +619,11 @@ final class TableSyncEngine {
                                   state: ColdSyncState,
                                   connection: SyncDatabaseConnection) throws {
         let targetRevision = coldRevision ?? 0
+        if targetRevision < hotRevision {
+            return try connection.write { db in
+                try Self.replaceNewerTable(table, coldRevision: coldRevision, in: db)
+            }
+        }
         let tableFence = state.tableFences[table].flatMap {
             $0.revision > hotRevision && $0.revision <= targetRevision ? $0 : nil
         }
@@ -681,6 +697,62 @@ final class TableSyncEngine {
             }
         }
         try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+    }
+
+    /// The app counts only up. If its number is lower, it has an older database again, for example after a
+    /// restore that LIME 6.1.38 could not finish. Its changes would never arrive here, because they have old numbers.
+    /// So the table of the app counts, together with the words that were learned here and are missing there.
+    private static func replaceNewerTable(_ table: String, coldRevision: Int?, in db: Database) throws {
+        let revision = coldRevision ?? 0
+        let isInApp = try tableExists(table, schema: "cold_snapshot", in: db)
+        let isEmptyInApp = try !isInApp || Int.fetchOne(db, sql: """
+            SELECT 1 FROM cold_snapshot.\(quotedIdentifier(table)) LIMIT 1
+            """) == nil
+        var learned: [Row] = []
+        if table != "related", isEmptyInApp {
+            // Without its table, an input method must not come back with a few words. An import can bring them back.
+            try addUserRecordsToBackup(table, in: db)
+        } else if isInApp {
+            learned = try learnedOnlyHere(table, in: db)
+        }
+
+        if isInApp {
+            try copy(table, fromSchema: "cold_snapshot", in: db)
+        } else {
+            try drop(table, in: db)
+        }
+        try deleteOutbox(table: table, in: db)
+        for row in learned {
+            if table == "related" {
+                try restorePendingLearning(row, table: table, observedRevision: revision, in: db)
+            } else {
+                let code: String = row["k1"], word: String = row["k2"]
+                try updateOrInsertMapping(table: table, code: code, word: word, score: row["score"], in: db)
+                try upsertOutbox(table: table, k1: code, k2: word, observedRevision: revision, in: db)
+            }
+        }
+
+        if let coldRevision {
+            try upsertMeta("rev:\(table)", value: String(coldRevision), in: db)
+        } else {
+            try deleteMeta("rev:\(table)", in: db)
+        }
+    }
+
+    /// The words with a higher learned score than in the app
+    private static func learnedOnlyHere(_ table: String, in db: Database) throws -> [Row] {
+        guard try tableExists(table, in: db) else { return [] }
+        let key = keyColumns(for: table)
+        let k1 = quotedIdentifier(key.k1), k2 = quotedIdentifier(key.k2)
+        // A join, because SQLite makes an index for it if the table has none. A large table would take minutes otherwise.
+        return try Row.fetchAll(db, sql: """
+            SELECT hot.\(k1) AS k1, hot.\(k2) AS k2, MAX(hot.score) AS score, hot.basescore
+            FROM \(quotedIdentifier(table)) hot
+            LEFT JOIN cold_snapshot.\(quotedIdentifier(table)) cold ON cold.\(k1) = hot.\(k1) AND cold.\(k2) = hot.\(k2)
+            WHERE hot.score > 0 AND hot.\(k1) <> '' AND hot.\(k2) <> ''
+            GROUP BY hot.\(k1), hot.\(k2)
+            HAVING MAX(hot.score) > MAX(IFNULL(cold.score, 0))
+            """)
     }
 
     /// The related words that this keyboard has learned and the app does not have yet
@@ -1317,6 +1389,17 @@ final class TableSyncEngine {
             INSERT OR REPLACE INTO \(tableName) (\(columnList))
             SELECT \(columnList) FROM \(quotedIdentifier(schema)).\(tableName)
             """)
+        guard table == "related" else { return }
+        // A backup comes from the keyboard, so this database must also say which supplied table it has.
+        let hasVersion = try tableExists("supplied_version", schema: schema, in: db)
+        let version = try hasVersion ? Int.fetchOne(db, sql: """
+            SELECT version FROM \(quotedIdentifier(schema)).supplied_version WHERE name = 'related'
+            """) : nil
+        if let version {
+            try LimeDB.setSuppliedRelatedVersion(version, db: db)
+        } else if try tableExists("supplied_version", in: db) {
+            try db.execute(sql: "DELETE FROM main.supplied_version WHERE name = 'related'")
+        }
     }
 
     private static func drop(_ table: String, in db: Database) throws {

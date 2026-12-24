@@ -58,8 +58,10 @@ protocol LimeDBProtocol: AnyObject {
     func getRelatedMappings(parentWord: String, limit: Int) throws -> [Mapping]
 
     // MARK: Score / learning
-    func score(id: Int64, tableName: String) throws -> Int?
-    func updateScore(id: Int64, score: Int, tableName: String) throws
+    func updateScore(_ candidate: Mapping, tableName: String) throws
+    /// Returns true when no other connection writes any more, or false after 20 seconds. Not for the main thread.
+    @discardableResult
+    func waitForOtherWriter() -> Bool
     func addOrUpdateRelatedPhraseRecord(_ pword: String, _ cword: String?) -> Int
     func addOrUpdateMappingRecord(code: String, word: String, tableName: String) throws
     func addOrUpdateMappingRecord(_ table: String, _ code: String, _ word: String, _ score: Int)

@@ -47,9 +47,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Stack;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -105,6 +107,48 @@ public class SearchServer {
         };
     }
 
+    /** A phrase of the words that are typed already and the word for the remaining keys. */
+    private static final class BuiltPhrase {
+        final String word;
+        final Mapping last;
+        /** What the related table knows of the phrase: 2 all of it, 1 only its tail, 0 nothing. */
+        int known;
+        Mapping related;
+
+        BuiltPhrase(String previous, Mapping last) {
+            this.word = previous + last.getWord();
+            this.last = last;
+            int length = codePointLength(word);
+            // Up to four characters: 1-3, 1-2, 1-1.
+            for (int k = Math.min(length - 1, 3); k > 0 && related == null; k--) {
+                String[] words = splitRelatedPhraseTail(word, k);
+                related = dbadapter.isRelatedPhraseExist(words[0], words[1]);
+                if (related != null) known = k == length - 1 ? 2 : 1;
+            }
+        }
+
+        boolean isBetterKnownThan(BuiltPhrase other) {
+            if (known != other.known) return known > other.known;
+            return known > 0 && related.getBasescore() > other.related.getBasescore();
+        }
+    }
+
+    /**
+     * The first word for the remaining keys goes on with the phrase. If other words have the same scores, the scores do
+     * not say which one is meant. Then the related table decides: 工作, not 工做. If it knows none, the first one stays.
+     */
+    private static BuiltPhrase buildPhrase(String previous, List<Mapping> rows) {
+        Mapping first = rows.get(0);
+        BuiltPhrase best = new BuiltPhrase(previous, first);
+        for (Mapping row : rows.subList(1, rows.size())) {
+            if (!row.isExactMatchToCodeRecord() || row.getScore() != first.getScore() || row.getBasescore() != first.getBasescore()
+                    || row.getWord().length() != first.getWord().length()) continue;
+            BuiltPhrase other = new BuiltPhrase(previous, row);
+            if (other.isBetterKnownThan(best)) best = other;
+        }
+        return best;
+    }
+
     //Jeremy '12,5,1 shared single LIMEDB object
     //Jeremy '12,4,6 Combine updatedb and quierydb into db,
     //Jeremy '12,4,7 move db open/close back to LimeDB
@@ -117,6 +161,8 @@ public class SearchServer {
     //Jeremy '15,6,2 preserve the exact match mapping with the code user typed.
     protected static List<List<Pair<Mapping, String>>> suggestionLoL;
     protected static Stack<Pair<Mapping, String>> bestSuggestionStack;
+    /** The place of each chain when its characters came from the table. See {@link #inTableOrder}. */
+    private static final Map<String, Integer> chainOrder = new HashMap<>();
     protected static String lastCode; // preserved the last code queried from LIMEService
     private static String lastTyped; // The same input with every typed space.
 
@@ -467,9 +513,35 @@ public class SearchServer {
             suggestList.clear();
         }
         suggestionLoL.clear();
+        chainOrder.clear();
         if (bestSuggestionStack != null) bestSuggestionStack.clear();
         String lastConfirmedBestSuggestion = null;
         abandonPhraseSuggestion =abandonSuggestion;
+    }
+
+    /** The last characters of the chain that came from the table, with their keys. */
+    private static String chainStart(List<Pair<Mapping, String>> chain) {
+        String start = "";
+        for (Pair<Mapping, String> p : chain) {
+            if (!p.first.isRuntimeBuiltPhraseRecord()) start = p.second + "\n" + p.first.getWord();
+        }
+        return start;
+    }
+
+    /**
+     * The chains in the order that they had when their characters came from the table, the best one last. The best chain
+     * of the key before can stand elsewhere: 共 is last after ㄍㄨㄥ ㄗㄨ, because the related table knows 共組. That says
+     * nothing about the next key, so 工做 still comes before 共做.
+     */
+    private static List<List<Pair<Mapping, String>>> inTableOrder(List<List<Pair<Mapping, String>>> chains) {
+        Map<List<Pair<Mapping, String>>, Integer> places = new IdentityHashMap<>();
+        for (List<Pair<Mapping, String>> chain : chains) {
+            Integer place = chainOrder.get(chainStart(chain));
+            places.put(chain, place == null ? -1 : place);
+        }
+        List<List<Pair<Mapping, String>>> sorted = new LinkedList<>(chains);
+        Collections.sort(sorted, (a, b) -> places.get(a).compareTo(places.get(b)));
+        return sorted;
     }
 
     /** A search for the input before a pick can end after the pick. Its chains do not belong to the rest. */
@@ -659,6 +731,10 @@ public class SearchServer {
                 suggestionLoL.add(bestSuggestionList);
 
             }
+            int place = chainOrder.isEmpty() ? 0 : Collections.max(chainOrder.values()) + 1;
+            for (List<Pair<Mapping, String>> chain : suggestionLoL.subList(initialSize, suggestionLoL.size())) {
+                chainOrder.put(chainStart(chain), place++);
+            }
 
         } else {
             assert suggestionLoL != null;
@@ -667,14 +743,18 @@ public class SearchServer {
                 if (DEBUG || dumpRunTimeSuggestion)
                     Log.i(TAG, "makeRunTimeSuggestion() no exact match on complete code = " + code + ", time elapsed = " + (System.currentTimeMillis() - startTime));
 
-                // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
+                // The best chain is the last one. It stays there if nothing matches.
+                // A tie is for the last one in the order of the table, whatever the keys before have found.
                 // Otherwise the order depends on how many searches fast typing skipped.
                 int highestScore = 0, i = 0, highestScoreIndex = -1;
                 // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
                 int bestKnown = 0;
                 int[] highestRelatedScores = new int[3];
                 //iterate all previous exact match mapping and check for exact match on remaining code.
-                List<List<Pair<Mapping, String>>> suggestionLoLSnapShot = new LinkedList<>(suggestionLoL);
+                List<List<Pair<Mapping, String>>> suggestionLoLBefore = new LinkedList<>(suggestionLoL);
+                List<List<Pair<Mapping, String>>> suggestionLoLSnapShot = inTableOrder(suggestionLoL);
+                suggestionLoL.clear();
+                suggestionLoL.addAll(suggestionLoLSnapShot);
                 for (List<Pair<Mapping, String>> suggestionList : suggestionLoLSnapShot) {
                     List<Pair<Mapping, String>> seedSuggestionList = suggestionLoL.remove(0);
                     if (highestScoreIndex > 0) highestScoreIndex--;
@@ -707,12 +787,13 @@ public class SearchServer {
 
                             if (!resultList.isEmpty()
                                     && resultList.get(0).isExactMatchToCodeRecord()) {  //remaining code search got exact match
-                                Mapping remainingCodeExactMatchMapping = resultList.get(0);
                                 Mapping previousMapping = p.first;
-                                String phrase = previousMapping.getWord() + remainingCodeExactMatchMapping.getWord();
+                                if (resultList.get(0).getBasescore() < 2) continue;
+                                BuiltPhrase built = buildPhrase(previousMapping.getWord(), resultList);
+                                Mapping remainingCodeExactMatchMapping = built.last;
+                                String phrase = built.word;
                                 int phraseLen = codePointLength(phrase);
-                                if (phraseLen < 2 || remainingCodeExactMatchMapping.getBasescore() < 2)
-                                    continue;
+                                if (phraseLen < 2) continue;
                                 int remainingScore = remainingCodeExactMatchMapping.getBasescore();
                                 int codeLenBonus = remainingCodeExactMatchMapping.getCode().length() /
                                         remainingCodeExactMatchMapping.getWord().length() * CODE_LENGTH_BONUS_MULTIPLIER;
@@ -727,20 +808,8 @@ public class SearchServer {
                                             ", got exact match  = " + remainingCodeExactMatchMapping.getWord() + " with base score = "
                                             + remainingScore + " average score =" + averageScore + " , highestScoreIndex = " + highestScoreIndex + ", time elapsed =" + (System.currentTimeMillis() - startTime));
 
-                                //verify if the new phrase is in related table.
-                                // check up to four characters phrase 1-3, 1-2 , 1-1
-                                Mapping relatedMapping = null;
-                                int known = 0;
-                                for (int k = ((phraseLen < 4) ? phraseLen - 1 : 3); k > 0; k--) {
-                                    String[] relatedWords = splitRelatedPhraseTail(phrase, k);
-                                    String pword = relatedWords[0];
-                                    String cword = relatedWords[1];
-                                    relatedMapping = dbadapter.isRelatedPhraseExist(pword, cword);
-                                    if (relatedMapping != null) {
-                                        known = k == phraseLen - 1 ? 2 : 1;
-                                        break;
-                                    }
-                                }
+                                Mapping relatedMapping = built.related;
+                                int known = built.known;
                                 // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
                                 if (known == 1 && bestKnown == 2) continue;
                                 if (relatedMapping != null
@@ -798,7 +867,10 @@ public class SearchServer {
                     if (DEBUG || dumpRunTimeSuggestion)
                         Log.i(TAG, "makeRunTimeSuggestion() : remaing cod search +" + i +"th run.  time elapsed = " + (System.currentTimeMillis()-startTime));
                 }
-                if (highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
+                if (highestScoreIndex < 0) {
+                    suggestionLoL.clear();
+                    suggestionLoL.addAll(suggestionLoLBefore);
+                } else if (highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
                     List<Pair<Mapping, String>> bestSuggestionList = suggestionLoL.remove(highestScoreIndex);
                     suggestionLoL.add(bestSuggestionList);
                 }
@@ -1454,8 +1526,7 @@ public class SearchServer {
             realCodeLen = currentCode.length();
         } else {
             if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                String selectedPhoneticKeyboardType =
-                        mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
+                String selectedPhoneticKeyboardType = mLIMEPref.getPhoneticKeyboardType();
                 String lcode = currentCode;
                 if (selectedPhoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
                     lcode = dbadapter.preProcessingRemappingCode(currentCode);
@@ -2785,6 +2856,12 @@ public class SearchServer {
         
         String[] whereArgs = whereArgsList.isEmpty() ? null : whereArgsList.toArray(new String[0]);
         return dbadapter.countRecords(LIME.DB_TABLE_RELATED, whereBuilder.toString(), whereArgs);
+    }
+
+    /** @return true if the table has this word with this code */
+    public boolean hasRecord(String table, String code, String word) {
+        return dbadapter != null && dbadapter.countRecords(table, LIME.DB_COLUMN_CODE + " = ? AND " + LIME.DB_COLUMN_WORD + " = ?",
+                new String[]{code, word}) > 0;
     }
 
     /**

@@ -807,21 +807,23 @@ source-row changes in this plan. The narrow generator must read the
 existing production file and emit only `lime_et_41_ipad_narrow.json`
 and, where applicable, its `_shift` narrow sibling.
 
-ET_41 roots include `-`, `=`, `;`, `,`, `.`, `/`.
+ET_41 roots include `-`, `=`, `;`, `'`, `,`, `.`, `/`. The first narrow layout had no key for
+`=` (ㄦ), and no iPad layout had one for `'` (ㄘ). Both have their key now, so the digit row has
+13 cells of 7.5 % and the asdf row has 12 with a smaller `[↩]`.
 
 | Row | Change | Visible |
 |---|---|---|
-| digit | cell 0 (`~\|\``) only — right walk hits `-(ㄥ)` root | 12 |
+| digit | cell 0 (`~\|\``) only — right walk hits `=(ㄦ)` root | 13 |
 | qwerty | drop `[Tab]`; keep first two bracket cells for 12 visible cells | 12 |
-| asdf | drop `[abc]`; cell 11 (`。\|，`) — `;(ㄗ)` is root | 11 |
-| zxcv | drop duplicate right `[⇧]`; append moved `。\|，` key | 12 |
+| asdf | drop `[abc]`; `;(ㄗ)` and `'(ㄘ)` are roots | 12 |
+| zxcv | drop duplicate right `[⇧]`; keep the `。\|，` key | 12 |
 
 Narrow (`lime_et_41_ipad_narrow.json`):
 
 ```
-digit  (12): 1(˙) 2(ˊ) 3(ˇ) 4(ˋ) %|5 ^|6 7(ㄑ) 8(ㄢ) 9(ㄣ) 0(ㄤ) -(ㄥ) [⌫]
+digit  (13): 1(˙) 2(ˊ) 3(ˇ) 4(ˋ) %|5 ^|6 7(ㄑ) 8(ㄢ) 9(ㄣ) 0(ㄤ) -(ㄥ) =(ㄦ) [⌫]
 qwerty (12): q(ㄟ) w(ㄝ) e(一) r(ㄜ) t(ㄊ) y(ㄡ) u(ㄩ) i(ㄞ) o(ㄛ) p(ㄆ) 『|「 』|」
-asdf   (11): a(ㄚ) s(ㄙ) d(ㄉ) f(ㄈ) g(ㄐ) h(ㄏ) j(ㄖ) k(ㄎ) l(ㄌ) ;(ㄗ) [↩]
+asdf   (12): a(ㄚ) s(ㄙ) d(ㄉ) f(ㄈ) g(ㄐ) h(ㄏ) j(ㄖ) k(ㄎ) l(ㄌ) ;(ㄗ) '(ㄘ) [↩]
 zxcv   (12): [⇧] z(ㄠ) x(ㄨ) c(ㄒ) v(ㄍ) b(ㄅ) n(ㄋ) m(ㄇ) ,(ㄓ) .(ㄔ) /(ㄕ) 。|，
 ```
 

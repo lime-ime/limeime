@@ -126,7 +126,7 @@ One older test on each platform (`testEmojiDbV2SchemaSearchAndUserRecordPreserva
 
 ## Known limits
 
-- The candidate bar still does not show ❤️, ☀️ and ✈️ until they were used once. See below.
+- The candidate bar still does not show ❤️, ☀️ and ✈️ until they were used once. See below and #342.
 - Whether a phone can draw an emoji depends on its font. 200 of the 207 are from Emoji 0.6 to 1.0. Three are from 11.0 and 13.0, so Android 7.1, the oldest supported version, probably shows a box for them.
 - The built-in list that is used when the database gives nothing has 23 emoji without U+FE0F, such as ✈ and ☀. If one is used from there, it does not appear among the recent emoji.
 - Some tables have plain signs such as ♀, ↖ or ™ as words. Such a sign can stand next to its emoji. These are two different characters.
@@ -143,4 +143,4 @@ The bar with the new file, 注音 table. The full lists are from Android. On the
 
 LIME searches for the whole word and for its first character together, sorts by the order of Unicode and takes the first eight. So 😘 is offered for 飛機 because 飛 is in 飛吻. The released version works in the same way, and for 愛心 and 太陽 the bar is the same as before.
 
-It is decided that the emoji of the whole word will come before those of the first character. That is a separate change.
+It is decided that the emoji of the whole word will come before those of the first character. That is #342.

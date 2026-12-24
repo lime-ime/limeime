@@ -13,6 +13,9 @@
 		05CE854A1417A2D45839D8D2 /* DBServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE1BC618A27E7629062FC20 /* DBServer.swift */; };
 		0638AFC436CE8D769E24B98D /* SetupImControllerTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9627C2D44209CBC7935864D /* SetupImControllerTest.swift */; };
 		242000000000000000000002 /* 3code_v.20260816.2_utf8-corrected.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */; };
+		242000000000000000000006 /* import_order.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000005 /* import_order.cin */; };
+		242000000000000000000008 /* import_order.lime in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000007 /* import_order.lime */; };
+		24200000000000000000000A /* import_order_expected.txt in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000009 /* import_order_expected.txt */; };
 		242000000000000000000004 /* 3code_v.20260805.2_known-working.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */; };
 		06A7B8C9D0E1F20314253647 /* IntegrationTestBackupRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A7B8C9D0E1F20314253646 /* IntegrationTestBackupRestore.swift */; };
 		079D51B244090D1F399274BD /* ViewProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B737A52F55888952FFB32FC /* ViewProtocols.swift */; };
@@ -184,8 +187,11 @@
 		C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000003 /* TableSyncEngineTest.swift */; };
 		DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A5AFE0000000000000002 /* DataSafetyTest.swift */; };
 		C01D2A000000000000000006 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000106 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000007 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000107 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000008 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000108 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000010 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
 		C01D2A000000000000000011 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
 		C01D2A000000000000000012 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
@@ -471,6 +477,9 @@
 		A7C1E5F90000000000000001 /* KeyboardHapticLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardHapticLifecycleTests.swift; sourceTree = "<group>"; };
 		A9627C2D44209CBC7935864D /* SetupImControllerTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupImControllerTest.swift; sourceTree = "<group>"; };
 		242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/3code_v.20260816.2_utf8-corrected.cin"; sourceTree = "<group>"; };
+		242000000000000000000005 /* import_order.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order.cin"; sourceTree = "<group>"; };
+		242000000000000000000007 /* import_order.lime */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order.lime"; sourceTree = "<group>"; };
+		242000000000000000000009 /* import_order_expected.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order_expected.txt"; sourceTree = "<group>"; };
 		242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/3code_v.20260805.2_known-working.cin"; sourceTree = "<group>"; };
 		AA11223344556677889900BB /* phone.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = phone.json; sourceTree = "<group>"; };
 		AAAA0000BBBB1111CCCC2222 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
@@ -502,6 +511,7 @@
 		C01D2A000000000000000003 /* TableSyncEngineTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngineTest.swift; sourceTree = "<group>"; };
 		DA7A5AFE0000000000000002 /* DataSafetyTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSafetyTest.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000005 /* ColdPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdPublisher.swift; sourceTree = "<group>"; };
+		C01D2A000000000000000105 /* RelatedPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelatedPlaces.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000009 /* TableSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngine.swift; sourceTree = "<group>"; };
 		C0A5FC3D6D44CBBA94E88C16 /* lime_number.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_number.json; sourceTree = "<group>"; };
 		C1367E940D804EA39093602F /* lime_cj_number_ipad.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_cj_number_ipad.json; sourceTree = "<group>"; };
@@ -644,6 +654,9 @@
 			isa = PBXGroup;
 			children = (
 				242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */,
+				242000000000000000000005 /* import_order.cin */,
+				242000000000000000000007 /* import_order.lime */,
+				242000000000000000000009 /* import_order_expected.txt */,
 				242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */,
 				B4F8A3C2D6E95F0A3B2C7D8E /* EngineLatencyBenchmark.swift */,
 				CC3A5071216F1AB96116BC3F /* DBServerTest.swift */,
@@ -759,6 +772,7 @@
 			children = (
 				ADE1BC618A27E7629062FC20 /* DBServer.swift */,
 				C01D2A000000000000000005 /* ColdPublisher.swift */,
+				C01D2A000000000000000105 /* RelatedPlaces.swift */,
 				C01D2A000000000000000009 /* TableSyncEngine.swift */,
 				3F0B16D9D4D0A632C53E2076 /* lime.db */,
 				C413C5F3C96DA0D6411EAD4B /* LimeDB.swift */,
@@ -1122,6 +1136,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				242000000000000000000004 /* 3code_v.20260805.2_known-working.cin in Resources */,
+				242000000000000000000006 /* import_order.cin in Resources */,
+				242000000000000000000008 /* import_order.lime in Resources */,
+				24200000000000000000000A /* import_order_expected.txt in Resources */,
 				242000000000000000000002 /* 3code_v.20260816.2_utf8-corrected.cin in Resources */,
 				F53C2E4E9B7651E92F79D30A /* lime.db in Resources */,
 			);
@@ -1308,16 +1325,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/emoji.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
 			name = "Copy emoji.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
 		8C33CDE3F88441899C2DAA42 /* Copy lime.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1347,16 +1367,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/emoji.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
 			name = "Copy emoji.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
 		F5E01FBCA298C9F9AAE9A8A9 /* Copy lime.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1367,16 +1390,18 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/lime.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/related_released.bin",
 			);
 			name = "Copy lime.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/lime.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/related_released.bin",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/lime.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/lime.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/lime.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/lime.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/related_released.bin\"\n";
 		};
 		A103DBE00100000000000002 /* Copy hanconvertv2.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1386,16 +1411,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/hanconvertv2.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt",
 			);
 			name = "Copy hanconvertv2.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvertv2.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvert_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvert_license.txt\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1430,6 +1458,7 @@
 				C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */,
 				DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */,
 				C01D2A000000000000000006 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000106 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000010 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000004 /* SyncConnection.swift in Sources */,
 				6E1A5C0D9B234F0187A6D426 /* SyncContract.swift in Sources */,
@@ -1475,6 +1504,7 @@
 				9F2367C0D0894DAA927C14D5 /* DBManagerView.swift in Sources */,
 				90A2992BD492D2D9B8D1ECB5 /* DBServer.swift in Sources */,
 				C01D2A000000000000000007 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000107 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000011 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000005 /* SyncConnection.swift in Sources */,
 				E8E5B5DA570FE25A0B191DB8 /* EditRecordView.swift in Sources */,
@@ -1529,6 +1559,7 @@
 				8AC6B7DC76692A7FBFDDF3F9 /* ChineseSymbol.swift in Sources */,
 				05CE854A1417A2D45839D8D2 /* DBServer.swift in Sources */,
 				C01D2A000000000000000008 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000108 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000012 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000006 /* SyncConnection.swift in Sources */,
 				A2E7579A48126A3587829923 /* ImConfig.swift in Sources */,

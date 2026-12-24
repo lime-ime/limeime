@@ -26,6 +26,8 @@ package org.limeime;
 import static org.junit.Assert.*;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Context;
@@ -34,6 +36,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -57,12 +60,14 @@ import org.limeime.candidate.CandidateView;
 import org.limeime.data.Mapping;
 import org.limeime.keyboard.LIMEBaseKeyboard;
 import org.limeime.keyboard.LIMEKeyboardBaseView;
+import org.limeime.ui.LIMESettings;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -346,6 +351,114 @@ public class LDQPHostTest {
         endInput();
         waitForScore("wu0", "天", 1);
         expectLearned();
+    }
+
+    /** Control for the next two: two picks become a pair of related words, and a frequent pair becomes a phrase. */
+    @Test(timeout = 60000)
+    public void endInputLearnsThePair() throws Exception {
+        pickFrequentPair();
+        endInput();
+        expectPairLearned();
+    }
+
+    /** The user types and opens LIME before the field has ended. LIME runs in the process of the keyboard. */
+    @Test(timeout = 90000)
+    public void openingLimeKeepsThePair() throws Exception {
+        pickFrequentPair();
+        openLime();
+        expectPairLearned();
+    }
+
+    /** The same with the settings in the menu of the keyboard. */
+    @Test(timeout = 90000)
+    public void openingTheSettingsOfTheKeyboardKeepsThePair() throws Exception {
+        pickFrequentPair();
+        Method launch = LIMEService.class.getDeclaredMethod("launchPreference");
+        launch.setAccessible(true);
+        onMain(() -> launch.invoke(service()));
+        waitForLime();
+        expectPairLearned();
+    }
+
+    /** The last word of one field and the first word of the next one are no pair, with and without LIME in between. */
+    @Test(timeout = 120000)
+    public void picksOfTwoFieldsAreNoPair() throws Exception {
+        for (boolean lime : new boolean[]{false, true}) {
+            startSession();
+            type("su3");
+            pick("你");
+            if (lime) {
+                openLime();
+            }
+            endInput();
+            openField();
+            type("cl3");
+            pick("好");
+            endInput();
+            waitForScore("cl3", "好", lime ? 2 : 1);
+            SystemClock.sleep(800);
+            assertEquals("with LIME in between: " + lime, -1, pairScore());
+        }
+        expectLearned();
+    }
+
+    /** One more pick of this pair makes it a phrase. */
+    private static void pickFrequentPair() throws Exception {
+        db.execSQL("INSERT INTO related(pword,cword,score) VALUES('你','好',20)");
+        startSession();
+        type("su3");
+        pick("你");
+        type("cl3");
+        pick("好");
+        assertEquals("你好", text());
+        waitForScore("cl3", "好", 1);
+        assertEquals("the pair is learned only at the end", 20, pairScore());
+    }
+
+    /**
+     * During a test, LIMESettings makes no SearchServer (isRunningInTestMode), so this makes it at the same moment as
+     * the installed app does. Without it these tests would pass for nothing.
+     */
+    private static void openLime() throws Exception {
+        AtomicReference<SearchServer> made = new AtomicReference<>();
+        Application app = (Application) context.getApplicationContext();
+        Application.ActivityLifecycleCallbacks callbacks = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity activity, Bundle state) {
+                if (activity instanceof LIMESettings) made.set(new SearchServer(activity));
+            }
+            @Override public void onActivityStarted(Activity activity) {}
+            @Override public void onActivityResumed(Activity activity) {}
+            @Override public void onActivityPaused(Activity activity) {}
+            @Override public void onActivityStopped(Activity activity) {}
+            @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
+            @Override public void onActivityDestroyed(Activity activity) {}
+        };
+        app.registerActivityLifecycleCallbacks(callbacks);
+        try {
+            shell("am start -W -f 0x10008000 -n org.limeime/.ui.LIMESettings");
+            waitForLime();
+        } finally {
+            app.unregisterActivityLifecycleCallbacks(callbacks);
+        }
+        assertNotNull("LIME was not opened anew", made.get());
+    }
+
+    private static void waitForLime() throws Exception {
+        waitFor("LIME is on the screen", () -> {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            return root != null && "org.limeime".contentEquals(root.getPackageName()) && !service().isInputViewShown();
+        });
+    }
+
+    private static void expectPairLearned() throws Exception {
+        waitFor("the pair is learned, score=" + pairScore(), () -> pairScore() == 21);
+        expectLearned("sc/你好/1", "sucl/你好/1");
+    }
+
+    private static int pairScore() {
+        try (Cursor cursor = db.rawQuery("SELECT score FROM related WHERE pword='你' AND cword='好'", null)) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : -1;
+        }
     }
 
     /** Bugs 3 and 8 on ETEN 41. */

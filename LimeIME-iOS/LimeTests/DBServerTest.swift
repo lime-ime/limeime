@@ -1733,6 +1733,11 @@ final class DBServerTest: XCTestCase {
         let standardKeys = expected.keys.filter { isStandardOnlyPreferenceKey($0) }
         let originalShared = snapshotDefaults(sharedKeys, defaults: sharedDefaults)
         let originalStandard = snapshotDefaults(standardKeys, defaults: standardDefaults)
+        // The simulator can have switches of other tables from earlier use. A backup rightly has them too.
+        let otherSwitches = snapshotDefaults(standardDefaults.dictionaryRepresentation().keys
+            .filter { isStandardOnlyPreferenceKey($0) && expected[$0] == nil }, defaults: standardDefaults)
+        otherSwitches.keys.forEach { standardDefaults.removeObject(forKey: $0) }
+        defer { restoreDefaults(otherSwitches, defaults: standardDefaults) }
 
         for (key, value) in expected {
             let defaults = isStandardOnlyPreferenceKey(key) ? standardDefaults : sharedDefaults

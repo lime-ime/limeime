@@ -253,7 +253,29 @@ final class ManageImController: BaseController {
         await Task.detached(priority: .background) {
             server.setImConfigKeyboard(tableNick, keyboard)
         }.value
+        if tableNick == "phonetic" {
+            let type = ManageImController.phoneticType(prefs.phoneticKeyboardType, withLayout: keyboard.code)
+            if type != prefs.phoneticKeyboardType { prefs.phoneticKeyboardType = type }
+        }
         ManageImController.markKeyboardCacheDirty()
+    }
+
+    /// The type says how LIME reads the keys of 注音. Only the four layouts with 注音 symbols stand for a type.
+    /// Every other layout shows the same type with other keys, so the keys must still be read in the same way.
+    nonisolated static func phoneticType(_ present: String, withLayout code: String) -> String {
+        switch code {
+        case "phonetic": return "standard"
+        case "phoneticet41": return "et_41"
+        case "et26": return "eten26_symbol"
+        case "hsu": return "hsu_symbol"
+        default:
+            // The symbol types always show their own layout. The English types read the keys in the same way.
+            switch present {
+            case "eten26_symbol", "et26": return "eten26"
+            case "hsu_symbol": return "hsu"
+            default: return present
+            }
+        }
     }
 
     func updateIMMetadata(tableNick: String, name: String, version: String) async -> Result<Void, Error> {

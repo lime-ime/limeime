@@ -341,6 +341,59 @@ public class LDQPDictionaryTest {
         });
     }
 
+    /** Two characters of one code with the same score, first the one that is not in the common words. */
+    private static final String[][] TIES = {{"yji4", "做", "作"}, {"fu4", "企", "氣"}, {"ap6", "門", "們"}, {"g4", "市", "是"}};
+
+    /** Characters with the same score: the related table decides which one goes on with the phrase. */
+    @Test(timeout = 120000)
+    public void relatedTableDecidesBetweenEqualScores() throws Exception {
+        withStandardTable(server -> {
+            for (String[] tie : TIES) {
+                sql.execSQL("DELETE FROM small.phonetic WHERE code = ? AND word IN (?, ?)", tie);
+                for (int i = 1; i <= 2; i++) {
+                    sql.execSQL("INSERT INTO small.phonetic (code, code3r, word, score, basescore) VALUES (?, ?, ?, 0, 200000)",
+                            new Object[]{tie[0], PhraseLearning.withoutTones(tie[0]), tie[i]});
+                }
+            }
+            for (String[] input : new String[][]{{"ej/ yji4", "工作"}, {"wu0 fu4", "天氣"}, {"ji3ap6", "我們"}, {"w8 ap6", "他們"},
+                    {"204g4", "但是"}, {"ru.4g4", "就是"}, {"ej/yji", "工作"}, {"jiap", "我們"}, {"ej/ yji4ap6", "工作門"}}) {
+                List<Mapping> rows = typeKeys(server, input[0], "");
+                assertEquals(input[0], input[1], rows.get(0).getWord());
+                assertEquals(input[0] + " is highlighted", 1, highlighted(input[0], rows));
+            }
+            for (String[] input : new String[][]{{"ej/ ap6", "工門"}, {"wu0 ap6", "天門"}, {"ej/ g4", "工市"}}) {
+                assertEquals("no pair is known, " + input[0], input[1], typeKeys(server, input[0], "").get(0).getWord());
+            }
+            sql.execSQL("UPDATE small.phonetic SET score = 1 WHERE word = '做'");
+            assertEquals("做 was picked", "工做", typeKeys(server, "ej/ yji4", "").get(0).getWord());
+            sql.execSQL("UPDATE small.phonetic SET score = 1 WHERE word = '作'");
+            assertEquals("both were picked", "工作", typeKeys(server, "ej/ yji4", "").get(0).getWord());
+        });
+    }
+
+    /**
+     * What the related table finds for an unfinished syllable says nothing about the finished one. After ㄍㄨㄥ ㄗㄨ it knows
+     * 共組, but the next keys give 工做 again. So the result does not depend on the keys that were searched before.
+     */
+    @Test(timeout = 120000)
+    public void tieDoesNotDependOnEarlierKeys() throws Exception {
+        withStandardTable(server -> {
+            sql.execSQL("UPDATE small.phonetic SET score = 1 WHERE word = '做'");
+            // The syllables of each input. No pair is known, so the first character is the first one of the table.
+            for (String[] input : new String[][]{{"ej/ ", "yji4", "工做"}, {"ej/ ", "rm4", "工據"}, {"u ", "m04", "一原"},
+                    {"g/ ", "up ", "生因"}, {"g4", "ru04", "是間"}, {"g4", "g6", "是時"}}) {
+                String keys = input[0] + input[1];
+                assertEquals(keys + " key by key", input[2], typeKeys(server, keys, "").get(0).getWord());
+                server.initialCache();
+                server.getMappingByCode(input[0], true, false);
+                assertEquals(keys + " syllable by syllable", input[2], server.getMappingByCode(keys, true, false).get(1).getWord());
+                if (!input[0].endsWith(" ")) continue;
+                server.initialCache();
+                assertEquals(keys + " at once", input[2], server.getMappingByCode(keys, true, false).get(1).getWord());
+            }
+        });
+    }
+
     /** A rare character has no score. The character of the full code comes before a built phrase: 㬈, not 昌月. */
     @Test
     public void characterWithoutScoreComesFirst() throws Exception {

@@ -212,7 +212,7 @@ public class ImportDialog extends DialogFragment {
 		setupImportDialogButton(view, R.id.btnImportHs, LIME.DB_TABLE_HS, LIME.IM_HS, imConfigFullNameList);
 
 		// Setup related table button
-		if (importMode == IMPORT_MODE_TEXT && importText != null && importText.length() > 1) {
+		if (importMode == IMPORT_MODE_TEXT && importText != null && importText.codePointCount(0, importText.length()) > 1) {
 			setupImportDialogButton(view, R.id.btnImportRelated, LIME.DB_TABLE_RELATED, LIME.DB_TABLE_RELATED, imConfigFullNameList);
 		} else {
 			setupButtonDisabled(btnImportRelated);
@@ -234,8 +234,8 @@ public class ImportDialog extends DialogFragment {
 		Button button = view.findViewById(buttonId);
 		boolean shouldShow;
 		if (importMode == IMPORT_MODE_TEXT) {
-			// Enable if any Im in imList has code matching imCode
-			shouldShow = false;
+			// Enable if any Im in imList has code matching imCode. The related words are no input method, so they are not in it.
+			shouldShow = LIME.DB_TABLE_RELATED.equals(imCode);
 			for (ImConfig imConfig : imConfigList) {
 				if (imConfig.getCode().equals(imCode)) {
 					shouldShow = true;
@@ -303,7 +303,7 @@ public class ImportDialog extends DialogFragment {
 				if (isRelated) {
 					if (importToRelatedTable()) dismiss();
 				} else {
-					String code = input.getText() != null ? input.getText().toString() : "";
+					String code = input.getText() != null ? input.getText().toString().trim() : "";
 					if (!code.isEmpty()) {
 						if (importToImTable(imName, code)) dismiss();
 					} else {
@@ -337,7 +337,8 @@ public class ImportDialog extends DialogFragment {
 		// Use parameterized query to prevent SQL injection
 		// Add using ManageImController API
 		//String code3r = tableName.equals(LIME.DB_TABLE_PHONETIC) ? addCode.replaceAll("[ 3467]", "") : "";
-		boolean saved = manageImController.addRecord(tableName, addCode, importText, 1);
+		// -1: a new word gets 1. A word that is there already must not lose the score that LIME has learned.
+		boolean saved = manageImController.addRecord(tableName, addCode, importText, -1);
 
 		Toast.makeText(activity, saved ? R.string.import_word_success : R.string.error_record_unchanged,
 				saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();

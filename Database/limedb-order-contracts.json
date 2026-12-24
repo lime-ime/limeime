@@ -7,6 +7,62 @@
     "array10.limedb": {
       "grandfathered_sha256": "d6c5ab14dc85943a739bf557fe1719ac78caed3738d0d1ae500826db3039db12"
     },
+    "cj.limedb": {
+      "source": "Database/cj-20261223.txt",
+      "source_format": "lime-text-v2",
+      "source_sha256": "c847334432fd796d3a89bd644a017c797ab5a3128a7051695d23250337d7ff76",
+      "inner_database": "cj3plus.db",
+      "mapping_table": "cj",
+      "metadata_code": "cj",
+      "expected_metadata": {
+        "source": "Cangjie3-Plus (MIT), https://github.com/Arthurmcarthur/Cangjie3-Plus; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "lime-core-cj-small-6-41ff4f3dcd-model-36a4ebf5-lime",
+        "name": "倉頡輸入法",
+        "amount": "37244"
+      }
+    },
+    "cj5.limedb": {
+      "source": "Database/cj5-20261223.txt",
+      "source_format": "lime-text-v2",
+      "source_sha256": "7b79ddb309909618e41200dec8ab6a7d413eb5d802bbab34b8ef1dab16c2113f",
+      "inner_database": "cj5plus.db",
+      "mapping_table": "cj5",
+      "metadata_code": "cj5",
+      "expected_metadata": {
+        "source": "Cangjie5 (MIT), https://github.com/Jackchows/Cangjie5; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "lime-core-cj5-small-6-c9b64e7795-model-36a4ebf5-lime",
+        "name": "倉頡五代輸入法",
+        "amount": "35871"
+      }
+    },
+    "cjbig5.limedb": {
+      "source": "Database/cjbig5-20261223.txt",
+      "source_format": "lime-text-v2",
+      "source_sha256": "38615b785c165a090f8d134646cfaa5704ea6cb847110ba52d4534dd1e076318",
+      "inner_database": "cj3plus-big5.db",
+      "mapping_table": "cj",
+      "metadata_code": "cj",
+      "expected_metadata": {
+        "source": "Cangjie3-Plus (MIT), https://github.com/Arthurmcarthur/Cangjie3-Plus; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "lime-core-cj-big5-7-41ff4f3dcd-model-36a4ebf5-lime",
+        "name": "倉頡輸入法",
+        "amount": "16692"
+      }
+    },
+    "cjhk.limedb": {
+      "source": "Database/cjhk-20261223.txt",
+      "source_format": "lime-text-v2",
+      "source_sha256": "2919de46381548476078fa9f81d6c98dd7f845a80c0e3652be23d536d996a141",
+      "inner_database": "cj3plus-hkscs.db",
+      "mapping_table": "cj",
+      "metadata_code": "cj",
+      "expected_metadata": {
+        "source": "Cangjie3-Plus (MIT), https://github.com/Arthurmcarthur/Cangjie3-Plus; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "lime-core-cj-hkscs-8-41ff4f3dcd-model-36a4ebf5-lime",
+        "name": "倉頡輸入法",
+        "amount": "37202"
+      }
+    },
     "ez.limedb": {
       "grandfathered_sha256": "6e179feee89a65b00334d9d475184518b25cc2a4519024625e278b6f94a0144f"
     },
@@ -21,6 +77,20 @@
         "version": "20260723_082459",
         "amount": "33044",
         "limeendkey": ",."
+      }
+    },
+    "phonetic.limedb": {
+      "source": "Database/phonetic-20261223.txt",
+      "source_format": "lime-text-v2",
+      "source_sha256": "495fd7086afdbd35615c6c1e614b784a5a9c12d49b518cc3dccae470753a1475",
+      "inner_database": "phonetic.db",
+      "mapping_table": "phonetic",
+      "metadata_code": "phonetic",
+      "expected_metadata": {
+        "source": "OpenVanilla bpmf-ext.cin (public domain), https://github.com/openvanilla/openvanilla, in the order of DIME; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+        "version": "lime-core-phonetic-3-40785d152c-full-model-36a4ebf5-lime",
+        "name": "注音輸入法",
+        "amount": "97925"
       }
     },
     "scj.limedb": {
