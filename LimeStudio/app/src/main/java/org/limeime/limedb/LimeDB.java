@@ -74,6 +74,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -405,12 +406,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private final static String EZ_KEY = "',-./0123456789;=abcdefghijklmnopqrstuvwxyz[\\`";
     private final static String EZ_CHAR = "⺃|⼃|儿|㇏|⼛|鳥|⼁|車|糸|言|貝|雨|⼧|八|耳|寸|母|日|月|金|木|水|火|土|竹|戈|十|大|中|一|弓|人|心|手|口|尸|廾|山|女|田|乂|⼂|辶|⼕|的|厂";
 
-    private final HashMap<String, HashMap<String, String>> keysDefMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysReMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysDualMap = new HashMap<>();
+    // The candidate search, the cache and the screen use these at the same time. A map inside never changes after its put.
+    private final Map<String, HashMap<String, String>> keysDefMap = new ConcurrentHashMap<>();
+    private final Map<String, HashMap<String, String>> keysReMap = new ConcurrentHashMap<>();
+    private final Map<String, HashMap<String, String>> keysDualMap = new ConcurrentHashMap<>();
 
-    private String lastCode = "";
-    private String lastValidDualCodeList = "";
+    private volatile String lastCode = "";
+    private volatile String lastValidDualCodeList = "";
 
     private File filename = null;
     private String tableName = "custom";
@@ -1748,6 +1750,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "keyToKeyName():keyTable:" + keyTable);
 
+        // Read only once: a search on another thread can change it in between.
+        String dualCodes = null;
         if (composingText) {// building composing text and get dual mapped codes		
 
             if (!code.equals(lastCode)) {
@@ -1755,8 +1759,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //preProcessingForExtraQueryConditions(preProcessingRemappingCode(code));
                 getMappingByCode(code, false, false);
             }
-            //String dualCodeList = lastValidDualCodeList;
-            if (lastValidDualCodeList != null) {
+            dualCodes = lastValidDualCodeList;
+            if (dualCodes != null) {
                 if (DEBUG)
                     Log.i(TAG, "keyToKeyName():lastValidDualCodeList:" + lastValidDualCodeList +
                             " table:" + table + " tableName:" + tableName);
@@ -1916,9 +1920,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
 
                 keyMap.put("|", "|"); //put the seperator for multi-code display
-                keysDefMap.put(keyTable, keyMap);
+                // The final map comes first: another thread that finds the other one needs both.
                 if (finalKeyMap != null)
                     keysDefMap.put("final_" + keyTable, finalKeyMap);
+                keysDefMap.put(keyTable, keyMap);
             }
 
         }
@@ -1933,8 +1938,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         } else {
             if (composingText &&
-                    (lastValidDualCodeList != null)) //Jeremy '11,10,6 bug fixed on rmapping returning orignal code.
-                code = lastValidDualCodeList;
+                    (dualCodes != null)) //Jeremy '11,10,6 bug fixed on rmapping returning orignal code.
+                code = dualCodes;
             if (DEBUG)
                 Log.i(TAG, "keyToKeyName():lastValidDualCodeList=" + lastValidDualCodeList);
 
@@ -2660,9 +2665,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         if (finalReMap != null)
                             finalReMap.put(keyString.substring(i, i + 1), finalKeyRemapString.substring(i, i + 1));
                     }
-                    keysReMap.put(remaptable, reMap);
                     if (finalReMap != null)
                         keysReMap.put("final_" + remaptable, finalReMap);
+                    keysReMap.put(remaptable, reMap);
                 }
             }
 
@@ -3511,6 +3516,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * <p>If pword length > 1, it searches for phrases matching both the full
      * word and the last character, sorted by word length (longer first).
+     * A word that follows both is listed once, in its first place. That is the pair of the full word.
      * 
      * <p>Results are sorted by userscore and basescore descending, and limited
      * based on the getAllRecords parameter.
@@ -3538,9 +3544,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //Jeremy '12,12,21 Add limitClause to limit candidates in only 1 page first.
                 //					to do 2 stage query.
                 //Jeremy '14,12,38 Add query on word length > 1 to include last character into query
-                String limitClause;
-
-                limitClause = (getAllRecords) ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT;
+                // The limit counts different words, so it is not in the query.
+                int limit = Integer.parseInt(getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
 
                 int pwordCodePointLength = pword.codePointCount(0, pword.length());
                 if (pwordCodePointLength > 1) {
@@ -3550,13 +3555,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String selectString =
                             "SELECT " + FIELD_ID + ", " + FIELD_DIC_pword + ", " + FIELD_DIC_cword + ", "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + ", " + LIME.DB_RELATED_COLUMN_USERSCORE
-                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where "
-                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?"
+                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where ("
+                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?)"
                                     + " and " + FIELD_DIC_cword + " is not null"
                                     + " order by len desc, " + LIME.DB_RELATED_COLUMN_USERSCORE + " desc, "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + " desc ";
-
-                    selectString = selectString + " limit " + limitClause;
 
                     if (DEBUG)
                         Log.i(TAG, "getRelatedPhrase() selectString = " + selectString);
@@ -3575,31 +3578,32 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     cursor = db.query(LIME.DB_TABLE_RELATED, null,
                             FIELD_DIC_pword + " = ? and " + FIELD_DIC_cword + " is not null ",
                             new String[]{pword}, null, null, LIME.DB_RELATED_COLUMN_USERSCORE + " DESC, "
-                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC", limitClause);
+                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC");
                 }
                 if (cursor != null) {
 
                     if (cursor.moveToFirst()) {
 
-                        int rsize = 0;
+                        Set<String> words = new HashSet<>();
                         do {
+                            String word = getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD);
+                            if (word == null || word.isEmpty() || !words.add(word)) continue;
                             Mapping munit = new Mapping();
 
                             munit.setId(getCursorString(cursor, LIME.DB_RELATED_COLUMN_ID));
                             munit.setPword(getCursorString(cursor, LIME.DB_RELATED_COLUMN_PWORD));
-                            munit.setWord(getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD));
+                            munit.setWord(word);
                             munit.setScore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_USERSCORE));
                             munit.setBasescore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_BASESCORE));
                             munit.setCode("");  munit.setRelatedPhraseRecord();
                             result.add(munit);
-                            rsize++;
-                        } while (cursor.moveToNext());
+                        } while (words.size() < limit && cursor.moveToNext());
                         Mapping temp = new Mapping();
                         temp.setCode("has_more_records");
                         temp.setWord("...");
                         temp.setHasMoreRecordsMarkRecord();
 
-                        if ((!getAllRecords && rsize == Integer.parseInt(INITIAL_RESULT_LIMIT)))
+                        if (!getAllRecords && words.size() == limit)
                             result.add(temp);
                     }
                     cursor.close();
