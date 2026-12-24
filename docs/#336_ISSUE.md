@@ -4,7 +4,7 @@ Issue: https://github.com/lime-ime/limeime/issues/336
 
 ## Current status
 
-Repaired, in the pull request of the branch `fix/import-order`. The branch contains #322 (new scores) and #323. The repair was tested on both platforms before the merge with them; the tests of the merged branch run on GitHub. Not in a release yet.
+Repaired with pull request #341, which also has #322 (new scores) and #323. All three are in pull request #349, not merged and not in a release yet. The repair was tested on both platforms, alone and in the state of #349.
 
 ## Problem statement
 
@@ -81,7 +81,7 @@ Run on the Android 15 emulator and the iPhone simulator on 2026-12-24, with the 
 - Import of the largest table (117,201 rows): Android about 8.5 s before and 8.75 s after, inside the noise; iPhone 8.8 to 9.0 s before and 9.0 to 9.5 s after.
 - 哈哈倉頡, the first words for k, m and o. Before: 大, 一, 人. After: 在, 到, 你, as in the file. Both platforms are the same.
 
-The same tests also passed on both platforms on a local merge with #322.
+The same tests also passed on both platforms on a local merge with #322, and in the complete runs of #349 on the same emulator and simulator.
 
 Not run: the import time with one core.
 
