@@ -1177,45 +1177,29 @@ final class DBServer {
                 print("[DBServer] restoreDatabase: cannot open archive at \(srcFilePath): \(error)")
                 throw DBServerError.invalidRestoreArchive(srcFilePath)
             }
-            // Extract the DB plus preference sidecars — skip directory entries and unknown files.
-            // The database is "lime.db" on iOS and "databases/lime.db" on Android. Keep scanning after the DB
-            // because iOS backups append preferences/lime_prefs.json after lime.db.
-            var dbExtracted = false
-            for entry in archive {
-                guard entry.type == .file else { continue }
-                let name = DBServer.backupEntryName(entry.path)
-                if name == DBServer.preferenceManifestPath {
-                    try? FileManager.default.createDirectory(
-                        at: preferenceManifest.deletingLastPathComponent(),
-                        withIntermediateDirectories: true)
-                    try? FileManager.default.removeItem(at: preferenceManifest)
-                    try archive.extractChecked(entry, to: preferenceManifest)
-                    continue
-                }
-                if name == DBServer.sharedPrefsBackupName {
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                    try archive.extractChecked(entry, to: sharedPrefBackup)
-                    continue
-                }
-                if [DBServer.databaseJournal, "databases/" + DBServer.databaseJournal].contains(name) {
-                    // SQLite finds the journal of an old backup only under this name.
-                    let journal = URL(fileURLWithPath: tempDBPath.path + "-journal")
-                    try? FileManager.default.removeItem(at: journal)
-                    try archive.extractChecked(entry, to: journal)
-                    continue
-                }
-                guard !dbExtracted, [DBServer.databaseName, "databases/" + DBServer.databaseName].contains(name)
-                else { continue }
-                try archive.extractChecked(entry, to: tempDBPath)
-                try? FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-                let size = ((try? FileManager.default.attributesOfItem(atPath: tempDBPath.path))?[.size] as? Int) ?? -1
-                print("[DBServer] restore: extracted '\(entry.path)' to temp, size=\(size)")
-                dbExtracted = true
-            }
-            guard dbExtracted else {
+            // The database is "lime.db" on iOS and "databases/lime.db" on Android. If the user packed the backup again,
+            // the folder of the backup comes first.
+            let files = archive.filter { $0.type == .file }.map { (name: DBServer.backupEntryName($0.path), entry: $0) }
+            let databases = files.filter { ($0.name as NSString).lastPathComponent == DBServer.databaseName }
+            guard databases.count < 2 else { throw DBServerError.severalDatabasesInRestoreArchive }
+            guard let backup = databases.first else {
                 print("[DBServer] restoreDatabase: lime.db not found in archive")
                 throw DBServerError.missingDatabaseInRestoreArchive
+            }
+            try archive.extractChecked(backup.entry, to: tempDBPath)
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
+            // SQLite finds the journal of an old backup only under this name.
+            if let journal = files.first(where: { $0.name == backup.name + "-journal" }) {
+                try archive.extractChecked(journal.entry, to: URL(fileURLWithPath: tempDBPath.path + "-journal"))
+            }
+            if let manifest = files.first(where: { ("/" + $0.name).hasSuffix("/" + DBServer.preferenceManifestPath) }) {
+                try? FileManager.default.createDirectory(
+                    at: preferenceManifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try archive.extractChecked(manifest.entry, to: preferenceManifest)
+            }
+            if let settings = files.first(where: { ($0.name as NSString).lastPathComponent == DBServer.sharedPrefsBackupName }) {
+                try archive.extractChecked(settings.entry, to: sharedPrefBackup)
             }
             try validateRestoreFile(at: tempDBPath.path)
             try DatabaseFile.checkBackup(tempDBPath)
@@ -1232,9 +1216,10 @@ final class DBServer {
         markDatabaseReplaced()
     }
 
-    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025.
+    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025. Some Windows programs write a backslash for "/".
     static func backupEntryName(_ path: String) -> String {
-        path.hasPrefix("/") ? String(path.dropFirst()) : path
+        let name = path.replacingOccurrences(of: "\\", with: "/")
+        return name.hasPrefix("/") ? String(name.dropFirst()) : name
     }
 
     /// Brings a checked database to the present version and puts it in the place of the live one.
@@ -1970,6 +1955,7 @@ enum DBServerError: Error {
     case invalidRestoreSource(String)
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
+    case severalDatabasesInRestoreArchive
     case damagedArchive
     case unusableBackup(String)
     case backupIsNewer
@@ -2031,6 +2017,8 @@ extension DBServerError: LocalizedError {
             return "備份檔格式不正確"
         case .missingDatabaseInRestoreArchive:
             return "備份檔內找不到 lime.db"
+        case .severalDatabasesInRestoreArchive:
+            return "無法還原：檔案內有兩個以上的 lime.db，無法確定要還原哪一個。原有資料沒有變更。"
         case .damagedArchive:
             return "檔案已毀損或不完整。原有資料沒有變更。"
         case .unusableBackup:

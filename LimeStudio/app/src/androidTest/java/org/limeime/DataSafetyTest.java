@@ -16,16 +16,24 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.junit.Assert.assertTrue;
 
+import android.app.NotificationManager;
+import android.content.ContentProvider;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabaseLockedException;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.system.Os;
 import android.util.Log;
 
@@ -37,6 +45,7 @@ import androidx.preference.PreferenceManager;
 import androidx.core.content.ContextCompat;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
@@ -70,9 +79,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
@@ -337,15 +348,239 @@ public class DataSafetyTest {
     public void restoreAcceptsTheNamesOfAllVersionsOfLime() throws Exception {
         File copy = new File(dir, "names.zip");
         controller.performBackup(Uri.fromFile(copy));
-        byte[] database;
-        try (ZipFile zip = new ZipFile(copy); InputStream input = zip.getInputStream(zip.getEntry("databases/lime.db"))) {
-            database = readAll(input);
-        }
+        byte[] database = databaseIn(copy);
         for (String name : new String[]{"/databases/lime.db", "lime.db"}) {
             datasource.clearTable(TABLE);
             controller.performRestore(Uri.fromFile(zip("old-name.zip", name, database)));
             assertUserDataComplete();
         }
+    }
+
+    /** Unpacked on a computer, perhaps by the browser, and packed again: the folder comes first in all names. */
+    @Test
+    public void restoreAcceptsABackupThatWasPackedAgain() throws Exception {
+        File copy = new File(dir, "whole.zip");
+        controller.performBackup(Uri.fromFile(copy));
+        byte[] database = databaseIn(copy);
+        byte[] manifest = text("{\"schema\":1,\"sourcePlatform\":\"ios\",\"preferences\":{\"cj_im_reverselookup\":\"dayi\"}}");
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        Map<String, ?> before = prefs.getAll();
+        try {
+            for (String[] names : new String[][]{
+                    {"LimeBackup/lime.db", "LimeBackup/preferences/lime_prefs.json"},
+                    {"備份/2026/databases/lime.db", "備份/2026/preferences/lime_prefs.json"},
+                    {"LimeBackup\\databases\\lime.db", "LimeBackup\\preferences\\lime_prefs.json"}}) {
+                datasource.clearTable(TABLE);
+                assertTrue(prefs.edit().remove("cj_im_reverselookup").commit());
+                File backup = new File(dir, "again.zip");
+                try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(backup))) {
+                    // The Mac adds the files that start with "._".
+                    addEntry(out, "__MACOSX/LimeBackup/._lime.db", text("no database"));
+                    addEntry(out, names[0], database);
+                    addEntry(out, "__MACOSX/LimeBackup/preferences/._lime_prefs.json", text("no settings"));
+                    addEntry(out, names[1], manifest);
+                }
+                controller.performRestore(Uri.fromFile(backup));
+                assertUserDataComplete();
+                assertEquals(names[1], "dayi", prefs.getString("cj_im_reverselookup", null));
+            }
+        } finally {
+            putBack(prefs, before);
+        }
+    }
+
+    /** LIME must not guess which of them the user wants. Before, it took the last one without a word. */
+    @Test
+    public void restoreRefusesTwoDatabasesInOneFile() throws Exception {
+        File copy = new File(dir, "whole.zip");
+        controller.performBackup(Uri.fromFile(copy));
+        byte[] database = databaseIn(copy);
+        datasource.addOrUpdateMappingRecord(TABLE, "later", "後來", 1);
+        List<String> present = words();
+        for (String[] names : new String[][]{{"lime.db", "old/lime.db"}, {"databases/lime.db", "lime.db"},
+                {"2025/lime.db", "2026/databases/lime.db"}}) {
+            File backup = new File(dir, "two.zip");
+            try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(backup))) {
+                for (String name : names) addEntry(out, name, database);
+            }
+            view.clear();
+            assertThrows(Exception.class, () -> controller.performRestore(Uri.fromFile(backup)));
+            settle();
+            assertEquals(present, words());
+            assertTrue(view.errors.toString(), view.errors.toString().contains(context.getString(R.string.error_restore_several)));
+            assertNoSuccessMessage();
+        }
+    }
+
+    private static byte[] databaseIn(File backup) throws IOException {
+        try (ZipFile zip = new ZipFile(backup); InputStream input = zip.getInputStream(zip.getEntry("databases/lime.db"))) {
+            return readAll(input);
+        }
+    }
+
+    // ---------------------------------------------------------------- a backup over an older file
+
+    /** The end of a longer old file must not stay behind the new backup: a ZIP is read from its end. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_overAnOlderLargerFileCanBeRestored() throws Exception {
+        for (Storage storage : new Storage[]{Storage.USUAL, Storage.REFUSES_WT, Storage.IGNORES_T}) {
+            File document = file("document.zip", olderLargerBackup());
+            long before = document.length();
+            backUpInto(document, storage);
+            assertTrue(storage + ": " + document.length(), document.length() < before);
+
+            datasource.clearTable(TABLE);
+            controller.performRestore(Uri.fromFile(document));
+            assertUserDataComplete();
+            assertNoError();
+        }
+    }
+
+    /** Nothing says if the old content goes away, so the old backup must stay as it is. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_thatCouldDamageTheOldFileIsRefused() throws Exception {
+        byte[] older = olderLargerBackup();
+        File document = file("document.zip", older);
+        assertBackupFailed(document, Storage.REFUSES_WT_AND_HAS_NO_SIZE);
+        assertArrayEquals(older, readFile(document));
+    }
+
+    /** An incomplete or empty file would look like a good backup until the user needs it. */
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    public void backup_thatFailsNeverSaysThatItIsComplete() throws Exception {
+        allowNotifications();
+        backUpInto(file("good.zip", new byte[0]), Storage.USUAL);
+        waitForNotification(R.string.l3_initial_backup_end);
+
+        for (byte[] old : new byte[][]{new byte[0], olderLargerBackup()}) {
+            File document = file("document.zip", old);
+            assertBackupFailed(document, Storage.BREAKS_WHILE_WRITING);
+            assertFalse("the incomplete file is still there", document.exists());
+            waitForNotification(R.string.l3_initial_backup_error);
+        }
+        File document = file("document.zip", new byte[0]);
+        assertBackupFailed(document, Storage.CANNOT_BE_OPENED);
+        assertFalse("the empty file is still there", document.exists());
+    }
+
+    private byte[] olderLargerBackup() throws IOException {
+        // Stored without compression, so it is much larger than a backup of LIME.
+        return readFile(zip("older.zip", "databases/lime.db", defaultDatabase()));
+    }
+
+    private void assertBackupFailed(File document, Storage storage) {
+        view.clear();
+        Exception error = assertThrows(Exception.class, () -> backUpInto(document, storage));
+        assertEquals(context.getString(R.string.error_backup_not_written), error.getMessage());
+        settle();
+        assertFalse("the user must see an error", view.errors.isEmpty());
+        assertUserDataComplete();
+    }
+
+    private void backUpInto(File document, Storage storage) throws Exception {
+        java.lang.reflect.Field field = DBServer.class.getDeclaredField("appContext");
+        field.setAccessible(true);
+        Context old = (Context) field.get(server);
+        ContentResolver resolver = ContentResolver.wrap(new OneDocument(document, storage));
+        field.set(server, new ContextWrapper(old) {
+            @Override public ContentResolver getContentResolver() { return resolver; }
+        });
+        try {
+            controller.performBackup(Uri.parse("content://org.limeime.test.documents/document/1"));
+        } finally {
+            field.set(server, old);
+        }
+    }
+
+    private void allowNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                    .grantRuntimePermission(context.getPackageName(), "android.permission.POST_NOTIFICATIONS");
+        }
+    }
+
+    /** All messages of LIME use one notification, so the newest one is the one that the user sees. */
+    private void waitForNotification(int message) {
+        String text = context.getString(message), found = null;
+        for (int i = 0; i < 50 && !text.equals(found); i++) {
+            SystemClock.sleep(100);
+            for (StatusBarNotification shown : context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+                found = String.valueOf(shown.getNotification().extras.getCharSequence("android.text"));
+            }
+        }
+        assertEquals(text, found);
+    }
+
+    /** What the app that stores the file does with "wt" and "w". */
+    private enum Storage { USUAL, REFUSES_WT, IGNORES_T, REFUSES_WT_AND_HAS_NO_SIZE, BREAKS_WHILE_WRITING, CANNOT_BE_OPENED }
+
+    private static class OneDocument extends ContentProvider {
+        private final File file;
+        private final Storage storage;
+
+        OneDocument(File file, Storage storage) {
+            this.file = file;
+            this.storage = storage;
+        }
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            int flags = ParcelFileDescriptor.parseMode(mode);
+            if (mode.startsWith("w")) {
+                switch (storage) {
+                    case REFUSES_WT:
+                    case REFUSES_WT_AND_HAS_NO_SIZE:
+                        if (mode.contains("t")) throw new IllegalArgumentException("mode " + mode);
+                        flags = ParcelFileDescriptor.MODE_WRITE_ONLY;
+                        break;
+                    case IGNORES_T:
+                        flags = ParcelFileDescriptor.MODE_WRITE_ONLY;
+                        break;
+                    case CANNOT_BE_OPENED:
+                        throw new FileNotFoundException("no network");
+                    default:
+                }
+                if (storage == Storage.REFUSES_WT_AND_HAS_NO_SIZE || storage == Storage.BREAKS_WHILE_WRITING) {
+                    try {
+                        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+                        if (storage == Storage.BREAKS_WHILE_WRITING) pipe[0].close(); // Each write fails.
+                        else new Thread(() -> writeOverTheStart(pipe[0])).start();
+                        return pipe[1];
+                    } catch (IOException e) {
+                        throw new FileNotFoundException(e.toString());
+                    }
+                }
+            } else if (storage == Storage.REFUSES_WT_AND_HAS_NO_SIZE) {
+                throw new FileNotFoundException("only for writing");
+            }
+            return ParcelFileDescriptor.open(file, flags);
+        }
+
+        /** As an app that sends the content on: the end of a longer old file stays. */
+        private void writeOverTheStart(ParcelFileDescriptor content) {
+            try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(content);
+                 RandomAccessFile output = new RandomAccessFile(file, "rw")) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override public Bundle call(String method, String argument, Bundle extras) {
+            assertEquals("android:deleteDocument", method);
+            assertTrue(file.delete());
+            return Bundle.EMPTY;
+        }
+        @Override public boolean onCreate() { return true; }
+        @Override public String getType(Uri uri) { return null; }
+        @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+        @Override public int delete(Uri uri, String where, String[] arguments) { return 0; }
+        @Override public int update(Uri uri, ContentValues values, String where, String[] arguments) { return 0; }
+        @Override public Cursor query(Uri uri, String[] columns, String where, String[] arguments, String order) { return null; }
     }
 
     // ---------------------------------------------------------------- files that cannot be read

@@ -277,6 +277,7 @@
     </string>
 
     <string name="error_restore_file">無法還原：檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。</string>
+    <string name="error_restore_several">無法還原：檔案內有兩個以上的 lime.db，無法確定要還原哪一個。原有資料沒有變更。</string>
     <string name="error_restore_newer">無法還原：備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。</string>
     <string name="database_damaged_notice">萊姆的資料庫已損壞，無法開啟，所以改用預設的資料庫。如果有備份，請到「資料庫」頁還原；沒有備份，請重新安裝輸入法。</string>
     <string name="database_foreign_notice">還原的檔案不是萊姆資料庫，已改用預設資料庫。請還原備份，或重裝輸入法。</string>
@@ -288,6 +289,7 @@
     <string name="setup_progress_restore">正在還原資料庫…</string>
     <string name="setup_progress_reset">正在還原預設資料庫…</string>
     <string name="error_restore_failed">還原失敗，請確認儲存空間足夠後再試一次。原有資料沒有變更。</string>
+    <string name="error_backup_not_written">沒有產生完整的備份檔。請選擇新的檔名或其他位置，並確認儲存空間足夠。</string>
     <string name="error_import_db">匯入失敗，可能是檔案毀損或格式錯誤，請再試一次</string>
     <string name="error_table_name">檔名對應輸入法錯誤</string>
     <string name="error_file_copy">無法讀取或複製檔案，請確認檔案可以開啟、空間足夠。原有資料沒有變更。</string>
