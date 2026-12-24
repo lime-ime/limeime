@@ -1227,6 +1227,7 @@ public class SearchServerTest {
         if (prefetch != null) prefetch.join();
         getStatic("cache", java.util.Map.class).clear();
         setStatic("dbadapter", stub);
+        setStatic("lastCode", "a"); // Another test sets it when all run, but this test can also run alone.
 
         callMakeRunTimeSuggestion("ab", new ArrayList<>());
 

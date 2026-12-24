@@ -198,3 +198,6 @@ ios-unit KeyboardViewControllerTest/testKeyboardReadsMissingSmartInputAsTheSetti
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
+
+# Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
+android-search LIMEServiceTest/restartKeepsChinesePunctuation
