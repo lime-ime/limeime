@@ -73,6 +73,8 @@ Their licenses remain with their respective authors.
 | SmartCangJie6 / 快速倉頡第六代 table (`scj`) | SCJ2000 / 快倉2000 (`scj6.txt`, <https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt>) | GNU General Public License version 3 or later (GPL-3.0-or-later) |
 | 三碼輸入法 table (`tricode`) | 無書自通, 三碼輸入法 (<https://3code-type.github.io/>) | Free use, non-commercial (see 「輸入法碼表版權聲明」 above) |
 | Emoji data (`emoji.db`) | Unicode `emoji-test.txt` 17.0 (<https://unicode.org/Public/17.0.0/emoji/emoji-test.txt>), © 2025 Unicode, Inc.; emojibase-data 17.0.0 (<https://github.com/milesj/emojibase>), Copyright (c) 2017-2019 Miles Johnson | Unicode data: Unicode License V3 (<https://www.unicode.org/license.txt>); emojibase-data: MIT License |
+| Traditional/Simplified character table (`hanconvertv2.db`) | OpenCC 1.4.2 (<https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8>), changed by LIME: one character to one character, some rows left out, 41 corrections | Apache License 2.0; full text: [hanconvert.txt](LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+| Character scores (`hanconvertv2.db`) | Calculated from the DIME language model (「DIME 智慧選字詞庫」, <https://github.com/jrywu/DIME>). Changes: converted to whole numbers | Creative Commons Attribution 4.0 (CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>); sources of the model: [hanconvert.txt](LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
 
 The bundled English `basescore` data is derived from Google Books Ngrams English
 1-gram frequency counts, aggregated and log-scaled to a word-frequency score by

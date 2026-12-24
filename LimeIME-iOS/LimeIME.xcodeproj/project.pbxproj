@@ -1386,16 +1386,19 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/hanconvertv2.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt",
 			);
 			name = "Copy hanconvertv2.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvertv2.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvert_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvert_license.txt\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

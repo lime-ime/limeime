@@ -432,6 +432,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     // Han and Emoji Databases
     private LimeHanConverter hanConverter;
+    /** hanconvertv2.db was copied in this process. */
+    private static boolean hanDBIsCurrent;
 
     private final int SLEEP_DELAY_100_MS = 100;
     /**
@@ -6655,29 +6657,24 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private void checkHanDB() {
         if (hanConverter == null) {
 
-            //Jeremy '11,9,8 update handconverdb to v2 with base score in TCSC table
-            File hanDBFile = LIMEUtilities.isFileExist(
-                    mContext.getDatabasePath("hanconvert.db").getAbsolutePath());
-            if (hanDBFile != null &&
-                !hanDBFile.delete())
-                    Log.w(TAG,"hanconvert.db file delete failed");
-            File hanDBV2File = LIMEUtilities.isFileNotExist(
-                    mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-
-            if (DEBUG) Log.i(TAG, "LimeDB: checkHanDB(): hanDBV2Filepaht:" +
-                    mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-
-            if (hanDBV2File != null)
-                LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDBV2File);
-            else { // Jeremy '11,9,14 copy the db file if it's newer.
-                hanDBV2File = LIMEUtilities.isFileExist(
-                        mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-                if (hanDBV2File != null && mLIMEPref.getParameterLong("hanDBDate") != hanDBV2File.lastModified())
-                    LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDBV2File);
+            SQLiteDatabase.deleteDatabase(mContext.getDatabasePath("hanconvert.db"));   // before 2011
+            synchronized (LimeHanConverter.class) {
+                // Once in each process, so the table of an updated LIME is always used.
+                if (!hanDBIsCurrent || !mContext.getDatabasePath("hanconvertv2.db").exists()) copyHanDB();
             }
-
             hanConverter = new LimeHanConverter(mContext);
         }
+    }
+
+    /**
+     * Deletes the old file first. A -wal or -journal file of a stopped process would damage the new table, and a
+     * connection of the other LimeDB that is still open keeps reading the old file.
+     */
+    private void copyHanDB() {
+        File hanDBFile = mContext.getDatabasePath("hanconvertv2.db");
+        SQLiteDatabase.deleteDatabase(hanDBFile);
+        LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDBFile);
+        hanDBIsCurrent = true;
     }
 
 
@@ -7826,12 +7823,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             hanConverter.close();
 
         hanConverter = null;
-        File hanDBFile = mContext.getDatabasePath( "hanconvert.db");
-             hanDBFile.deleteOnExit();
-        File hanDB2File = mContext.getDatabasePath("hanconvertv2.db");
-             hanDB2File.deleteOnExit();
-
-        LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDB2File);
+        synchronized (LimeHanConverter.class) {
+            copyHanDB();
+        }
         hanConverter = new LimeHanConverter(mContext);
 
     }

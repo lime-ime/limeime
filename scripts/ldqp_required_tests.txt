@@ -223,6 +223,20 @@ android-search LIMEServiceTest/restartKeepsTypedKeys
 # Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
 android-search LIMEServiceTest/symbolPagesKeepHeight
 
+# Not LD/QP: the table 繁簡 (OpenCC), the scores in it, and the update from the file of an older LIME
+android-search HanTableTest/simplifiedBecomesTheUsualTraditional
+android-search HanTableTest/traditionalBecomesSimplified
+android-search HanTableTest/traditionalTextStays
+android-search HanTableTest/otherTextStays
+android-search HanTableTest/importWithoutScoresTakesTheScoresOfTheTable
+android-search HanTableTest/updateReplacesTheOldTable
+android-search HanTableTest/updateReplacesTheOldTableAndItsWal
+android-search HanTableTest/updateReplacesTheOldTableAndItsJournal
+android-search HanTableTest/openConnectionStillReadsAfterTheCopy
+android-search HanTableTest/errorKeepsTheText
+ios-unit LimeDBTest/testImportWithoutScoresGivesTheScoresOfAndroid
+ios-unit LimeDBTest/testLicenseOfTheHanTableIsInTheApp
+
 # Not LD/QP: 輕鬆 and the other tables do not use the setting of the 注音 keyboard
 ios-unit KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard
 ios-unit LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting
