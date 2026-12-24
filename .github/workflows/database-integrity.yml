@@ -8,8 +8,9 @@ on:
       - "scripts/test_*db.py"
       - "scripts/test_limedb_order.py"
       - "LimeStudio/app/src/main/res/raw/emoji.db"
-      - "scripts/data/tricode_basescores.tsv"
-      - "scripts/extract_tricode_basescores.py"
+      - "scripts/data/*_basescores.tsv"
+      - "scripts/extract_basescores.py"
+      - "LICENSE.md"
       - "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
       - "scripts/test_layout_roots.py"
       - "LimeStudio/app/src/main/res/xml/**"
@@ -28,8 +29,9 @@ on:
       - "scripts/test_*db.py"
       - "scripts/test_limedb_order.py"
       - "LimeStudio/app/src/main/res/raw/emoji.db"
-      - "scripts/data/tricode_basescores.tsv"
-      - "scripts/extract_tricode_basescores.py"
+      - "scripts/data/*_basescores.tsv"
+      - "scripts/extract_basescores.py"
+      - "LICENSE.md"
       - "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
       - "scripts/test_layout_roots.py"
       - "LimeStudio/app/src/main/res/xml/**"
@@ -64,6 +66,8 @@ jobs:
         run: python3 scripts/test_hahacj_limedb.py
       - name: Verify 三碼 deterministic rebuild
         run: python3 scripts/test_tricode_limedb.py
+      - name: Verify 行列30 deterministic rebuild
+        run: python3 scripts/test_array_limedb.py
       - name: Verify the emoji file and its builder
         run: python3 scripts/test_build_emoji_db.py
       - name: Verify the 繁簡 table and its builder

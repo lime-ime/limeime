@@ -158,7 +158,7 @@ enum IMCatalog {
             description: "三碼輸入法，一字最多三碼",
             systemIcon: "textformat.alt",
             variants: [
-                .init(id: "tricode", name: "三碼字元", filename: "tricode.limedb", tableName: "tricode", imName: "tricode", label: "三碼", keyboardId: "limenumsym2", recordCount: 23_359, compressedKB: 355),
+                .init(id: "tricode", name: "三碼字元", filename: "tricode.limedb", tableName: "tricode", imName: "tricode", label: "三碼", keyboardId: "limenumsym2", recordCount: 23_614, compressedKB: 372),
             ]
         ),
         .init(
@@ -179,13 +179,10 @@ enum IMCatalog {
             systemIcon: "table",
             variants: [
                 // Source: Android LIME.java DATABASE_CLOUD_IM_ARRAY.
-                // The Android URL uses array.limedb but that file wraps a long Android
-                // cache path (storage/emulated/0/Android/data/.../array.db) inside a zip.
-                // array.zip in the same Database/ folder is a cleaner zip wrapping a bare
-                // "array.db" — prefer that for the iOS unzip + attach pipeline.
+                // scripts/build_array_db.py builds the file. array.zip in the same folder is the table of 2015.
                 .init(id: "array", name: "老刀行列字根", filename: "array.limedb",
                       tableName: "array", imName: "array", label: "行列30",
-                      keyboardId: "array", recordCount: 32_386, compressedKB: 524),
+                      keyboardId: "array", recordCount: 32_851, compressedKB: 596),
             ]
         ),
         .init(

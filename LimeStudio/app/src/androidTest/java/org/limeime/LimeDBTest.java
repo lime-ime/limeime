@@ -24,6 +24,7 @@
 package org.limeime;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -46,7 +47,10 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 import static org.junit.Assert.*;
 
@@ -1334,6 +1338,55 @@ public class LimeDBTest {
         } finally {
             limeDB.deleteRecord("custom", "code = ?", new String[]{code});
         }
+    }
+
+    /** After 有些 the list had 人 twice: from 有些 and from 些. */
+    @Test(timeout = 5000)
+    public void relatedWordIsListedOnceWithTheFullWord() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        String full = "龘䶑", last = "䶑";
+        String ours = "pword IN (?, ?)";
+        limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        try {
+            for (int i = 0; i < 10; i++) addRelated(limeDB, full, "詞" + i, 0, 100 - i);
+            for (int i = 5; i < 25; i++) addRelated(limeDB, last, "詞" + i, 50, 100 - i);
+            addRelated(limeDB, last, "詞20", 0, 1); // The default table of LIME 6.1.38 has some pairs twice.
+            addRelated(limeDB, full, null, 9, 0);
+            List<String> expected = new ArrayList<>();
+            for (int i = 0; i < 25; i++) expected.add((i < 10 ? full : last) + "|詞" + i);
+
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+            List<Mapping> firstPage = limeDB.getRelatedPhrase(full, false);
+            assertTrue(firstPage.remove(firstPage.size() - 1).isHasMoreRecordsMarkRecord());
+            assertEquals("still 15 words", expected.subList(0, 15), relatedPairs(firstPage));
+            assertEquals(20, limeDB.getRelatedPhrase(last, true).size());
+
+            // A pick raises the pair that is shown. If the user deletes this pair, the word stays once, from the last character.
+            limeDB.addScore(limeDB.getRelatedPhrase(full, true).get(5));
+            assertEquals(full + "|詞5", relatedPairs(limeDB.getRelatedPhrase(full, true)).get(0));
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, "pword = ? AND cword = ?", new String[]{full, "詞5"});
+            expected.remove(5);
+            expected.add(9, last + "|詞5");
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+        } finally {
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        }
+    }
+
+    private static void addRelated(LimeDB limeDB, String pword, String cword, int score, int basescore) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("pword", pword);
+        values.put("cword", cword);
+        values.put("score", score);
+        values.put("basescore", basescore);
+        assertTrue(limeDB.addRecord(LIME.DB_TABLE_RELATED, values) > 0);
+    }
+
+    private static List<String> relatedPairs(List<Mapping> related) {
+        List<String> pairs = new ArrayList<>();
+        for (Mapping m : related) pairs.add(m.getPword() + "|" + m.getWord());
+        return pairs;
     }
 
     @Test
@@ -7465,6 +7518,81 @@ public class LimeDBTest {
                 backupFile.delete();
             }
         }
+    }
+
+    /** Calls the check at the moment when a map of the keys becomes visible to the other threads. */
+    private static class WatchedMaps extends HashMap<String, HashMap<String, String>> {
+        private final Consumer<String> check;
+
+        WatchedMaps(Consumer<String> check) { this.check = check; }
+
+        @Override
+        public HashMap<String, String> put(String key, HashMap<String, String> map) {
+            HashMap<String, String> old = super.put(key, map);
+            check.accept(key);
+            return old;
+        }
+    }
+
+    private static java.lang.reflect.Field keyMaps(String name) throws Exception {
+        java.lang.reflect.Field field = LimeDB.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    /**
+     * 倚天26 and 許氏 have two maps, one for the first key of a syllable and one for the others. The candidate search, the
+     * cache and the screen share them. A thread that finds the first map must also find the second one.
+     */
+    @Test
+    public void searchDuringTheSetupOfTheKeyMapsReadsTheRightKeys() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(appContext);
+        String before = settings.getString("phonetic_keyboard_type", null);
+        String[] typed = {"q", "aq", "sdf", "jef", "dkl", "hwn"};
+        try {
+            for (String type : new String[]{"eten26", "hsu"}) {
+                assertTrue(settings.edit().putString("phonetic_keyboard_type", type).commit());
+                LimeDB ready = new LimeDB(appContext);
+                assertTrue(initializeDatabase(ready));
+                ready.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codes = new ArrayList<>(), names = new ArrayList<>();
+                for (String keys : typed) {
+                    codes.add(ready.preProcessingRemappingCode(keys));
+                    names.add(ready.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                }
+
+                LimeDB limeDB = new LimeDB(appContext);
+                assertTrue(initializeDatabase(limeDB));
+                limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codesOfOthers = new ArrayList<>(), namesOfOthers = new ArrayList<>();
+                keyMaps("keysReMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !codesOfOthers.isEmpty()) return;
+                    for (String keys : typed) codesOfOthers.add(limeDB.preProcessingRemappingCode(keys));
+                }));
+                keyMaps("keysDefMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !namesOfOthers.isEmpty()) return;
+                    namesOfOthers.add("");
+                    for (String keys : typed)
+                        namesOfOthers.add(limeDB.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                    namesOfOthers.remove(0);
+                }));
+                limeDB.keyToKeyName(typed[1], LIME.DB_TABLE_PHONETIC, true);
+                limeDB.preProcessingRemappingCode(typed[1]);
+                assertEquals("keys with " + type, codes, codesOfOthers);
+                assertEquals("names with " + type, names, namesOfOthers);
+            }
+        } finally {
+            settings.edit().putString("phonetic_keyboard_type", before).commit();
+        }
+    }
+
+    /** The maps of the keys are filled and read by several threads without a lock around them. */
+    @Test
+    public void keyMapsAreMadeForSeveralThreads() throws Exception {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        for (String name : new String[]{"keysDefMap", "keysReMap", "keysDualMap"})
+            assertTrue(name, keyMaps(name).get(limeDB) instanceof ConcurrentMap);
     }
 
 }
