@@ -32,7 +32,6 @@ import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
@@ -297,6 +296,16 @@ public class LIMEUtilities {
 		return unzip(new File(zipFilePath), new File(targetFolder), OverWrite);
 	}
 
+    /**
+     * The last part of a file name, or an empty text.
+     */
+    public static String plainFileName(String name) {
+        if (name == null) return "";
+        String last = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+        return last.equals(".") || last.equals("..") ? "" : last;
+    }
+
+    /** Unpacks all files directly into {@code targetDirectory}, without their folders. */
     public static List<String> unzip(File zipFile,
                                      File targetDirectory,
                                      boolean overWrite) throws IOException {
@@ -310,68 +319,22 @@ public class LIMEUtilities {
             List<FileHeader> fileHeaders = zip4jFile.getFileHeaders();
 
             for (FileHeader fileHeader : fileHeaders) {
-                String itemName = fileHeader.getFileName();
+                if (fileHeader.isDirectory()) continue;
+                String name = plainFileName(fileHeader.getFileName());
+                if (name.isEmpty()) throw new IOException("Unusable name in the ZIP: " + fileHeader.getFileName());
 
-                if (itemName == null || itemName.isEmpty()) {
-                    continue;
-                }
-
-                File targetFile;
-
-                // Handle absolute /data/ paths: only restore into our package root
-                if (itemName.startsWith("/data/")
-                        || itemName.startsWith(Environment.getDataDirectory() + File.separator)) {
-
-                    String packageRoot = LIME.getLimeDataRootFolder(); // e.g. /data/user/0/your.pkg
-                    File abs = new File(itemName).getCanonicalFile();
-                    String root = new File(packageRoot).getCanonicalPath() + File.separator;
-
-                    // Skip if not under our package root
-                    if (!abs.getPath().startsWith(root)) {
-                        continue;
-                    }
-
-                    targetFile = abs;
-                } else {
-                    // Normal relative entry under targetDirectory
-                    File out = new File(targetDirectory, itemName).getCanonicalFile();
-                    String destRoot = targetDirectory.getCanonicalPath() + File.separator;
-
-                    // Zip‑Slip guard: keep inside targetDirectory
-                    if (!out.getPath().startsWith(destRoot)) {
-                        continue;
-                    }
-
-                    targetFile = out;
-                }
-
-                // Create parent directories if they don't exist
-                File parentDir = targetFile.getParentFile();
-                if (parentDir != null && !parentDir.isDirectory() && !parentDir.mkdirs()) {
-                    throw new IOException("Failed to ensure parent directory: " + parentDir.getAbsolutePath());
-                }
-
-                if (fileHeader.isDirectory()) {
-                    if (!targetFile.isDirectory() && !targetFile.mkdirs()) {
-                        throw new IOException("Failed to create directory: " + targetFile.getAbsolutePath());
-                    }
-                    returnFilePaths.add(targetFile.getAbsolutePath());
-                    continue;
-                }
-
-                if (targetFile.exists()) {
-                    if (!overWrite) {
-                        returnFilePaths.add(targetFile.getAbsolutePath());
-                        continue;
-                    }
-                    if (!targetFile.delete()) {
-                        throw new IOException("Failed to delete existing file: " + targetFile);
-                    }
-                }
-
-                // Extract the file using Zip4j
-                zip4jFile.extractFile(fileHeader, targetDirectory.getAbsolutePath());
+                File targetFile = new File(targetDirectory, name);
                 returnFilePaths.add(targetFile.getAbsolutePath());
+                if (targetFile.exists()) {
+                    if (!overWrite) continue;
+                    if (!targetFile.delete()) throw new IOException("Failed to delete existing file: " + targetFile);
+                }
+                try (InputStream input = zip4jFile.getInputStream(fileHeader);
+                     FileOutputStream output = new FileOutputStream(targetFile)) {
+                    byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
             }
         }
 
