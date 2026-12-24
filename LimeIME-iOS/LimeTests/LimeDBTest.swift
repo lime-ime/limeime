@@ -4630,9 +4630,10 @@ final class LimeDBTest: XCTestCase {
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM emoji_data"), 1914)
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT replace(value, char(65039), '')) FROM emoji_data"), 1914,
                            "the same emoji with and without U+FE0F")
+            // Without the names, which come last in tags_tw. char(57344) is their mark.
             let rows = try String.fetchAll(db, sql: """
                 SELECT value||'|'||cp||'|'||group_name||'|'||subgroup||'|'||sort_order||'|'||name_en||'|'||name_tw
-                    ||'|'||tags_en||'|'||tags_tw||'|'||CAST(ROUND(version*10) AS INTEGER)
+                    ||'|'||tags_en||'|'||substr(tags_tw,1,instr(tags_tw||'|'||char(57344),'|'||char(57344))-1)||'|'||CAST(ROUND(version*10) AS INTEGER)
                 FROM emoji_data WHERE \(LimeDBTest.oldEmoji) ORDER BY sort_order
             """)
             XCTAssertEqual(rows.count, 1707)
@@ -4681,6 +4682,53 @@ final class LimeDBTest: XCTestCase {
         db.recordEmojiUsage("🛬", timestampSeconds: 2000)
         db.recordEmojiUsage("✈️", timestampSeconds: 2500)
         XCTAssertEqual(bar(), ["✈️", "🛬", "🧑‍✈️", "🛫", "🕊️", "😘", "👨‍✈️", "👩‍✈️"])
+    }
+
+    /// LimeDB105IntegrationTest.namesFindTheirFlag has the same lists on Android.
+    func testNamesFindTheirFlag() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        // The names of scripts/emoji_names.txt. 臺灣 is in testBothFormsOfACharacterFindTheSameEmoji.
+        let names = [("中華民國", "🇹🇼"), ("韓國", "🇰🇷"), ("大韓民國", "🇰🇷"), ("香港", "🇭🇰"), ("澳門", "🇲🇴"), ("俄國", "🇷🇺"),
+                     ("澳大利亞", "🇦🇺"), ("祕魯", "🇵🇪"), ("印度尼西亞", "🇮🇩"), ("阿聯", "🇦🇪"), ("阿聯酋", "🇦🇪"), ("教廷", "🇻🇦"),
+                     ("歐洲聯盟", "🇪🇺"), ("波赫", "🇧🇦"), ("塞普勒斯", "🇨🇾"), ("巴紐", "🇵🇬"), ("衣索匹亞", "🇪🇹"), ("賽席爾", "🇸🇨")]
+        for (name, flag) in names {
+            XCTAssertEqual(db.searchEmoji(name, locale: .tw, limit: 200).map(\.word), [flag], name)
+            XCTAssertEqual(db.findEmojiForCandidate(name, locale: .tw, limit: 8).first?.word, flag, name)
+        }
+    }
+
+    /// A user types a name step by step, and the first character fills the bar: a flag must not come from its names there.
+    func testNamesCountOnlyAsTheCompleteWord() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        let words = [("韓", "🇰🇷"), ("大", "🇰🇷"), ("大韓", "🇰🇷"),
+                     ("中", "🇹🇼"), ("中華", "🇹🇼"), ("中心", "🇹🇼"), ("香", "🇭🇰"), ("香蕉", "🇭🇰"), ("澳", "🇲🇴")]
+        for _ in 0..<2 {
+            for (word, flag) in words {
+                let bar = db.findEmojiForCandidate(word, locale: .tw, limit: 8).map(\.word)
+                let panel = db.searchEmoji(word, locale: .tw, limit: 200).map(\.word)
+                XCTAssertFalse(bar.contains(flag), "\(word) in the bar")
+                XCTAssertFalse(panel.contains(flag), "\(word) in the panel")
+            }
+            for (_, flag) in words { db.recordEmojiUsage(flag, timestampSeconds: 1000) }
+        }
+    }
+
+    /// emojibase writes only 台 and 秘.
+    func testBothFormsOfACharacterFindTheSameEmoji() throws {
+        try copyBundledLimeSeed(to: tempURL)
+        let db = try makeLimeDB()
+        func bar(_ word: String) -> [String] { db.findEmojiForCandidate(word, locale: .tw, limit: 8).map(\.word) }
+        func panel(_ word: String) -> [String] { db.searchEmoji(word, locale: .tw, limit: 200).map(\.word) }
+        XCTAssertEqual(panel("臺灣"), ["🧋", "🇹🇼"])
+        XCTAssertEqual(panel("祕魯"), ["🇵🇪"])
+        for (typed, same) in [("臺灣", "台灣"), ("臺北", "台北"), ("臺中", "台中"), ("臺幣", "台幣"),
+                              ("臺", "台"), ("祕魯", "秘魯"), ("神祕", "神秘"), ("祕", "秘")] {
+            XCTAssertFalse(bar(same).isEmpty, same)
+            XCTAssertEqual(bar(typed), bar(same), typed)
+            XCTAssertEqual(panel(typed), panel(same), typed)
+        }
     }
 
     func testUpdateBringsTheNewEmojiAndKeepsTheCounts() throws {
