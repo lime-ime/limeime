@@ -1,0 +1,21 @@
+%chardef begin
+ga|火|0|5
+ga|土|0|9
+ga|金|0|5
+gz|你|0|0
+gz|人|0|0
+mix|你|0|50
+mix|人
+mix|的
+high|尒
+high|你|0|700
+zero|你|0|0
+zero|人
+three|你|0
+three|人|0
+used|你|0
+used|人|3
+gp|我們|0|9
+gp|我
+gp|你們
+%chardef end
