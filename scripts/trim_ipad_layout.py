@@ -42,7 +42,8 @@ IM_ROOTS = {
     "lime_array": "qazwsxedcrfvtgbyhnujmik,ol.p;/",
     "lime_array_number": "qazwsxedcrfvtgbyhnujmik,ol.p;/",
     "lime_et26": "qazwsxedcrfvtgbyhnujmikolp,.",
-    "lime_et_41": "abcdefghijklmnopqrstuvwxyz12347890-=;',./",
+    # With the characters of the page with Shift, which stand for the same roots.
+    "lime_et_41": "abcdefghijklmnopqrstuvwxyz12347890-=;',./_+:\"<>?",
     "lime_hsu": "azwsxedcrfvtgbyhnujmikolpq,.",
     # Includes both the tap glyph and the shift-collapsed long-press glyph of
     # the two asdf-row symbol roots (`;`/`:` and `'`/`"`) so neither layer's
@@ -328,23 +329,28 @@ def enforce_visible_cap(row, class_name):
 
 def apply_row_policy(row, class_name, layout_id, root_set):
     base = base_id(layout_id)
+    # ET_41 has roots up to = in the digit row and up to ' in the asdf row.
+    extra = 1 if base == "lime_et_41" else 0
     root_heavy = base in ROOT_HEAVY_BASES
     if class_name == "qwerty":
         drop_leading_code(row, {9})
         trim_tail_to_visible(row, 13 if root_heavy else 12, root_set, stop_codes={-5})
     elif class_name == "asdf":
         drop_leading_code(row, {-9, -10})
-        trim_tail_to_visible(row, 12 if base == "lime_hs" else 11, root_set, stop_codes={10})
+        trim_tail_to_visible(row, 12 if base == "lime_hs" else 11 + extra, root_set, stop_codes={10})
     elif class_name == "zxcv":
         drop_trailing_code(row, {-1})
-        trim_tail_to_visible(row, 11, root_set)
+        # lime_hs has 。|， here already, because ' has its place in the asdf row.
+        trim_tail_to_visible(row, 12 if base == "lime_hs" else 11 + extra, root_set)
     elif class_name == "digit":
-        trim_tail_to_visible(row, 13 if root_heavy else 12, root_set, stop_codes={-5}, allow_root_trim=True)
+        trim_tail_to_visible(row, 13 if root_heavy else 12 + extra, root_set, stop_codes={-5}, allow_root_trim=True)
 
 
 def apply_widths(row, class_name, key_width):
     if row.get("isBottomRow"):
         return
+    if class_name == "digit" and visible_count(row) == 13:
+        key_width = min(key_width, 7.5)
     for key in row["keys"]:
         if is_visible(key):
             key["widthPercent"] = key_width
@@ -356,6 +362,8 @@ def apply_widths(row, class_name, key_width):
 
     visible_total = sum(float(key["widthPercent"]) for key in row["keys"])
     missing = round(100.0 - visible_total, 4)
+    if missing < 0 and class_name == "asdf" and row["keys"][-1].get("code") == 10:
+        row["keys"][-1]["widthPercent"] = round(float(row["keys"][-1]["widthPercent"]) + missing, 4)
     if missing <= 0:
         return
     if class_name == "digit" and row["keys"][-1].get("code") == -5:

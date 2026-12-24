@@ -918,6 +918,25 @@ def apply_shift_key_rules(ipad_layout, source_id):
     return ipad_layout
 
 
+def add_et_41_quote_key(ipad, phone):
+    """Give the root ' (ㄘ) of ET_41 its own key at the right of ; (ㄗ), as on an ET_41 keyboard.
+
+    ensure_zxcv_shifts removes the key and harvest_bottom_row_symbols leaves it out, so it was
+    missing on every iPad. The key 。|， makes room: it goes to the end of the zxcv row, where
+    the narrow layouts have it, and the shift key there becomes smaller.
+    """
+    quote = next(copy.deepcopy(k) for r in phone["rows"] for k in r["keys"] if k.get("code") in (39, 34))
+    quote = normalise_key(quote)
+    quote["widthPercent"] = 7.0
+    content = [r["keys"] for r in ipad["rows"] if not r.get("isBottomRow", False)]
+    asdf, zxcv = content[2], content[3]
+    index = next(i for i, k in enumerate(asdf) if k.get("code") in (65292, 12290))
+    period = asdf[index]
+    asdf[index] = quote
+    zxcv.insert(-1, period)
+    zxcv[-1]["widthPercent"] = round(zxcv[-1]["widthPercent"] - period["widthPercent"], 4)
+
+
 def _make_bottom_row(is_wb=False):
     """Return a deep copy of IPAD_BOTTOM_ROW.
 
@@ -1063,6 +1082,8 @@ def make_ipad_layout(phone, source_id):
     apply_shift_key_rules(ipad, source_id)
 
     validate_ipad_row_counts(ipad, source_id)
+    if source_id in ("lime_et_41", "lime_et_41_shift"):
+        add_et_41_quote_key(ipad, phone)
     return ipad
 
 

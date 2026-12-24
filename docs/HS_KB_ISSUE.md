@@ -124,3 +124,19 @@ Files to update:
 Do not regenerate HS iPad layouts through the iPad generator unless that rule is
 explicitly changed. Fix the existing HS files directly or use a narrowly scoped
 script that only transforms HS letter code case.
+
+---
+
+## 7. Roots without a key
+
+The codes of 華象 use 46 keys: the letters, the digits and `' , - . / ; = [ \ ]`.
+
+| Layout | Missing before | Now |
+|---|---|---|
+| Android | `\` (no key since the first layout, a9745109 of 2012) | long press on `]`, which shows `] \` |
+| iPhone | `'` | the key at the right of `,`, as on Android; `\` as on Android |
+| iPad, large and small | `'` and `;` (the full-width `；` stood there) | `;` in the same place, `'` at its right; `。|，` at the end of the next row |
+
+On the iPhone the key was right until e9886db1 (2 May 2026). The converter had
+shown it as `\'`, and that commit took it for `\`. In the complete table 21,571 of
+190,506 codes have a `'`, 18,834 a `;` and 116 a `\`.
