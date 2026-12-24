@@ -9,7 +9,7 @@ The important distinction is that emoji search has two different product surface
 - **Emoji panel search field**: explicit user search, so English prefix search starts from one character (`c*`, `cr*`, `cry*`).
 - **Inline candidate-bar emoji injection**: passive suggestion in Chinese IM or English keyboard candidate paths, so English starts from two characters (`c` returns no inline emoji, `cr*` and `cry*` match).
 
-Chinese candidate lookup keeps one-character CJK candidates and, for multi-character Chinese candidates, should query both the full candidate and the first Chinese character (`國旗* OR 國*`, `日本* OR 日*`).
+Chinese candidate lookup keeps one-character CJK candidates and, for multi-character Chinese candidates, should query both the full candidate and the first Chinese character (`國旗*`, then `國*`; `日本*`, then `日*`).
 
 ## Current Gap
 
@@ -18,7 +18,7 @@ Chinese candidate lookup keeps one-character CJK candidates and, for multi-chara
 | Emoji panel search API | DB-backed `searchEmoji(query, locale)` keeps one-character English tokens (`c*`) | No dedicated `searchEmoji` API found; panel search calls `findEmojiForCandidate` | No DB-backed panel `searchEmoji` API; panel search uses hardcoded UI keyword matching | Add a real panel-search API on both platforms or the implementation will drift from the DB spec. |
 | Panel search one-character English | Searching `c` in the emoji keyboard search box returns emoji tagged by `c*` | Reuses candidate lookup, whose query builder drops single ASCII letters | Current hardcoded matcher can match some `c` cases, but not through the DB contract | Implement panel query builder separately from candidate query builder. |
 | Inline English candidate threshold | `c` returns no inline emoji; `cr` and `cry` match | Implemented by dropping single ASCII alphabetic tokens | Implemented by dropping single ASCII alphabetic tokens | Behavior matches, but tests should keep guarding it. |
-| Multi-character Chinese candidate expansion | `國旗` builds `國旗* OR 國*`; `日本` builds `日本* OR 日*` | Current builder returns only the full token prefix | Current builder returns only the full token prefix | Add first-CJK-character broadening on both platforms. |
+| Multi-character Chinese candidate expansion | `國旗` builds `國旗*`, then `國*`; `日本` builds `日本*`, then `日*` | Current builder returns only the full token prefix | Current builder returns only the full token prefix | Add first-CJK-character broadening on both platforms. |
 | iOS candidate-bar caller | `SearchServer.injectEmoji` should call `findEmojiForCandidate` | Calls `emojiConvert`, which wraps `findEmojiForCandidate` | N/A | Behavior is mostly correct, but docs and code are not literally aligned. Either call the new API directly or document the wrapper. |
 | Android panel recents | Recent tab should be driven by `emoji_user`, ordered by `last_used DESC` | N/A | `recordEmojiUsage` exists, but emoji panel commit does not call it; recent category is currently static | Wire Android emoji commit to `recordEmojiUsage` and load recent category from DB-backed recents. |
 | iOS panel recents | Recent tab should reflect actual committed emoji, newest first | `recordEmojiUsage` is called on emoji commit; visual behavior still needs verification/fix | N/A | Verify and fix iOS recent tab behavior so it matches Android's intended behavior. |
@@ -35,14 +35,14 @@ Chinese candidate lookup keeps one-character CJK candidates and, for multi-chara
 - Add a separate candidate query builder on both platforms:
   - Drop one-character ASCII alphabetic tokens.
   - Keep one-character CJK tokens.
-  - For multi-character Chinese candidates, include the full candidate and first Chinese character with `OR`.
+  - For multi-character Chinese candidates, query the full candidate first and then the first Chinese character. The emoji of the full candidate come first.
   - Examples:
     - `c` -> empty
     - `cr` -> `cr*`
     - `cry` -> `cry*`
     - `國` -> `國*`
-    - `國旗` -> `國旗* OR 國*`
-    - `日本` -> `日本* OR 日*`
+    - `國旗` -> `國旗*`, then `國*`
+    - `日本` -> `日本*`, then `日*`
 
 ### 2. Add DB-Backed Panel Search API
 
@@ -75,7 +75,7 @@ Chinese candidate lookup keeps one-character CJK candidates and, for multi-chara
 - iOS unit tests:
   - Panel query builder keeps `c` as `c*`.
   - Candidate query builder drops `c`.
-  - Candidate query builder builds `國旗* OR 國*` and `日本* OR 日*`.
+  - Candidate query builder builds `國旗*`, then `國*` and `日本*`, then `日*`.
   - `searchEmoji("c", .en)` returns matching emoji from seeded DB rows.
   - `findEmojiForCandidate("c", .en)` returns empty.
   - Emoji usage writeback changes recents order.

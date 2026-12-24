@@ -3364,23 +3364,26 @@ final class LimeDB {
         }
     }
 
+    /// The emoji of the whole word come first, always. Those of its first character fill the rest.
     func findEmojiForCandidate(_ candidate: String, locale: EmojiLocale, limit: Int = 8) -> [Mapping] {
-        let query = LimeDB.buildEmojiCandidateQuery(candidate)
-        guard !query.isEmpty else { return [] }
-        return queryEmojiFTS(query: query, code: candidate, limit: limit)
+        let queries = LimeDB.buildEmojiCandidateQueries(candidate)
+        guard !queries.isEmpty else { return [] }
+        return queryEmojiFTS(queries: queries, code: candidate, limit: limit)
     }
 
     func searchEmoji(_ queryText: String, locale: EmojiLocale, limit: Int = 200) -> [Mapping] {
         let query = LimeDB.buildEmojiPanelSearchQuery(queryText)
         guard !query.isEmpty else { return [] }
-        return queryEmojiFTS(query: query, code: queryText, limit: limit)
+        return queryEmojiFTS(queries: [query], code: queryText, limit: limit)
     }
 
-    private func queryEmojiFTS(query: String, code: String, limit: Int) -> [Mapping] {
+    /// The results of the first query, then those of the next one, until there are enough. No emoji two times.
+    private func queryEmojiFTS(queries: [String], code: String, limit: Int) -> [Mapping] {
         refreshEmojiDataIfNeeded()
         let safeLimit = max(limit, 1)
+        // One read and one prepared statement for both queries: this runs for every key.
         let words: [String] = (try? dbQueue.read { db in
-            try String.fetchAll(db, sql: """
+            let statement = try db.cachedStatement(sql: """
                 SELECT d.value
                 FROM \(LimeDB.EMOJI_TABLE_FTS) f
                 JOIN \(LimeDB.EMOJI_TABLE_DATA) d ON d.rowid = f.rowid
@@ -3388,14 +3391,18 @@ final class LimeDB {
                 WHERE \(LimeDB.EMOJI_TABLE_FTS) MATCH ?
                 ORDER BY (u.last_used IS NULL), u.last_used DESC, d.sort_order ASC
                 LIMIT ?
-            """, arguments: [query, safeLimit])
+            """)
+            var words: [String] = []
+            var seen = Set<String>()
+            for query in queries where words.count < safeLimit {
+                words += try String.fetchAll(statement, arguments: [query, safeLimit]).filter { seen.insert($0).inserted }
+            }
+            return words
         }) ?? []
-        var seen = Set<String>()
-        return words.compactMap { word -> Mapping? in
-            guard seen.insert(word).inserted else { return nil }
-            return Mapping(id: 0, code: code, word: word,
-                           score: 0, baseScore: 0,
-                           recordType: Mapping.RecordType.emoji)
+        return words.prefix(safeLimit).map {
+            Mapping(id: 0, code: code, word: $0,
+                    score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.emoji)
         }
     }
 
@@ -3892,15 +3899,12 @@ final class LimeDB {
         sanitizedEmojiTokens(input).map { "\($0)*" }.joined(separator: " ")
     }
 
-    private static func buildEmojiCandidateQuery(_ input: String) -> String {
-        sanitizedEmojiTokens(input).flatMap { token -> [String] in
-            if isSingleASCIIAlphabeticToken(token) { return [] }
-            var terms = ["\(token)*"]
-            if let firstCJK = firstCJKCharacter(token), token != firstCJK {
-                terms.append("\(firstCJK)*")
-            }
-            return terms
-        }.joined(separator: " OR ")
+    /// The query for the whole word and, for a longer Chinese word, the one for its first character.
+    private static func buildEmojiCandidateQueries(_ input: String) -> [String] {
+        let tokens = sanitizedEmojiTokens(input).filter { !isSingleASCIIAlphabeticToken($0) }
+        let firstCharacters = tokens.compactMap { token in firstCJKCharacter(token).flatMap { $0 == token ? nil : $0 } }
+        return [tokens, firstCharacters].filter { !$0.isEmpty }
+            .map { $0.map { "\($0)*" }.joined(separator: " OR ") }
     }
 
     private static func sanitizedEmojiTokens(_ input: String) -> [String] {
@@ -4006,8 +4010,8 @@ final class LimeDB {
         return buildEmojiPanelSearchQuery(input)
     }
 
-    static func buildEmojiCandidateQueryForTest(_ input: String) -> String {
-        return buildEmojiCandidateQuery(input)
+    static func buildEmojiCandidateQueriesForTest(_ input: String) -> [String] {
+        return buildEmojiCandidateQueries(input)
     }
 
     private static func isSingleASCIIAlphabeticToken(_ token: String) -> Bool {
