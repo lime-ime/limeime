@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/335
-- State: **confirmed defect; repaired with pull request #323, not in a release yet**
+- State: **confirmed defect; repaired with pull request #323, which is also in pull request #349, not merged and not in a release yet**
 - Classification: missing data, found by comparing the file with Unicode
 - Affected release: LIME 6.1.38; the fault is there since 6.1.12
 - Platforms: Android and iOS, which use the same file
