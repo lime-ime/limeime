@@ -60,6 +60,10 @@
 
 | 表情符號資料（`emoji.db`） | Unicode `emoji-test.txt` 17.0（[unicode.org/Public/17.0.0/emoji/emoji-test.txt](https://unicode.org/Public/17.0.0/emoji/emoji-test.txt)），© 2025 Unicode, Inc.；emojibase-data 17.0.0（[github.com/milesj/emojibase](https://github.com/milesj/emojibase)），Copyright (c) 2017-2019 Miles Johnson | Unicode 資料：Unicode License V3（[www.unicode.org/license.txt](https://www.unicode.org/license.txt)）；emojibase-data：MIT License |
 
+| 繁簡轉換字表（`hanconvertv2.db`） | OpenCC 1.4.2（[github.com/BYVoid/OpenCC，commit 025f371d](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8)），經 LIME 修改：一字對一字、略去部分字、更正 41 字 | Apache License 2.0，[授權全文](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+
+| 字頻分數（`hanconvertv2.db`） | 由「DIME 智慧選字詞庫」（[github.com/jrywu/DIME](https://github.com/jrywu/DIME)）計算而得，已換算為整數 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[詞庫來源](https://github.com/lime-ime/limeime/blob/master/LimeStudio/app/src/main/assets/licenses/hanconvert.txt) |
+
 內附的英文 `basescore` 資料衍生自 Google Books Ngrams 英文 1-gram 詞頻，經彙整與對數縮放為詞頻分數，依 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 重新散布。各使用者的學習分數 `score` 屬本機私人資料，不會內附或散布。
 
 ### Android 執行階段相依套件
