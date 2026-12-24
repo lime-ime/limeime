@@ -4309,6 +4309,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     boolean firstline = true;
                     boolean inChardefBlock = false;
                     boolean inKeynameBlock = false;
+                    ImportScores importScores = new ImportScores();
                     //String precode = "";
 
                     while ((line = buf.readLine()) != null && !threadAborted) {
@@ -4656,7 +4657,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                 if (!hasBaseScoreField) {
                                     source_basescore = getBaseScore(word);
                                 }
-                                cv.put(FIELD_BASESCORE, source_basescore);
+                                cv.put(FIELD_BASESCORE,
+                                        importScores.next(code, word, hasBaseScoreField, source_basescore));
                                 db.insertOrThrow(table, null, cv);
                             }
 

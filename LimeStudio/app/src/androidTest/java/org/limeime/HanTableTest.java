@@ -107,11 +107,11 @@ public class HanTableTest {
         expected.put("也", 38855);
         expected.put("是", 140405);
         expected.put("愛", 6692);
-        expected.put("我們", 1);
-        expected.put("ㄅ", 0);
         File source = new File(folder, "han.cin");
         StringBuilder text = new StringBuilder("%chardef begin\n");
-        for (String word : expected.keySet()) text.append("hx ").append(word).append('\n');
+        // Each word has its own code, because the order of the rows of one code can limit their scores.
+        char code = 'a';
+        for (String word : expected.keySet()) text.append(code++).append(' ').append(word).append('\n');
         try (FileOutputStream stream = new FileOutputStream(source)) {
             stream.write(text.append("%chardef end\n").toString().getBytes(StandardCharsets.UTF_8));
         }
@@ -126,6 +126,8 @@ public class HanTableTest {
             Map<String, Integer> found = new TreeMap<>();
             for (Record record : limeDB.getRecordList("custom", null, false, 0, 0)) found.put(record.getWord(), record.getBasescore());
             assertEquals(expected, found);
+            assertEquals(1, limeDB.getBaseScore("我們"));
+            assertEquals(0, limeDB.getBaseScore("ㄅ"));
         } finally {
             limeDB.clearTable("custom");
         }

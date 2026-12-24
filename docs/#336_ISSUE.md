@@ -4,7 +4,7 @@ Issue: https://github.com/lime-ime/limeime/issues/336
 
 ## Current status
 
-Repaired and tested on both platforms; the pull request follows after #322. Not in a release yet.
+Repaired, in the pull request of the branch `fix/import-order`. The branch contains #322 (new scores) and #323. The repair was tested on both platforms before the merge with them; the tests of the merged branch run on GitHub. Not in a release yet.
 
 ## Problem statement
 
@@ -14,16 +14,19 @@ Issue #91 has the same wish: words with the same code in the order of the file. 
 
 ## Reproduction and evidence
 
-Import 哈哈倉頡 20260723 and type `k`. The file has 在, 大, 乂. LIME shows 大 first.
+Import 哈哈倉頡 20260723 and type `m`. The file has 到, 一. LIME shows 一 first. For `k` the file has 在, 大, 乂, and LIME 6.1.38 shows 大 first.
+
+#322 brings new scores for the characters. With them, `k` is right by chance, but `m` and `o` (你 → 人) stay wrong, and the fault is about as large as before. So better scores are no repair.
 
 Calculated with a model of the sorting, for codes with two or more words:
 
-| Table | Such codes | Another first word |
-|---|---:|---:|
-| 哈哈倉頡 20260723 | 4,533 | 113 |
-| 三碼 20260816 | 5,514 | 694 |
-| OpenVanilla array30 | 17,178 | 2,899 |
-| OpenVanilla dayi3 | 1,439 | 604 |
+| Table | Such codes | Another first word, 6.1.38 | With the scores of #322 | With the repair |
+|---|---:|---:|---:|---:|
+| 哈哈倉頡 20260723 | 4,533 | 113 | 119 | 0 |
+| 三碼 20260816 | 5,514 | 694 | 808 | 0 |
+| OpenVanilla array30 | 17,178 | 2,899 | 2,353 | 0 |
+| OpenVanilla dayi3 | 1,439 | 604 | 607 | 0 |
+| OpenVanilla cj5 | 489 | 60 | 56 | 0 |
 
 ## Affected platforms
 
@@ -70,11 +73,15 @@ All are in `scripts/ldqp_required_tests.txt`, so the gate requires them.
 
 Done: the four ImportScoresTest passed on the computer. The numbers of testImportScoresOfEachRule passed as a small program. Five changes of the Java class, one at a time, each broke at least one test. A model of the sorting shows 14 of the 19 codes of the small files in a wrong order without the repair and none with it.
 
-Run on the Android 15 emulator and the iPhone simulator on 2026-12-24:
+With the scores of #322, calculated again after the merge, from the `hanconvertv2.db` of the branch: 13 of the 19 codes are wrong without the repair and none with it. All 5,514 codes of 三碼 have the order of the file (1,389 have not without the repair). No expected number of the tests of the order had to change, because they compare with the file or with `getBaseScore`. The test of the scores of 我, 也, 是 and 愛 gives each word its own code now, so the order of the rows cannot limit a score.
+
+Run on the Android 15 emulator and the iPhone simulator on 2026-12-24, with the old scores:
 
 - With the repair: Android order tests 4 of 4, iPhone LimeDBTest, DBServerTest and SetupImControllerTest 450 of 450. Without the repair all order tests fail on both platforms (1,070 codes of the real table have another order).
 - Import of the largest table (117,201 rows): Android about 8.5 s before and 8.75 s after, inside the noise; iPhone 8.8 to 9.0 s before and 9.0 to 9.5 s after.
 - 哈哈倉頡, the first words for k, m and o. Before: 大, 一, 人. After: 在, 到, 你, as in the file. Both platforms are the same.
+
+The same tests also passed on both platforms on a local merge with #322.
 
 Not run: the import time with one core.
 
@@ -88,12 +95,12 @@ Not run: the import time with one core.
 
 Calculated with a model of 6.1.38, for the 2,500 most common words of two characters: how many appear as the built phrase. The first number is Android, the second is iPhone.
 
-| Table | Before | After |
-|---|---|---|
-| 哈哈倉頡 | 1973 / 1973 | 1977 / 1977 |
-| 三碼 | 2127 / 2132 | 2107 / 2115 |
-| array30 | 2178 / 2179 | 2179 / 2176 |
-| cj5 | 2026 / 2026 | 2010 / 2010 |
-| dayi3 | 2250 / 2251 | 2035 / 2026 |
+| Table | Old scores, before | Old scores, repaired | Scores of #322, before | Scores of #322, repaired |
+|---|---|---|---|---|
+| 哈哈倉頡 | 1973 / 1973 | 1977 / 1977 | 1968 / 1968 | 1968 / 1968 |
+| 三碼 | 2127 / 2132 | 2107 / 2115 | 2138 / 2143 | 2097 / 2103 |
+| array30 | 2178 / 2179 | 2179 / 2176 | 2190 / 2191 | 2178 / 2174 |
+| cj5 | 2026 / 2026 | 2010 / 2010 | 2027 / 2027 | 2011 / 2011 |
+| dayi3 | 2250 / 2251 | 2035 / 2026 | 2276 / 2276 | 2029 / 2019 |
 
 In dayi3 the first word of a code is often rare, and smart input takes the first word. With this rule 台灣 and 一個 no longer appear there.
