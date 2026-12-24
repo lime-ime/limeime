@@ -1288,6 +1288,9 @@ public class LDQPHostTest {
     private static void endInput() throws Exception {
         shell("input keyevent KEYCODE_HOME");
         waitFor("end of input", () -> {
+            // With LIME open the keyboard is hidden already. A late Home key would then cover the next client.
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root == null || String.valueOf(root.getPackageName()).startsWith("org.limeime")) return false;
             LIMEService service = service();
             return service == null || !service.isInputViewShown();
         });
