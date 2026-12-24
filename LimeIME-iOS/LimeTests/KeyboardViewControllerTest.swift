@@ -1066,6 +1066,59 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertFalse(CandidateBarSystemChrome.usesLightForeground(systemUserInterfaceStyle: .unspecified))
     }
 
+    // The bar shows the system backdrop. In dark mode over a white page it was #383838 on iOS 27.2 and
+    // #696969 on iOS 18.1. The pill tells what Space writes, so it must stand out from both.
+    func testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme() throws {
+        let backdrops = [0x38, 0x69].map { UIColor(white: CGFloat($0) / 255, alpha: 1) }
+        for theme in 0..<KeyboardPalette.palettes.count {
+            let pill = try selectedPill(theme: theme, style: .dark)
+            for backdrop in backdrops {
+                XCTAssertGreaterThanOrEqual(contrast(pill.color, backdrop), 1.5,
+                                            "theme \(theme): the pill must be visible on \(backdrop)")
+            }
+            if theme <= 1 {   // 3 to 1 is the WCAG value for large text.
+                XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), 3,
+                                            "theme \(theme): the text on the pill must be readable")
+            }
+        }
+    }
+
+    func testSelectedCandidatePillStaysWhiteInLightMode() throws {
+        for theme in 0...1 {
+            let pill = try selectedPill(theme: theme, style: .light)
+            XCTAssertEqual(contrast(pill.color, .white), 1, accuracy: 0.001, "theme \(theme)")
+        }
+    }
+
+    private func selectedPill(theme: Int, style: UIUserInterfaceStyle) throws -> (color: UIColor, text: UIColor) {
+        let bar = CandidateBarView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
+        bar.systemUserInterfaceStyle = style
+        bar.theme = theme
+        bar.setCandidates([
+            Mapping(id: 0, code: "ab", word: "ab", score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.composingCode),
+            Mapping(id: 1, code: "ab", word: "明", score: 0, baseScore: 0),
+        ], selectedIndex: 1)
+        let button = try XCTUnwrap(candidateButtons(in: bar).last)
+        let traits = UITraitCollection(userInterfaceStyle: style)
+        return (try XCTUnwrap(button.pillView.backgroundColor).resolvedColor(with: traits),
+                try XCTUnwrap(button.titleColor(for: .normal)).resolvedColor(with: traits))
+    }
+
+    /// WCAG contrast ratio of two opaque colours.
+    private func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            func linear(_ c: CGFloat) -> CGFloat {
+                c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+        let first = luminance(a), second = luminance(b)
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
     // feat#N01: the candidate-bar dismiss (✕) button is 1.5× the former half-chevron tap
     // target — wider hit area only; height/color/corner style unchanged.
     func testDismissButtonWidthIs1_5xHalfChevron() {
