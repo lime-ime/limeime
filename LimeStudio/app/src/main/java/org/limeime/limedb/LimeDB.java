@@ -7727,10 +7727,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return LimeDatabaseFile.damageNotice(context).exists();
     }
 
+    /** The message about it, or 0. */
+    public static int damageNoticeText(Context context) {
+        return LimeDatabaseFile.damageNoticeText(context);
+    }
+
     /** The user has seen it. */
     public static void clearDamageNotice(Context context) {
-        File notice = LimeDatabaseFile.damageNotice(context);
-        if (notice.exists() && !notice.delete()) Log.w(TAG, "Cannot delete " + notice);
+        LimeDatabaseFile.clearDamageNotice(context);
     }
 
     /**

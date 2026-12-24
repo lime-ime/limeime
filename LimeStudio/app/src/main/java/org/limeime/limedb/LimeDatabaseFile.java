@@ -249,17 +249,30 @@ final class LimeDatabaseFile {
         return true;
     }
 
-    /** This file exists until the user has seen that LIME started with the default database. */
+    /** This file exists until the user has seen that LIME started with the default database. It says why. */
     static File damageNotice(Context context) {
         return new File(context.getNoBackupFilesDir(), "database_damaged_notice");
     }
 
-    static void leaveDamageNotice(Context context) {
-        try {
-            if (!damageNotice(context).createNewFile()) Log.i(TAG, "The user has not seen the last notice yet");
+    /** Comes before the file is moved, so that the user also learns it if LIME is stopped in between. */
+    static void leaveDamageNotice(Context context, boolean foreign) {
+        try (OutputStream output = new FileOutputStream(damageNotice(context))) {
+            if (foreign) output.write('f');
         } catch (IOException e) {
             Log.e(TAG, "Cannot leave a notice about the damaged database", e);
         }
+    }
+
+    /** The message for the user, or 0 if there is none. */
+    static int damageNoticeText(Context context) {
+        File notice = damageNotice(context);
+        if (!notice.exists()) return 0;
+        return notice.length() > 0 ? R.string.database_foreign_notice : R.string.database_damaged_notice;
+    }
+
+    static void clearDamageNotice(Context context) {
+        File notice = damageNotice(context);
+        if (notice.exists() && !notice.delete()) Log.w(TAG, "Cannot delete " + notice);
     }
 
     static void copy(InputStream input, OutputStream output) throws IOException {

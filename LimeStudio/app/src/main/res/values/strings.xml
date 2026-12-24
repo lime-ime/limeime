@@ -279,6 +279,7 @@
     <string name="error_restore_file">無法還原：檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。</string>
     <string name="error_restore_newer">無法還原：備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。</string>
     <string name="database_damaged_notice">萊姆的資料庫已損壞，無法開啟，所以改用預設的資料庫。如果有備份，請到「資料庫」頁還原；沒有備份，請重新安裝輸入法。</string>
+    <string name="database_foreign_notice">還原的檔案不是萊姆資料庫，已改用預設資料庫。請還原備份，或重裝輸入法。</string>
     <string name="error_restore_not_opened">資料庫已更換，但目前無法開啟。請重新啟動萊姆。</string>
     <string name="error_related_unchanged">沒有儲存：這筆關聯字已被更動，或資料庫正在使用中。請確認後再試一次。</string>
     <string name="error_record_unchanged">沒有儲存：這個字詞已被更動，或資料庫正在使用中。請確認後再試一次。</string>

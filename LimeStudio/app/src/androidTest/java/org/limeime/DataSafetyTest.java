@@ -1051,6 +1051,76 @@ public class DataSafetyTest {
         });
     }
 
+    /** On a full storage, the default database cannot come in. It comes at a later start, and nothing is lost. */
+    @Test
+    public void foreignDatabaseOnAFullStorageIsKeptAndLimeStartsLater() throws Exception {
+        withoutFilesAside(() -> {
+            byte[] foreign = foreignDatabase(1);
+            datasource.close();
+            write(liveFile(), foreign);
+            // A folder that is not empty is in the way of the new file.
+            File inTheWay = new File(liveFile().getPath() + ".default_tmp");
+            File content = new File(inTheWay, "x");
+            assertTrue(inTheWay.mkdir() && content.createNewFile());
+            try {
+                for (int start = 0; start < 2; start++) assertFalse(datasource.openDBConnection(true));
+                assertArrayEquals(foreign, readFile(foreignFile(1)));
+            } finally {
+                assertTrue(content.delete());
+                inTheWay.delete();
+            }
+            assertTrue(datasource.openDBConnection(true));
+            assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
+            assertTrue("the user must see it", LimeDB.hasDamageNotice(context));
+            assertFalse(foreignFile(2).exists());
+        });
+    }
+
+    /** If LIME is stopped after the file is moved, the user must still learn it at the next start. */
+    @Test
+    @SuppressWarnings("deprecation") // The new constructor needs API 29.
+    public void noticeComesBeforeTheFileIsMoved() throws Exception {
+        withoutFilesAside(() -> {
+            for (byte[] content : new byte[][]{noise(20_001), noise(5_000), foreignDatabase(1)}) {
+                LimeDB.clearDamageNotice(context);
+                List<String> events = Collections.synchronizedList(new ArrayList<>());
+                FileObserver observer = new FileObserver(context.getNoBackupFilesDir().getPath(),
+                        FileObserver.CREATE | FileObserver.MOVED_TO) {
+                    @Override public void onEvent(int event, String path) {
+                        if (path != null) events.add(path);
+                    }
+                };
+                observer.startWatching();
+                try {
+                    assertStartsWithDefault(liveFile(), content);
+                    long end = SystemClock.elapsedRealtime() + 5_000;
+                    while (events.size() < 2 && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
+                } finally {
+                    observer.stopWatching();
+                }
+                assertEquals("" + events, "database_damaged_notice", events.get(0));
+                assertTrue("" + events, events.get(1).startsWith("lime.db."));
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- needs names that dce97a54 does not have
+
+    @Test
+    public void noticeSaysWhetherTheFileIsDamagedOrOfAnotherApp() throws Exception {
+        withoutFilesAside(() -> {
+            assertEquals(0, LimeDB.damageNoticeText(context));
+            assertStartsWithDefault(liveFile(), foreignDatabase(1));
+            assertEquals(R.string.database_foreign_notice, LimeDB.damageNoticeText(context));
+            assertStartsWithDefault(liveFile(), noise(20_001));
+            assertEquals(R.string.database_damaged_notice, LimeDB.damageNoticeText(context));
+            LimeDB.clearDamageNotice(context);
+            assertEquals(0, LimeDB.damageNoticeText(context));
+        });
+    }
+
+    // ---------------------------------------------------------------- helpers for the files that are set aside
+
     private interface Check {
         void run() throws Exception;
     }

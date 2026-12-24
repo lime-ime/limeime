@@ -175,9 +175,9 @@ public class  DBServer {
 		}
 	}
 
-	/** See {@link LimeDB#hasDamageNotice(Context)} */
-	public static boolean hasDamageNotice(Context context) {
-		return LimeDB.hasDamageNotice(context);
+	/** See {@link LimeDB#damageNoticeText(Context)} */
+	public static int damageNoticeText(Context context) {
+		return LimeDB.damageNoticeText(context);
 	}
 
 	/** See {@link LimeDB#clearDamageNotice(Context)} */
