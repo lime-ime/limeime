@@ -256,6 +256,9 @@ ios-unit PreferenceBackupAdapterTest/testRestoreGivesThePhoneticTypesOfAndroidTh
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
 
+# Not LD/QP: an emoji that the table of the user has is listed once
+android-search LIMEServiceTest/emojiThatTheTableHasIsListedOnce
+
 # Not LD/QP: the typed keys stay when a field starts the input again (#252)
 android-search LIMEServiceTest/restartKeepsTypedKeys
 
