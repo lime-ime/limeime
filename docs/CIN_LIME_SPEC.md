@@ -114,7 +114,7 @@ Field behavior:
 - `code`: required; trimmed; lowercased before insert unless it is metadata.
 - `word`: required; trimmed.
 - `score`: optional integer; defaults to `0`.
-- `basescore`: optional integer. When the field is **present** — including an explicit `0` — it is authoritative and stored unchanged (`0` means "low base priority, not a frequent word"). Only an **absent** basescore field is filled from the Han base-frequency converter at import. See [§2.5.1 Base Score Rule](#251-base-score-rule).
+- `basescore`: optional integer. When the field is **present** — including an explicit `0` — it is authoritative and stored unchanged (`0` means "low base priority, not a frequent word"). Only an **absent** basescore field is filled at import, from the Han base-frequency table and without changing the order of the rows. See [§2.5.1 Base Score Rule](#251-base-score-rule).
 
 For the phonetic table, `code3r` is derived by removing tone characters `[3467 ]` from `code`.
 
@@ -285,7 +285,7 @@ Field behavior:
 - `code`: required; trimmed; lowercased before insert.
 - `word`: required; trimmed.
 - `score`: optional integer; defaults to `0`.
-- `basescore`: optional integer. When the field is **present** — including an explicit `0` — it is authoritative and stored unchanged (`0` means "low base priority, not a frequent word"). Only an **absent** basescore field is filled from the Han base-frequency converter at import. See [§2.5.1 Base Score Rule](#251-base-score-rule).
+- `basescore`: optional integer. When the field is **present** — including an explicit `0` — it is authoritative and stored unchanged (`0` means "low base priority, not a frequent word"). Only an **absent** basescore field is filled at import, from the Han base-frequency table and without changing the order of the rows. See [§2.5.1 Base Score Rule](#251-base-score-rule).
 
 Regular mappings are inserted into:
 
@@ -300,9 +300,27 @@ code, word, score, basescore
 - When a record **carries a basescore field** — a 4-field `.lime` record `code|word|score|basescore`, or a `.cin` `code<TAB>word<TAB>score<TAB>basescore` record — that value is **authoritative and stored unchanged**, including an explicit `0`. A `basescore` of `0` is a legitimate value meaning "low base priority" (an entry that is not a frequently used word and should rank low unless promoted by user learning).
 - When a record **omits the basescore field** — a `.cin` `code word` line, or a `.lime` minimum record `code|word` — the base score is **filled from the bundled Han base-frequency table** (`hanconvertv2.db` `TCSC.score`) at import: a known character resolves to its frequency, an unknown multi-character word defaults to `1`, and an unknown single character resolves to `0`.
 
+- **The order of the file stays.** LIME sorts the words of one code by their scores, so a filled score must not move a row. Among the rows of one code, in the order of the file:
+  1. The first row gets the score of its word, but at least `2`. Smart input uses no word below `2`.
+  2. A later row gets the score of its word, but never more than the lowest score of the rows before it.
+  3. A single character after a word of two or more characters gets `0`. LIME shows single characters with a score before longer words. A character outside the BMP is one character.
+
+  The rows of a code can stand apart in the file. A score that the file has is never changed by these rules, but it is a limit for the later rows without one. If the file gives a later row a higher score than an earlier row, that score decides. Learned words (`score`) still come first.
+
+  | File | Score of the word | Saved `basescore` |
+  |---|---:|---:|
+  | `at 尒` | 0 | 2 |
+  | `at 你` | 32,994 | 2 |
+  | `m 到` | 48,145 | 48,145 |
+  | `m 一` | 126,379 | 48,145 |
+  | `ph 我們` | 1 | 2 |
+  | `ph 我` | 91,696 | 0 |
+
+  The scores of the words are examples. Android `ImportScores.java` and iOS `ImportScores` in `LimeDB.swift` have the same rules, and both test them with the same files (`LimeIME-iOS/LimeTests/Fixtures/import_order*`).
+
 The distinction is **field presence, not field value**: an explicit `0` is preserved, while a genuinely absent field is filled. This lets a traditional `.cin` (which never carries base scores) receive frequencies so runtime phrase composition works, while still allowing an author to pin an entry at low priority with an explicit `0`.
 
-**Round-trip.** Because regular-table export always writes all four fields (`code|word|score|basescore`), a `.lime` export→re-import preserves `basescore` exactly (the field is always present on re-import) — the `.lime` text format is round-trip lossless for base scores. The export writes the rows in the order of the table (`_id`), so rows with equal scores also keep their order. `.limedb` (the zipped database backup) likewise copies raw rows unchanged.
+**Round-trip.** Because regular-table export always writes all four fields (`code|word|score|basescore`), a `.lime` export→re-import preserves `basescore` exactly (the field is always present on re-import) — the `.lime` text format is round-trip lossless for base scores. The export writes the rows in the order of the table (`_id`), so rows with equal scores also keep their order. A table that was imported without base scores therefore keeps the order of its first file. `.limedb` (the zipped database backup) likewise copies raw rows unchanged.
 
 ### 2.6 Space-Delimited `.lime`
 

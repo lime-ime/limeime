@@ -8,6 +8,9 @@ on:
       - "scripts/test_*db.py"
       - "scripts/test_limedb_order.py"
       - "LimeStudio/app/src/main/res/raw/emoji.db"
+      - "scripts/data/tricode_basescores.tsv"
+      - "scripts/extract_tricode_basescores.py"
+      - "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
       - "LimeStudio/app/src/androidTest/java/org/limeime/Cj4LimedbGenerationTest.java"
       - "LimeStudio/app/src/main/java/org/limeime/ui/view/ImInstallFragment.java"
       - "LimeIME-iOS/LimeSettings/IMCatalog.swift"
@@ -22,6 +25,9 @@ on:
       - "scripts/test_*db.py"
       - "scripts/test_limedb_order.py"
       - "LimeStudio/app/src/main/res/raw/emoji.db"
+      - "scripts/data/tricode_basescores.tsv"
+      - "scripts/extract_tricode_basescores.py"
+      - "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
       - "LimeStudio/app/src/androidTest/java/org/limeime/Cj4LimedbGenerationTest.java"
       - "LimeStudio/app/src/main/java/org/limeime/ui/view/ImInstallFragment.java"
       - "LimeIME-iOS/LimeSettings/IMCatalog.swift"
@@ -54,3 +60,5 @@ jobs:
         run: python3 scripts/test_tricode_limedb.py
       - name: Verify the emoji file and its builder
         run: python3 scripts/test_build_emoji_db.py
+      - name: Verify the 繁簡 table and its builder
+        run: python3 scripts/test_build_hanconvert_db.py

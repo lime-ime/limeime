@@ -18,6 +18,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Database" / "tricode-20260816.2.cin"
 ARCHIVE = ROOT / "Database" / "tricode.limedb"
+HANCONVERT = ROOT / "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
+# The published archive keeps the scores of the hanconvertv2.db that it was built from. A newer hanconvertv2.db changes the
+# scores of the next build, but not the archive that users already have. So the archive is compared with these scores.
+# extract_tricode_basescores.py made the file from that hanconvertv2.db, not from the archive.
+PUBLISHED_BASESCORES = ROOT / "scripts/data/tricode_basescores.tsv"
 BUILDER_PATH = ROOT / "scripts" / "build_tricode_db.py"
 ORDER_GATE_PATH = ROOT / "scripts" / "test_limedb_order.py"
 PR_WORKFLOW = ROOT / ".github" / "workflows" / "database-integrity.yml"
@@ -47,6 +52,21 @@ def load_order_gate():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def published_basescores() -> dict[str, int]:
+    lines = PUBLISHED_BASESCORES.read_text(encoding="utf-8").splitlines()
+    rows = [line.split("\t") for line in lines if not line.startswith("# ")]
+    return {word: int(score) for word, score in rows}
+
+
+def read_all(database: Path) -> dict[str, list]:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return {
+            "schema": connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall(),
+            "custom": connection.execute("SELECT * FROM custom ORDER BY _id").fetchall(),
+            "im": connection.execute("SELECT * FROM im ORDER BY _id").fetchall(),
+        }
 
 
 class TricodeSourceTest(unittest.TestCase):
@@ -131,6 +151,9 @@ class TricodeBuildTest(unittest.TestCase):
                 rows = connection.execute(
                     "SELECT code, word FROM custom ORDER BY _id ASC"
                 ).fetchall()
+                basescores = connection.execute(
+                    "SELECT word, basescore FROM custom ORDER BY _id ASC"
+                ).fetchall()
                 metadata = dict(
                     connection.execute(
                         "SELECT title, desc FROM im WHERE code = 'tricode'"
@@ -139,12 +162,32 @@ class TricodeBuildTest(unittest.TestCase):
             self.assertEqual(load_builder().parse_cin(SOURCE)["rows"], rows)
             self.assertEqual("v.20260816.2", metadata.get("version"))
 
+            # A new build takes the scores of today, not those of the published archive.
+            with contextlib.closing(sqlite3.connect(HANCONVERT)) as connection:
+                today = dict(connection.execute("SELECT code, score FROM TCSC").fetchall())
+            self.assertEqual([(word, today.get(word, 0)) for _, word in rows], basescores)
+
+    def test_published_archive_can_be_built_again(self):
+        """With its own scores and date, the builder gives the same schema, rows and metadata.
+
+        The bytes can differ, because SQLite writes its own version into each file.
+        """
+        builder = load_builder()
+        cin = builder.parse_cin(SOURCE)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with zipfile.ZipFile(ARCHIVE) as archive:
+                archive.extract("tricode.db", temporary_directory)
+            published = read_all(Path(temporary_directory) / "tricode.db")
+            date = next(row[3] for row in published["im"] if row[2] == "import")
+            again = Path(temporary_directory) / "again.db"
+            builder.build_inner_db(again, cin, published_basescores(), date, cin["version"])
+            self.assertEqual(published, read_all(again))
+
     def test_committed_archive_matches_source_order_and_metadata(self):
         builder = load_builder()
         expected_rows = builder.parse_cin(SOURCE)["rows"]
-        expected_basescores = builder.lookup_basescores(
-            expected_rows, ROOT / "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
-        )
+        expected_basescores = published_basescores()
+        self.assertEqual(set(), expected_basescores.keys() - {word for _, word in expected_rows})
         with tempfile.TemporaryDirectory() as temporary_directory:
             with zipfile.ZipFile(ARCHIVE) as archive:
                 self.assertEqual(["tricode.db"], archive.namelist())
