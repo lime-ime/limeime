@@ -214,6 +214,12 @@ ios-unit KeyboardViewControllerTest/testSelectedCandidatePillIsVisibleOnDarkBack
 ios-unit KeyboardViewControllerTest/testSelectedCandidatePillStaysWhiteInLightMode
 ios-unit KeyboardViewControllerTest/testTextOnSelectedCandidatePillIsReadableInEveryTheme
 
+# Not LD/QP: restore, import, export, backup and edits must not lose or change the data of the user.
+# The number is the least number of tests that the class must have. Raise it when tests are added.
+android-search DataSafetyTest/* 78
+android-search ShareManagerTest/aFailedExportLeavesNoEmptyDocument
+ios-unit DataSafetyTest/* 67
+
 # Not LD/QP: the 中文標點 stay when a field starts the input again (similar to #253)
 android-search LIMEServiceTest/restartKeepsChinesePunctuation
 
@@ -222,3 +228,33 @@ android-search LIMEServiceTest/restartKeepsTypedKeys
 
 # Not LD/QP: the height of the keyboard stays on the symbol pages (#250)
 android-search LIMEServiceTest/symbolPagesKeepHeight
+
+# Not LD/QP: every emoji of Unicode 17.0 is there, also those with U+FE0F, and an update keeps the used ones
+android-search LimeDB105IntegrationTest/emojiFileHasEveryEmoji
+android-search LimeDB105IntegrationTest/searchAndPanelShowEmojiWithVariationSelector
+android-search LimeDB105IntegrationTest/updateBringsTheNewEmojiAndKeepsTheCounts
+android-search LimeDB105IntegrationTest/restoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts
+android-search LimeDB105IntegrationTest/licensesOfTheEmojiAreInTheApp
+ios-unit LimeDBTest/testEmojiFileHasEveryEmoji
+ios-unit LimeDBTest/testSearchAndPanelShowEmojiWithVariationSelector
+ios-unit LimeDBTest/testUpdateBringsTheNewEmojiAndKeepsTheCounts
+ios-unit LimeDBTest/testRestoreOfAnOlderBackupBringsTheNewEmojiAndKeepsTheCounts
+ios-unit LimeDBTest/testLicensesOfTheEmojiAreInTheApp
+
+# Not LD/QP: the table 繁簡 (OpenCC), the scores in it, and the update from the file of an older LIME
+android-search HanTableTest/simplifiedBecomesTheUsualTraditional
+android-search HanTableTest/traditionalBecomesSimplified
+android-search HanTableTest/traditionalTextStays
+android-search HanTableTest/otherTextStays
+android-search HanTableTest/importWithoutScoresTakesTheScoresOfTheTable
+android-search HanTableTest/updateReplacesTheOldTable
+android-search HanTableTest/updateReplacesTheOldTableAndItsWal
+android-search HanTableTest/updateReplacesTheOldTableAndItsJournal
+android-search HanTableTest/openConnectionStillReadsAfterTheCopy
+android-search HanTableTest/errorKeepsTheText
+ios-unit LimeDBTest/testImportWithoutScoresGivesTheScoresOfAndroid
+ios-unit LimeDBTest/testLicenseOfTheHanTableIsInTheApp
+
+# Not LD/QP: 輕鬆 and the other tables do not use the setting of the 注音 keyboard
+ios-unit KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard
+ios-unit LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting

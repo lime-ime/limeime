@@ -98,17 +98,23 @@ CREATE TABLE related (
     _id       INTEGER PRIMARY KEY AUTOINCREMENT,
     pword     TEXT,
     cword     TEXT,
-    basescore INTEGER DEFAULT 0,
-    score     INTEGER DEFAULT 0
+    score     INTEGER DEFAULT 0,
+    basescore INTEGER DEFAULT 0
 );
 ```
+
+**The order of the columns is not fixed.** Android exports have `score` before `basescore`. Files from iOS, and from
+phones whose database was upgraded to version 101, have `basescore` first. Both columns are numbers, so a copy by
+position (`INSERT INTO related SELECT * ...`) exchanges them without an error. Always copy by column name.
+
+Older files have other names for the score columns. The apps read these names too.
 
 Meaning:
 
 - `pword`: previous/source word.
 - `cword`: related/candidate word.
-- `basescore`: base score.
-- `score`: runtime/user score.
+- `basescore`: the supplied number, which gives the order before the user picks anything.
+- `score`: how often the user picked the pair.
 
 Related phrase import is separate from IM-table import. A related `.limedb` should be imported through the related import path.
 
@@ -132,8 +138,9 @@ For a single input-method import:
 
 1. Unzip the `.limedb`.
 2. Require exactly one inner SQLite database file.
-3. Validate the target table name against LIME's allowed IM table names.
-4. Clear the target mapping table when overwrite is requested.
+3. Check the file before anything is changed: it is an intact SQLite database and has words for the target table. If not,
+   show an error and change nothing.
+4. In one transaction with the next two steps, clear the target mapping table when overwrite is requested.
 5. Import mapping rows:
    - Prefer source table `custom`.
    - If `custom` is absent, use source table matching the target table name.
@@ -144,20 +151,44 @@ For a single input-method import:
 7. Do not import `keyboard`.
 8. Reset runtime search/cache state after import.
 
+If the user keeps the learned words, they are part of the same transaction: words with `score` above 0 are saved in
+`<tableName>_user`, and after the import they are put back with their scores. The same table keeps the words of an input
+method that was removed with "刪除時備份已學習記錄". A saved copy is deleted only after its words are back in the table. If
+there is already a saved copy, both are joined.
+
 For a related-phrase import:
 
 1. Unzip the `.limedb`.
 2. Require exactly one inner SQLite database file.
-3. Clear `related`.
-4. Insert rows from source `related`.
+3. Check the file before anything is changed: it is an intact SQLite database and has a `related` table with `pword` and
+   `cword`. If not, show an error and change nothing.
+4. In one transaction, replace `related` with the rows of the source, by column name. Keep what is from the user:
+   - A pair with a learned `score` stays. If the file has it too, the higher `score` wins and `basescore` comes from the file.
+   - A pair that the user added stays, also with `score` 0. LIME knows its own pairs from its supplied tables.
 5. Reset runtime search/cache state after import.
+
+### Default related phrases on Android
+
+The button "匯入預設字庫" imports the table that comes with LIME. It keeps all present pairs. A supplied table can have
+another scale than the one before it, so:
+
+- A pair with a number that LIME supplied gets the new number.
+- A pair with a number of the user keeps its place among the pairs of the same `pword` and gets a new number for it. This
+  number is never one that LIME supplied for the pair, because otherwise it no longer shows that the user changed it.
+
+`res/raw/related_released.bin` has the numbers of the table that LIME released since 2015. It must stay in the app when
+`lime.db` gets a new table.
+
+### Known limits
+
+- The supplied table has 12 pairs two times, with different numbers. An import leaves one row of each.
 
 ## Export Algorithm
 
 For a single input-method export:
 
 1. Create a temporary SQLite database from the blank template.
-2. Copy all rows from the source IM table into `custom`.
+2. Copy all rows from the source IM table into `custom`, by column name.
 3. Copy matching `im` metadata rows into `im`.
 4. Zip the temporary database as `<tableName>.db`.
 5. Save the ZIP as `.limedb`.
@@ -165,7 +196,7 @@ For a single input-method export:
 For related export:
 
 1. Create a temporary SQLite database from the related blank template.
-2. Copy all rows from `related`.
+2. Copy all rows from `related`, by column name.
 3. Zip the temporary database as `related.db`.
 4. Save the ZIP as `.limedb`.
 
@@ -177,7 +208,7 @@ Producers should:
 - Include a `custom` mapping table for single-IM exports.
 - Include an `im` table when the table should carry display/config metadata.
 - Avoid depending on the `keyboard` table being imported.
-- Preserve the column names listed above.
+- Preserve the column names listed above. The order of the columns has no meaning.
 
 Consumers should:
 
@@ -190,6 +221,9 @@ Consumers should:
 ## Relationship To `.lime` / `.cin`
 
 `.lime` and `.cin` are text table formats. `.limedb` is a zipped SQLite format.
+
+**Known limit:** LIME cannot see that a text file is cut off, if at least one word is left. `.lime` has no mark for its end.
+A `.cin` should end with `%chardef end`, but real complete tables exist without this line, so LIME accepts them.
 
 Use `.lime` / `.cin` when a table should be human-readable or editable as text. Use `.limedb` when preserving SQLite fields such as `score`, `basescore`, `code3r`, and related metadata matters.
 
