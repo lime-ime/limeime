@@ -311,6 +311,22 @@ public class DataSafetyTest {
         assertEquals(Collections.emptyList(), words());
     }
 
+    /** LIME gave names with a slash at the start from 2015 to 2025, and iOS gives names without a folder. */
+    @Test
+    public void restoreAcceptsTheNamesOfAllVersionsOfLime() throws Exception {
+        File copy = new File(dir, "names.zip");
+        controller.performBackup(Uri.fromFile(copy));
+        byte[] database;
+        try (ZipFile zip = new ZipFile(copy); InputStream input = zip.getInputStream(zip.getEntry("databases/lime.db"))) {
+            database = readAll(input);
+        }
+        for (String name : new String[]{"/databases/lime.db", "lime.db"}) {
+            datasource.clearTable(TABLE);
+            controller.performRestore(Uri.fromFile(zip("old-name.zip", name, database)));
+            assertUserDataComplete();
+        }
+    }
+
     // ---------------------------------------------------------------- files that cannot be read
 
     @Test
