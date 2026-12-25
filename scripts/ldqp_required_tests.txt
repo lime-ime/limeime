@@ -372,3 +372,7 @@ android-search FullListLastRowTest/shortListDoesNotScroll
 
 # Not LD/QP: the full candidate list does not reach under a navigation bar at the side
 android-search FullListLastRowTest/listIsNotWiderThanTheKeyboard
+
+# Not LD/QP: two controllers of the iPhone keyboard do not take over a restore at the same time (#389)
+ios-unit DataSafetyTest/testTwoTakeoversAtTheSameTime
+ios-unit DataSafetyTest/testEveryControllerSeesATakeoverOfAnotherOne
