@@ -45,6 +45,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -449,6 +450,29 @@ public class LDQPRegressionTest {
             for (String typed : spellings) assertEquals("pick " + pick + " " + typed, "" + pick, last(typed));
         }
         assertEquals("a single key of other codes keeps its list", "舊", last("x"));
+    }
+
+    /** LIME and its settings open in the process of the keyboard, and a changed table resets the caches: neither ends the input. */
+    @Test(timeout = 20000)
+    public void picksStayUntilTheInputEnds() throws Exception {
+        Callable<?>[] events = {
+                () -> new SearchServer(context),
+                () -> { server.initialCache(); return null; },
+                () -> { SearchServer.resetCache(true); return search("ab"); },
+        };
+        for (int i = 0; i < events.length; i++) {
+            pickPair();
+            events[i].call();
+            db.related.clear();
+            finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+            assertEquals("event " + i, Collections.singletonList("你好"), db.related);
+        }
+    }
+
+    private void pickPair() throws Exception {
+        server.learnRelatedPhraseAndUpdateScore(row("你", "su3", 100));
+        server.learnRelatedPhraseAndUpdateScore(row("好", "cl3", 100));
+        assertEquals("both picks wait for the end of the input", 2, scoreList().size());
     }
 
     /** Second review L4: a search that read its rows before a reset must not cache them after it. */
