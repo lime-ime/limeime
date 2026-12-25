@@ -52,7 +52,7 @@ final class IMDownloadManager: ObservableObject {
     /// Counts how often a table came or went while this page is open.
     /// The first reading only finds what is there already, so it does not count.
     @Published private(set) var tableChanges = 0
-    private(set) var knowsTables = false
+    private(set) var finishedReadings = 0
     private let readTables: @Sendable () -> Set<String>
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
@@ -100,8 +100,8 @@ final class IMDownloadManager: ObservableObject {
     }
 
     private func show(_ tables: Set<String>) {
-        if knowsTables, tables != installedTables { tableChanges += 1 }
-        knowsTables = true
+        if finishedReadings > 0, tables != installedTables { tableChanges += 1 }
+        finishedReadings += 1
         if tables != installedTables { installedTables = tables }
     }
 
