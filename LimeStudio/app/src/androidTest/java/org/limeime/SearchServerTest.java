@@ -83,13 +83,9 @@ public class SearchServerTest {
         } catch (Exception ignore) {
             // If table setup fails, tests using cache-only paths still run.
         }
-        // setTableName starts a search in the background. If an earlier test asked for a reset of the caches, this search
-        // carries it out and replaces the lists that a test already holds.
-        Thread prefetch = getStatic("prefetchThread", Thread.class);
-        if (prefetch != null) {
-            prefetch.join(10000);
-            assertFalse("the search of setUp has not ended", prefetch.isAlive());
-        }
+        // If an earlier test asked for a reset of the caches, the search of setTableName carries it out and replaces the
+        // lists that a test already holds.
+        waitForSearchOfTable();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(appContext);
         prefs.edit().putString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC).apply();
         prefs.edit().putBoolean("smart_chinese_input", true).apply();
@@ -100,6 +96,23 @@ public class SearchServerTest {
         try {
             searchServer.initialCache();
         } catch (Exception ignore) {
+        }
+    }
+
+    /**
+     * setTableName starts a search of every single key in the background. It writes "a", "b"… into the cache and sets
+     * isPhysicalKeyboardPressed to false. A test that looks at either must let it end first.
+     */
+    private void setTableNameAndWait(String table, boolean numberMapping, boolean symbolMapping) throws Exception {
+        searchServer.setTableName(table, numberMapping, symbolMapping);
+        waitForSearchOfTable();
+    }
+
+    private void waitForSearchOfTable() throws Exception {
+        Thread prefetch = getStatic("prefetchThread", Thread.class);
+        if (prefetch != null) {
+            prefetch.join(10000);
+            assertFalse("the search of setTableName has not ended", prefetch.isAlive());
         }
     }
 
@@ -1929,7 +1942,7 @@ public class SearchServerTest {
     @Test(timeout = 5000)
     public void test_3_3_3_1_removeRemappedCodeCachedMappings_invalidates_entries() throws Exception {
         // Setup cache with remapped code entries
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         Map<String, List<String>> coderemapcache = getStatic("coderemapcache", Map.class);
         cache.clear();
@@ -1968,7 +1981,7 @@ public class SearchServerTest {
     @Test(timeout = 5000)
     public void test_3_3_4_1_updateSimilarCodeCache_drops_prefix_entries() throws Exception {
         // Setup cache with prefix entries
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2083,7 +2096,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2156,7 +2169,7 @@ public class SearchServerTest {
         ThrowingStub stub = new ThrowingStub(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         // Call updateSimilarCodeCache with single character code
         // This will trigger the prefetch code path which can throw RemoteException
@@ -2176,7 +2189,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         Map<String, List<String>> coderemapcache = getStatic("coderemapcache", Map.class);
         cache.clear();
@@ -2217,7 +2230,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2267,7 +2280,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2301,7 +2314,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2357,7 +2370,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2406,7 +2419,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2475,7 +2488,7 @@ public class SearchServerTest {
 
     @Test(timeout = 5000)
     public void test_3_3_7_2_cacheKey_custom_table() throws Exception {
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         Class<?> clazz = SearchServer.class;
         java.lang.reflect.Method method = clazz.getDeclaredMethod("cacheKey", String.class);
@@ -2511,7 +2524,7 @@ public class SearchServerTest {
 
     @Test(timeout = 5000)
     public void test_3_3_7_4_cacheKey_case_sensitive() throws Exception {
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         Class<?> clazz = SearchServer.class;
         java.lang.reflect.Method method = clazz.getDeclaredMethod("cacheKey", String.class);
@@ -2534,7 +2547,7 @@ public class SearchServerTest {
 
     @Test(timeout = 5000)
     public void test_3_3_7_5_cacheKey_numeric_codes() throws Exception {
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         Class<?> clazz = SearchServer.class;
         java.lang.reflect.Method method = clazz.getDeclaredMethod("cacheKey", String.class);
@@ -2577,7 +2590,7 @@ public class SearchServerTest {
     @Test(timeout = 5000)
     public void test_3_3_7_7_cacheKey_physical_keyboard_custom_table() throws Exception {
         // Set up a non-phonetic custom table
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         
         // Simulate physical keyboard pressed
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2604,7 +2617,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2647,7 +2660,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2696,7 +2709,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2757,7 +2770,7 @@ public class SearchServerTest {
             setInstanceField("mLIMEPref", new org.limeime.global.LIMEPreferenceManager(appContext));
         }
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         
         // Simulate physical keyboard pressed
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -2798,16 +2811,9 @@ public class SearchServerTest {
 
             method.invoke(searchServer, updated);
 
-            // setTableName("custom", ...) kicks off a background prefetch thread that calls
-            // getMappingByCode(key, softkeyboard=true, ...), which flips isPhysicalKeyboardPressed
-            // to false asynchronously. Depending on whether that race lands before or after
-            // updateScoreCache computes cacheKey, two outcomes are valid:
-            //   (A) prefetch raced first → physical=false → cacheKey("key")="customkey" matches,
-            //       entry is evicted and re-warmed to an empty list via the stub
-            //   (B) prefetch did not race → physical=true → cacheKey mismatch → else branch,
-            //       "customkey" entry is left untouched with the original 2 items
+            // Evicted, and searched again: the stub finds nothing.
             List<Mapping> resultList = cache.get(cacheKey("key"));
-            assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
+            assertTrue(resultList == null || resultList.isEmpty());
             assertTrue(stub.addScoreCalled);
         } finally {
             physicalField.setBoolean(searchServer, false);
@@ -2821,7 +2827,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2892,7 +2898,7 @@ public class SearchServerTest {
         PreferenceManager.getDefaultSharedPreferences(appContext)
                 .edit().putBoolean("sort_suggestions", false).apply();
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2954,7 +2960,7 @@ public class SearchServerTest {
         PreferenceManager.getDefaultSharedPreferences(appContext)
                 .edit().putBoolean("physical_keyboard_sort_suggestions", false).apply();
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
         Map<String, List<Mapping>> cache = getStatic("cache", Map.class);
         cache.clear();
 
@@ -2995,11 +3001,9 @@ public class SearchServerTest {
 
             method.invoke(searchServer, updated);
 
-            // See comment in test_3_3_5_12: setTableName's background prefetch races with
-            // the explicit physicalField=true. Either outcome (evict/re-warm or untouched)
-            // is valid; assert both are acceptable.
+            // Evicted, and searched again: the stub finds nothing.
             List<Mapping> resultList = cache.get(cacheKey("abc"));
-            assertTrue(resultList == null || resultList.isEmpty() || resultList.size() == 2);
+            assertTrue(resultList == null || resultList.isEmpty());
             assertTrue(stub.addScoreCalled);
         } finally {
             physicalField.setBoolean(searchServer, false);
@@ -3044,7 +3048,7 @@ public class SearchServerTest {
      */
     @Test(timeout = 5000)
     public void test_3_3_7_9_cacheKey_soft_keyboard_non_phonetic_table() throws Exception {
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         // Ensure soft keyboard (not physical)
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
@@ -3074,7 +3078,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         // Drain background prefetch so it can't flip isPhysicalKeyboardPressed after the
         // setBoolean(true) below, which would change the cacheKey computation mid-test.
@@ -3134,7 +3138,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         // Disable sorting preference
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(appContext);
@@ -3187,7 +3191,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         Map<String, List<Mapping>> originalCache = getStatic("cache", Map.class);
         // Custom map that forces the removeRemappedCodeCachedMappings fallback by
@@ -3247,7 +3251,7 @@ public class SearchServerTest {
         StubLimeDBRuntime stub = new StubLimeDBRuntime(appContext);
         setStatic("dbadapter", stub);
 
-        searchServer.setTableName("custom", false, false);
+        setTableNameAndWait("custom", false, false);
 
         java.lang.reflect.Field physicalField = SearchServer.class.getDeclaredField("isPhysicalKeyboardPressed");
         physicalField.setAccessible(true);
@@ -5035,7 +5039,7 @@ public class SearchServerTest {
     @Test(timeout = 5000)
     public void test_3_4_6_1_updateSimilarCodeCache_code_length_1() throws Exception {
         // Set table name to ensure proper context
-        searchServer.setTableName(LIME.DB_TABLE_PHONETIC, true, false);
+        setTableNameAndWait(LIME.DB_TABLE_PHONETIC, true, false);
         
         // Call updateSimilarCodeCache with single character code
         Method updateMethod = SearchServer.class.getDeclaredMethod("updateSimilarCodeCache", String.class);
@@ -5055,7 +5059,7 @@ public class SearchServerTest {
     @Test(timeout = 5000)
     public void test_3_4_6_2_updateSimilarCodeCache_longer_code() throws Exception {
         // Set table name
-        searchServer.setTableName(LIME.DB_TABLE_PHONETIC, true, false);
+        setTableNameAndWait(LIME.DB_TABLE_PHONETIC, true, false);
         
         // Pre-populate cache with a mapping
         ConcurrentHashMap<String, List<Mapping>> cache = getStatic("cache", ConcurrentHashMap.class);
@@ -5110,7 +5114,7 @@ public class SearchServerTest {
      */
     @Test(timeout = 5000)
     public void test_3_3_5_19_updateScoreCache_partial_match() throws Exception {
-        searchServer.setTableName(LIME.DB_TABLE_PHONETIC, true, false);
+        setTableNameAndWait(LIME.DB_TABLE_PHONETIC, true, false);
         ConcurrentHashMap<String, List<Mapping>> cache = getStatic("cache", ConcurrentHashMap.class);
 
         // Seed the full-code entry and every prefix entry with stale data so we can
@@ -5177,7 +5181,7 @@ public class SearchServerTest {
      */
     @Test(timeout = 5000)
     public void test_3_3_5_19_updateScoreCache_sorting_disabled() throws Exception {
-        searchServer.setTableName(LIME.DB_TABLE_PHONETIC, true, false);
+        setTableNameAndWait(LIME.DB_TABLE_PHONETIC, true, false);
 
         // Drain background prefetch so it can't race with isPhysicalKeyboardPressed and change
         // the cacheKey computation between the cache.put below and updateScoreCache's lookup.
