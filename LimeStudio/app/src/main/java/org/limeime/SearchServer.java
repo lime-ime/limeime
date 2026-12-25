@@ -159,8 +159,12 @@ public class SearchServer {
     private static List<Mapping> scorelist = Collections.synchronizedList(new ArrayList<>());
 
     //Jeremy '15,6,2 preserve the exact match mapping with the code user typed.
-    protected static List<List<Pair<Mapping, String>>> suggestionLoL;
-    protected static Stack<Pair<Mapping, String>> bestSuggestionStack;
+    /**
+     * The phrase that LIME builds. {@link #initialCache} can replace both lists while another thread uses them, so take
+     * a list once and work on that one. If you need both, take the stack first: initialCache replaces it last.
+     */
+    protected static volatile List<List<Pair<Mapping, String>>> suggestionLoL;
+    protected static volatile Stack<Pair<Mapping, String>> bestSuggestionStack;
     /** The place of each chain when its characters came from the table. See {@link #inTableOrder}. */
     private static final Map<String, Integer> chainOrder = new HashMap<>();
     protected static String lastCode; // preserved the last code queried from LIMEService
@@ -587,6 +591,9 @@ public class SearchServer {
 
     /** The chains use {@code code}, the keys of {@link LimeDB#searchKeys}. A phrase carries the typed keys. */
     private synchronized void makeRunTimeSuggestion(String typed, String code, List<Mapping> completeCodeResultList) {
+        // After a reset during this search, the rest of it works on the old lists, and nobody reads them.
+        final Stack<Pair<Mapping, String>> bestSuggestionStack = SearchServer.bestSuggestionStack;
+        final List<List<Pair<Mapping, String>>> suggestionLoL = SearchServer.suggestionLoL;
         // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
         int end = code.replaceAll(" +$", "").lastIndexOf(' ') + 1;
         if (end > 0 && suggestionLoL != null
@@ -1541,6 +1548,7 @@ public class SearchServer {
         }
 
         // learn ld phrase if the select mapping is run-time suggestion
+        final List<List<Pair<Mapping, String>>> suggestionLoL = SearchServer.suggestionLoL;
         if (mLIMEPref != null && mLIMEPref.getLearnPhrase()
                 && selectedMapping.isRuntimeBuiltPhraseRecord()
                 && suggestionLoL != null && !suggestionLoL.isEmpty()) {
