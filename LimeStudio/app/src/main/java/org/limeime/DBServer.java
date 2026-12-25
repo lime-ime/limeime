@@ -42,6 +42,8 @@ import org.limeime.global.LIMEUtilities;
 import org.limeime.limedb.LimeDB;
 import org.limeime.limedb.LimeFileException;
 import org.limeime.ui.LIMESettings;
+
+import org.json.JSONObject;
 import net.lingala.zip4j.model.FileHeader;
 
 import java.io.BufferedInputStream;
@@ -630,7 +632,8 @@ public class  DBServer {
 
 		showNotificationMessage(appContext.getText(R.string.l3_initial_restore_end) + "");
 
-		if (!restorePreferenceCompatibilityManifest(preferenceManifest)) {
+		JSONObject manifest = restorePreferenceCompatibilityManifest(preferenceManifest);
+		if (manifest == null) {
 			restoreDefaultSharedPreference(sharedPref);
 		}
 		//Delete the shared preference backup file after restored.
@@ -643,6 +646,7 @@ public class  DBServer {
 		datasource.checkAndUpdateRelatedTable();
 		datasource.createMissingCodeIndexes();
 		datasource.ensureCurrentDatabase();
+		if (PreferenceBackupAdapter.isFromIphone(manifest)) datasource.fitRestoredPhoneticLayout();
 	}
 
 	/** Errors of reading the ZIP. A failed write, for example on a full disk, is a plain IOException. */
@@ -743,13 +747,15 @@ public class  DBServer {
         }
     }
 
-    private boolean restorePreferenceCompatibilityManifest(File manifestFile) {
-        if (manifestFile == null || !manifestFile.exists()) return false;
+    /** Null if no settings were restored from it. */
+    private JSONObject restorePreferenceCompatibilityManifest(File manifestFile) {
+        if (manifestFile == null || !manifestFile.exists()) return null;
         try (InputStream input = new FileInputStream(manifestFile)) {
-            return PreferenceBackupAdapter.restoreManifest(appContext, input);
+            JSONObject manifest = PreferenceBackupAdapter.readManifest(input);
+            return PreferenceBackupAdapter.restoreManifest(appContext, manifest) ? manifest : null;
         } catch (IOException | org.json.JSONException e) {
             Log.e(TAG, "Error restoring preference manifest", e);
-            return false;
+            return null;
         }
     }
 

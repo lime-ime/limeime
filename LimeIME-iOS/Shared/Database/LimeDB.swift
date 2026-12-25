@@ -1055,6 +1055,19 @@ final class LimeDB {
             """, arguments: [fitting, fitting, fitting])
     }
 
+    /// After the restore of an iPhone backup. LIME 6.1.38 saved the type that the user had picked with an older layout,
+    /// mostly the one of 標準. Another layout stays.
+    func fitRestoredPhoneticLayout(to type: String) throws {
+        guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
+        try dbQueue.write { db in
+            let layout = try String.fetchOne(db, sql: """
+                SELECT keyboard FROM im WHERE code = 'phonetic' AND title = 'keyboard' ORDER BY _id LIMIT 1
+                """)
+            guard layout == "phonetic" || layout == "lime_phonetic" else { return }
+            try fitPhoneticLayout(to: type, db: db)
+        }
+    }
+
     /// The layout that a type of 注音 gets. The same as resolvePhoneticKeyboardCode on Android.
     /// LIME until 6.1.38 also stored the codes of layouts as the type.
     static func phoneticLayout(ofType type: String) -> String {
