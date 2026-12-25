@@ -56,7 +56,8 @@ import java.util.List;
 
 /**
  * The list of all candidates covers the keyboard down to the lower edge of the display. From Android 15 this includes
- * the place of the navigation bar, so the end of the list must stop above that bar.
+ * the place of the navigation bar, so the end of the list must stop above that bar. If the bar is at the side, the list
+ * must not reach under it.
  */
 @RunWith(AndroidJUnit4.class)
 public class FullListLastRowTest {
@@ -91,9 +92,55 @@ public class FullListLastRowTest {
         }
     }
 
-    /** Shows the keyboard of LIME at the bottom of the display and opens the list of all candidates. */
+    /** In landscape with three buttons, Android puts the window of the keyboard beside the navigation bar. */
+    @Test(timeout = 60000)
+    public void listIsNotWiderThanTheKeyboard() throws Exception {
+        try (ActivityScenario<LIMESettings> screen = ActivityScenario.launch(LIMESettings.class)) {
+            ScrollView list = open(screen, 300, 126);
+            CandidateExpandedView words = (CandidateExpandedView) list.getChildAt(0);
+            int rows = read(words, "mRows");
+            int[] size = read(words, "mRowSize");
+            int[][] x = read(words, "mWordX");
+            int[][] width = read(words, "mWordWidth");
+            TEST.runOnMainSync(() -> {
+                int end = rightEdge((View) candidates.getParent().getParent());
+                int arrow = rightEdge(list.getRootView().findViewById(R.id.candidate_expand_collapse));
+                assertTrue("the arrow that closes the list ends at " + arrow + ", the keyboard at " + end, arrow <= end);
+                int[] place = new int[2];
+                words.getLocationOnScreen(place);
+                assertTrue("the list has more than one row", rows > 1);
+                for (int row = 0; row < rows; row++) {
+                    int last = size[row] - 1;
+                    int rowEnd = place[0] + x[row][last] + width[row][last];
+                    assertTrue("row " + row + " ends at " + rowEnd + ", the keyboard at " + end, rowEnd <= end);
+                }
+                closeList();
+            });
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T read(Object from, String name) throws Exception {
+        Field field = from.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return (T) field.get(from);
+    }
+
+    private static int rightEdge(View view) {
+        int[] place = new int[2];
+        view.getLocationOnScreen(place);
+        return place[0] + view.getWidth();
+    }
+
     private ScrollView open(ActivityScenario<LIMESettings> screen, int words) throws Exception {
         assumeTrue("Before Android 15 the keyboard ends above the bar", Build.VERSION.SDK_INT >= 35);
+        ScrollView list = open(screen, words, 0);
+        assertTrue("this device has a navigation bar", bar > 0);
+        return list;
+    }
+
+    /** Shows the keyboard of LIME at the bottom of the display, beside a free side, and opens the list of all candidates. */
+    private ScrollView open(ActivityScenario<LIMESettings> screen, int words, int side) throws Exception {
         Method attach = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
         attach.setAccessible(true);
         attach.invoke(service, TEST.getTargetContext());
@@ -102,11 +149,12 @@ public class FullListLastRowTest {
             service.onInitializeInterface();
             View keyboard = service.onCreateInputView();
             bar = keyboard.getPaddingBottom();
-            activity.addContentView(keyboard, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+            place.rightMargin = side;
+            activity.addContentView(keyboard, place);
             candidates = keyboard.findViewById(R.id.candidatesView);
         });
-        assertTrue("this device has a navigation bar", bar > 0);
         settle();
         List<Mapping> list = new ArrayList<>();
         for (int i = 0; i < words; i++) {
@@ -121,9 +169,7 @@ public class FullListLastRowTest {
             candidates.doUpdateCandidatePopup();
         });
         settle();
-        Field field = CandidateView.class.getDeclaredField("mPopupScrollView");
-        field.setAccessible(true);
-        return (ScrollView) field.get(candidates);
+        return read(candidates, "mPopupScrollView");
     }
 
     private void closeList() {
