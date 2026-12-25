@@ -292,8 +292,15 @@ a. CNS11643
    The other 269 pairs (96 of the 100 in cjbig5) are not in the present data. They are
    in the older edition 94.2, in the file cangjie.cin. This file is in the LIME
    repository since 2012 (commit 19c16e78). It says "授權方式: Public Domain" and names
-   the converter: "格式轉換(無附加限制): 趙惟倫, 2007". We found no license text of the
-   agency for this edition.
+   the converter: "格式轉換(無附加限制): 趙惟倫, 2007".
+   We found no license text of the agency that names this edition. In 2009 and 2011 the
+   website of the agency claimed the copyright for its data. It permitted wide use, but
+   it did not permit selling the data on its own or other commercial use, and it asked
+   products to name the source:
+   https://web.archive.org/web/20090205142015/http://www.cns11643.gov.tw/AIDB/copyright.do
+   A later copy of cangjie.cin says "Open Government Data License" since 2024. It has 246
+   of the 269 pairs:
+   https://github.com/chinese-opendesktop/cin-tables (commit 0ae4f387)
 
    Changes by LIME to all 285 pairs: another file format, a selection of the codes, and scores.
 
