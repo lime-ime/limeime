@@ -699,9 +699,13 @@ public class CandidateView extends View implements View.OnClickListener {
 
         int myHeight = getHeight();
         mPopupCandidateView.setSuggestions(mSuggestions);
-        // SPLIT_ONE_HAND_KB: the expanded view wraps rows to the popup width (it
-        // cannot read the anchor insets itself from inside the popup hierarchy).
-        mPopupCandidateView.setContentWidth(mScreenWidth - anchorInsetLeft() - anchorInsetRight());
+        // SPLIT_ONE_HAND_KB: match the anchored key block (one-hand / numpad anchor) —
+        // insets come from the rendered keyboard, like the candidate strip's padding.
+        // The expanded view wraps rows to the popup width (it cannot read the anchor
+        // insets itself from inside the popup hierarchy).
+        final int anchorLeft = anchorInsetLeft();
+        final int popWidth = keyboardWidth() - anchorLeft - anchorInsetRight();
+        mPopupCandidateView.setContentWidth(popWidth);
         mPopupCandidateView.prepareLayout();
 
         mPopupCandidateView.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
@@ -737,13 +741,6 @@ public class CandidateView extends View implements View.OnClickListener {
             );
 
 
-        
-        // SPLIT_ONE_HAND_KB: match the anchored key block (one-hand / numpad anchor) —
-        // insets come from the rendered keyboard, like the candidate strip's padding.
-        final int anchorLeft = anchorInsetLeft();
-        final int anchorRight = anchorInsetRight();
-        final int popWidth = mScreenWidth - anchorLeft - anchorRight;
-
         if (mCandidatePopupWindow.isShowing()) {
             if (DEBUG)
                 Log.i(TAG, "doUpdateCandidatePopup(),mCandidatePopup.isShowing ");
@@ -766,8 +763,32 @@ public class CandidateView extends View implements View.OnClickListener {
 
         mPopupScrollView.setLayoutParams(
                 popupFrameContentLayoutParams(scrollContentHeight));
+        mPopupScrollView.setPadding(0, 0, 0, expandUpward ? 0 : navigationBarHeight());
 
 
+    }
+
+    /** The container of the candidate bar and the keys. It stands beside or above the navigation bar. */
+    private View keyboardContainer() {
+        for (ViewParent parent = getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof CandidateInInputViewContainer) return (View) parent;
+        }
+        return null;
+    }
+
+    /**
+     * The height that the keyboard keeps free for the navigation bar, 0 before Android 15.
+     * The popup covers this place too, so the end of its list must stop above it.
+     */
+    private int navigationBarHeight() {
+        View container = keyboardContainer();
+        return container == null ? 0 : container.getPaddingBottom();
+    }
+
+    /** The width of the keyboard. In landscape it is less than the display when the navigation bar is at the side. */
+    private int keyboardWidth() {
+        View container = keyboardContainer();
+        return container == null || container.getWidth() == 0 ? mScreenWidth : container.getWidth();
     }
 
     // SPLIT_ONE_HAND_KB: horizontal insets of the anchored key block, read from the

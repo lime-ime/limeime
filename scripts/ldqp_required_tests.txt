@@ -365,3 +365,10 @@ ios-unit ImportPageKeyboardTest/testImportCallsTheKeyboardOnce
 # Not LD/QP: the keyboard has its full height in the first layout, so Android does not draw it under the navigation bar (#382)
 android-search KeyboardFirstHeightTest/firstLayoutHasTheHeightOfTheCandidateBar
 android-search KeyboardFirstHeightTest/firstLayoutHasThePlaceOfTheNavigationBar
+
+# Not LD/QP: the last row of the full candidate list can be scrolled above the navigation bar
+android-search FullListLastRowTest/lastRowStopsAboveTheNavigationBar
+android-search FullListLastRowTest/shortListDoesNotScroll
+
+# Not LD/QP: the full candidate list does not reach under a navigation bar at the side
+android-search FullListLastRowTest/listIsNotWiderThanTheKeyboard
