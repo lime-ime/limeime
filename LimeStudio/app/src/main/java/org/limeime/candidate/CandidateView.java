@@ -766,8 +766,20 @@ public class CandidateView extends View implements View.OnClickListener {
 
         mPopupScrollView.setLayoutParams(
                 popupFrameContentLayoutParams(scrollContentHeight));
+        mPopupScrollView.setPadding(0, 0, 0, expandUpward ? 0 : navigationBarHeight());
 
 
+    }
+
+    /**
+     * The height that the keyboard keeps free for the navigation bar, 0 before Android 15.
+     * The popup covers this place too, so the end of its list must stop above it.
+     */
+    private int navigationBarHeight() {
+        for (ViewParent parent = getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof CandidateInInputViewContainer) return ((View) parent).getPaddingBottom();
+        }
+        return 0;
     }
 
     // SPLIT_ONE_HAND_KB: horizontal insets of the anchored key block, read from the
