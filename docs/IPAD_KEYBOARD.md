@@ -673,7 +673,7 @@ JSON encoding (no schema change required):
     "popupKeyboard": "", "popupCharacters": "" }
   ```
   `code = 33` (`!`) is the tap result; `longPressCode = 49` (`1`) is the slide-down / long-press result.
-- Layout author convention: top row uses `\n`-split labels; other rows do not. Detection in code: a key is "iPad dual-row key" iff `longPressCode != 0` **and** `popupKeyboard` is empty (so it is not confused with a popup key).
+- Layout author convention: top row uses `\n`-split labels; other rows do not. Detection in code: a key is "iPad dual-row key" iff `longPressCode != 0` **and** `popupKeyboard` is empty (so it is not confused with a popup key). A key with both, like `>\n.`, is a popup key: a long press opens the popup, and a slide down still types the secondary glyph (`KeyboardGesturePolicy.hasSlideCharacter`).
 
 Touch handling additions in `KeyboardView` (touch handlers in `keyDown / keyUp` already exist around line 730+):
 - Track touch start point. In `touchesMoved` (or via a new `UIPanGestureRecognizer` attached only to dual-row keys), if vertical translation exceeds a threshold (`24pt` portrait, `16pt` landscape — roughly half a key height) **and** the key has a non-zero `longPressCode`:

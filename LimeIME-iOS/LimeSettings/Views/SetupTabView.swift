@@ -795,17 +795,10 @@ struct SetupTabView: View {
     }
 
     private func refreshStatus() {
-        // The system "AppleKeyboards" list reflects keyboards added in Settings.
         // Avoid UITextInputMode private KVC here: an Objective-C exception on
         // foreground would terminate the app, and Section 2's relay owns active
         // keyboard detection anyway.
-        let appleKeyboards: [String] =
-            (UserDefaults.standard.array(forKey: "AppleKeyboards") as? [String] ?? [])
-            + (UserDefaults(suiteName: ".GlobalPreferences")?.array(forKey: "AppleKeyboards") as? [String] ?? [])
-
-        keyboardEnabled = SetupDetection.keyboardEnabled(
-            appleKeyboards: appleKeyboards,
-            forceEnabled: SetupDetection.forceKeyboardEnabled())
+        keyboardEnabled = SetupDetection.isKeyboardInSystemList()
 
         if keyboardEnabled {
             let heartbeat = readKeyboardHeartbeat()

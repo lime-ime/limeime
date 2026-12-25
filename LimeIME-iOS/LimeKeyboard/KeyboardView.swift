@@ -1732,7 +1732,12 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
     private func handleMovedOwnerTouch(touchID: ObjectIdentifier, state: inout OwnerTouchState) {
         switch state.behavior {
         case .popup:
-            if state.popupOpen { updatePopupSelection(state: &state) }
+            if state.popupOpen {
+                updatePopupSelection(state: &state)
+            } else {
+                // The key "." of the iPad has a popup and a slide character.
+                updateDualRowSlide(touchID: touchID, state: &state)
+            }
         case .dualRow:
             updateDualRowSlide(touchID: touchID, state: &state)
         case .space:
@@ -1840,7 +1845,7 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
 
     private func endPopupTouch(state: OwnerTouchState) {
         guard state.popupOpen else {
-            commitKeyTouchOnEnded(button: state.target.button, keyDef: state.target.keyDef)
+            endDualRowTouch(state: state)
             return
         }
 
@@ -1875,8 +1880,8 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
     }
 
     private func updateDualRowSlide(touchID: ObjectIdentifier, state: inout OwnerTouchState) {
-        guard state.target.keyDef.longPressCode != 0,
-              state.target.keyDef.popupKeyboard.isEmpty else { return }
+        guard KeyboardGesturePolicy.hasSlideCharacter(isPad: isPad, layoutId: layout.id,
+                                                      keyDef: state.target.keyDef) else { return }
         let threshold = LayoutMetrics.Gesture.dualRowSwipeThreshold(landscape: isLandscape)
         let isSlideDown = state.lastPoint.y - state.startPoint.y > threshold
         if isSlideDown && !state.target.button.wasSlideDown {
