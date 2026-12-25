@@ -668,6 +668,14 @@ enum SetupDetection {
         appleKeyboards.contains { $0.hasPrefix("org.limeime") } || forceEnabled
     }
 
+    /// The system "AppleKeyboards" list reflects keyboards added in Settings.
+    static func isKeyboardInSystemList() -> Bool {
+        let appleKeyboards: [String] =
+            (UserDefaults.standard.array(forKey: "AppleKeyboards") as? [String] ?? [])
+            + (UserDefaults(suiteName: ".GlobalPreferences")?.array(forKey: "AppleKeyboards") as? [String] ?? [])
+        return keyboardEnabled(appleKeyboards: appleKeyboards, forceEnabled: forceKeyboardEnabled())
+    }
+
     static func fullAccessBannerState(keyboardEnabled: Bool,
                                       faConfirmedOn: Bool,
                                       activeThisSession: Bool = false) -> FullAccessBannerState {

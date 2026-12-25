@@ -54,7 +54,7 @@ struct IMInstallView: View {
     @State private var statusMessage = ""
 
     // Cloud download state
-    @StateObject private var downloadManager = IMDownloadManager()
+    @StateObject private var downloadManager: IMDownloadManager
     @State private var expandedFamilies: Set<String> = []
     @State private var searchText = ""
     @State private var asksBeforeRelatedImport = false
@@ -70,8 +70,10 @@ struct IMInstallView: View {
         let requestedType: ImportType
     }
 
-    init(onRefresh: (() -> Void)? = nil) {
+    @MainActor
+    init(onRefresh: (() -> Void)? = nil, downloadManager: IMDownloadManager? = nil) {
         self.onRefresh = onRefresh
+        _downloadManager = StateObject(wrappedValue: downloadManager ?? IMDownloadManager())
     }
 
     var filteredFamilies: [IMFamily] {
@@ -250,6 +252,9 @@ struct IMInstallView: View {
         }
         .onChange(of: downloadManager.installedTables) { _ in
             onRefresh?()
+        }
+        // Not when the page opens: the keyboard would cover the import buttons for up to 3 s and take the taps.
+        .onChange(of: downloadManager.tableChanges) { _ in
             triggerSyncProbe()
         }
         .background(
@@ -267,6 +272,8 @@ struct IMInstallView: View {
     /// extension runs its cold→hot sync now — the active IM then shows on the first
     /// keyboard appearance instead of only after a re-open.
     private func triggerSyncProbe() {
+        // Without LIME in the keyboard list of iOS, another keyboard would come and no sync would run.
+        guard SetupDetection.isKeyboardInSystemList() else { return }
         probeActive = true
         probeFocused = true
         // Dismiss the instant the keyboard rings `.syncScanDone` (its scan finished) — the 3 s

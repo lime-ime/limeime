@@ -1056,13 +1056,22 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         super.close();
     }
 
-    /** Until 6.1.38, a layout with 注音 symbols could stand beside another type. A table of 注音 can still name one. */
+    /**
+     * Until 6.1.38, a layout with 注音 symbols could stand beside another type. A table of 注音 can still name one.
+     *
+     * <p>6.1.38 also stored the name that an iPhone has for the type, and read the keys as 標準. If the keyboard shows 標準 too,
+     * it stays 標準, because that is how the user types. With another layout the name becomes the one of Android.
+     */
     private void repairPhoneticKeyboardType() {
         try {
             List<ImConfig> rows = getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
             if (rows.isEmpty()) return;
+            String layout = rows.get(0).getKeyboard();
+            String stored = mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
             String present = mLIMEPref.getPhoneticKeyboardType();
-            setPhoneticKeyboardType(present, PhoneticKeyboardType.repaired(present, rows.get(0).getKeyboard()));
+            boolean nameOfIphone = !present.equals(stored);
+            setPhoneticKeyboardType(stored, nameOfIphone && LIME.DB_TABLE_PHONETIC.equals(layout) ? LIME.IM_PHONETIC_STANDARD
+                    : PhoneticKeyboardType.repaired(present, layout));
         } catch (android.database.SQLException e) {
             Log.e(TAG, "Cannot read the layout of the phonetic keyboard", e);
         }
@@ -3921,6 +3930,28 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         db.execSQL("delete from " + LIME.DB_TABLE_IM + where, row);
         db.execSQL("insert into " + LIME.DB_TABLE_IM + " (code, title, desc, keyboard) values (?, ?, ifnull((select desc from main."
                 + LIME.DB_TABLE_KEYBOARD + " where code=?), ?), ?)", new Object[]{row[0], row[1], fitting, fitting, fitting});
+    }
+
+    /**
+     * After the restore of an iPhone backup. LIME 6.1.38 on the iPhone saved the type that the user had picked with an older
+     * layout, mostly the one of 標準. Another layout stays.
+     */
+    public void fitRestoredPhoneticLayout() {
+        if (checkDBConnection()) return;
+        try {
+            List<ImConfig> rows = getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+            if (rows.isEmpty() || !LIME.DB_TABLE_PHONETIC.equals(rows.get(0).getKeyboard())) return;
+            db.beginTransaction();
+            try {
+                fitPhoneticLayoutToType();
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            mLIMEPref.resetStartupConfigVersion();
+        } catch (android.database.SQLException e) {
+            Log.e(TAG, "Cannot store the layout of the phonetic keyboard", e);
+        }
     }
 
     private void importImRowsFromAttachedSource(List<String> tableNames) {
