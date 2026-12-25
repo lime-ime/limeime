@@ -37,6 +37,31 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
   `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
 - Pre-fix code is `1ec43469`. "Fails" means that the test ran there and failed with the wrong value of the bug.
 
+## The complete Android set
+
+The gate runs a selection. The workflow **Complete Android tests** (`.github/workflows/android-full-tests.yml`) runs every Android test:
+the unit tests and all classes in `androidTest`, divided over several emulators. It is not for each pull request. It starts by itself only
+if a pull request changes the workflow or `scripts/android_full_tests.*`.
+
+- Start it by hand: GitHub, Actions, Complete Android tests, Run workflow. `ref` is a branch, a tag or a complete commit hash, and `jobs`
+  the number of emulators. This button exists only after the workflow is on `master`. Keep 4 emulators: a run then takes about nine
+  minutes. With 6 it takes about seven and a half, and the gates need machines too.
+- The totals are a table on the page of the run. The logs of the tests and of the emulators are files at the end of that page.
+- The app is built one time, and every emulator gets the same two files.
+- Some tests import the published tables 注音, 大易 and 拼音. They get them from `Database/` of the tested commit, not from the network.
+- The list of tests comes from the source, so a new class needs no line anywhere. The run fails if a test failed, if a test has no
+  result, if a test ran two times, if a run ended early or if an emulator is missing. No test is repeated.
+- `scripts/android_full_tests.txt` has the tests that are known not to run, each with its reason, and the least number of tests. A known
+  test that passes fails the run too, so that the list stays true. Lower the number only if tests were removed on purpose.
+- The same file has the measured times that divide the work. An old time only makes one emulator slower. The end of the last log prints new ones.
+- `python3 scripts/android_full_tests.py plan --jobs 4` shows what each emulator runs.
+- The classes of one emulator run in one process, in the order of their names, as in a complete run on one device. `LDQPHostTest` needs two
+  thirds of the time, so it is divided by its tests. Each of its tests writes its own words and starts the keyboard again. It replaces the
+  running keyboard service, so it runs in a process of its own after the other classes.
+- If a class needs another one, add a line `together FIRST SECOND`. They then run on the same emulator. No class needs it now: on
+  24 December 2026 each class of that day also passed alone, in a process of its own with cleared data.
+- A commit from before this workflow can be tested too. It has no list, so its least number of tests is not checked, and the log says so.
+
 `Host` tests touch visible keys and candidates in another app, then read the saved rows. iOS: `LDQPHostUITest`.
 Android: `LDQPHostTest`. Other tests are iOS `SearchServerTest` and `LimeDBTest`, Android `LDQPRegressionTest`,
 `SearchServerTest`, `LimeDBTest` and `PhraseLearningTest` (JVM).
