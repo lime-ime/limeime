@@ -105,21 +105,30 @@ final class SetupDetectionTest: XCTestCase {
 /// After an import, the import page calls the LIME keyboard for a moment so that it takes the new table.
 @MainActor
 final class ImportPageKeyboardTest: XCTestCase {
+    /// The database of the page. The first readings get their answer only after `answer()`: the real page, too, is on
+    /// the screen before the database answers.
     private final class Tables: @unchecked Sendable {
-        private let lock = NSLock()
+        private let lock = NSCondition()
         private var names: Set<String>
+        private var answers = false
         init(_ names: Set<String>) { self.names = names }
-        /// The real page is on the screen before the database answers.
         func read() -> Set<String> {
-            Thread.sleep(forTimeInterval: 0.4)
-            return lock.withLock { names }
+            lock.withLock {
+                while !answers { lock.wait() }
+                return names
+            }
         }
+        func answer() { lock.withLock { answers = true; lock.broadcast() } }
         func add(_ name: String) { lock.withLock { _ = names.insert(name) } }
     }
+
+    private struct NoResult: Error { let what: String }
 
     private var window: UIWindow?
     private var token: NSObjectProtocol?
     private var calls = 0
+    /// How often the page saw other tables. A call of the keyboard starts in the same update of the page.
+    private var updates = 0
     private var storedList: Any?
 
     override func setUp() async throws {
@@ -144,16 +153,15 @@ final class ImportPageKeyboardTest: XCTestCase {
 
     func testImportCallsTheKeyboardOnce() async throws {
         for before in [Set<String>(), ["phonetic"]] {
-            calls = 0
             let tables = Tables(before)
             let manager = try await open(tables, keyboards: ["en_US", "org.limeime.keyboard"])
-            calls = 0
+            XCTAssertEqual(calls, 0, "before: \(before)")
             tables.add("cj")
             manager.refreshInstalledTables()
             try await wait("the new table, before: \(before)") { manager.installedTables.contains("cj") }
             XCTAssertEqual(manager.tableChanges, 1, "before: \(before)")
             try await wait("the call of the keyboard, before: \(before)") { self.calls > 0 }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await letThePageWork()
             XCTAssertEqual(calls, 1, "before: \(before)")
         }
     }
@@ -165,15 +173,25 @@ final class ImportPageKeyboardTest: XCTestCase {
         tables.add("cj")
         manager.refreshInstalledTables()
         try await wait("the new table") { manager.installedTables == ["phonetic", "cj"] }
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await wait("the page with the new table") { self.updates == 2 }
+        try await letThePageWork()
         XCTAssertEqual(calls, 0)
     }
 
-    private func wait(_ what: String, line: UInt = #line, until isDone: () -> Bool) async throws {
-        let end = Date().addingTimeInterval(20)
+    /// The time is long because a busy machine can hold back the readings, which have the priority `.background`.
+    private func wait(_ what: String, until isDone: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(120)
         while !isDone() {
-            guard Date() < end else { return XCTFail("no result after 20 s: \(what)", line: line) }
+            guard Date() < end else { throw NoResult(what: "\(what), after 120 s") }
             try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// Counts turns of the main thread, on which the page calls the keyboard, so a slow machine gets more time.
+    private func letThePageWork() async throws {
+        for _ in 0..<30 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
         }
     }
 
@@ -187,7 +205,9 @@ final class ImportPageKeyboardTest: XCTestCase {
         try await wait("the active app") { UIApplication.shared.applicationState == .active }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let manager = IMDownloadManager { tables.read() }
-        let page = IMInstallView(downloadManager: manager)
+        calls = 0
+        updates = 0
+        let page = IMInstallView(onRefresh: { [weak self] in self?.updates += 1 }, downloadManager: manager)
             .environmentObject(SetupImController(progress: ProgressManager()))
             .environmentObject(ManageRelatedController())
         window?.isHidden = true
@@ -202,10 +222,14 @@ final class ImportPageKeyboardTest: XCTestCase {
             }
         }
         window.makeKeyAndVisible()
-        try await wait("the first reading") { manager.knowsTables }
+        defer { tables.answer() }
         try await wait("the window of the page") { window.isKeyWindow }
-        // Both readings, of the manager and of the page, are over then, and a keyboard would have been called.
-        try await Task.sleep(nanoseconds: 1_500_000_000)
+        try await letThePageWork()
+        tables.answer()
+        try await wait("the readings of the manager and of the page") { manager.finishedReadings >= 2 }
+        let isFilled = !manager.installedTables.isEmpty
+        try await wait("the page with its first tables") { self.updates == (isFilled ? 1 : 0) }
+        try await letThePageWork()
         XCTAssertEqual(manager.tableChanges, 0)
         return manager
     }
