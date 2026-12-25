@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/355
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `1b41e53b`
 - Classification: wrong characters after a change in the settings
-- Affected release: LIME 6.1.38, by reading its code
+- Affected release: LIME 6.1.38
 - Platforms: Android and iOS, with opposite faults
 - Related: #351 and #354 are other ways to a keyboard that shows one type and reads another
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -20,11 +20,11 @@ The type of 注音 says how LIME reads the keys. The layout says what the keyboa
 
 ## Reproduction and evidence
 
-Seen with the old code on the iPhone simulator with iOS 18.1: 許氏 (英文), then the layout LIME 預設鍵盤, then the keys `nefhwf` of 你好 in 許氏. The line above the keys shows ㄙㄍㄑㄘㄊㄑ, the symbols of 標準, and there is no candidate 你好.
+Seen in LIME 6.1.38 on 25 December 2026. On the iPhone it was the source of 6.1.38, built for a simulator with iOS 18.1: 許氏 (英文), then the layout LIME 預設鍵盤, then the keys `nefhwf` of 你好 in 許氏. The line above the keys shows ㄙㄍㄑㄘㄊㄑ, the symbols of 標準, and the candidates are 四 死 思. On the page of 注音 the line 鍵盤類型 is empty. With the merged code the same steps give 你好.
 
-On Android the test `pickedLayoutIsReadAsItsKeysShow` shows the fault: after 注音倚天41鍵 was picked with the type 標準, LIME still translated the keys with the table of 標準. The steps were not done by hand there.
+On Android the test `pickedLayoutIsReadAsItsKeysShow` shows the fault: after 注音倚天41鍵 was picked with the type 標準, LIME still translated the keys with the table of 標準. In LIME 6.1.38, the released APK on an Android 15 emulator, the layout 注音許氏鍵盤 was picked with the type 標準: the keys show 許氏, and `nefhwf` gives 四. With the merged code the type becomes 許氏 (符號鍵盤), and `nefhwf` gives 你好.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. LIME 6.1.38 itself was not run.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile.
 
 ## Root cause
 
@@ -60,7 +60,7 @@ All are in the list of required tests.
 
 ## Results
 
-- The old code in the app on the iPhone simulator: the symbols of 標準 for the keys of 許氏 (picture).
+- LIME 6.1.38 in the app, on the iPhone simulator and on the Android emulator: the keys of 許氏 are read as 標準. The merged code reads them as 許氏 (pictures).
 - The tests are red on the old code, except the control and the tests of the new class, and all are green with the repair.
 - iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
@@ -70,8 +70,10 @@ All are in the list of required tests.
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] The steps by hand on Android, and on an iPad.
-- [ ] Merge and release.
+- [x] The steps in the app on Android.
+- [ ] The steps on an iPad.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 

@@ -3,27 +3,29 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/353
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `3a30f67c`
 - Classification: incomplete restore, found in our own review
-- Affected release: LIME 6.1.38, by reading its code
+- Affected release: LIME 6.1.38
 - Platforms: Android and iOS
 - Related: #350 is another fault of backup files. Design: `docs/DB_BAK_RES.md`
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
 A computer or a browser can unpack a backup by itself. If the user packs the folder again, all names in the ZIP start with the folder, for example `LimeBackup/databases/lime.db`.
 
-- LIME 6.1.38 restores the words of such a file. If the backup is from the other platform, it leaves out the settings and says nothing. **This was read in its code and not run.**
+- LIME 6.1.38 restores the words of such a file. If the backup is from the other platform, it leaves out the settings and says nothing. This is confirmed on Android. For the iPhone it is only read in the code.
 - The code for the next version, before this repair: Android did the same, and iOS refused the whole file with 備份檔內找不到 lime.db. No release has had this version of iOS.
 - If the ZIP had two databases, Android took the last one and iOS the first one (6.1.38, read). Neither said anything.
 
 ## Reproduction and evidence
 
-The tests below, with files in the three forms that they name. The restore of such a file was not done by hand in the app.
+The tests below, with files in the three forms that they name.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. LIME 6.1.38 itself was not run.
+LIME 6.1.38 itself was run on 25 December 2026, with the released APK on an Android 15 emulator, and the merged code with the same steps. The backup was prepared for this run: a backup file of an iPhone with the type 許氏 (英文). The app of the iPhone did not make it. It was unpacked and packed again with its folder. Both versions say 還原完成, and the words of the backup are there. In 6.1.38 the type of 注音 is 標準 afterwards. With the merged code it is 許氏 (英文).
+
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile.
 
 ## Root cause
 
@@ -54,6 +56,7 @@ All are in `DataSafetyTest`, and the gate requires the class. The names in the t
 
 ## Results
 
+- LIME 6.1.38 in the app on Android: the words are restored, the type of 注音 is not. The merged code restores both (pictures).
 - All four tests are red on the old code and green with the repair.
 - iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
@@ -63,8 +66,10 @@ All are in `DataSafetyTest`, and the gate requires the class. The names in the t
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] A file that was unpacked and packed by a real computer, by hand in the app.
-- [ ] Merge and release.
+- [x] A restore of such a file in the app on Android.
+- [ ] The same on an iPhone.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 

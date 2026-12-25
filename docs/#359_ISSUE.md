@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/359
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `a02a04a2`, which also repairs the other layout faults of #360 and #361
 - Classification: keys missing in the layout files
 - Affected release: LIME 6.1.38
 - Platforms: iPad. iPhone and Android have both keys.
 - Related: #137 (position of ㄘ on 倚天 41, closed) is a request about the order of the keys, not this fault.
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -25,7 +25,7 @@ On an iPad, choose 倚天 41 鍵 as 鍵盤類型 of 注音 and look for ㄘ at t
 | `lime_et_41_ipad_narrow.json` | every smaller iPad | missing | missing |
 | `lime_et_41.json`, `lime_et_41.xml` | iPhone, Android | present | present |
 
-No key has the two characters as a long press either. Portrait, landscape and the split keyboard use the same files. The key files are what this report proves. Nobody has typed on a real device for it, before or after the repair.
+No key has the two characters as a long press either. Portrait, landscape and the split keyboard use the same files. The key files are what this report proves. The keyboards of 6.1.38 and of the merged code were also opened on 25 December 2026, on emulators and simulators. Nobody has typed on a real device for it. In 6.1.38 the key ㄘ is missing on both sizes and ㄦ on the small one. With the merged code both keys are there. The iPads are simulators with iOS 18.1, one of 13 inches and one iPad mini; 6.1.38 is built from its source there.
 
 ## Size of the fault
 
@@ -87,10 +87,11 @@ The 12 missing keys are ㄘ in two files and ㄦ in one, for each of the four ta
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
 - Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. LIME 6.1.38 itself was not run.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349.
 
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
 - [ ] Type the keys on a real large iPad and a small one.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.

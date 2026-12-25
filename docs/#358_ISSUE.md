@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/358
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `f786fff6`, in the point "iOS publishes the database only once at a time". The other points of this commit are other faults.
 - Classification: wrong error message, and old data in the keyboard for a while. No data of the user is lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
 - Platforms: iOS. On Android the app and the keyboard use the same database, so there is no copy
 - Related: [#337](./%23337_ISSUE.md), a keyboard that takes over no new table because the app has an older number. That is another fault, but an older copy that comes last also has a lower number.
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -83,7 +83,8 @@ In a first run, the old code had no places for the stops. The five tests then fa
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
 - [ ] The steps by hand on an iPhone. They depend on the time, so a try without the error proves little.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 
