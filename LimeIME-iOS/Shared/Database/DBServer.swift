@@ -1242,6 +1242,13 @@ final class DBServer {
            FileManager.default.fileExists(atPath: sharedPrefBackup.path) {
             restoreDefaultSharedPreference(file: sharedPrefBackup)
         }
+        if let data = try? Data(contentsOf: preferenceManifest), PreferenceBackupAdapter.isFromIphone(data) {
+            do {
+                try datasource?.fitRestoredPhoneticLayout(to: preferences.phoneticKeyboardType)
+            } catch {
+                print("[DBServer] restoreDatabase: the layout of 注音 stays — \(error)")
+            }
+        }
         markDatabaseReplaced()
     }
 

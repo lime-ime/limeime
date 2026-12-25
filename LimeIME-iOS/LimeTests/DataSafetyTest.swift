@@ -1700,6 +1700,33 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    /// LIME 6.1.38 saved the picked type with an older layout, mostly the one of 標準.
+    func testRestoredIphoneBackupGetsTheLayoutOfItsType() async throws {
+        let settings = try XCTUnwrap(UserDefaults(suiteName: LIMEPreferenceManager.suiteName))
+        let before = settings.string(forKey: "phonetic_keyboard_type")
+        defer { settings.set(before, forKey: "phonetic_keyboard_type") }
+        for (source, type, layout, expected) in [
+            ("ios", "et_41", "phonetic", "phoneticet41"), ("ios", "hsu", "phonetic", "limenum"),
+            ("ios", "hsu_symbol", "phonetic", "hsu"), ("ios", "eten26", "phonetic", "limenum"),
+            ("ios", "eten26_symbol", "phonetic", "et26"), ("ios", "standard", "phonetic", "phonetic"),
+            ("ios", "hsu", "lime", "lime"), ("ios", "et_41", "phoneticet41", "phoneticet41"),
+            ("android", "hsu", "phonetic", "phonetic"),
+        ] {
+            let name = "\(source), \(type) with \(layout)"
+            let database = try file("\(UUID()).db", try otherLimeDatabase())
+            try execute("""
+                DELETE FROM im WHERE code = 'phonetic';
+                INSERT INTO im (code, title, desc, keyboard) VALUES ('phonetic', 'keyboard', 'x', '\(layout)');
+                """, in: database)
+            let manifest = Data(#"{"schema":1,"sourcePlatform":"\#(source)","preferences":{"phonetic_keyboard_type":"\#(type)"}}"#.utf8)
+            let backup = try zip("\(UUID()).zip", [("lime.db", try Data(contentsOf: database)), ("preferences/lime_prefs.json", manifest)])
+            let result = await makeController().restoreDB(from: backup)
+            if case .failure(let error) = result { XCTFail("\(name): \(error)") }
+            XCTAssertEqual(settings.string(forKey: "phonetic_keyboard_type"), type, name)
+            XCTAssertEqual(try phoneticLayouts(), [expected], name)
+        }
+    }
+
     private func usePhoneticType(_ type: String?) throws -> UserDefaults {
         let name = "test.data.safety.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

@@ -4101,12 +4101,17 @@ public class LimeDBTest {
         withPhoneticSetting((db, prefs) -> {
             String[][] pairs = {{"standard", "hsu", "hsu_symbol"}, {"hsu", "phoneticet41", "eten"},
                     {"phonetic", "et26", "eten26_symbol"}, {"hsu", "phonetic", "hsu"},
-                    {"hsu", "lime", "hsu"}, {"hsu", "hsu", "hsu"}};
+                    {"hsu", "lime", "hsu"}, {"hsu", "hsu", "hsu"},
+                    // The names of an iPhone. LIME 6.1.38 read them as 標準, so 標準 keys stay 標準.
+                    {"et_41", "phonetic", "standard"}, {"phoneticet41", "phonetic", "standard"}, {"et26", "phonetic", "standard"},
+                    {"et_41", "phoneticet41", "eten"}, {"et_41", "limenum", "eten"}, {"eten", "phonetic", "eten"}};
             for (String[] pair : pairs) {
                 db.setIMConfigKeyboard(LIME.DB_TABLE_PHONETIC, pair[1], pair[1]);
                 prefs.edit().putString("phonetic_keyboard_type", pair[0]).commit();
                 new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
                 assertEquals(pair[0] + " with " + pair[1], pair[2], prefs.getString("phonetic_keyboard_type", null));
+                new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+                assertEquals(pair[0] + " at the second start", pair[2], prefs.getString("phonetic_keyboard_type", null));
                 assertEquals(pair[1], db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD).get(0).getKeyboard());
             }
         });
