@@ -1357,6 +1357,9 @@ final class DataSafetyTest: XCTestCase {
     func testWordsAreLearnedAfterTheKeyboardIsReleased() throws {
         var hotServer: DBServer? = try makeHotCopy()
         var search: SearchServer? = try searchServerWithPickedWords(XCTUnwrap(hotServer))
+        // The thread that fills the cache would also keep the search. That hides a job that does not keep it, and then
+        // this thread closes the database. It has background priority, so on a busy computer that takes very long.
+        try waitForCacheThread(of: XCTUnwrap(search))
         weak var released = search
         let unlock = try lockForWriting(hotURL)
         search?.learnRelatedPhraseAndUpdateScore(Mapping(id: 1, code: "zzq", word: "測試", score: 7, baseScore: 0))
@@ -1369,7 +1372,7 @@ final class DataSafetyTest: XCTestCase {
         let end = Date() + 5
         while released != nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertNil(released, "the keyboard is not released, so this test proves nothing")
-        // The last thread of the keyboard can have background priority. It locks the database until it has closed it.
+        // The search is gone before its last thread has closed the database.
         let closed = Date() + 30
         while isOpen(hotURL), Date() < closed { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertFalse(isOpen(hotURL), "the released keyboard keeps its database open")
@@ -2323,6 +2326,37 @@ final class DataSafetyTest: XCTestCase {
         defer { free(path) }
         var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         return (0..<min(getdtablesize(), 10_240)).contains { fcntl($0, F_GETPATH, &name) != -1 && strcmp(name, path) == 0 }
+    }
+
+    private func waitForCacheThread(of search: SearchServer) throws {
+        let thread = try XCTUnwrap(Mirror(reflecting: search).descendant("prefetchThread") as? Thread)
+        let takeBack = lendPriorityToAllThreads()
+        defer { takeBack() }
+        let end = Date() + 30
+        while !thread.isFinished, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertTrue(thread.isFinished, "the thread that fills the cache does not end")
+    }
+
+    /// Every thread of this process gets the priority of the test until the returned function is called. A lock does the
+    /// same for the thread that others wait for, but nothing does it for a thread that only has to end.
+    private func lendPriorityToAllThreads() -> () -> Void {
+        var threads: thread_act_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &threads, &count) == KERN_SUCCESS, let threads else {
+            XCTFail("the threads cannot be read")
+            return {}
+        }
+        var overrides: [pthread_override_t] = []
+        for index in 0..<Int(count) {
+            if let thread = pthread_from_mach_thread_np(threads[index]), pthread_equal(thread, pthread_self()) == 0 {
+                let started: pthread_override_t? = pthread_override_qos_class_start_np(thread, QOS_CLASS_USER_INITIATED, 0)
+                if let started { overrides.append(started) }
+            }
+            mach_port_deallocate(mach_task_self_, threads[index])
+        }
+        vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: threads)),
+                      vm_size_t(Int(count) * MemoryLayout<thread_act_t>.stride))
+        return { overrides.forEach { pthread_override_qos_class_end_np($0) } }
     }
 
     /// Reads the file itself, so a lost lime.db cannot hide behind an open connection.
