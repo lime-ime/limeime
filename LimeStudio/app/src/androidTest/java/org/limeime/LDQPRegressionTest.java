@@ -500,6 +500,46 @@ public class LDQPRegressionTest {
         assertEquals("the score belongs to the table of the pick", Collections.singletonList("phonetic 天"), db.scored);
     }
 
+    /** The reset comes from another thread, in the middle of the search. */
+    @Test(timeout = 10000)
+    public void resetDuringTheSearchOfAPhraseIsNoError() throws Exception {
+        db.rows.put("phonetic:su", Arrays.asList(row("你", "su3", 43541), row("尼", "su6", 863)));
+        db.rows.put("phonetic:cl", Collections.singletonList(row("好", "cl3", 41078)));
+        search("s", "su");
+        List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
+        boolean[] done = new boolean[1];
+        db.test = Thread.currentThread();
+        // The first lookup is for all keys, the second one for the keys after the first word.
+        db.afterRead = () -> db.afterRead = () -> {
+            Thread other = new Thread(server::initialCache);
+            other.setUncaughtExceptionHandler((thread, error) -> errors.add(error));
+            other.start();
+            try {
+                other.join(3000);
+            } catch (InterruptedException e) {
+                errors.add(e);
+            }
+            assertFalse("the reset waits for the search", other.isAlive());
+            done[0] = true;
+        };
+        search("suclx");
+        assertTrue("the reset came during the search", done[0]);
+        assertEquals(Collections.emptyList(), errors);
+        assertTrue("the next input builds its phrase", words(search("s", "su", "sucl")).contains("你好"));
+    }
+
+    /** After an import, the words of the old table must not come back in a phrase. */
+    @Test(timeout = 10000)
+    public void changedTableDropsTheBuiltPhrase() throws Exception {
+        db.rows.put("phonetic:su", Collections.singletonList(row("你", "su3", 43541)));
+        db.rows.put("phonetic:cl", Collections.singletonList(row("好", "cl3", 41078)));
+        search("s", "su");
+        SearchServer.resetCache(true);
+        List<String> found = words(search("sucl"));
+        assertFalse(found.toString(), found.contains("你好"));
+        assertTrue(words(search("s", "su", "sucl")).contains("你好"));
+    }
+
     // Helpers
 
     private static Mapping row(String word, String code, int base) {
