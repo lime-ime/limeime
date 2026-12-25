@@ -392,9 +392,6 @@ public class LIMEService extends InputMethodService
     private boolean hasChineseSymbolCandidatesShown = false;
     private boolean hasCandidatesShown = false;
 
-    // Track last known good bottom padding for older APIs (21-25) where window insets
-    // might incorrectly include keyboard height when keyboard is restored
-    private final int mLastKnownBottomPadding = -1;
     private int mLastUiNightMode = -1;
     private long mAppliedStartupConfigVersion = -1L;
     private boolean mStartupConfigSnapshotReady = false;
@@ -582,28 +579,6 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "Fixed candidateView in on, return nInputViewContainer ");
         inputView = mCandidateInInputView;
-
-        // For API 35+, apply window insets to prevent overlap with system gesture navigation bar
-        // Apply padding to the entire container to ensure both candidate view and keyboard view
-        // have proper spacing from the navigation bar
-        if (inputView != null && shouldForceImeEdgeToEdge(android.os.Build.VERSION.SDK_INT)) {
-            ViewCompat.setOnApplyWindowInsetsListener(mCandidateInInputView, (v, insets) -> {
-                int systemBarsType = WindowInsetsCompat.Type.systemBars();
-                int bottomInset = insets.getInsets(systemBarsType).bottom;
-                v.setPadding(v.getPaddingLeft(), 0,
-                        v.getPaddingRight(), bottomInset);
-
-                if (DEBUG) {
-                    Log.i(TAG, "Applied window insets to InputView container - bottom: " + bottomInset
-                            + ", API: " + android.os.Build.VERSION.SDK_INT
-                            + ", keyboard visible: " + (mInputView != null && mInputView.getVisibility() == View.VISIBLE)
-                            + ", saved: " + mLastKnownBottomPadding);
-                }
-
-                // Return insets to allow proper layout measurement
-                return insets;
-            });
-        }
 
         // Touch listeners will be set up in onStartInputView() after views are fully initialized
 
@@ -5563,6 +5538,7 @@ public class LIMEService extends InputMethodService
 
             mCandidateInInputView = (CandidateInInputViewContainer) LayoutInflater.from(mThemeContext).inflate(
                     R.layout.inputcandidate, null);
+            keepAboveNavigationBar(mCandidateInInputView);
             mInputView = mCandidateInInputView.findViewById(R.id.keyboard);
             mInputView.setOnKeyboardActionListener(this);
             hasDistinctMultitouch = mInputView.hasDistinctMultitouch();
@@ -5593,6 +5569,35 @@ public class LIMEService extends InputMethodService
             applyStartupConfigSnapshotToKeyboardSwitcher();
         }
 
+    }
+
+    /**
+     * From API 35 the window of the keyboard reaches under the navigation bar, so the container of the candidates and
+     * the keys keeps the height of that bar free below it.
+     * This height must be right in the first layout. A window that grows while Android starts to show it is sometimes
+     * drawn too low. Android also measures the bar too small for a moment, when the window is not in its place yet.
+     * So only a larger number counts, as long as the bar is visible. A new configuration makes a new container.
+     */
+    private void keepAboveNavigationBar(View container) {
+        if (!shouldForceImeEdgeToEdge(android.os.Build.VERSION.SDK_INT)) return;
+        container.setPadding(container.getPaddingLeft(), 0, container.getPaddingRight(), navigationBarHeight());
+        int[] largest = {0};
+        ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
+            int bottomInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            if (insets.isVisible(WindowInsetsCompat.Type.navigationBars())) {
+                largest[0] = Math.max(largest[0], bottomInset);
+                bottomInset = largest[0] > 0 ? largest[0] : v.getPaddingBottom();
+            }
+            v.setPadding(v.getPaddingLeft(), 0, v.getPaddingRight(), bottomInset);
+            return insets;
+        });
+    }
+
+    /** The height of the navigation bar at the bottom of the display, before the window of the keyboard has insets. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private int navigationBarHeight() {
+        return getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getWindowInsets()
+                .getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
     }
 
     /**
