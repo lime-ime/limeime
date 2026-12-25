@@ -426,6 +426,12 @@ public class LIMEService extends InputMethodService
         super.onCreate();
 
         SearchSrv = new SearchServer(this);
+        try {
+            // Android can end a keyboard service without the end of its input. Its picks are no part of the next input.
+            SearchSrv.postFinishInput();
+        } catch (RemoteException e) {
+            Log.e(TAG, "Error in postFinishInput", e);
+        }
         mEnglishOnly = false;
         mEnglishFlagShift = false;
 
@@ -2027,16 +2033,18 @@ public class LIMEService extends InputMethodService
                         if (shouldUpdateCandidates) {
                             updateCandidates();
                         } else {
-                            committedCandidate = new Mapping(selectedCandidate);
+                            // The search for related words clears the field from its own thread if it finds none.
+                            final Mapping committed = new Mapping(selectedCandidate);
+                            committedCandidate = committed;
                             selectedCandidate = null;
                             clearComposing(false);
                             updateRelatedPhrase(false);
 
-                            if (committedCandidate != null && committedCandidate.getWord() != null) {
-                                SearchSrv.learnRelatedPhraseAndUpdateScore(committedCandidate);
+                            if (committed.getWord() != null) {
+                                SearchSrv.learnRelatedPhraseAndUpdateScore(committed);
 
                                 //do reverse lookup and display notification if required.
-                                SearchSrv.getCodeListStringFromWord(committedCandidate.getWord());
+                                SearchSrv.getCodeListStringFromWord(committed.getWord());
                             }
                         }
 
