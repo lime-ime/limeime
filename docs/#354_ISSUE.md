@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/354
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `1b41e53b`
 - Classification: wrong layout after an import
-- Affected release: LIME 6.1.38, by reading its code
+- Affected release: LIME 6.1.38
 - Platforms: Android: all types of 許氏 and 倚天. iOS: 許氏 (英文) and 倚天 26 鍵 (英文); the other types always show their own layout
 - Related: #351 and #355 are other ways to a keyboard that shows one type and reads another
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -17,13 +17,31 @@ After a download or an import of a 注音 table, the keyboard showed the keys of
 
 ## Reproduction and evidence
 
-The tests below. The download by hand in the app was not done with the old code.
+LIME 6.1.38 itself was run on 25 December 2026, and the merged code with the same steps. On Android it was the released APK on an Android 15 emulator. On the iPhone it was the source of 6.1.38, built for a simulator with iOS 18.1. The table was the 注音 table that LIME offers, imported from a file.
+
+Android, a file with 注音 is opened with LIME while another type is chosen:
+
+| Type | Layout before | After, LIME 6.1.38 | After, merged code |
+|---|---|---|---|
+| 許氏 (英文) | `limenum` | `phonetic` | `limenum` |
+| 許氏 (符號) | `hsu` | `phonetic` | `hsu` |
+| 倚天 41 鍵 | `phoneticet41` | `phonetic` | `phoneticet41` |
+| 倚天 26 鍵 (英文) | `limenum` | `phonetic` | `limenum` |
+| 倚天 26 鍵 (符號) | `et26` | `phonetic` | `et26` |
+
+`phonetic` is the layout of 標準. The type stayed in all cases.
+
+iPhone, 許氏 (英文) is chosen, 注音 is removed and imported again: the layout is `phonetic` with 6.1.38 and `limenum` with the merged code.
+
+What the user gets with 許氏 (英文) after closing and opening the keyboard: 6.1.38 shows the keys of 標準. The keys that show ㄋㄧˇㄏㄠˇ give 死於3生3 on Android and 四3生3 on the iPhone. With the merged code the keyboard shows the letters, and `nefhwf` gives 你好 on both.
+
+The tests:
 
 On the iPhone, the test on the old code gives the layout `phonetic` (標準) for every type of 許氏 and 倚天: after the import of a table that names this layout, after a new installation, and after the import of a text.
 
-On Android, the test on the old code stopped at its first case, a table that names no layout: there was no layout at all. It did not come to 許氏 or 倚天. **So for Android the case of the issue is only read in the code.** With the repair all cases pass on both platforms.
+On Android, the test on the old code stopped at its first case, a table that names no layout: there was no layout at all. It did not come to 許氏 or 倚天. The runs above show these cases for Android. With the repair all cases pass on both platforms.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. LIME 6.1.38 itself was not run.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile.
 
 ## Root cause
 
@@ -55,6 +73,7 @@ All are in `DataSafetyTest` and also by name in the list of required tests.
 
 ## Results
 
+- LIME 6.1.38 in the app: the keys of 標準 with every type of 許氏 and 倚天 on Android, and with 許氏 (英文) on the iPhone. The merged code: the right layout (pictures).
 - All four tests are red on the old code and green with the repair.
 - iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
@@ -64,8 +83,10 @@ All are in `DataSafetyTest` and also by name in the list of required tests.
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] Remove 注音 and download it again by hand, before and after the repair.
-- [ ] Merge and release.
+- [x] Import 注音 again in the app, before and after the repair.
+- [ ] The same with the download button. It was only tested with a file.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 

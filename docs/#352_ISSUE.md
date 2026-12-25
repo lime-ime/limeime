@@ -3,19 +3,19 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/352
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `2040cce1`
 - Classification: a function that did not work since 6.0.0; possible loss of a table in 6.1.38
 - Affected release: LIME 6.1.38; the same code since 6.0.0, and 5.0.x could add the word (read)
 - Platforms: Android. The iPhone has no such function
 - Related: #296 (the import empties the table before it reads the file), #312 (the dialog said that a word was saved when it was not)
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
 A word that is shared to LIME should be added to a table or to the related words. Instead, LIME opened the dialog for the import of a file, and every choice ended in an error.
 
-In 6.1.38 the import empties the chosen table before it opens the file (#296). So there, sharing a word and choosing an input method also empties its table. **This was read in the code of 6.1.38 and not run.** The code before this repair already had the repair of #296, so its tables stayed.
+In 6.1.38 the import empties the chosen table before it opens the file (#296). So there, sharing a word and choosing an input method also empties its table. **This is confirmed in LIME 6.1.38:** the table of 注音 had 34,833 rows before and none after. The related words stayed. The code before this repair already had the repair of #296, so its tables stayed.
 
 ## Reproduction and evidence
 
@@ -24,7 +24,17 @@ Seen in the app with the old code on the Android 15 emulator:
 1. Share a word to 萊姆. The dialog of the file import opens, with the list of the input methods and 還原輸入法選字喜好. There is no field for the code.
 2. Choose an input method. LIME says 匯入失敗，可能是檔案毀損或格式錯誤，請再試一次. The word is not added.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. LIME 6.1.38 itself was not run.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile.
+
+LIME 6.1.38 itself was run on 25 December 2026: the released APK on an Android 15 emulator, by a script that taps the screen like a user, and the same steps with the merged code.
+
+| | LIME 6.1.38 | Merged code |
+|---|---|---|
+| After the word is shared | the dialog of the file import | the dialog that asks for the table and the code |
+| After 注音 is chosen | the message `Source file reading error.` | the word is saved |
+| Rows of 注音, before and after | 34,833 and 0 | 97,925 and 97,926 |
+
+The tables have a different size because the next version brings a new table of 注音. In 6.1.38 the loss was seen in three runs.
 
 ## Root cause
 
@@ -67,7 +77,7 @@ All are required by the gate. The first four and the sixth are in `DataSafetyTes
 
 ## Results
 
-- The old code in the app: the wrong dialog and the error (pictures).
+- LIME 6.1.38 and the old code in the app: the wrong dialog and the error. The merged code: the word is saved and can be typed (pictures).
 - All six tests are red on the old code and green with the repair.
 - iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
@@ -77,9 +87,10 @@ All are required by the gate. The first four and the sixth are in `DataSafetyTes
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] The loss of a table in 6.1.38 was only read.
-- [ ] The same steps by hand with the repair.
-- [ ] Merge and release.
+- [x] The loss of a table in 6.1.38.
+- [x] The same steps in the app with the repair.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 
