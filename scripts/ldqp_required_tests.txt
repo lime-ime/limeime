@@ -346,3 +346,7 @@ ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays
 # Not LD/QP: a word that follows both the picked word and its last character is listed once
 android-search LimeDBTest/relatedWordIsListedOnceWithTheFullWord
 ios-unit LimeDBTest/testRelatedWordIsListedOnceWithTheFullWord
+
+# Not LD/QP: a slide on an iPad key types its second character, also on the key "." that has a popup too
+ios-unit TouchLayerGestureTests/testSlideTypesTheSecondCharacterOfAKeyWithAPopup
+ios-unit TouchLayerGestureTests/testEverySecondCharacterOfTheIPadCanBeTypedWithASlide

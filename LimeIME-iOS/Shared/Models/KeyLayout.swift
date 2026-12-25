@@ -496,11 +496,17 @@ enum CandidateExpansionPolicy {
 }
 
 enum KeyboardGesturePolicy {
-    static func shouldUseDualRowGesture(isPad: Bool, layoutId: String, keyDef: KeyDef) -> Bool {
+    /// Whether a slide down on this iPad key types its second character. A key with a popup can have one too.
+    static func hasSlideCharacter(isPad: Bool, layoutId: String, keyDef: KeyDef) -> Bool {
         isPad
             && layoutId.contains("_ipad")
             && keyDef.longPressCode != 0
             && keyDef.longPressCode != LimeKeyCode.keyboardOptionsMenu.rawValue
+    }
+
+    /// Whether a long press types the second character too, because the key has no popup.
+    static func shouldUseDualRowGesture(isPad: Bool, layoutId: String, keyDef: KeyDef) -> Bool {
+        hasSlideCharacter(isPad: isPad, layoutId: layoutId, keyDef: keyDef)
             && keyDef.popupKeyboard.isEmpty
     }
 
