@@ -282,6 +282,91 @@ final class TouchLayerGestureTests: XCTestCase {
         XCTAssertEqual(accessibilityLabels(in: splitKeyboard), ["a", "space", "space", "delete", "shift"])
     }
 
+    func testSlideTypesTheSecondCharacterOfAKeyWithAPopup() throws {
+        LayoutLoader.hostIsPad = true
+        defer { LayoutLoader.hostIsPad = false }
+
+        for id in ["lime_english_ipad", "lime_english_ipad_narrow", "lime_number_ipad", "lime_cj_ipad_narrow"] {
+            let keyboard = try KeyboardUnderTouch(layout: layoutFixture(id))
+            let period = try XCTUnwrap(keyboard.keys.first { $0.keyDef.code == 46 }, id)
+            XCTAssertEqual(period.keyDef.longPressCode, 62, id)
+            XCTAssertFalse(period.keyDef.popupKeyboard.isEmpty, id)
+
+            XCTAssertEqual(keyboard.codes(slidingDown: 40, on: period), [62], "\(id): a slide types >")
+            XCTAssertEqual(keyboard.codes(slidingDown: 0, on: period), [46], "\(id): a tap types .")
+            XCTAssertEqual(keyboard.codes(slidingDown: 5, on: period), [46], "\(id): a tap that moves a little types .")
+            XCTAssertEqual(keyboard.codes(slidingDown: 40, thenBackTo: 0, on: period), [46],
+                           "\(id): a finger that comes back types .")
+            XCTAssertEqual(keyboard.delegate.openedPopups, [], "\(id): neither a slide nor a tap opens the popup")
+
+            XCTAssertEqual(keyboard.codes(slidingDown: 0, holding: 0.6, on: period), [], "\(id): a long press types nothing")
+            XCTAssertEqual(keyboard.delegate.openedPopups, [46], "\(id): a long press opens the popup")
+        }
+
+        // The iPhone has no slide characters.
+        LayoutLoader.hostIsPad = false
+        let phone = try KeyboardUnderTouch(layout: layoutFixture("lime_english"))
+        let period = try XCTUnwrap(phone.keys.first { $0.keyDef.code == 46 })
+        XCTAssertEqual(phone.codes(slidingDown: 40, on: period), [46])
+    }
+
+    func testEverySecondCharacterOfTheIPadCanBeTypedWithASlide() throws {
+        LayoutLoader.hostIsPad = true
+        defer { LayoutLoader.hostIsPad = false }
+
+        let folder = projectFileURL("LimeKeyboard/Layouts")
+        let ids = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.contains("_ipad") && $0.hasSuffix(".json") }
+            .map { String($0.dropLast(".json".count)) }
+            .sorted()
+        XCTAssertGreaterThan(ids.count, 60)
+
+        var checked = 0
+        var wrong: [String] = []
+        for id in ids {
+            let keyboard = try KeyboardUnderTouch(layout: layoutFixture(id))
+            for key in keyboard.keys where key.keyDef.longPressCode > 0 {
+                checked += 1
+                let slide = keyboard.codes(slidingDown: 40, on: key)
+                let tap = keyboard.codes(slidingDown: 0, on: key)
+                if slide != [key.keyDef.longPressCode] || tap != [key.keyDef.code] {
+                    wrong.append("\(id) \(key.keyDef.code): slide \(slide), tap \(tap)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 500)
+        XCTAssertEqual(wrong, [])
+    }
+
+    private struct LayoutFixture: Decodable {
+        struct Row: Decodable { let keys: [Key] }
+        struct Key: Decodable {
+            let code: Int
+            let label: String
+            let widthPercent: Double
+            let icon: String
+            let isRepeatable: Bool
+            let isModifier: Bool
+            let popupKeyboard: String
+            let popupCharacters: String?
+            let longPressCode: Int?
+        }
+        let rows: [Row]
+    }
+
+    private func layoutFixture(_ id: String) throws -> LimeKeyLayout {
+        let data = try Data(contentsOf: projectFileURL("LimeKeyboard/Layouts/\(id).json"))
+        let rows = try JSONDecoder().decode(LayoutFixture.self, from: data).rows
+        return LimeKeyLayout(id: id, rows: rows.map { row in
+            KeyRow(keys: row.keys.map {
+                KeyDef(code: $0.code, label: $0.label, widthPercent: CGFloat($0.widthPercent), icon: $0.icon,
+                       isRepeatable: $0.isRepeatable, isModifier: $0.isModifier,
+                       longPressCode: $0.longPressCode ?? 0, popupKeyboard: $0.popupKeyboard,
+                       popupCharacters: $0.popupCharacters ?? "")
+            })
+        })
+    }
+
     private func projectFileURL(_ relativePath: String) -> URL {
         // Prefer the copy bundled into the test target — on Xcode Cloud the source
         // checkout is absent at test runtime, so #filePath resolves to a missing path.
@@ -332,6 +417,7 @@ private extension CGRect {
 
 private final class RecordingKeyboardDelegate: KeyboardViewDelegate {
     var pressedCodes: [Int] = []
+    var openedPopups: [Int] = []
 
     func keyboardView(_ view: KeyboardView, didPress keyDef: KeyDef) {
         pressedCodes.append(keyDef.code)
@@ -341,7 +427,9 @@ private final class RecordingKeyboardDelegate: KeyboardViewDelegate {
     func keyboardView(_ view: KeyboardView, didUpdateShiftHoldActive active: Bool) {}
     func keyboardView(_ view: KeyboardView, didLongPress keyDef: KeyDef) {}
     func keyboardView(_ view: KeyboardView, didLongPressKey keyDef: KeyDef) {}
-    func keyboardView(_ view: KeyboardView, didLongPressPopupKey keyDef: KeyDef, sourceRect: CGRect) {}
+    func keyboardView(_ view: KeyboardView, didLongPressPopupKey keyDef: KeyDef, sourceRect: CGRect) {
+        openedPopups.append(keyDef.code)
+    }
     func keyboardView(_ view: KeyboardView, didReleasePopupKey keyDef: KeyDef, commit: Bool) {}
     func keyboardView(_ view: KeyboardView, showPreviewFor keyDef: KeyDef, keyRect: CGRect) {}
     func keyboardViewDismissPreview(_ view: KeyboardView) {}
@@ -353,4 +441,67 @@ private final class RecordingKeyboardDelegate: KeyboardViewDelegate {
     func keyboardViewDidCancelPopupSlide(_ view: KeyboardView) {}
     func keyboardViewDidSwipeLeft(_ view: KeyboardView) {}
     func keyboardViewDidSwipeRight(_ view: KeyboardView) {}
+}
+
+/// A finger on the real key view: the touches go through the same functions as those of UIKit.
+private final class KeyboardUnderTouch {
+    struct Key {
+        let keyDef: KeyDef
+        let layer: UIView
+        let center: CGPoint
+    }
+
+    private final class Finger: UITouch {
+        var point = CGPoint.zero
+        override func location(in view: UIView?) -> CGPoint { point }
+    }
+
+    let delegate = RecordingKeyboardDelegate()
+    private(set) var keys: [Key] = []
+    private let view: KeyboardView
+
+    init(layout: LimeKeyLayout) throws {
+        view = KeyboardView(layout: layout)
+        view.delegate = delegate
+        view.frame = CGRect(x: 0, y: 0, width: 1024, height: 64 * layout.rows.count)
+        view.layoutIfNeeded()
+
+        let layers = Self.touchLayers(in: view)
+        XCTAssertEqual(layers.count, layout.rows.count, layout.id)
+        for (layer, row) in zip(layers, layout.rows) {
+            layer.layoutIfNeeded()
+            // An empty space in a row is a plain button.
+            let buttons = layer.subviews.filter { String(describing: type(of: $0)) == "KeyButton" }
+                .sorted { $0.frame.minX < $1.frame.minX }
+            let visible = row.keys.filter { !($0.code == 0 && $0.label.isEmpty && $0.icon.isEmpty) }
+            XCTAssertEqual(buttons.count, visible.count, layout.id)
+            for (button, keyDef) in zip(buttons, visible) {
+                keys.append(Key(keyDef: keyDef, layer: layer, center: CGPoint(x: button.frame.midX, y: button.frame.midY)))
+            }
+        }
+    }
+
+    /// What one touch types. The finger can stay before it leaves.
+    func codes(slidingDown distance: CGFloat, thenBackTo end: CGFloat? = nil, holding seconds: TimeInterval = 0,
+               on key: Key) -> [Int] {
+        delegate.pressedCodes = []
+        let finger = Finger()
+        finger.point = key.center
+        key.layer.touchesBegan([finger], with: nil)
+        var stops = [distance / 2, distance]
+        if let end { stops.append(end) }
+        for stop in stops where stop > 0 || end != nil {
+            finger.point.y = key.center.y + stop
+            key.layer.touchesMoved([finger], with: nil)
+        }
+        if seconds > 0 { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        key.layer.touchesEnded([finger], with: nil)
+        return delegate.pressedCodes
+    }
+
+    private static func touchLayers(in view: UIView) -> [UIView] {
+        view.subviews.flatMap { subview -> [UIView] in
+            (String(describing: type(of: subview)) == "KeyTouchLayer" ? [subview] : []) + touchLayers(in: subview)
+        }
+    }
 }
