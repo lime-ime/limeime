@@ -369,3 +369,6 @@ android-search KeyboardFirstHeightTest/firstLayoutHasThePlaceOfTheNavigationBar
 # Not LD/QP: the last row of the full candidate list can be scrolled above the navigation bar
 android-search FullListLastRowTest/lastRowStopsAboveTheNavigationBar
 android-search FullListLastRowTest/shortListDoesNotScroll
+
+# Not LD/QP: the full candidate list does not reach under a navigation bar at the side
+android-search FullListLastRowTest/listIsNotWiderThanTheKeyboard
