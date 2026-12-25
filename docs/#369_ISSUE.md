@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/369
-- State: **confirmed defect; repaired on its own branch, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #370, which is merged; not in a release yet**
 - Repair: commit `01e34d39`
 - Classification: learning lost. Saved data is not changed or lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
@@ -63,4 +63,5 @@ The test was run on the Android 15 emulator.
 ## Still open
 
 - [ ] The checks on GitHub.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.

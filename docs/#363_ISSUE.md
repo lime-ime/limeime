@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/363
-- State: **confirmed by reading the code and by running the query on the released table; repaired in pull request #367, which is merged; not in a release yet**
+- State: **confirmed in LIME 6.1.38, by running the query on the released table and in the keyboard; repaired in pull request #367, which is merged; not in a release yet**
 - Repair: commit `b41391b7`
 - Classification: display error. No data of the user is lost.
 - Affected release: LIME 6.1.38. Older releases were not checked.
@@ -27,7 +27,7 @@ The query of 6.1.38 was run on the table that 6.1.38 brings (64,326 pairs, the s
 
 - That table has only single characters as the first word. So the first form, the full word and its last character, needs a learned pair in 6.1.38.
 - 12 pairs are twice in that table: 上 (two phrases), 咖啡, 哺乳, 回來, 回扣, 強制, 百年樹木, 監察院長, 職等, 致命, 西敏寺.
-- The app itself was not started for this.
+- The keyboard of LIME 6.1.38 was run on 25 December 2026, with the released table and without any learned word. After 咖 was picked, the full list has 啡 twice, on Android and on the iPhone. With the merged code it is there once, also with a table that has the pair twice.
 
 The next version brings a new table that also has pairs with longer first words. There the fault shows without any learning: for 1,951 of 9,737 longer words, a word was twice among the first 8. The new table has no pair twice.
 
@@ -79,7 +79,7 @@ Both runs used #367 (`1bc68eb5`), on an iPhone simulator with iOS 18.1 and on an
 | `relatedWordIsListedOnceWithTheFullWord` (Android) | fails | passes |
 | `emojiThatTheTableHasIsListedOnce` (Android) | fails, 😀 is listed twice | passes |
 
-The old code is the branch of #367 (`1bc68eb5`) without the repairs of #363, #364, #365 and the emoji on Android. LIME 6.1.38 itself was not run.
+The old code is the branch of #367 (`1bc68eb5`) without the repairs of #363, #364, #365 and the emoji on Android.
 
 - The complete iPhone unit suite with the repairs: 1,420 passed, 5 skipped, no failure. All 214 required tests passed. The 5 skipped tests are older ones that switch themselves off.
 - Android with the repairs: all 20 required tests on the computer and all 214 on the emulator passed.
@@ -88,4 +88,5 @@ The old code is the branch of #367 (`1bc68eb5`) without the repairs of #363, #36
 
 - [x] Run the three tests on the old and on the repaired code.
 - [x] The gate of #367 on GitHub passes on `1bc68eb5`. Android: 20 of 20 on the computer, 214 of 214 on the emulator, 30 of 30 with the real keyboard. iOS: 214 of 214, and 27 of 27 with the real keyboard.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.
