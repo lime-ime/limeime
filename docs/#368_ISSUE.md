@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/368
-- State: **confirmed defect; repaired on its own branch, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #370, which is merged; not in a release yet**
 - Repair: commit `2dd41b78`
 - Classification: learning lost. Saved data is not changed or lost.
 - Affected release: LIME 6.1.38, by reading its code. Older releases were not checked.
@@ -62,4 +62,5 @@ All are in the required list of the gate.
 
 - [ ] The checks on GitHub.
 - [ ] The steps of the issue by hand on a phone.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.
