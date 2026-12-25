@@ -428,24 +428,19 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 // own generation/epoch check bails fast when nothing changed; the full
                 // rebuild happens only when a sync applies, via setupDatabase() below.
                 try DBServer.shared.ensureDatabaseFileReady()
-                let applied = try TableSyncEngine(locator: locator).scanAndApply(hasFullAccess: fa)
-                if applied {
-                    // The sync changed hot's IM data (e.g. a newly-installed IM). Reload
-                    // activatedIMs + re-apply keyboard_list so the IM shows on THIS
-                    // appearance — otherwise activatedIMs (loaded once) stays stale and the
-                    // installed IM never appears. setupDatabase re-prepares + reloads
+                try TableSyncEngine(locator: locator).scanAndApply(hasFullAccess: fa)
+                // Another keyboard process (the Settings sync-probe, or the keyboard in a different
+                // host app) may have run the full replace. scanAndApply used fresh connections, so it
+                // saw the new file and had nothing to apply, but the long-lived datasource of THIS
+                // warm process is still bound to the old, now-unlinked inode → zero rows → empty IM
+                // picker (#86, the "restore then switch to Safari shows 同步中 + no active IM" bug).
+                DBServer.shared.reopenIfReplaced()
+                if self.needsSetup(for: DBServer.shared.contentNumber) {
+                    // The sync changed hot's IM data (e.g. a newly-installed IM), here or in another
+                    // controller of this process. Reload activatedIMs + re-apply keyboard_list so the
+                    // IM shows on THIS appearance — otherwise activatedIMs (loaded once) stays stale
+                    // and the installed IM never appears. setupDatabase re-prepares + reloads
                     // (and resolves the sync toast at the end of its main-thread block).
-                    self.setupDatabase()
-                } else if DBServer.shared.hotFileReplacedSinceOpen() {
-                    // Converged, but ANOTHER keyboard process (the Settings sync-probe, or the
-                    // keyboard in a different host app) ran the full-replace that landed this
-                    // restore/install — moving hot lime.db to a new inode. scanAndApply used
-                    // fresh connections so it saw the new file (→ converged, applied=false), but
-                    // THIS warm process's long-lived datasource is still bound to the old,
-                    // now-unlinked inode → zero rows → empty IM picker (#86, cross-process; the
-                    // "restore then switch to Safari shows 同步中 + no active IM" bug). Rebind to
-                    // the swapped-in file, then reload activatedIMs so the picker fills.
-                    DBServer.shared.reopenDatabaseFromDisk()
                     self.setupDatabase()
                 } else {
                     DispatchQueue.main.async { [weak self] in
@@ -1068,6 +1063,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private let setupTokenLock = NSLock()
     private var setupTokenCounter = 0
     private var lastAppliedSetupToken = 0
+    /// The content of the database that this controller has loaded. See `SharedDatabase.contentNumber`.
+    private var loadedContent = SharedDatabase.shared.contentNumber
     /// True once the first setupDatabase has loaded activatedIMs on this process. Until then a
     /// no-op (converged) scan must NOT resolve the sync toast — its read of the still-empty
     /// activatedIMs would clobber the "同步中" with "no active IM" before setupDatabase lands
@@ -1081,6 +1078,18 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return setupTokenCounter
     }
 
+    private func needsSetup(for content: Int) -> Bool {
+        setupTokenLock.lock()
+        defer { setupTokenLock.unlock() }
+        return content != loadedContent
+    }
+
+    private func didLoad(content: Int) {
+        setupTokenLock.lock()
+        defer { setupTokenLock.unlock() }
+        loadedContent = max(loadedContent, content)
+    }
+
     private func setupDatabase() {
         // setupDatabase runs from BOTH viewDidLoad (databaseQueue) and a sync apply
         // (syncQueue) — two serial queues that run concurrently. After a restore, the
@@ -1092,6 +1101,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // read that STARTED later saw a fresher hot (sync only moves hot forward), so only
         // the newest read may apply — a stale earlier read is dropped.
         let setupToken = nextSetupToken()
+        let content = SharedDatabase.shared.contentNumber
         let context: DBServer.KeyboardRuntimeContext
         do {
             context = try prepareKeyboardRuntimeDatabaseWithRetry()
@@ -1100,6 +1110,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         clearDatabaseSetupFailure()
+        didLoad(content: content)
         let ss = context.searchServer
         let resolved = context.activatedIMs
         let resolvedIM = context.initialIM

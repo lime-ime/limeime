@@ -56,6 +56,10 @@ final class SharedDatabase {
     private var repairError: Error?
     private let lock = NSLock()
     private let publicationLock = NSRecursiveLock()
+    private let bootstrapLock = NSLock()
+    /// Its own lock, because `lock` can be held while the database opens, and the main thread reads this number.
+    private let contentLock = NSLock()
+    private var contentChanges = 0
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
          tracksHotLearning: Bool = SyncDatabaseLocator.isKeyboardExtension()) {
@@ -107,6 +111,8 @@ final class SharedDatabase {
 
     /// Only one thread at a time may publish the database or replace it. Two at once disturb each other: iOS ends a
     /// read with "disk I/O error" if the file is replaced, and the older copy could be put in place last.
+    /// A keyboard can have several controllers alive, each with its own queue. They wait here for each other, never
+    /// on the main thread. It is no file lock, because iOS ends a keyboard that is suspended while it holds one.
     func alone<T>(_ operation: () throws -> T) rethrows -> T {
         publicationLock.lock()
         defer { publicationLock.unlock() }
@@ -153,6 +159,20 @@ final class SharedDatabase {
         closeCurrentForReplacement()
         setCurrent(nil)
         setCurrent(openDatasource())
+        contentChanged()
+    }
+
+    /// Goes up when the database has new content. So every controller sees a takeover that another one made.
+    var contentNumber: Int {
+        contentLock.lock()
+        defer { contentLock.unlock() }
+        return contentChanges
+    }
+
+    func contentChanged() {
+        contentLock.lock()
+        contentChanges += 1
+        contentLock.unlock()
     }
 
     func copyBundledDatabase(to destinationURL: URL) throws {
@@ -161,7 +181,7 @@ final class SharedDatabase {
         }
         try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        let copy = URL(fileURLWithPath: destinationURL.path + ".default_tmp")
+        let copy = URL(fileURLWithPath: destinationURL.path + ".default_tmp.\(UUID().uuidString)")
         DatabaseFile.discard(copy)
         defer { DatabaseFile.discard(copy) }
         try FileManager.default.copyItem(at: sourceURL, to: copy)
@@ -169,6 +189,9 @@ final class SharedDatabase {
     }
 
     func ensureDatabaseFile() throws -> URL {
+        // Two controllers can start at the same time. The second must not replace the file that the first has open.
+        bootstrapLock.lock()
+        defer { bootstrapLock.unlock() }
         let directoryURL = dataDirURL
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let dbURL = directoryURL.appendingPathComponent(Self.databaseName)
@@ -205,11 +228,13 @@ final class SharedDatabase {
             print("[DBServer] openDatasource: database bootstrap failed: \(error)")
             return nil
         }
+        // Before opening. If another process replaces the file now, the number is the old one, and LIME opens it again.
+        let number = try? DatabaseFile.fileNumber(dbURL.path)
         guard let db = try? makeLimeDB(path: dbURL.path) else { return nil }
         if let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
             db.repairKeyboardCatalogIfNeeded(from: bundledURL)
         }
-        openedInode = (try? FileManager.default.attributesOfItem(atPath: dbURL.path))?[.systemFileNumber] as? Int
+        openedInode = number ?? nil
         return db
     }
 
@@ -395,8 +420,25 @@ final class DBServer {
     /// Closing + reopening rebinds the queue to the restored file. Mirrors the
     /// inline rebuild already used inside `backupDatabase` / `restoreDatabase`.
     func reopenDatabaseFromDisk() {
-        database.reopenFromDisk()
+        database.alone { database.reopenFromDisk() }
     }
+
+    /// Opens the database again if another process has replaced it.
+    func reopenIfReplaced() {
+        database.alone {
+            if database.fileReplacedSinceOpen() { database.reopenFromDisk() }
+        }
+    }
+
+    /// See `SharedDatabase.alone`.
+    func alone<T>(_ operation: () throws -> T) rethrows -> T {
+        try database.alone(operation)
+    }
+
+    /// See `SharedDatabase.contentNumber`.
+    var contentNumber: Int { database.contentNumber }
+
+    func contentChanged() { database.contentChanged() }
 
     /// #86 cross-process: true when another process replaced lime.db (full-replace = move)
     /// while this process stayed warm, leaving our datasource bound to the old inode.
@@ -414,7 +456,7 @@ final class DBServer {
             throw DBServerError.fileNotFound(snapshotURL.path)
         }
         let dbURL = dataDirURL.appendingPathComponent(Self.databaseName)
-        let tempURL = dataDirURL.appendingPathComponent(Self.databaseName + ".sync_tmp")
+        let tempURL = dataDirURL.appendingPathComponent(Self.databaseName + ".sync_tmp.\(UUID().uuidString)")
 
         try fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
         DatabaseFile.discard(tempURL)
@@ -432,6 +474,10 @@ final class DBServer {
 
     /// Replaces the live database and opens the new one. If it fails, the old one is open again.
     private func replaceLiveDatabase(_ dbURL: URL, with newFile: URL) throws {
+        try database.alone { try replaceLiveDatabaseAlone(dbURL, with: newFile) }
+    }
+
+    private func replaceLiveDatabaseAlone(_ dbURL: URL, with newFile: URL) throws {
         let oldDatasource = database.currentWithoutRepair()
         oldDatasource?.holdDBConnection()
         closeDatabase()
@@ -1834,6 +1880,8 @@ final class DBServer {
 
     private func importRelatedIfNeeded() {
         guard !tableHasData("related") else { return }
+        // During a takeover the connection is closed, and the table only looks empty.
+        guard database.alone({ !tableHasData("related") }) else { return }
         guard let sourceURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
         do {
             try importDbRelated(sourcedb: sourceURL)
