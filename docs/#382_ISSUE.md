@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/382
-- State: **confirmed defect; repaired on its own branch, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #383, which is merged; not in a release yet**
 - Repair: commit `ff605c30`
 - Classification: display and use. The last row of keys is hard to tap. No data is changed or lost.
 - Affected release: LIME 6.1.38. It is not a regression after 6.1.38.
@@ -91,5 +91,7 @@ On the emulator with Android 15, `LIMEServiceTest` (298), `CandidateViewTest` (1
 ## Still open
 
 - [ ] A test on a real phone with Android 15 or 16.
-- [ ] The complete Android tests and the gate on GitHub.
-- [ ] Merge and release.
+- [x] The gate on GitHub.
+- [ ] The complete Android tests on master.
+- [x] Merge.
+- [ ] Release.
