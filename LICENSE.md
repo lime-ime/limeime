@@ -41,7 +41,7 @@ LIME IME 內建或下載多種繁體中文輸入法碼表與字典。特此感�
 | OpenVanilla 注音字根 (BIG5 字集) | 感謝 [openvanilla/openvanilla](https://github.com/openvanilla/openvanilla) |
 | 倉頡字根、倉頡字根 (BIG5字集)、倉頡香港字字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡三代補完計劃修訂碼表：[Cangjie3-Plus](https://github.com/Arthurmcarthur/Cangjie3-Plus)，MIT 授權。部分舊有字碼取自數位發展部 2026 [CNS11643中文標準交換碼全字庫](https://www.cns11643.gov.tw)（依[政府資料開放授權條款](https://data.gov.tw/license)釋出），部分取自其 94.2 舊版（檔案 cangjie.cin，載明 Public Domain，由趙惟倫轉換格式）；另感謝 [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)（Public Domain）與 [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) 的倉頡之友碼表。 |
 | 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。舊有字碼來自[倉頡之友](http://www.chinesecj.com)第五代倉頡輸入法 ver.20110705；另感謝 [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)（Public Domain）。 |
-| OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
+| OpenVanilla 大易字根 | 感謝大易輸入法作者王贊傑授權 |
 | 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀（gontera）持續提供行列碼表更新。碼表來源：[gontera/array30](https://github.com/gontera/array30)，v2026-1.11。 |
 | 老刀行列10字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀持續提供行列碼表更新。 |
 | 華象直覺字根 | 感謝華象直覺輸入法發明人／製作者陳華偉授權。 |
