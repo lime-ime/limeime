@@ -590,7 +590,7 @@ enum SyncDatabaseBootstrap {
 
     /// The keyboard finds either no database or a complete one, never a part of a copy.
     private static func install(_ source: URL, at hotDatabaseURL: URL) throws {
-        let copy = URL(fileURLWithPath: hotDatabaseURL.path + ".default_tmp")
+        let copy = URL(fileURLWithPath: hotDatabaseURL.path + ".default_tmp.\(UUID().uuidString)")
         defer { DatabaseFile.discard(copy) }
         try copySQLiteFiles(from: source, to: copy)
         try markBootstrappedHotDatabase(copy)
