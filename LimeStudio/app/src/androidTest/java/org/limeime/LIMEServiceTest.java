@@ -268,6 +268,43 @@ public class LIMEServiceTest {
         assertEquals("", getPrivateField(service, "mComposing").toString());
     }
 
+    /** The search for related words can end before the pick is learned. If it finds none, it clears the candidate. */
+    @Test(timeout = 20000)
+    public void pickWithoutRelatedWordsIsLearned() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        List<String> events = new ArrayList<>();
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any())).thenReturn(3);
+        when(searchServer.getRelatedByWord(any(), anyBoolean())).thenReturn(new LinkedList<>());
+        doAnswer(call -> {
+            long end = System.currentTimeMillis() + 10000;
+            while (getPrivateField(service, "committedCandidate") != null && System.currentTimeMillis() < end) Thread.sleep(5);
+            assertNull("the search has cleared the candidate", getPrivateField(service, "committedCandidate"));
+            events.add("learned " + ((Mapping) call.getArgument(0)).getWord());
+            return null;
+        }).when(searchServer).learnRelatedPhraseAndUpdateScore(any());
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "cl3", true);
+        setPrivateField(service, "hasMappingList", true);
+        Mapping picked = createPlainCandidate("cl3", "好");
+        picked.setExactMatchToCodeRecord();
+        setPrivateField(service, "selectedCandidate", picked);
+
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("好", 1);
+        assertEquals(Arrays.asList("learned 好"), events);
+        verify(searchServer).getCodeListStringFromWord("好");
+    }
+
     // The exact-match rule is code-equality driven, not record-type driven: a candidate whose
     // code differs from the composing echo's code is NOT an exact match and the composing
     // echo stays highlighted.
