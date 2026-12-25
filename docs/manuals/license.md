@@ -28,7 +28,7 @@
 
 | 倉頡五代字根 | 感謝朱邦復發明倉頡輸入法，並感謝倉頡之友·馬來西亞與倉頡五代補完計劃修訂碼表：[Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT 授權。舊有字碼來自[倉頡之友](http://www.chinesecj.com)第五代倉頡輸入法 ver.20110705；另感謝 [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie)（Public Domain）。 |
 
-| OpenVanilla 大易字根 | 感謝大易輸入法作者陳贊傑授權 |
+| OpenVanilla 大易字根 | 感謝大易輸入法作者王贊傑授權 |
 
 | 老刀行列字根 | 感謝行列輸入法作者廖明德授權，並感謝老刀（gontera）持續提供行列碼表更新。碼表來源：[gontera/array30](https://github.com/gontera/array30)，v2026-1.11。 |
 
