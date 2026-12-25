@@ -345,6 +345,11 @@ android-search DataSafetyTest/phonetic_layoutThatATableNamesOnPurposeStays
 ios-unit DataSafetyTest/testImportedPhoneticTableGetsTheLayoutOfTheChosenType
 ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays
 
+# Not LD/QP: after a restore, the keys of 注音 are read as they show, also with a backup that LIME 6.1.38 made
+android-search DataSafetyTest/phonetic_restoredIphoneBackupGetsTheLayoutOfItsType
+android-search DataSafetyTest/phonetic_nameOfAnIphoneInAnAndroidBackupKeepsTheReading
+ios-unit DataSafetyTest/testRestoredIphoneBackupGetsTheLayoutOfItsType
+
 # Not LD/QP: a word that follows both the picked word and its last character is listed once
 android-search LimeDBTest/relatedWordIsListedOnceWithTheFullWord
 ios-unit LimeDBTest/testRelatedWordIsListedOnceWithTheFullWord

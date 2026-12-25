@@ -826,6 +826,73 @@ public class DataSafetyTest {
         });
     }
 
+    /** LIME 6.1.38 on the iPhone saved the picked type with an older layout, mostly the one of 標準. */
+    @Test
+    public void phonetic_restoredIphoneBackupGetsTheLayoutOfItsType() throws Exception {
+        String[][] cases = {{"et_41", "phonetic", "phoneticet41", "eten"}, {"hsu", "phonetic", "limenum", "hsu"},
+                {"hsu_symbol", "phonetic", "hsu", "hsu_symbol"}, {"eten26", "phonetic", "limenum", "eten26"},
+                {"eten26_symbol", "phonetic", "et26", "eten26_symbol"}, {"standard", "phonetic", "phonetic", "standard"},
+                {"hsu", "lime", "lime", "hsu"}, {"et_41", "phoneticet41", "phoneticet41", "eten"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                String name = test[0] + " with " + test[1];
+                byte[] manifest = text("{\"schema\":1,\"sourcePlatform\":\"ios\",\"preferences\":{\"phonetic_keyboard_type\":\""
+                        + test[0] + "\"}}");
+                File own = backupWithLayout(test[1]);
+                File backup = new File(dir, "iphone.zip");
+                try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(backup))) {
+                    addEntry(out, "lime.db", databaseIn(own));
+                    addEntry(out, "preferences/lime_prefs.json", manifest);
+                }
+                prefs.edit().putString("phonetic_keyboard_type", "standard").commit();
+                controller.performRestore(Uri.fromFile(backup));
+                assertEquals(name, Collections.singletonList(test[2]), phoneticLayouts());
+                assertEquals(name, test[3], prefs.getString("phonetic_keyboard_type", null));
+            }
+        });
+    }
+
+    /** LIME 6.1.38 restored an iPhone backup, and then the user made a backup on this phone. The keys were read as 標準. */
+    @Test
+    public void phonetic_nameOfAnIphoneInAnAndroidBackupKeepsTheReading() throws Exception {
+        String[][] cases = {{"et_41", "phonetic", "standard"}, {"et_41", "phoneticet41", "eten"}, {"hsu", "phonetic", "hsu"}};
+        withPhoneticType(prefs -> {
+            for (String[] test : cases) {
+                for (boolean manifest : new boolean[]{true, false}) {
+                    String name = test[0] + " with " + test[1] + ", manifest: " + manifest;
+                    prefs.edit().putString("phonetic_keyboard_type", test[0]).commit();
+                    File backup = backupWithLayout(test[1]);
+                    if (!manifest) backup = withoutManifest(backup);
+                    prefs.edit().putString("phonetic_keyboard_type", "standard").commit();
+                    controller.performRestore(Uri.fromFile(backup));
+                    assertEquals(name, Collections.singletonList(test[1]), phoneticLayouts());
+                    assertEquals(name, test[2], prefs.getString("phonetic_keyboard_type", null));
+                }
+            }
+        });
+    }
+
+    private File backupWithLayout(String layout) throws Exception {
+        datasource.setIMConfigKeyboard("phonetic", layout, layout);
+        File backup = new File(dir, "layout" + SystemClock.elapsedRealtimeNanos() + ".zip");
+        controller.performBackup(Uri.fromFile(backup));
+        assertEquals(Collections.singletonList(layout), phoneticLayouts());
+        return backup;
+    }
+
+    private File withoutManifest(File backup) throws IOException {
+        File copy = new File(dir, "old" + SystemClock.elapsedRealtimeNanos() + ".zip");
+        try (ZipFile in = new ZipFile(backup); ZipOutputStream out = new ZipOutputStream(new FileOutputStream(copy))) {
+            for (ZipEntry entry : Collections.list(in.entries())) {
+                if (entry.isDirectory() || entry.getName().endsWith("lime_prefs.json")) continue;
+                try (InputStream input = in.getInputStream(entry)) {
+                    addEntry(out, entry.getName(), readAll(input));
+                }
+            }
+        }
+        return copy;
+    }
+
     private interface PhoneticBody {
         void run(SharedPreferences prefs) throws Exception;
     }
