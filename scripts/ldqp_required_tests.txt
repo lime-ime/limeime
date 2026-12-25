@@ -346,3 +346,7 @@ ios-unit DataSafetyTest/testLayoutThatAPhoneticTableNamesOnPurposeStays
 # Not LD/QP: a word that follows both the picked word and its last character is listed once
 android-search LimeDBTest/relatedWordIsListedOnceWithTheFullWord
 ios-unit LimeDBTest/testRelatedWordIsListedOnceWithTheFullWord
+
+# Not LD/QP: the import page calls the LIME keyboard after an import, not when it opens
+ios-unit ImportPageKeyboardTest/testOpeningTheImportPageDoesNotCallTheKeyboard
+ios-unit ImportPageKeyboardTest/testImportCallsTheKeyboardOnce
