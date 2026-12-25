@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/360
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `a02a04a2`, which also repairs the other layout faults of #359 and #361
 - Classification: wrong data in the layout files
 - Affected release: LIME 6.1.38
 - Platforms: the key `'`: iPad. Shift: Android, iPhone and iPad.
 - Related: #231 (roots on the long press of 1 to 6 on the iPhone, closed), see below
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -29,7 +29,7 @@ With Shift, the row from Q to P also showed other roots:
 | Before, on all platforms | 石 山 一 工 糸 火 艸 木 口 耳 (the roots of 大易) |
 | Now, the same as without Shift | 手 田 水 口 廿 、 山 戈 人 心 |
 
-By the table, `'` gives 是 and `,` gives the sign ，. `w` gives 田 and `a` gives 日. LIME searches in small letters, so W with Shift must find the same as `w`. These candidates come from the files and the code. The key files are what this report proves. Nobody has typed on a real device for it, before or after the repair.
+By the table, `'` gives 是 and `,` gives the sign ，. `w` gives 田 and `a` gives 日. LIME searches in small letters, so W with Shift must find the same as `w`. These candidates come from the files and the code. The key files are what this report proves. The keyboards of 6.1.38 and of the merged code were also opened on 25 December 2026, on emulators and simulators. Nobody has typed on a real device for it. On Android, Shift and W gave 日 門 鬥 曰 in 6.1.38, the candidates of `a`; it gives 目 田 國 因 now. On the iPhone the keyboard with Shift shows the roots of 大易 in 6.1.38 and the right ones now. On both sizes of the iPad, the key `'` gave a comma in 6.1.38, with the candidates of the comma. It gives 是 now. The iPads are simulators with iOS 18.1, one of 13 inches and one iPad mini; 6.1.38 is built from its source there.
 
 Without Shift the key W was always right. On the iPhone and on Android, `'` is on the long press of 5 and has the right code in the files.
 
@@ -84,10 +84,11 @@ The 4 missing keys are `'` in two iPad files, for each of the two archives. A se
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
 - Android 15 emulator, before the repair of #357: 70 tests on the computer, the 201 required tests on the emulator and the 30 with the real keyboard, no failure.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. LIME 6.1.38 itself was not run.
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349.
 
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
 - [ ] Type the keys on a real iPad, and Shift and W on Android and an iPhone.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.

@@ -3,25 +3,34 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/357
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `5402e5cb`
 - Classification: loss of a table, found in our own review
-- Affected release: LIME 6.1.38 and earlier, by reading the code
+- Affected release: LIME 6.1.38. Earlier versions by reading the code
 - Platforms: Android and iOS
 - Related: #296 (an import that fails must keep the old table). Rule: `docs/CIN_LIME_SPEC.md` 1.2 and 2.2
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
 LIME reads only UTF-8 in `.cin` and `.lime` files. For another encoding, or a single wrong byte, it gave no error. If at least one word was read, the new table replaced the old one, and LIME reported a success. The learned words, which LIME keeps by default, stayed. The rest of the table was gone.
 
+On the iPhone LIME offers no import for an input method that is installed. So there a user first removes it, and then gets an incomplete table without a warning.
+
 ## Reproduction and evidence
 
 The tests below, with small files made for them. Each refusal is tested as `.cin` and as `.lime`, with and without the learned words, and compares the table, the learned word, the related words and the message.
 
-The old code here is the code of #349 with only `LimeDB.java` or `LimeDB.swift` from before this repair. LIME 6.1.38 itself was not run.
+The old code here is the code of #349 with only `LimeDB.java` or `LimeDB.swift` from before this repair.
 
-What the old code did:
+LIME 6.1.38 itself was run on 25 December 2026, and the merged code with the same steps:
+
+| Steps | LIME 6.1.38 | Merged code |
+|---|---|---|
+| Android (released APK, Android 15 emulator): a Big5 file is opened with LIME over a good table of 自建 | no error; every word is `��` | 檔案不是 UTF-8 編碼（第 1 行）。原有資料沒有變更。 All five words stay |
+| iPhone (built from the source of 6.1.38, iOS 18.1 simulator): a file with six words, the fourth is damaged | 文字檔匯入完成，共 3 筆: 自建 is installed with only the first three words | 匯入失敗：檔案不是 UTF-8 編碼（第 6 行）。原有資料沒有變更。 自建 is not installed |
+
+What the old code did in the tests:
 
 | File | iOS | Android |
 |---|---|---|
@@ -80,8 +89,9 @@ All are in `DataSafetyTest`, and the gate requires the class. "Data" means that 
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] The import of such a file by hand in the app.
-- [ ] Merge and release.
+- [x] The import of such a file in the app.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 
