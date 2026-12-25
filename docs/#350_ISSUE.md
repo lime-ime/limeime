@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/350
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `3a30f67c`
 - Classification: loss of a backup, found in our own review
 - Affected release: LIME 6.1.38; the same call is in the code since 6.0.0 (read)
 - Platforms: Android 10 and later. The iPhone makes a new file for each backup
 - Related: #353 is another fault of backup files
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -19,12 +19,14 @@ LIME proposes a new name with the time, so this needs a user who picks the old f
 
 ## Reproduction and evidence
 
-Seen in the app with the old code on the Android 15 emulator:
+Seen in LIME 6.1.38 on 25 December 2026, with the released APK on an Android 15 emulator:
 
-1. 資料庫, 備份資料庫, and pick a larger backup that is there already. LIME says 備份完成.
-2. Restore this file. LIME says 無法還原：檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。
+1. 資料庫, 備份資料庫, and pick a larger backup that is there already. LIME says 備份完成. The file still has its old length of 7,731,595 bytes, and a ZIP program finds a wrong check sum in `databases/lime.db`.
+2. Restore this file. LIME says 還原失敗.
 
-The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. LIME 6.1.38 itself was not run.
+With the merged code, the same steps give a file of 6,300,454 bytes without an error, and LIME says 還原完成.
+
+The old code is master `13400d13` with the pull requests #322, #323, #339, #341, #343 and #348, without the repairs of #349. A few entry points that the tests need were added to it with the old behaviour, so that the tests compile. With this code the tests below were red.
 
 ## Root cause
 
@@ -57,7 +59,7 @@ All are in `DataSafetyTest` (Android), and the gate requires the class. The test
 
 ## Results
 
-- The old code in the app: the backup says 備份完成 and the restore refuses the file (pictures).
+- LIME 6.1.38 in the app: the backup says 備份完成 and the restore fails. The merged code: both work (pictures).
 - All three tests are red on the old code and green with the repair.
 - iPhone simulator with iOS 18.1, files of #349: all of `LimeTests`, 1,413 passed, 5 skipped, no failure.
 - iPhone simulator with iOS 18.1: the 27 required tests with the real keyboard pass. This run was before the repair of #357, which changes only the import of text tables, and before two changes of iOS test files.
@@ -67,8 +69,10 @@ All are in `DataSafetyTest` (Android), and the gate requires the class. The test
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] The same steps by hand with the repair, and a storage app of a cloud service.
-- [ ] Merge and release.
+- [x] The same steps in the app with the repair.
+- [ ] The same steps with a storage app of a cloud service.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 

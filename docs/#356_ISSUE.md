@@ -3,13 +3,13 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/356
-- State: **confirmed defect; repaired in pull request #349, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #349, which is merged; not in a release yet**
 - Repair: commit `f786fff6`
 - Classification: wrong order of the candidates; no word and no code is lost by this fault
 - Affected release: LIME 6.1.38, by reading its code
 - Platforms: iOS: words of a table and related words. Android: only related words, because a word of a table is found by its text
 - Related: #337 is another fault of the synchronization between the app and the keyboard
-- Last reconciled: 2026-12-24
+- Last reconciled: 2026-12-25
 
 ## Problem statement
 
@@ -73,7 +73,8 @@ In its first run, the control was red only because the test expected a list that
 ## Still open
 
 - [x] The gate of #349 on GitHub passes on the final files (`5402e5cb`). Android: 20 of 20 on the computer, 209 of 209 on the emulator, 30 of 30 with the real keyboard. iOS: 207 of 207, and 27 of 27 with the real keyboard.
-- [ ] Merge and release.
+- [x] Merge.
+- [ ] Release.
 
 ## Known limits
 
