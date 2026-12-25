@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/385
-- State: **confirmed defect; repaired on its own branch, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #386, which is merged; not in a release yet**
 - Repair: commit `88aee95b`
 - Classification: display and use. The arrow that closes the list and the last words of the rows are not visible. No data is changed or lost.
 - Affected release: LIME 6.1.38. It is not a regression after 6.1.38.
@@ -75,5 +75,6 @@ The tests used a keyboard as wide as the display. No test compared the end of th
 ## Still open
 
 - [ ] A test on a real phone with three buttons in landscape.
-- [ ] The gate on GitHub.
-- [ ] Merge and release.
+- [x] The gate on GitHub.
+- [x] Merge.
+- [ ] Release.

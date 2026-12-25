@@ -3,7 +3,7 @@
 ## Current status
 
 - Issue: https://github.com/lime-ime/limeime/issues/384
-- State: **confirmed defect; repaired on its own branch, not merged and not in a release yet**
+- State: **confirmed defect; repaired in pull request #386, which is merged; not in a release yet**
 - Repair: commit `2498883e`
 - Classification: display and use. The last row of candidates is hard to read and to tap. No data is changed or lost.
 - Affected release: LIME 6.1.38. It is not a regression after 6.1.38.
@@ -66,5 +66,6 @@ The tests of the list compared computed heights. No test looked at where the las
 ## Still open
 
 - [ ] A test on a real phone with Android 15 or 16.
-- [ ] The gate on GitHub.
-- [ ] Merge and release.
+- [x] The gate on GitHub.
+- [x] Merge.
+- [ ] Release.
