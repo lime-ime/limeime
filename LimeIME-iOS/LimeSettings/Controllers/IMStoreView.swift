@@ -49,11 +49,25 @@ final class IMDownloadManager: ObservableObject {
     // Persistent set of installed table names (read from lime.db on init)
     @Published private(set) var installedTables: Set<String> = []
 
+    /// Counts how often a table came or went while this page is open.
+    /// The first reading only finds what is there already, so it does not count.
+    @Published private(set) var tableChanges = 0
+    private(set) var knowsTables = false
+    private let readTables: @Sendable () -> Set<String>
+
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var progressObservers: [String: NSKeyValueObservation] = [:]
     private var restoreLearningFlags: [String: Bool] = [:]
 
-    init() { refreshInstalledTables() }
+    init(readTables: @escaping @Sendable () -> Set<String> = IMDownloadManager.tablesWithData) {
+        self.readTables = readTables
+        refreshInstalledTables()
+    }
+
+    @Sendable nonisolated private static func tablesWithData() -> Set<String> {
+        let server = DBServer.shared
+        return Set(IMCatalog.allVariants.map { $0.tableName }.filter { server.tableHasData($0) })
+    }
 
     // MARK: - Public
 
@@ -77,16 +91,18 @@ final class IMDownloadManager: ObservableObject {
     }
 
     func refreshInstalledTables() {
-        Task.detached(priority: .background) { [weak self] in
-            let server = DBServer.shared
-            let tables = IMCatalog.allVariants
-                .map { $0.tableName }
-                .filter { server.tableHasData($0) }
-            let result = Set(tables)
+        Task.detached(priority: .background) { [weak self, readTables] in
+            let result = readTables()
             await MainActor.run { [weak self] in
-                self?.installedTables = result
+                self?.show(result)
             }
         }
+    }
+
+    private func show(_ tables: Set<String>) {
+        if knowsTables, tables != installedTables { tableChanges += 1 }
+        knowsTables = true
+        if tables != installedTables { installedTables = tables }
     }
 
     // MARK: - Private download pipeline
@@ -159,7 +175,7 @@ final class IMDownloadManager: ObservableObject {
 
                 await MainActor.run {
                     self.states[variant.id] = .installed
-                    self.installedTables.insert(variant.tableName)
+                    self.show(self.installedTables.union([variant.tableName]))
                     self.tasks.removeValue(forKey: variant.id)
                     self.progressObservers.removeValue(forKey: variant.id)
                     self.restoreLearningFlags.removeValue(forKey: variant.id)
