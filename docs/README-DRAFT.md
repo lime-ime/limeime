@@ -1,10 +1,8 @@
 # ![萊姆輸入法](LimeStudio/app/src/main/res/drawable-hdpi/logo.png) 萊姆輸入法
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+LIME 是一套以繁體中文輸入為核心的 Android 輸入法專案，持續開源維護。
 
-LIME 是一套以繁體中文輸入為核心的 Android 輸入法專案，採用 GPL 授權並持續開源維護。
-
-本次 2026 版本為相隔多年後的長週期更新，重點包含 Android 新版相容性、架構重整與整體穩定性提升。
+本次 2026 版本為相隔多年後的長週期更新，重點包含 Android 新版相容性與整體穩定性提升。
 
 ## 官方網站與使用手冊
 
@@ -37,7 +35,7 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 
 ## 開發
 
-本專案包含 Android 與 iOS 兩套平台原始碼：
+本專案包含 Android 與 iOS 兩套平台原始碼，2026 版本並重整了程式架構：
 
 - **Android（`LimeStudio/`，Java / Kotlin）**：以 Android Studio 開啟 `LimeStudio/` 專案根目錄，待 Gradle Sync 完成後，選擇 `app` 設定檔即可建置與執行。建議使用近期版本的 Android Studio 與相符的 Android SDK / Build Tools。
 - **iOS（`LimeIME-iOS/`，Swift）**：以 Xcode 開啟 `LimeIME-iOS/LimeIME.xcodeproj`，選好目標 scheme 與簽署團隊後即可建置與執行。鍵盤擴充需在實機或模擬器上啟用後測試。
@@ -89,3 +87,9 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 ## 聯絡方式
 
 - 萊姆小編 limeimetw@gmail.com
+
+## 版權說明
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+
+萊姆輸入法採用 GNU General Public License v3 授權。完整授權條款、輸入法碼表致謝與第三方元件說明，請見手冊的[版權說明](https://lime-ime.github.io/limeime/pages/license.html)與 [LICENSE.md](../LICENSE.md)。
