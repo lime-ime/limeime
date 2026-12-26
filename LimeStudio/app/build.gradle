@@ -52,8 +52,8 @@ android {
 
         minSdkVersion 25
         targetSdkVersion 37
-        versionCode 202661380
-        versionName 'v6.1.38'
+        versionCode 202661390
+        versionName 'v6.1.39'
 
         //multiDexEnabled = true
 
