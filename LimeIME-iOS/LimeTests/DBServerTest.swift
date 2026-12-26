@@ -91,6 +91,11 @@ final class DBServerTest: XCTestCase {
         return try LimeDB(path: tempURL.path)
     }
 
+    /// Not the database of the app, which LIME itself uses beside the tests. An import can go on after the end of its test.
+    private func serverWithItsOwnFolder() -> DBServer {
+        DBServer(_testDatabaseDirectory: tempDir.appendingPathComponent("app", isDirectory: true))
+    }
+
     // Convenience: a unique temp URL that is cleaned up by the caller.
     private func tempFile(_ ext: String = ".tmp") -> URL {
         return FileManager.default.temporaryDirectory
@@ -901,7 +906,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path), "Backup file should be created")
 
         // importDbRelated should not crash
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated should handle file operations")
     }
@@ -913,7 +918,7 @@ final class DBServerTest: XCTestCase {
         let db = try makeLimeDB()
         db.prepareBackup(targetFile: backupURL, tableNames: [LIME.DB_TABLE_CUSTOM], includeRelated: false)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importDb(sourceDbFile: backupURL, tableName: LIME.DB_TABLE_CUSTOM)
         XCTAssertTrue(true, "importDb should handle file operations")
     }
@@ -926,7 +931,7 @@ final class DBServerTest: XCTestCase {
 
         try "test\t測試\n".write(to: txtURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable with File should complete")
     }
@@ -937,21 +942,21 @@ final class DBServerTest: XCTestCase {
 
         try "test\t測試\n".write(to: txtURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable with String filename should complete")
     }
 
     func testDBServerImportTxtTableWithNullFile() {
         // importTxtTable with nil source should return early gracefully.
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: nil, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable with null File should handle gracefully")
     }
 
     func testDBServerImportTxtTableWithNonExistentFile() {
         let nonExistentURL = tempFile(".txt") // not written → does not exist
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: nonExistentURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         // Should return early; DB should not be left on hold
         XCTAssertFalse(server.isDatabaseOnHold(), "Database should not be on hold when file doesn't exist")
@@ -962,7 +967,7 @@ final class DBServerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: txtURL) }
         try "test\t測試\n".write(to: txtURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: "invalid_table_name_xyz", progress: nil)
         XCTAssertTrue(true, "importTxtTable with invalid table name should handle gracefully")
     }
@@ -973,7 +978,7 @@ final class DBServerTest: XCTestCase {
         FileManager.default.createFile(atPath: txtURL.path, contents: nil)
         XCTAssertTrue(FileManager.default.fileExists(atPath: txtURL.path), "Empty file should be created")
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable with empty file should handle gracefully")
     }
@@ -986,7 +991,7 @@ final class DBServerTest: XCTestCase {
         for i in 0..<10 { content += "test\(i)\t測試\(i)\n" }
         try content.write(to: txtURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: LIME.DB_TABLE_CUSTOM) { _, _ in }
         XCTAssertTrue(true, "importTxtTable with progress listener should complete")
     }
@@ -1011,7 +1016,7 @@ final class DBServerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: txtURL) }
         try "test\t測試\n".write(to: txtURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: txtURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable should delegate to LimeDB")
     }
@@ -1043,7 +1048,7 @@ final class DBServerTest: XCTestCase {
         let expectedZip = FileManager.default.temporaryDirectory.appendingPathComponent(targetFileName)
         defer { try? FileManager.default.removeItem(at: expectedZip) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.zip(source: srcURL, targetFolder: targetDir, targetFile: targetFileName)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: expectedZip.path), "Zip file should be created")
@@ -1063,7 +1068,7 @@ final class DBServerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: zipURL) }
 
         // Zip first
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.zip(source: srcURL, targetFolder: cacheDir.path, targetFile: zipFileName)
         XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path), "Zip should be created before decompress")
 
@@ -1083,7 +1088,7 @@ final class DBServerTest: XCTestCase {
     }
 
     func testDBServerDecompressFileEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         let cacheDir = FileManager.default.temporaryDirectory.path
 
         // null source
@@ -1095,7 +1100,7 @@ final class DBServerTest: XCTestCase {
     }
 
     func testDBServerCompressFileEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         let cacheDir = FileManager.default.temporaryDirectory.path
 
         // non-existent source
@@ -1113,7 +1118,7 @@ final class DBServerTest: XCTestCase {
         let backupURL = tempFile(".plist")
         defer { try? FileManager.default.removeItem(at: backupURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.backupDefaultSharedPreference(file: backupURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path),
                       "Shared preferences backup file should exist")
@@ -1123,7 +1128,7 @@ final class DBServerTest: XCTestCase {
         let backupURL = tempFile(".plist")
         defer { try? FileManager.default.removeItem(at: backupURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.backupDefaultSharedPreference(file: backupURL)
 
         if FileManager.default.fileExists(atPath: backupURL.path) {
@@ -1133,7 +1138,7 @@ final class DBServerTest: XCTestCase {
     }
 
     func testDBServerBackupDefaultSharedPreferenceEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         // Test with null-equivalent (nonexistent dir path — should not crash)
         let badURL = URL(fileURLWithPath: "/nonexistent_dir_\(UUID())/prefs.plist")
         server.backupDefaultSharedPreference(file: badURL)
@@ -1142,14 +1147,14 @@ final class DBServerTest: XCTestCase {
 
     func testDBServerBackupDefaultSharedPreferenceWithNullFile() {
         // In Swift there is no null for URL; we simulate with a path that cannot be written.
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         let badURL = URL(fileURLWithPath: "/dev/null/\(UUID()).plist")
         server.backupDefaultSharedPreference(file: badURL)
         XCTAssertTrue(true, "backupDefaultSharedPreference with null-equivalent should handle gracefully")
     }
 
     func testDBServerRestoreDefaultSharedPreferenceEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
 
         // Non-existent file
         let nonExistent = URL(fileURLWithPath: FileManager.default.temporaryDirectory.path + "/nonexistent_\(UUID())")
@@ -1161,7 +1166,7 @@ final class DBServerTest: XCTestCase {
         let nonExistent = URL(fileURLWithPath: FileManager.default.temporaryDirectory.path + "/nonexistent_\(UUID())")
         XCTAssertFalse(FileManager.default.fileExists(atPath: nonExistent.path))
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.restoreDefaultSharedPreference(file: nonExistent)
         XCTAssertTrue(true, "restoreDefaultSharedPreference with non-existent file should handle gracefully")
     }
@@ -1169,7 +1174,7 @@ final class DBServerTest: XCTestCase {
     // MARK: - Phase 1: Backup/Restore Database
 
     func testDBServerRestoreDatabaseWithStringPath() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
 
         // Non-existent path
         XCTAssertThrowsError(try server.restoreDatabase(srcFilePath: "/nonexistent_\(UUID()).zip"))
@@ -1187,14 +1192,14 @@ final class DBServerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: testURL) }
         FileManager.default.createFile(atPath: testURL.path, contents: nil)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         XCTAssertThrowsError(try server.restoreDatabase(uri: testURL))
     }
 
     func testDBServerRestoreDatabaseWithNullUri() {
         // Simulated: restore with a non-existent URL path
         let bogusURL = URL(fileURLWithPath: "/nonexistent_\(UUID()).zip")
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         XCTAssertThrowsError(try server.restoreDatabase(uri: bogusURL))
     }
 
@@ -1204,7 +1209,7 @@ final class DBServerTest: XCTestCase {
         let outURL = tempFile(".zip")
         defer { try? FileManager.default.removeItem(at: outURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         do {
             try server.backupDatabase(uri: outURL)
             XCTAssertTrue(true, "backupDatabase with URL should complete")
@@ -1253,7 +1258,7 @@ final class DBServerTest: XCTestCase {
     func testDBServerBackupDatabaseWithNullUri() {
         // Use a URL that cannot be written to.
         let bogusURL = URL(fileURLWithPath: "/dev/null/\(UUID()).zip")
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         do {
             try server.backupDatabase(uri: bogusURL)
             XCTAssertTrue(true, "backupDatabase with null-equivalent URL should handle gracefully")
@@ -1305,7 +1310,7 @@ final class DBServerTest: XCTestCase {
     // MARK: - Phase 1: importMapping edge cases
 
     func testDBServerImportMappingEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
 
         // null file
         server.importZippedDb(sourceDbFile: URL(fileURLWithPath: "/nonexistent_\(UUID()).zip"),
@@ -1314,7 +1319,7 @@ final class DBServerTest: XCTestCase {
     }
 
     func testDBServerImportBackupDbEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
 
         // null file
         server.importDb(sourceDbFile: URL(fileURLWithPath: "/nonexistent_\(UUID()).db"),
@@ -1323,7 +1328,7 @@ final class DBServerTest: XCTestCase {
     }
 
     func testDBServerImportBackupRelatedDbEdgeCases() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
 
         XCTAssertThrowsError(try server.importDbRelated(sourcedb: URL(fileURLWithPath: "/nonexistent_\(UUID()).db")))
     }
@@ -1451,20 +1456,20 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), 0)
 
         // Import via DBServer (uses its own datasource; test that no crash occurs)
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importDb(sourceDbFile: backupURL, tableName: LIME.DB_TABLE_CUSTOM)
         XCTAssertTrue(true, "importDb with uncompressed database should complete")
     }
 
     func testDBServerImportDbWithNullSourceDb() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         let bogusURL = URL(fileURLWithPath: "/nonexistent_\(UUID()).db")
         server.importDb(sourceDbFile: bogusURL, tableName: LIME.DB_TABLE_CUSTOM)
         XCTAssertTrue(true, "importDb with non-existent file should handle gracefully")
     }
 
     func testDBServerImportDbWithNonExistentFile() {
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         let nonExistent = URL(fileURLWithPath: FileManager.default.temporaryDirectory.path + "/nonexistent_\(UUID()).db")
         XCTAssertFalse(FileManager.default.fileExists(atPath: nonExistent.path))
         server.importDb(sourceDbFile: nonExistent, tableName: LIME.DB_TABLE_CUSTOM)
@@ -1487,7 +1492,7 @@ final class DBServerTest: XCTestCase {
         db.clearTable(LIME.DB_TABLE_RELATED)
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated with uncompressed database should complete")
     }
@@ -1519,7 +1524,7 @@ final class DBServerTest: XCTestCase {
 
         // importZippedDb on a fresh DBServer backed by the same temp DB
         // (In practice DBServer.shared uses the App Group path; here we validate the zip/unzip round-trip logic)
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importZippedDb(sourceDbFile: zipURL, tableName: tableName)
         XCTAssertTrue(true, "importZippedDb round-trip should complete without crashing")
     }
@@ -1545,7 +1550,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), 0)
 
         // Import back via DBServer (no-crash assertion)
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: exportURL, tablename: LIME.DB_TABLE_CUSTOM, progress: nil)
         XCTAssertTrue(true, "importTxtTable pair should complete")
     }
@@ -1568,7 +1573,7 @@ final class DBServerTest: XCTestCase {
         db.clearTable(LIME.DB_TABLE_RELATED)
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importTxtTable(sourcefile: exportURL, tablename: LIME.DB_TABLE_RELATED, progress: nil)
         XCTAssertTrue(true, "importTxtTable pair for related table should complete")
     }
@@ -1601,7 +1606,7 @@ final class DBServerTest: XCTestCase {
         db.importTxtFileAsync(at: exportURL.path, tableName: LIME.DB_TABLE_CUSTOM, progress: nil) { _ in
             expectation.fulfill()
         }
-        waitForExpectations(timeout: 15)
+        waitForExpectations(timeout: longestWait)
 
         let countAfterImport = db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil)
         XCTAssertEqual(countAfterImport, countAfterAdd, "Record count should match after import")
@@ -1639,7 +1644,7 @@ final class DBServerTest: XCTestCase {
         db.clearTable(LIME.DB_TABLE_RELATED)
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         try server.importZippedDbRelated(compressedSourceDB: zipURL)
         XCTAssertTrue(true, "importZippedDbRelated should complete without crashing")
     }
@@ -1670,7 +1675,7 @@ final class DBServerTest: XCTestCase {
         db.clearTable(tableName)
         XCTAssertEqual(db.countRecords(tableName, nil, nil), 0)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importZippedDb(sourceDbFile: zipURL, tableName: tableName)
         XCTAssertTrue(true, "importZippedDb round-trip should complete without crashing")
     }
@@ -1683,7 +1688,7 @@ final class DBServerTest: XCTestCase {
         let backupURL = tempFile(".zip")
         defer { try? FileManager.default.removeItem(at: backupURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         do {
             try server.backupDatabase(uri: backupURL)
             try server.restoreDatabase(uri: backupURL)
@@ -1697,7 +1702,7 @@ final class DBServerTest: XCTestCase {
         let backupURL = tempFile(".zip")
         defer { try? FileManager.default.removeItem(at: backupURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         do {
             try server.backupDatabase(uri: backupURL)
             if FileManager.default.fileExists(atPath: backupURL.path) {
@@ -1712,7 +1717,7 @@ final class DBServerTest: XCTestCase {
         let backupURL = tempFile(".zip")
         defer { try? FileManager.default.removeItem(at: backupURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         // backup may fail; restore the result (which may be nil)
         do { try server.backupDatabase(uri: backupURL) } catch {}
 
@@ -1868,7 +1873,7 @@ final class DBServerTest: XCTestCase {
         defaults.set(true, forKey: "test_key_bool")
         defaults.synchronize()
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.backupDefaultSharedPreference(file: backupURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
 
@@ -2319,7 +2324,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
         // importDbRelated via a DBServer that shares the same underlying db path
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated delegation should complete without crashing")
     }
@@ -2341,7 +2346,7 @@ final class DBServerTest: XCTestCase {
         db.clearTable(tableName)
         XCTAssertEqual(db.countRecords(tableName, nil, nil), 0)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.importDb(sourceDbFile: backupURL, tableName: tableName)
         XCTAssertTrue(true, "importDb delegation should complete without crashing")
     }
@@ -2362,7 +2367,7 @@ final class DBServerTest: XCTestCase {
         let originalContent = "Test content for zip extraction"
         try originalContent.write(to: contentURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.zip(source: contentURL, targetFolder: cacheDir.path, targetFile: zipURL.lastPathComponent)
         XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path), "Zip file should be created")
 
@@ -2390,7 +2395,7 @@ final class DBServerTest: XCTestCase {
 
         try "Test content for zipping".write(to: contentURL, atomically: true, encoding: .utf8)
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.zip(source: contentURL, targetFolder: cacheDir.path, targetFile: zipURL.lastPathComponent)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path), "Zip file should be created")
@@ -2403,7 +2408,7 @@ final class DBServerTest: XCTestCase {
         let extractDir = cacheDir.appendingPathComponent("extract_invalid_\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: extractDir) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.unzip(source: nonExistent, targetFolder: extractDir.path, targetFile: "test.txt", removeOriginal: false)
 
         let extractedURL = extractDir.appendingPathComponent("test.txt")
@@ -2417,7 +2422,7 @@ final class DBServerTest: XCTestCase {
         let zipURL = cacheDir.appendingPathComponent("test_invalid_zip_\(UUID()).zip")
         defer { try? FileManager.default.removeItem(at: zipURL) }
 
-        let server = DBServer()
+        let server = serverWithItsOwnFolder()
         server.zip(source: nonExistent, targetFolder: cacheDir.path, targetFile: zipURL.lastPathComponent)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: zipURL.path),

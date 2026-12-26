@@ -140,7 +140,7 @@ jobs:
       # Less than the limit of the job, so that the results are uploaded also when the time runs out.
       - name: Run the gate
         timeout-minutes: 165
-        run: python3 scripts/ldqp_gate.py ios --derived "$RUNNER_TEMP/DerivedData"
+        run: python3 scripts/ldqp_gate.py ios --full --derived "$RUNNER_TEMP/DerivedData"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

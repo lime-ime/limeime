@@ -1960,14 +1960,14 @@ final class TableSyncEngineTest: XCTestCase {
             try? writer.close()
             unlocked.fulfill()
         }
-        wait(for: [locked], timeout: 5)
+        wait(for: [locked], timeout: longestWait)
 
         // Opening the metadata and reading it needs no write lock.
         XCTAssertNoThrow(try SyncMetaStore(databaseURL: hot, busyTimeoutMilliseconds: 0).generation())
 
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { release.signal() }
         XCTAssertNoThrow(try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply())
-        wait(for: [unlocked], timeout: 5)
+        wait(for: [unlocked], timeout: longestWait)
 
         XCTAssertEqual(try customWords(in: hot), ["冷"])
         XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
