@@ -3119,16 +3119,14 @@ final class LimeDBTest: XCTestCase {
     /// other tests cannot show what such a list pushes out.
     private func dictionaryServer(_ name: String = "phoneticcomplete.zip", rows: Int = 90_000,
                                   table: String = "phonetic") throws -> (LimeDB, SearchServer) {
-        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database")
         // Start as a new installation does: with the shipped database, which has the phonetic table and the
         // related phrases.
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
         tempURL = copy
         addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
-        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
+        try FileManager.default.copyItem(at: TestDatabases.shipped(), to: tempURL)
         let db = try makeLimeDB()
-        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent(name), tableName: table)
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: try TestDatabases.file(name), tableName: table)
         XCTAssertGreaterThan(db.countRecords(table, nil, nil), rows)
         XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
         let ss = SearchServer(db: db)
@@ -3601,7 +3599,7 @@ final class LimeDBTest: XCTestCase {
             ss.learnRelatedPhraseAndUpdateScore(picked)
             let written = expectation(description: "score of \(word)")
             ss.postFinishInput { written.fulfill() }
-            wait(for: [written], timeout: 10)
+            wait(for: [written], timeout: longestWait)
             for input in ["56j4", "56j4 "] { XCTAssertEqual(words(input).first, first, "\(input) after \(word)") }
         }
     }
@@ -3651,9 +3649,7 @@ final class LimeDBTest: XCTestCase {
 
     /// The shipped tables cj5, ecj and wb have no index. The app and an import create it, opening the database does not.
     func testCodeIndexIsCreatedByImportAndByTheApp() throws {
-        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database")
-        try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
+        try FileManager.default.copyItem(at: TestDatabases.shipped(), to: tempURL)
         let db = try makeLimeDB()
         func indexed() throws -> [String] {
             try withRawDB { raw in
@@ -3664,7 +3660,7 @@ final class LimeDBTest: XCTestCase {
         }
         XCTAssertEqual(try indexed(), [], "opening the database must not write an index")
 
-        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: database.appendingPathComponent("wb.zip"), tableName: "wb")
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: try TestDatabases.file("wb.zip"), tableName: "wb")
         XCTAssertEqual(try indexed(), ["wb"])
         let (plan, inputs) = try withRawDB { raw in
             (try Row.fetchAll(raw, sql: """
@@ -4424,53 +4420,12 @@ final class LimeDBTest: XCTestCase {
     // MARK: - 37. Cloud-IM install ↔ keyboard resolution
     // (regression guards for docs/IM_KEYBOARD_ISSUE.md)
 
-    /// Lazily resolves the cloud `pinyin.zip` fixture. First tries the local
-    /// cache at `.claude/txt/pinyin.zip` (committed during investigation), then
-    /// falls back to downloading from the canonical upstream URL. Returns nil
-    /// when offline and no cache is available — caller should `XCTSkip`.
-    private func resolvePinyinZip() -> URL? {
-        // 1. Local cache used during the original RC investigation.
-        let cacheCandidates = [
-            "/Users/jeremy/Documents/GitHub/limeime/.claude/txt/pinyin.zip"
-        ]
-        for path in cacheCandidates where FileManager.default.fileExists(atPath: path) {
-            return URL(fileURLWithPath: path)
-        }
-        // 2. Network fallback so CI without the cache can still run.
-        guard let url = URL(string: "https://github.com/lime-ime/limeime/raw/master/Database/pinyin.zip") else {
-            return nil
-        }
-        let dest = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pinyin_test_\(UUID().uuidString).zip")
-        let sema = DispatchSemaphore(value: 0)
-        var resultURL: URL?
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: cfg)
-        let task = session.downloadTask(with: url) { tmp, _, _ in
-            defer { sema.signal() }
-            guard let tmp = tmp else { return }
-            do {
-                try FileManager.default.moveItem(at: tmp, to: dest)
-                resultURL = dest
-            } catch {
-                resultURL = nil
-            }
-        }
-        task.resume()
-        _ = sema.wait(timeout: .now() + 65)
-        return resultURL
-    }
-
     /// §5.4.1 (iOS): After importing the cloud `pinyin.zip`, lime.db's `im`
     /// table must contain the cloud DB's `keyboard=limenum` kv row. The
     /// previous `importFromAttachedDB` only copied the data table and dropped
     /// the `im` table entirely.
     func testImportFromZipMergesImTable() throws {
-        guard let zipURL = resolvePinyinZip() else {
-            throw XCTSkip("pinyin.zip fixture unavailable (no cache, no network)")
-        }
+        let zipURL = try TestDatabases.file("pinyin.zip")
         let db = try makeLimeDB()
         try db.importFromZip(at: zipURL, tableName: "pinyin")
 
@@ -4496,9 +4451,7 @@ final class LimeDBTest: XCTestCase {
     /// `source`, …) happens to be the first row. Regression guard for the
     /// "amount" label bug observed in IMDetailView 名稱 field.
     func testGetAllImConfigsLabelPrefersNameRow() throws {
-        guard let zipURL = resolvePinyinZip() else {
-            throw XCTSkip("pinyin.zip fixture unavailable (no cache, no network)")
-        }
+        let zipURL = try TestDatabases.file("pinyin.zip")
         let db = try makeLimeDB()
         try db.importFromZip(at: zipURL, tableName: "pinyin")
 
@@ -4994,11 +4947,9 @@ final class LimeDBTest: XCTestCase {
         let zip = FileManager.default.temporaryDirectory.appendingPathComponent("lime_emoji_6138_\(UUID().uuidString).zip")
         try createRestoreZip(databaseURL: tempURL, zipURL: zip)
         defer { try? FileManager.default.removeItem(at: zip) }
-        let liveDB = dbServerLiveDatabaseURLForTest()
-        let backup = try backupLiveDBForTest(liveDB)
-        defer { restoreLiveDBForTest(liveDB, backup: backup) }
+        let (server, liveDB) = try serverWithItsOwnFolder()
 
-        try DBServer().restoreDatabase(srcFilePath: zip.path)
+        try server.restoreDatabase(srcFilePath: zip.path)
 
         try assertNewEmojiAndOldCounts(in: liveDB)
     }
@@ -5052,11 +5003,9 @@ final class LimeDBTest: XCTestCase {
         let restoreZip = FileManager.default.temporaryDirectory
             .appendingPathComponent("lime_ios_restore_102_no_emoji_\(UUID().uuidString).zip")
         try createRestoreZip(databaseURL: oldDb, zipURL: restoreZip)
-        let liveDB = dbServerLiveDatabaseURLForTest()
-        let backup = try backupLiveDBForTest(liveDB)
-        defer { restoreLiveDBForTest(liveDB, backup: backup) }
+        let (server, liveDB) = try serverWithItsOwnFolder()
 
-        try DBServer().restoreDatabase(srcFilePath: restoreZip.path)
+        try server.restoreDatabase(srcFilePath: restoreZip.path)
 
         let stats = try rawDB103Stats(liveDB)
         XCTAssertEqual(stats.version, 105)
@@ -5067,11 +5016,9 @@ final class LimeDBTest: XCTestCase {
     }
 
     func testDB103DBServerFactoryResetCopiesBundled103SeedAndEmojiData() throws {
-        let liveDB = dbServerLiveDatabaseURLForTest()
-        let backup = try backupLiveDBForTest(liveDB)
-        defer { restoreLiveDBForTest(liveDB, backup: backup) }
+        let (server, liveDB) = try serverWithItsOwnFolder()
 
-        try DBServer().restoreBundledDatabase()
+        try server.restoreBundledDatabase()
 
         let stats = try rawDB103Stats(liveDB)
         XCTAssertEqual(stats.version, 105)
@@ -5082,24 +5029,10 @@ final class LimeDBTest: XCTestCase {
         XCTAssertGreaterThan(stats.emojiImRows, 0)
     }
 
-    /// The three tests here work on the real database of the app. The keyboard tests need it as it was.
-    func testLiveDatabaseComesBackWithItsNewestData() throws {
-        let db = try makeLimeDB()
-        db.addOrUpdateMappingRecord("custom", "zzq", "測試", 7)
-        let backup = try backupLiveDBForTest(tempURL)
-        try db.closeForReplacement()
-        restoreLiveDBForTest(tempURL, backup: backup)
-
-        XCTAssertEqual(try makeLimeDB().countRecords("custom", "word = ?", ["測試"]), 1)
-    }
-
     func testDBServerMissingLiveDatabaseOpensBundledKeyboardCatalog() throws {
-        let liveDB = dbServerLiveDatabaseURLForTest()
-        let backup = try backupLiveDBForTest(liveDB)
-        defer { restoreLiveDBForTest(liveDB, backup: backup) }
-        restoreLiveDBForTest(liveDB, backup: nil)
+        let (server, _) = try serverWithItsOwnFolder()
 
-        let keyboards = try XCTUnwrap(DBServer().getKeyboardConfigList())
+        let keyboards = try XCTUnwrap(server.getKeyboardConfigList())
 
         XCTAssertGreaterThan(keyboards.count, 10)
         XCTAssertTrue(keyboards.contains { $0.code == "phonetic" && $0.desc == "注音輸入法鍵盤" })
@@ -5222,39 +5155,13 @@ final class LimeDBTest: XCTestCase {
         try archive.addEntry(with: "databases/lime.db", fileURL: databaseURL)
     }
 
-    private func dbServerLiveDatabaseURLForTest() -> URL {
-        let dataDir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: LIMEPreferenceManager.suiteName)
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-                .first!
-                .appendingPathComponent("LimeIME", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
-        return dataDir.appendingPathComponent("lime.db")
-    }
-
-    private func backupLiveDBForTest(_ liveDB: URL) throws -> URL? {
-        guard FileManager.default.fileExists(atPath: liveDB.path) else { return nil }
-        let backup = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lime_ios_live_backup_\(UUID().uuidString).db")
-        // LIME keeps new data in lime.db-wal. Without it, the app would get an older database back, and the keyboard
-        // on this simulator would be ahead of it.
-        let connection = try SyncDatabaseConnection(databaseURL: liveDB)
-        let busy = try connection.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
-        try connection.close()
-        XCTAssertEqual(busy, 0, "the database of the app is in use")
-        for suffix in ["", "-wal"] where FileManager.default.fileExists(atPath: liveDB.path + suffix) {
-            try FileManager.default.copyItem(atPath: liveDB.path + suffix, toPath: backup.path + suffix)
-        }
-        return backup
-    }
-
-    private func restoreLiveDBForTest(_ liveDB: URL, backup: URL?) {
-        try? FileManager.default.removeItem(at: liveDB)
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: liveDB.path + "-wal"))
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: liveDB.path + "-shm"))
-        guard let backup = backup else { return }
-        for suffix in ["-wal", ""] where FileManager.default.fileExists(atPath: backup.path + suffix) {
-            XCTAssertNoThrow(try FileManager.default.moveItem(atPath: backup.path + suffix, toPath: liveDB.path + suffix))
-        }
+    /// Not the database of the app: LIME itself runs beside the tests, and at its start it deletes old copies and
+    /// publishes that database.
+    private func serverWithItsOwnFolder() throws -> (DBServer, database: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return (DBServer(_testDatabaseDirectory: folder), folder.appendingPathComponent("lime.db"))
     }
 
     private func rawDB103Stats(_ dbURL: URL) throws -> (version: Int, coreNameRows: Int, emojiDataRows: Int, emojiImRows: Int, cj4KeyboardRows: Int, cjKeyboardRows: Int) {

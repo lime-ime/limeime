@@ -61,6 +61,7 @@
 		3A51E5D2D3AA4C12B67E01A1 /* SettingsTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A51E5D0D3AA4C12B67E01A1 /* SettingsTheme.swift */; };
 		3A51E5D3D3AA4C12B67E01A1 /* SettingsMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A51E5D1D3AA4C12B67E01A1 /* SettingsMetrics.swift */; };
 		3A5E7D0C0000000000000002 /* SetupDetectionTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5E7D0C0000000000000001 /* SetupDetectionTest.swift */; };
+		3A5E7D0D0000000000000002 /* TestDatabases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5E7D0D0000000000000001 /* TestDatabases.swift */; };
 		3E33AD4714204B45807AC470 /* lime_english_ipad.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D40CF2999E24C0E8B7A0FCA /* lime_english_ipad.json */; };
 		3E81089E57F6CB90A2BFF152 /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75E50434E278FAEF4A4654C /* KeyboardView.swift */; };
 		41CFFB478874C876C611CC47 /* ManageRelatedControllerTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0595186AC824BB0CCF9D15EF /* ManageRelatedControllerTest.swift */; };
@@ -378,6 +379,7 @@
 		3A51E5D0D3AA4C12B67E01A1 /* SettingsTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTheme.swift; sourceTree = "<group>"; };
 		3A51E5D1D3AA4C12B67E01A1 /* SettingsMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsMetrics.swift; sourceTree = "<group>"; };
 		3A5E7D0C0000000000000001 /* SetupDetectionTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupDetectionTest.swift; sourceTree = "<group>"; };
+		3A5E7D0D0000000000000001 /* TestDatabases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestDatabases.swift; sourceTree = "<group>"; };
 		3AC78AC5CB39D49E4AB23964 /* lime_et26_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_et26_ipad_narrow.json; sourceTree = "<group>"; };
 		3C613EA70B0BAEE33E2AA0F7 /* lime_dayi_sym_ipad_narrow_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_dayi_sym_ipad_narrow_shift.json; sourceTree = "<group>"; };
 		3F0B16D9D4D0A632C53E2076 /* lime.db */ = {isa = PBXFileReference; lastKnownFileType = file; path = lime.db; sourceTree = "<group>"; };
@@ -662,6 +664,7 @@
 				CC3A5071216F1AB96116BC3F /* DBServerTest.swift */,
 				FA51A7E0C0DEFACE00000002 /* FAStateTest.swift */,
 				3A5E7D0C0000000000000001 /* SetupDetectionTest.swift */,
+				3A5E7D0D0000000000000001 /* TestDatabases.swift */,
 				A1B2C3D4E5F6071828394B70 /* RelayPayloadTest.swift */,
 				A4E1D7C90B1246F0A9020101 /* RecordEditingCapabilityTest.swift */,
 				F00D14A00000000000000001 /* RelayPrefSyncTest.swift */,
@@ -1315,7 +1318,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\n";
+			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\nmkdir -p \"$D/Database\"\ncp -f ../Database/*.zip \"$D/Database/\"\n";
 		};
 		7773AA62913279E155050F6F /* Copy emoji.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1448,6 +1451,7 @@
 				EAD28C8417B2750D41E39C3A /* DBServerTest.swift in Sources */,
 				FA51A7E0C0DEFACE00000001 /* FAStateTest.swift in Sources */,
 				3A5E7D0C0000000000000002 /* SetupDetectionTest.swift in Sources */,
+				3A5E7D0D0000000000000002 /* TestDatabases.swift in Sources */,
 				A1B2C3D4E5F6071828394B71 /* RelayPayloadTest.swift in Sources */,
 				A4E1D7C90B1246F0A9020102 /* RecordEditingCapabilityTest.swift in Sources */,
 				F00D14A00000000000000002 /* RelayPrefSyncTest.swift in Sources */,

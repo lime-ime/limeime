@@ -2,6 +2,7 @@
 """The LD/QP gate must fail closed. Run: python3 scripts/test_ldqp_gate.py"""
 import io
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -273,17 +274,19 @@ class GateTest(unittest.TestCase):
         """The apps start before the keyboard tests. A failed start or warm-up keeps the unit result."""
         for broken, failing in ((None, None), ("org.limeime", None), ("warm-up", None), (None, "ios-host"), (None, "warm-up"),
                                 ("org.limeime", "ios-unit")):
-            steps = []
+            steps, sources = [], self.sources()
 
             def step(name):
                 steps.append(name)
+                # Only the unit tests run without the repository.
+                self.assertEqual(sources.exists(), name != "ios-unit", name)
                 if name == broken:
                     raise gate.GateError("a problem of the machine")
                 return f"{name} is red" if name == failing else None
 
             args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only=None, full=False, xcode=None)
             with self.subTest(broken=broken, failing=failing), mock.patch.multiple(
-                    gate, run=mock.DEFAULT, build_client=mock.DEFAULT, prepare_simulator=mock.DEFAULT,
+                    gate, run=mock.DEFAULT, build_client=mock.DEFAULT, prepare_simulator=mock.DEFAULT, copy_sources=lambda _: sources,
                     start_app=lambda device, app: step(app), warm_up=lambda *_: step("warm-up"),
                     run_host_tests=lambda *_: step("ios-host"), run_and_check=lambda suite, *_, **__: step(suite),
                     system_log=lambda *_: nullcontext()), \
@@ -293,6 +296,43 @@ class GateTest(unittest.TestCase):
                 self.assertEqual(steps, everything[:everything.index(broken) + 1] if broken else everything)
                 self.assertEqual(problems, ([f"{failing} is red"] if failing else [])
                                  + (["ios-host: a problem of the machine"] if broken else []))
+
+    def sources(self):
+        """What a build leaves: the copy of the repository and the file to run its tests."""
+        products = self.folder / "Build/Products"
+        products.mkdir(parents=True, exist_ok=True)
+        (products / "LimeIME_LimeIME_iphonesimulator27.2-arm64.xctestrun").touch()
+        sources = self.folder / "LDQP-Sources"
+        sources.mkdir(exist_ok=True)
+        return sources
+
+    def test_the_unit_tests_run_without_the_repository(self):
+        """A test that opens a file by the path of its source must fail here, not first in Xcode Cloud."""
+        sources, commands = self.sources(), {}
+        args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only="ios-unit", full=False, xcode=None)
+
+        def run_and_check(suite, reports, command, log):
+            commands[suite] = [str(part) for part in command]
+            self.assertFalse(sources.exists())
+            raise KeyboardInterrupt
+
+        with mock.patch.multiple(gate, run=mock.DEFAULT, copy_sources=lambda _: sources, run_and_check=run_and_check,
+                                 system_log=lambda *_: nullcontext()) as mocks, redirect_stdout(io.StringIO()):
+            self.assertRaises(KeyboardInterrupt, gate.ios, args)
+            build = [str(part) for part in mocks["run"].call_args_list[-1].args]
+        self.assertIn(f"{sources}/LimeIME-iOS/LimeIME.xcodeproj", build)
+        self.assertNotIn("-project", commands["ios-unit"])
+        self.assertFalse([part for part in commands["ios-unit"] if str(gate.ROOT) in part or str(sources) in part])
+        self.assertTrue(sources.exists(), "it must come back, also after an error")
+
+    def test_a_missing_or_an_old_test_run_file(self):
+        self.sources()
+        new = self.folder / "Build/Products/LimeIME_LimeIME_iphonesimulator27.3-arm64.xctestrun"
+        new.touch()
+        os.utime(new, (time.time() + 9,) * 2)
+        self.assertEqual(gate.test_run_file(self.folder, "LimeIME"), new)
+        with self.assertRaisesRegex(gate.GateError, "LimeUITests: the build has made no"):
+            gate.test_run_file(self.folder, "LimeUITests")
 
     LAUNCHER = "Window #3 Window{a6b1dad u0 Application Not Responding: com.android.launcher3}:"
 

@@ -422,6 +422,35 @@ def system_log(device, path):
                 process.kill()
 
 
+def copy_sources(folder):
+    """What the iPhone build needs of the repository. The gate builds from this copy, so that it can take it away."""
+    shutil.rmtree(folder, ignore_errors=True)
+    for part in ("LimeIME-iOS", "Database", "LimeStudio/app/src/main"):
+        shutil.copytree(ROOT / part, folder / part, symlinks=True, ignore=shutil.ignore_patterns("build", "DerivedData"))
+    return folder
+
+
+@contextmanager
+def taken_away(folder):
+    """Xcode Cloud builds on one machine and tests on another one that has no repository. In the unit tests of 6.1.39 it was
+    the first that saw 31 tests open a file of the repository, because everywhere else the file was there."""
+    away = folder.with_name(folder.name + "-away")
+    shutil.rmtree(away, ignore_errors=True)
+    folder.rename(away)
+    try:
+        yield
+    finally:
+        away.rename(folder)
+
+
+def test_run_file(derived, scheme):
+    """What build-for-testing has built. With it xcodebuild needs no project."""
+    files = sorted((derived / "Build/Products").glob(f"{scheme}_*.xctestrun"), key=lambda file: file.stat().st_mtime)
+    if not files:
+        raise GateError(f"{scheme}: the build has made no .xctestrun file")
+    return files[-1]
+
+
 def ios(args):
     out = args.out / "ios"
     shutil.rmtree(out, ignore_errors=True)
@@ -434,8 +463,10 @@ def ios(args):
         print(f"simulator {device}", flush=True)
         run("xcrun", "simctl", "bootstatus", device, "-b")
 
+        sources = copy_sources(derived / "LDQP-Sources")
+
         def xcodebuild(action, scheme, *extra):
-            return ["xcodebuild", action, "-project", ROOT / "LimeIME-iOS/LimeIME.xcodeproj", "-scheme", scheme,
+            return ["xcodebuild", action, "-project", sources / "LimeIME-iOS/LimeIME.xcodeproj", "-scheme", scheme,
                     "-destination", f"id={device}", "-derivedDataPath", derived,
                     "-parallel-testing-enabled", "NO", *(args.xcode or []), *extra]
 
@@ -469,10 +500,11 @@ def ios(args):
                     problems.append(run_host_tests(device, out, tests))
                 continue
             result = out / f"{suite}.xcresult"
-            command = tests(result, selection(suite))
-            if args.full:
-                command = xcodebuild("test-without-building", scheme, "-resultBundlePath", result, f"-only-testing:{target}")
-            with system_log(device, out / f"{suite}-system.log"):
+            only = [target] if args.full else [f"{target}/{name}" for name in selection(suite)]
+            command = ["xcodebuild", "test-without-building", "-xctestrun", test_run_file(derived, scheme),
+                       "-destination", f"id={device}", "-parallel-testing-enabled", "NO", "-resultBundlePath", result,
+                       *(f"-only-testing:{name}" for name in only)]
+            with system_log(device, out / f"{suite}-system.log"), taken_away(sources):
                 problems.append(run_and_check(suite, [result], command, log=out / f"{suite}.log"))
     finally:
         # Only the device that this run created, also after a failure or a signal.
