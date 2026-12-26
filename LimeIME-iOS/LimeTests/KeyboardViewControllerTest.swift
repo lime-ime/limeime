@@ -1767,12 +1767,11 @@ final class KeyboardViewControllerTest: XCTestCase {
 
     /// The tables and the related words that LIME ships, and Apple's word list.
     private func shippedTable(_ table: String) throws -> (LimeDB, SearchServer) {
-        let folder = projectFileURL("../Database")
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
         addTeardownBlock { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.path + end) } }
-        try FileManager.default.copyItem(at: folder.appendingPathComponent("lime.db"), to: copy)
+        try FileManager.default.copyItem(at: TestDatabases.shipped(), to: copy)
         let db = try LimeDB(path: copy.path)
-        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: folder.appendingPathComponent(table + ".zip"), tableName: table)
+        DBServer(_testDatasource: db).importZippedDb(sourceDbFile: try TestDatabases.file(table + ".zip"), tableName: table)
         XCTAssertGreaterThan(db.countRecords(table, nil, nil), 10_000)
         XCTAssertGreaterThan(db.countRecords("related", nil, nil), 60_000)
         let searchServer = SearchServer(db: db)
@@ -1798,7 +1797,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         field.attach(to: controller)
         for key in input.utf8 {
             controller._testDriveKey(Int(key))
-            let end = Date() + 5
+            let end = Date() + longestWait
             while Date() < end, controller._testCandidates.first?.word != controller._testComposing
                     || controller._testCandidates.contains(where: \.isHasMoreMarkRecord) {
                 RunLoop.current.run(until: Date() + 0.005)
@@ -1875,7 +1874,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         let shown = controller._testCandidates.map(\.word)
         XCTAssertLessThanOrEqual(shown.firstIndex(of: "臺") ?? .max, 3, "\(shown.prefix(12))")
         for (word, rest) in [("臺", "j0bp6"), ("灣", "bp6"), ("人", "")] {
-            let end = Date() + 5
+            let end = Date() + longestWait
             while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) {
                 RunLoop.current.run(until: Date() + 0.005)
             }
@@ -1969,7 +1968,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
         let (controller, _) = typeKeys("12345", searchServer, smart: true)
         controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
-        let end = Date() + 5
+        let end = Date() + longestWait
         while db.countRecords("array10", "code = ? AND word = ?", ["12345", "㔿十石"]) == 0, Date() < end {
             RunLoop.current.run(until: Date() + 0.02)
         }
@@ -2233,7 +2232,7 @@ final class KeyboardViewControllerTest: XCTestCase {
             predictionOn: true, searchServer: searchServer)
         TextProxy("ab").attach(to: controller)
         func expectSelected(_ word: String, _ message: String) {
-            let end = Date() + 5
+            let end = Date() + longestWait
             while controller._testSelectedCandidateWord != word, Date() < end { RunLoop.current.run(until: Date() + 0.02) }
             XCTAssertEqual(controller._testSelectedCandidateWord, word, message)
         }
