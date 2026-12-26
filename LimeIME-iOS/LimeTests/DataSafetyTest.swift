@@ -75,8 +75,7 @@ final class DataSafetyTest: XCTestCase {
 
     /// The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either.
     func testRestoreOfAnOldBackupCreatesTheMissingCodeIndexes() throws {
-        let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+        let shipped = try TestDatabases.shipped()
         let indexes = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('cj5', 'ecj', 'wb') ORDER BY 1"
         XCTAssertEqual(try strings(indexes, in: shipped), [])
 
@@ -1413,9 +1412,9 @@ final class DataSafetyTest: XCTestCase {
             }
             done.fulfill()
         }
-        wait(for: [locked], timeout: 5)
+        wait(for: [locked], timeout: longestWait)
         let score = datasource.addOrUpdateRelatedPhraseRecord("丙", "丁")
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: longestWait)
 
         XCTAssertGreaterThan(score, 0, "the pick is lost")
     }
@@ -1436,7 +1435,7 @@ final class DataSafetyTest: XCTestCase {
         hotServer = nil
         unlock(0.3)
         wait(for: [done], timeout: 30)
-        let end = Date() + 5
+        let end = Date() + longestWait
         while released != nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertNil(released, "the keyboard is not released, so this test proves nothing")
         // The search is gone before its last thread has closed the database.
@@ -1508,7 +1507,7 @@ final class DataSafetyTest: XCTestCase {
         let learned = expectation(for: NSPredicate { [self] _, _ in
             (try? tableRows(hotURL))?.contains("ab|甲乙|1") == true
         }, evaluatedWith: nil)
-        wait(for: [learned], timeout: 10)
+        wait(for: [learned], timeout: longestWait)
     }
 
     /// A sync replaces the table while the pick waits. The row number of the picked word then belongs to another word.
@@ -1608,7 +1607,7 @@ final class DataSafetyTest: XCTestCase {
                 }
             }
             let name = picks + (learns ? "" : ", no new pairs")
-            let end = Date().addingTimeInterval(2)
+            let end = Date() + longestWait
             while try pairs() != atPick, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
             XCTAssertEqual(try pairs(), atPick, "at the pick: \(name)")
             let done = expectation(description: "the learning job ended")
@@ -1674,7 +1673,7 @@ final class DataSafetyTest: XCTestCase {
                 print("The other connection cannot write: \(error)")
             }
         }
-        wait(for: [locked], timeout: 5)
+        wait(for: [locked], timeout: longestWait)
         return { seconds in DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { goOn.signal() } }
     }
 
@@ -1696,10 +1695,10 @@ final class DataSafetyTest: XCTestCase {
             }
             done.fulfill()
         }
-        wait(for: [locked], timeout: 5)
+        wait(for: [locked], timeout: longestWait)
         defer {
             goOn.signal()
-            wait(for: [done], timeout: 5)
+            wait(for: [done], timeout: longestWait)
         }
 
         let start = Date()

@@ -444,7 +444,7 @@ final class SearchServerTest: XCTestCase {
             finished.fulfill()
         }
 
-        wait(for: [finished], timeout: 10.0)
+        wait(for: [finished], timeout: longestWait)
         eventLock.lock()
         let capturedEvents = events
         eventLock.unlock()
@@ -1766,7 +1766,7 @@ final class SearchServerTest: XCTestCase {
                               recordType: Mapping.RecordType.exactMatchToCode)
         withExtendedLifetime(ss) {
             ss.learnRelatedPhraseAndUpdateScore(mapping)
-            wait(for: [scoreExp, rewarmExp], timeout: 10.0)
+            wait(for: [scoreExp, rewarmExp], timeout: longestWait)
         }
 
         XCTAssertTrue(spy.updateScoreCalled, "score must be updated in DB")
@@ -1840,7 +1840,7 @@ final class SearchServerTest: XCTestCase {
                               recordType: Mapping.RecordType.exactMatchToCode)
         withExtendedLifetime(ss) {
             ss.learnRelatedPhraseAndUpdateScore(mapping)
-            wait(for: [scoreExp, rewarmExp], timeout: 10.0)
+            wait(for: [scoreExp, rewarmExp], timeout: longestWait)
         }
 
         XCTAssertTrue(spy.updateScoreCalled, "score must be updated")
@@ -1866,7 +1866,7 @@ final class SearchServerTest: XCTestCase {
         // Must not crash even though getMappingByCode returns nil.
         withExtendedLifetime(ss) {
             ss.learnRelatedPhraseAndUpdateScore(mapping)
-            wait(for: [scoreExp], timeout: 10.0)
+            wait(for: [scoreExp], timeout: longestWait)
         }
         XCTAssertTrue(spy.updateScoreCalled, "score update must still proceed")
     }
@@ -1884,7 +1884,7 @@ final class SearchServerTest: XCTestCase {
                               recordType: Mapping.RecordType.exactMatchToCode)
         withExtendedLifetime(ss) {
             ss.learnRelatedPhraseAndUpdateScore(mapping)
-            wait(for: [scoreExp], timeout: 10.0)
+            wait(for: [scoreExp], timeout: longestWait)
         }
 
         XCTAssertTrue(spy.updateScoreCalled, "updateScore must be called for id > 0")
@@ -1921,7 +1921,7 @@ final class SearchServerTest: XCTestCase {
                               recordType: Mapping.RecordType.exactMatchToCode)
         withExtendedLifetime(ss) {
             ss.learnRelatedPhraseAndUpdateScore(mapping)
-            wait(for: [scoreExp, rewarmExp], timeout: 10.0)
+            wait(for: [scoreExp, rewarmExp], timeout: longestWait)
         }
 
         XCTAssertTrue(spy.updateScoreCalled)
@@ -3007,7 +3007,7 @@ final class SearchServerTest: XCTestCase {
         _ = ss.getRealCodeLength(mapping: selection, composing: "su3cl3")
         let done = expectation(description: "runtime writes drained")
         ss.postFinishInput { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: longestWait)
         XCTAssertEqual(spy.mappingRecordCallArgs.filter { $0.word == "你好" }.map { $0.code }, ["sucl"])
         XCTAssertNil(ss._testMappingCache["phonetic:su3cl3:50"])
         XCTAssertEqual(ss.runtimeLearningCode("su3", singleCharacter: true), "su3")
@@ -3042,7 +3042,7 @@ final class SearchServerTest: XCTestCase {
         ss.addLDPhrase(hao, ending: true)
         let done = expectation(description: "worker finished")
         ss.postFinishInput { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: longestWait)
         XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word }, ["sucl你好", "sc你好"])
     }
 
@@ -3185,7 +3185,7 @@ final class SearchServerTest: XCTestCase {
         }
         _ = ss.getMappingByCode("sucl")
         XCTAssertEqual(duringSearch, .timedOut, "nil: the search did not ask for the rest")
-        XCTAssertEqual(cleared.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(cleared.wait(timeout: .now() + longestWait), .success)
     }
 
     /// Review 3: a runtime phrase carries the typed ETEN keys. The keys after it stay.
@@ -3218,7 +3218,7 @@ final class SearchServerTest: XCTestCase {
             ss.learnRelatedPhraseAndUpdateScore(picked)
             let written = expectation(description: "score")
             ss.postFinishInput { written.fulfill() }
-            wait(for: [written], timeout: 5)
+            wait(for: [written], timeout: longestWait)
             XCTAssertEqual(db.getMappingByWord(word, table: LIME.DB_TABLE_CUSTOM)?.map(\.score), [expected])
         }
     }
@@ -3232,21 +3232,21 @@ final class SearchServerTest: XCTestCase {
         }
         spy.readings = Dictionary(uniqueKeysWithValues: words.map { ($0.word, [$0]) })
         let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-        spy.onAddOrUpdateRelatedPhraseRecord = { entered.signal(); _ = release.wait(timeout: .now() + 5) }
+        spy.onAddOrUpdateRelatedPhraseRecord = { entered.signal(); _ = release.wait(timeout: .now() + longestWait) }
         ss.learnRelatedPhraseAndUpdateScore(words[0])
         ss.learnRelatedPhraseAndUpdateScore(words[1])
         let first = expectation(description: "first worker")
         ss.postFinishInput { first.fulfill() }
-        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(entered.wait(timeout: .now() + longestWait), .success)
         // The next input starts while the worker is inside its related-pair write.
         ss.addLDPhrase(words[2], ending: false)
         release.signal()
-        wait(for: [first], timeout: 5)
+        wait(for: [first], timeout: longestWait)
         ss.addLDPhrase(words[3], ending: true)
         XCTAssertEqual(ss._testLdPhraseListArray.map { $0.map(\.word) }, [["天", "晚"]])
         let second = expectation(description: "second worker")
         ss.postFinishInput { second.fulfill() }
-        wait(for: [second], timeout: 5)
+        wait(for: [second], timeout: longestWait)
         XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word },
                        ["sucl你好", "sc你好", "wu0j0天晚", "wj天晚"])
     }
@@ -3267,7 +3267,7 @@ final class SearchServerTest: XCTestCase {
             ss.setTableName("cj")
             ss.addLDPhrase(hao, ending: true)
             ss.postFinishInput { done.fulfill() }
-            wait(for: [done], timeout: 5)
+            wait(for: [done], timeout: longestWait)
             XCTAssertEqual(spy.mappingRecordCallArgs.map { "\($0.tableName) \($0.code) \($0.word)" },
                            ["phonetic sucl 你好", "phonetic sc 你好"], "finishFirst=\(finishFirst)")
         }

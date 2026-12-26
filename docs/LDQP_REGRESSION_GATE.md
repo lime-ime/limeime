@@ -5,6 +5,8 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
 
 - Run: `python3 scripts/ldqp_gate.py ios` (creates and deletes its own simulator, or `--device UDID`)
   and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
+- The iPhone unit tests run without the repository, as on Xcode Cloud, which builds on one machine and tests on another. The gate builds from a copy
+  and takes it away during these tests. On GitHub all unit tests run (`--full`). A test gets a database with `TestDatabases`, never by the path of its source.
 - Required tests: `scripts/ldqp_required_tests.txt`. A missing, skipped, failed or empty result fails the gate.
 - The list also has tests of the display and of the text export (#282 to #286).
 - `suite Class/* N` in that list requires every test in the source file of the class, and at least N of them.
