@@ -196,7 +196,13 @@ def check_pages(headers):
         raise Problem(f"liblimecore.so needs pages of 16 KB. It has: {', '.join(sizes) or 'none'}")
 
 
+def require_development_core():
+    if os.environ.get("LIME_DEV_CORE") != "1":
+        raise Problem("This branch uses a development core. Set LIME_DEV_CORE=1 only for disposable-profile validation.")
+
+
 def android(options):
+    require_development_core()
     outer = dict(os.environ)
     env = clean_environment(outer)
     tools = ndk_tools(find_ndk(options.sdk, outer))
@@ -246,6 +252,7 @@ def add_mark(library, folder, mark, system, arch, env):
 
 
 def ios(options):
+    require_development_core()
     env = dict(clean_environment(os.environ), IPHONEOS_DEPLOYMENT_TARGET=IOS)
     wanted = ios_targets(options.platform, options.arch)
     mark = check_headers()

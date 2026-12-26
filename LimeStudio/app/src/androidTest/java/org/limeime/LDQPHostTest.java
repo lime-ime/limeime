@@ -423,6 +423,8 @@ public class LDQPHostTest {
         shell("input keyevent KEYCODE_HOME");
         shell("ime disable " + IME);
         waitFor("old keyboard service", () -> service() == null);
+        // Android takes it from its list before onDestroy, and that still ends the input.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { });
         SearchServer left = new SearchServer(context);
         for (String[] pick : new String[][]{{"su3", "你"}, {"cl3", "好"}}) {
             Mapping mapping = new Mapping();

@@ -1,0 +1,4 @@
+module CLime {
+    header "Desktop.h"
+    export *
+}

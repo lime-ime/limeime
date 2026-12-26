@@ -484,7 +484,12 @@ Java_org_limeime_core_LimeEmoji_open(JNIEnv *env, jclass type, jobject data) {
     LimeEmoji *session = NULL;
     const uint8_t *start = (*env)->GetDirectBufferAddress(env, data);
     jlong size = (*env)->GetDirectBufferCapacity(env, data);
-    if (start && size > 0) lime_emoji_open(start, (size_t) size, &session);
+    // lime-core reads these bytes until the end of the process. A field in Java is not enough: nobody reads it, so R8 removes it, and
+    // the garbage collector then takes the bytes away.
+    jobject kept = start && size > 0 ? (*env)->NewGlobalRef(env, data) : NULL;
+    if (!kept) return 0;
+    lime_emoji_open(start, (size_t) size, &session);
+    if (!session) (*env)->DeleteGlobalRef(env, kept);
     return (jlong) (intptr_t) session;
 }
 

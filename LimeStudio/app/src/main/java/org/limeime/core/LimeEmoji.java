@@ -69,13 +69,9 @@ public final class LimeEmoji {
     @Nullable
     private static LimeEmoji shared;
 
-    /** lime-core reads these bytes until the end of the process. */
-    @SuppressWarnings({"FieldCanBeLocal", "unused"})
-    private final ByteBuffer data;
     private final long session;
 
-    private LimeEmoji(ByteBuffer data, long session) {
-        this.data = data;
+    private LimeEmoji(long session) {
         this.session = session;
     }
 
@@ -92,7 +88,7 @@ public final class LimeEmoji {
             ByteBuffer data = stream.getChannel().map(FileChannel.MapMode.READ_ONLY, file.getStartOffset(), file.getLength());
             long session = open(data);
             if (session != 0) {
-                LimeEmoji emoji = new LimeEmoji(data, session);
+                LimeEmoji emoji = new LimeEmoji(session);
                 emoji.showOnly(LimeEmoji::canShow);
                 shared = emoji;
             } else {
@@ -166,7 +162,10 @@ public final class LimeEmoji {
         return Arrays.asList(new String(found, StandardCharsets.UTF_8).split("\n"));
     }
 
-    /** @return 0 after an error */
+    /**
+     * @param data lime-core reads these bytes until the end of the process, so the native code keeps the buffer
+     * @return 0 after an error
+     */
     private static native long open(ByteBuffer data);
 
     /** @param emoji one in each line */

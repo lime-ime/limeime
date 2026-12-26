@@ -246,7 +246,8 @@ public class LdSearchTest {
         SearchServer server = phonetic();
         assertEquals("the keys are first", "金項鍊", server.getMappingByCode("rupvu;4xu04", true, false).get(1).getWord());
         assertTrue("without the tones", words(server.getMappingByCode("rupvu;xu0", true, false)).contains("金項鍊"));
-        assertTrue(words(server.getRelatedByWord("金", "金", false)).contains("項鍊"));
+        // The short list has the 15 most frequent ones, for example 融 and 額. This one is at place 74.
+        assertTrue(words(server.getRelatedByWord("金", "金", true)).contains("項鍊"));
     }
 
     /** As in the present search (DefaultChoiceTest): Space, Enter and the end key write an English word as typed. */
