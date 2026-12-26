@@ -104,6 +104,15 @@ final class TableSyncEngine {
     /// those are FA-on operations, so a stale request never triggers an FA-off write.
     @discardableResult
     func scanAndApply(hasFullAccess: Bool = true) throws -> Bool {
+        // The check is inside too, so a second takeover of the same snapshot finds nothing to do.
+        try dbServer.alone {
+            let applied = try scanAndApplyAlone(hasFullAccess: hasFullAccess)
+            if applied { dbServer.contentChanged() }
+            return applied
+        }
+    }
+
+    private func scanAndApplyAlone(hasFullAccess: Bool) throws -> Bool {
         let applied: Bool
         do {
             applied = try applyColdChanges(hasFullAccess: hasFullAccess)
@@ -1120,6 +1129,10 @@ final class TableSyncEngine {
     @discardableResult
     func flushPendingLearning(hasFullAccess: Bool = true) throws -> Bool {
         guard hasFullAccess else { return false }
+        return try dbServer.alone { try flushPendingLearningAlone() }
+    }
+
+    private func flushPendingLearningAlone() throws -> Bool {
         let liveColdURL = appGroupBaseURL.appendingPathComponent(SyncDatabaseLocator.databaseName)
         guard FileManager.default.fileExists(atPath: liveColdURL.path) else { return false }
 
