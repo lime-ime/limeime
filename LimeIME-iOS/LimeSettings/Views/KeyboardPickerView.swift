@@ -85,10 +85,6 @@ struct KeyboardPickerView: View {
         selectedCode = kb.code
         Task {
             await manageImController.setKeyboard(forIM: im.tableNick, keyboard: kb)
-            // For phonetic IM, also update the phonetic_keyboard_type preference
-            if im.tableNick == "phonetic" {
-                LIMEPreferenceManager.shared.phoneticKeyboardType = kb.code
-            }
             onSave?()
             presentationMode.wrappedValue.dismiss()
         }

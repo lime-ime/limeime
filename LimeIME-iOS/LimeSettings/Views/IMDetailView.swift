@@ -102,6 +102,7 @@ struct IMDetailView: View {
     @State private var isExporting = false
     @State private var shareURL: URL?
     @State private var showShareSheet = false
+    @State private var showExportFailure = false
     @State private var displayName: String
     @State private var displayVersion: String = "—"
     @State private var displayEndkey: String = "-"
@@ -137,6 +138,7 @@ struct IMDetailView: View {
     }
 
     @State private var totalRecord: String = "—"
+    @StateObject private var tables = IMDownloadManager()
 
     // Per-IM backup preference (dynamic key — can't use @AppStorage)
     private var backupOnDelete: Bool {
@@ -148,7 +150,7 @@ struct IMDetailView: View {
     }
     private var relatedEditingCapability: RecordEditingCapability { relayActiveState.editingCapability }
     private var canClearRelated: Bool { relatedEditingCapability == .live }
-    private var relatedUnlockHint: String { "開啟完整取用以編輯關聯字庫（顯示實際分數）" }
+    private var relatedUnlockHint: String { "開啟完整取用以編輯關聯字庫" }
 
     var body: some View {
         List {
@@ -169,6 +171,13 @@ struct IMDetailView: View {
                         editableMetadataRow(label: "版本", value: displayVersion)
                     }
                     .buttonStyle(.plain)
+
+                    if tables.olderTables.contains(im.tableNick), let variant = IMCatalog.common(im.tableNick) {
+                        HStack {
+                            Spacer()
+                            TableUpdateView(variant: variant, manager: tables)
+                        }
+                    }
 
                     Button {
                         beginMetadataEdit(.endkey)
@@ -194,13 +203,16 @@ struct IMDetailView: View {
             // affects the phonetic IM).
             if im.tableNick == "phonetic" {
                 Section(header: Text("注音鍵盤類型")) {
-                    Picker("鍵盤類型", selection: $phoneticKeyboardType) {
+                    // The stored type can be the name of an Android backup. It stays until the user picks another type.
+                    // Only a pick of the user sets the layout. The page of the layouts also changes the stored type.
+                    Picker("鍵盤類型", selection: Binding(get: { PhoneticKeyboardType.normalized(phoneticKeyboardType) }, set: { newType in
+                        guard newType != PhoneticKeyboardType.normalized(phoneticKeyboardType) else { return }
+                        phoneticKeyboardType = newType
+                        updatePhoneticKeyboard(type: newType)
+                    })) {
                         ForEach(0..<phoneticOptions.count, id: \.self) { i in
                             Text(phoneticLabels[i]).tag(phoneticOptions[i])
                         }
-                    }
-                    .onChange(of: phoneticKeyboardType) { newType in
-                        updatePhoneticKeyboard(type: newType)
                     }
                 }
                 .setupMatchedSectionBlock()
@@ -333,6 +345,11 @@ struct IMDetailView: View {
             Button(".limedb（資料庫）") { exportAndShare(format: .db) }
             Button("取消", role: .cancel) {}
         }
+        .alert("匯出失敗", isPresented: $showExportFailure) {
+            Button("確定", role: .cancel) {}
+        } message: {
+            Text("沒有匯出任何檔案。請確認資料表有內容、儲存空間足夠，而且沒有正在匯入或還原，再試一次。")
+        }
         .sheet(isPresented: $showShareSheet, onDismiss: { shareURL = nil }) {
             if let url = shareURL {
                 ShareSheet(activityItems: [url])
@@ -396,6 +413,12 @@ struct IMDetailView: View {
                 keyboardName = kb.keyboards.first(where: { $0.code == kb.selected })?.desc ?? kb.selected
                 totalRecord = "\(n)"
             }
+        }
+        .onChange(of: tables.olderTables) { [older = tables.olderTables] now in
+            guard older.contains(im.tableNick), !now.contains(im.tableNick) else { return } // The update is done.
+            displayVersion = mappingVersion
+            onRefresh?()
+            Task { totalRecord = "\(await manageImController.countRecords(table: im.tableNick))" }
         }
         .alert("移除輸入法", isPresented: $showRemoveAlert) {
             Button("移除", role: .destructive) {
@@ -508,16 +531,7 @@ struct IMDetailView: View {
         Task {
             await Task.detached(priority: .userInitiated) {
                 let server = DBServer.shared
-                let targetCode: String
-                switch type {
-                case "standard":           targetCode = "phonetic"
-                case "et_41", "eten":      targetCode = "phoneticet41"
-                case "eten26":             targetCode = "limenum"
-                case "eten26_symbol":      targetCode = "et26"
-                case "hsu":                targetCode = "limenum"
-                case "hsu_symbol":         targetCode = "hsu"
-                default:                   targetCode = type
-                }
+                let targetCode = LimeDB.phoneticLayout(ofType: type)
                 guard let kbList = server.getKeyboardConfigList(),
                       let kb = kbList.first(where: { $0.code == targetCode }) else { return }
                 server.setImConfigKeyboard("phonetic", kb)
@@ -578,6 +592,8 @@ struct IMDetailView: View {
             if let url {
                 shareURL = url
                 showShareSheet = true
+            } else {
+                showExportFailure = true
             }
         }
     }

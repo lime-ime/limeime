@@ -18,11 +18,18 @@ import org.limeime.SearchServer;
 import org.limeime.ui.NavigationManager;
 import org.limeime.global.LIME;
 import org.limeime.global.LIMEUtilities;
+import org.limeime.limedb.LimeFileException;
 import org.limeime.R;
 
 import org.limeime.ui.dialog.ImportDialog;
 
+import androidx.core.util.Supplier;
+
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +79,45 @@ public class SetupImController extends BaseController implements ImportDialog.On
     }
 
 
+    /** For the files that the user chose, or another app sent. */
+    private File importFolder() {
+        return new File(context.getCacheDir(), DBServer.IMPORT_FOLDER);
+    }
+
+    private void deleteImportedCopy(File file) {
+        if (dbServer != null) dbServer.deleteImportedCopy(file);
+    }
+
+    /**
+     * Copies a chosen file into the cache, so that it can be imported.
+     *
+     * @param name The name for the copy.
+     * @return the copy, or null if the file cannot be read or copied. The user has then seen an error.
+     */
+    public File copyForImport(Uri uri, String name) {
+        return refuseIfBusy() ? null : copyChosenFile(uri, name);
+    }
+
+    private File copyChosenFile(Uri uri, String name) {
+        String plainName = LIMEUtilities.plainFileName(name);
+        File copy = new File(importFolder(), plainName.isEmpty() ? "tmpfile" : plainName);
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("no content");
+            File folder = importFolder();
+            if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("no folder for imports");
+            try (OutputStream output = new FileOutputStream(copy)) {
+                byte[] buffer = new byte[LIME.BUFFER_SIZE_64KB];
+                int length;
+                while ((length = input.read(buffer)) != -1) output.write(buffer, 0, length);
+            }
+            return copy;
+        } catch (IOException | RuntimeException e) { // Other apps throw all kinds, for example SecurityException.
+            if (copy.exists() && !copy.delete()) Log.w(TAG, "Cannot delete " + copy);
+            handleError(settingsView, context.getString(R.string.error_file_copy), e);
+            return null;
+        }
+    }
+
     /**
      * Callback method called when user selects a IM table for import in ImportDialog.
      * 
@@ -89,11 +135,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
             handleError(settingsView, "No file selected for import", null);
             return;
         }
-        if (isZippedImportFile(fileToImport.getName())) {
-            importZippedDb(fileToImport, tableName, restoreUserRecords);
-        } else {
-            importTxtTable(fileToImport, tableName, restoreUserRecords);
-        }
+        File file = fileToImport;
+        startImport(() -> file, tableName, restoreUserRecords, !isZippedImportFile(file.getName()), () -> { });
     }
 
     public static boolean isZippedImportFile(String fileName) {
@@ -191,13 +234,16 @@ public class SetupImController extends BaseController implements ImportDialog.On
      * @param uri The URI where the backup should be saved
      */
     public void performBackup(Uri uri) throws Exception {
+        DataTask task = beginOrThrow(R.string.setup_progress_backup);
         try {
-            showProgress(settingsView, "Backing up database...");
+            showProgress(settingsView, context.getString(R.string.setup_progress_backup));
             dbServer.backupDatabase(uri);
-            hideProgress(settingsView);
         } catch (Exception e) {
             handleError(settingsView, "Failed to backup database", e);
             throw e;
+        } finally {
+            task.end();
+            hideProgress(settingsView);
         }
     }
 
@@ -208,8 +254,33 @@ public class SetupImController extends BaseController implements ImportDialog.On
      * @param uri The URI of the backup file to restore from
      */
     public void performRestore(Uri uri) throws Exception {
+        DataTask task = beginOrThrow(R.string.setup_progress_restore);
         try {
-            showProgress(settingsView, "Restoring database...");
+            restore(uri);
+        } finally {
+            task.end();
+        }
+    }
+
+    /** Like {@link #performRestore}, in the background. The page of the database shows the result. */
+    public void startRestore(Uri uri) {
+        run(begin(R.string.setup_progress_restore), () -> {
+            try {
+                restore(uri);
+                return context.getString(R.string.db_status_restore_ok);
+            } catch (Exception e) { // The user has seen the reason already.
+                return context.getString(R.string.db_status_restore_fail, reason(e));
+            }
+        });
+    }
+
+    private String reason(Exception e) {
+        return e.getMessage() != null ? e.getMessage() : context.getString(R.string.error_restore_failed);
+    }
+
+    private void restore(Uri uri) throws Exception {
+        try {
+            showProgress(settingsView, context.getString(R.string.setup_progress_restore));
             dbServer.restoreDatabase(uri);
             hideProgress(settingsView);
 
@@ -217,7 +288,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             refreshNavigationMenu();
             refreshSetupImButtonStates();
         } catch (Exception e) {
-            handleError(settingsView, "Failed to restore database", e);
+            handleError(settingsView, reason(e), e);
             hideProgress(settingsView);
             throw e;
         }
@@ -235,26 +306,51 @@ public class SetupImController extends BaseController implements ImportDialog.On
      *   <li>Copies the zipped database file from raw resources to a temporary location</li>
      *   <li>Delegates to DBServer.importDbRelated() </li>
      * </ul>
+     *
+     * @return true if the words were imported. If not, the user has seen an error.
      */
-    public void importDbDefaultRelated() {
+    public boolean importDbDefaultRelated() {
+        DataTask task = begin(R.string.setup_im_import_related_default);
+        if (task == null) return false;
+        try {
+            return importDefaultRelated();
+        } finally {
+            task.end();
+        }
+    }
+
+    /** Like {@link #importDbDefaultRelated}, in the background. */
+    public void startDefaultRelatedImport(Runnable onSuccess) {
+        run(begin(R.string.setup_im_import_related_default), () -> {
+            if (importDefaultRelated()) mainHandler.post(onSuccess);
+            return null;
+        });
+    }
+
+    private boolean importDefaultRelated() {
+        File limeDbPath = new File(context.getCacheDir(), LIME.DATABASE_NAME);
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related_default));
             
-            File limeDbPath = new File(context.getCacheDir(), LIME.DATABASE_NAME);
             // Copy zipped database file from raw resources
             LIMEUtilities.copyRAWFile(context.getResources().openRawResource(R.raw.lime), limeDbPath);
             if(limeDbPath.exists()){
                 dbServer.importDbRelated(limeDbPath);
-                limeDbPath.deleteOnExit();
             }else {
+                hideProgress(settingsView);
                 handleError(settingsView, context.getString(R.string.error_import_db), null);
+                return false;
             }
             refreshNavigationMenu();
             hideProgress(settingsView);
+            return true;
 
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
+            return false;
+        } finally {
+            if (limeDbPath.exists() && !limeDbPath.delete()) Log.w(TAG, "Cannot delete " + limeDbPath);
         }
     }
 
@@ -266,8 +362,19 @@ public class SetupImController extends BaseController implements ImportDialog.On
      * in DBServer to maintain architecture compliance.
      * 
      * @param unit The compressed related database file (.limedb) to import
+     * @return true if the words were imported. If not, the user has seen an error.
      */
-    public void importZippedDbRelated(File unit) {
+    public boolean importZippedDbRelated(File unit) {
+        DataTask task = begin(R.string.setup_im_import_related);
+        if (task == null) return false;
+        try {
+            return importRelatedFile(unit);
+        } finally {
+            task.end();
+        }
+    }
+
+    private boolean importRelatedFile(File unit) {
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related));
             
@@ -277,23 +384,77 @@ public class SetupImController extends BaseController implements ImportDialog.On
             
             hideProgress(settingsView);
             showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_LONG);
+            return true;
 
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
+            return false;
+        } finally {
+            deleteImportedCopy(unit);
         }
     }
 
 
-    public void importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
+    /** @return true if the table was imported. If not, the user has seen an error. */
+    public boolean importZippedDb(File fileToImport, String tableName, boolean restoreUserRecords) {
+        DataTask task = begin(R.string.setup_im_dialog_import_confirm_title);
+        if (task == null) return false;
+        try {
+            return importTableFile(fileToImport, tableName, restoreUserRecords);
+        } finally {
+            task.end();
+        }
+    }
+
+    /** Copies the chosen file and imports it, in the background. */
+    public void startImport(Uri uri, Supplier<String> name, String tableName, boolean restoreUserRecords,
+                            boolean isText, Runnable onSuccess) {
+        startImport(() -> copyChosenFile(uri, name.get()), tableName, restoreUserRecords, isText, onSuccess);
+    }
+
+    protected void startImport(Supplier<File> source, String tableName, boolean restoreUserRecords,
+                               boolean isText, Runnable onSuccess) {
+        DataTask task = begin(isText ? R.string.setup_im_import_standard : R.string.setup_im_dialog_import_confirm_title);
+        if (task == null) return;
+        new Thread(() -> {
+            boolean goesOn = false;
+            try {
+                File file = source.get();
+                if (file == null) return;
+                if (isText) {
+                    importTextFile(task, file, tableName, restoreUserRecords, onSuccess);
+                    goesOn = true;
+                } else {
+                    boolean imported = LIME.DB_TABLE_RELATED.equals(tableName) ? importRelatedFile(file)
+                            : importTableFile(file, tableName, restoreUserRecords);
+                    if (imported) mainHandler.post(onSuccess);
+                }
+            } finally {
+                if (!goesOn) task.end();
+            }
+        }).start();
+    }
+
+    private boolean importTableFile(File fileToImport, String tableName, boolean restoreUserRecords) {
+        try {
+            return importZippedTable(fileToImport, tableName, restoreUserRecords);
+        } finally {
+            deleteImportedCopy(fileToImport);
+        }
+    }
+
+    private boolean importZippedTable(File fileToImport, String tableName, boolean restoreUserRecords) {
         if ("related".equals(tableName)) {
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_import_related));
                 dbServer.importZippedDbRelated(fileToImport);
                 searchServer.resetCache();
                 showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
+                return true;
             } catch (Exception e) {
                 handleError(settingsView, context.getString(R.string.error_import_db), e);
+                return false;
             } finally {
                 hideProgress(settingsView);
             }
@@ -301,35 +462,18 @@ public class SetupImController extends BaseController implements ImportDialog.On
             if (!isValidTableName(tableName)) {
                 hideProgress(settingsView);
                 handleError(settingsView, context.getString(R.string.error_table_name)+": " + tableName, null);
-                return;
+                return false;
             }
             try {
                 showProgress(settingsView, context.getString(R.string.setup_im_dialog_import_confirm_title));
-                if (restoreUserRecords && countRecords(tableName) > 0) {
-                    try {
-                        searchServer.backupUserRecords(tableName);
-                    } catch (Exception e) {
-                        handleError(settingsView,context.getString(R.string.error_backup_user_records),e);
-                    }
-                }
-                dbServer.importZippedDb(fileToImport, tableName);
-                searchServer.resetCache();
-                if (restoreUserRecords) {
-                    try {
-                        if (searchServer.checkBackupTable(tableName)) {
-                            searchServer.restoreUserRecords(tableName);
-                        }
-                    } catch (Exception e) {
-                        handleError(settingsView, context.getString(R.string.error_backup_user_records), e);
-                    }
-                }
-
-
+                dbServer.importZippedDb(fileToImport, tableName, restoreUserRecords);
+                showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
+                return true;
             } catch (Exception e) {
-                handleError(settingsView, context.getString(R.string.error_import_db) + e.getMessage(), e);
+                handleError(settingsView, context.getString(R.string.error_import_db), e);
+                return false;
             } finally {
                 hideProgress(settingsView);
-                showToast(settingsView, context.getString(R.string.setup_im_import_complete), android.widget.Toast.LENGTH_SHORT);
                 searchServer.resetCache();
                 refreshNavigationMenu();
                 refreshSetupImButtonStates();
@@ -360,6 +504,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
             return;
         }
 
+        DataTask task = begin(R.string.setup_load_download, true);
+        if (task == null) return;
         final ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             executor.submit(() -> {
@@ -370,23 +516,32 @@ public class SetupImController extends BaseController implements ImportDialog.On
                             url,
                             null,
                             context.getCacheDir(),
-                            percent -> updateProgress(settingsView, percent, context.getString(R.string.setup_load_download)),
-                            null
+                            percent -> {
+                                if (!task.hasEnded()) updateProgress(settingsView, percent, context.getString(R.string.setup_load_download));
+                            },
+                            task::hasEnded
                     );
 
                     final int minFileSizeBytes = 100000;
-                    if (tempfile == null || tempfile.length() < minFileSizeBytes) {
-                        hideProgress(settingsView);
-                        handleError(settingsView, context.getString(R.string.error_import_db), null);
-                        return;
+                    boolean imported;
+                    try {
+                        if (!task.commit()) return; // The user has cancelled.
+                        if (tempfile == null || tempfile.length() < minFileSizeBytes) {
+                            hideProgress(settingsView);
+                            handleError(settingsView, context.getString(R.string.error_import_db), null);
+                            return;
+                        }
+                        imported = importTableFile(tempfile, tableName, restoreLearning);
+                    } finally {
+                        if (tempfile != null && !tempfile.delete()) Log.w(TAG, "Cannot delete " + tempfile);
                     }
-
-                    importZippedDb(tempfile, tableName, restoreLearning);
-                    if (onSuccess != null) mainHandler.post(onSuccess);
+                    if (imported && onSuccess != null) mainHandler.post(onSuccess);
 
                 } catch (Exception e) {
                     hideProgress(settingsView);
                     handleError(settingsView, context.getString(R.string.error_import_db), e);
+                } finally {
+                    task.end();
                 }
             });
         } finally {
@@ -394,14 +549,91 @@ public class SetupImController extends BaseController implements ImportDialog.On
         }
     }
 
-    public void restoredToDefault() {
+    /**
+     * Updates an installed table of LIME to the one of the download list. The learned words always stay. The switch 還原已學習記錄 is hidden for an
+     * installed table, so it has no effect here.
+     */
+    public void updateTable(String tableName, String url, Runnable onSuccess) {
+        downloadAndImportZippedDb(tableName, url, true, onSuccess);
+    }
+
+    /** @return true if the default database is in place. If not, the user has seen an error. */
+    public boolean restoredToDefault() {
+        DataTask task = begin(R.string.setup_progress_reset);
+        if (task == null) return false;
+        try {
+            return reset() == null;
+        } finally {
+            task.end();
+        }
+    }
+
+    /** Like {@link #restoredToDefault}, in the background. The page of the database shows the result. */
+    public void startReset() {
+        run(begin(R.string.setup_progress_reset), () -> {
+            String reason = reset();
+            return reason == null ? context.getString(R.string.db_status_default_ok)
+                    : context.getString(R.string.db_status_restore_fail, reason);
+        });
+    }
+
+    /** @return null, or why the old database is still in place */
+    private String reset() {
         try {
             searchServer.restoredToDefault();
             showToast(settingsView, "Settings reset to defaults", android.widget.Toast.LENGTH_SHORT);
             refreshNavigationMenu();
+            return null;
         } catch (Exception e) {
-            handleError(settingsView, "Failed to reset settings", e);
+            int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId : R.string.error_restore_failed;
+            handleError(settingsView, context.getString(message), e);
+            return context.getString(message);
         }
+    }
+
+    // ---------------------------------------------------------------- one task at a time
+
+    /** @return true if an import or restore runs. The user has then seen that. */
+    public boolean refuseIfBusy() {
+        if (!DataTask.isRunning()) return false;
+        handleError(settingsView, busyText(), null);
+        return true;
+    }
+
+    /** The first start of LIME 7 shows no progress, so the user must learn here why it is not possible now. */
+    private String busyText() {
+        return context.getString(DataTask.isQuiet() ? R.string.error_first_start_running : R.string.error_data_task_running);
+    }
+
+    /** @return null if another task runs. The user has then seen that. */
+    private DataTask begin(int progress) {
+        return begin(progress, false);
+    }
+
+    private DataTask begin(int progress, boolean cancellable) {
+        DataTask task = DataTask.begin(context.getString(progress), cancellable,
+                () -> FirstStartTask.start(context));
+        if (task == null) handleError(settingsView, busyText(), null);
+        return task;
+    }
+
+    private DataTask beginOrThrow(int progress) throws IOException {
+        DataTask task = begin(progress);
+        if (task == null) throw new IOException(busyText());
+        return task;
+    }
+
+    /** @param work returns the text for the page of the database, or null */
+    private void run(DataTask task, Supplier<String> work) {
+        if (task == null) return;
+        new Thread(() -> {
+            String result = null;
+            try {
+                result = work.get();
+            } finally {
+                task.end(result);
+            }
+        }).start();
     }
 
     private void refreshNavigationMenu() {
@@ -440,10 +672,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
-                    hideProgress(settingsView);
-                    if (settingsView != null && source != null && !source.isEmpty()) {
-                        settingsView.onError(source);
-                    }
+                    Log.e(TAG, "The export failed: " + source); // The user gets one message at the end.
 
                 }
 
@@ -458,7 +687,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 }
             });
             
-            return resultFile[0];
+            hideProgress(settingsView);
+            return orTellTheUser(resultFile[0]);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -478,7 +708,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             File result = dbServer.exportZippedDb(tableName, targetFile, onProgress);
             
             hideProgress(settingsView);
-            return result;
+            return orTellTheUser(result);
         } catch (Exception e) {
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_export_table), e);
@@ -513,10 +743,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
-                    hideProgress(settingsView);
-                    if (settingsView != null && source != null && !source.isEmpty()) {
-                        settingsView.onError(source);
-                    }
+                    Log.e(TAG, "The export failed: " + source); // The user gets one message at the end.
                 }
 
                 @Override
@@ -531,7 +758,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
                 }
             });
             
-            return resultFile[0];
+            hideProgress(settingsView);
+            return orTellTheUser(resultFile[0]);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -553,7 +781,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
             
             hideProgress(settingsView);
 
-            return result;
+            return orTellTheUser(result);
         } catch (Exception e) {
             handleError(settingsView, context.getString(R.string.error_export_table), e);
             hideProgress(settingsView);
@@ -561,8 +789,10 @@ public class SetupImController extends BaseController implements ImportDialog.On
         }
     }
 
-
-
+    private File orTellTheUser(File exported) {
+        if (exported == null) handleError(settingsView, context.getString(R.string.error_export_table), null);
+        return exported;
+    }
 
     /**
      * Imports a text file into an IM table with optional user record restore.
@@ -577,20 +807,26 @@ public class SetupImController extends BaseController implements ImportDialog.On
      */
     public void importTxtTable(File file, String tableName, boolean restoreUserRecords,
                                Runnable onSuccess) {
-        if (!searchServer.isValidTableName(tableName)) {
-            handleError(settingsView, context.getString(R.string.error_table_name) + ": " + tableName, null);
-            return;
-        }
+        DataTask task = begin(R.string.setup_im_import_standard);
+        if (task != null) importTextFile(task, file, tableName, restoreUserRecords, onSuccess);
+    }
 
+    /** The import goes on in its own thread, which ends the task. */
+    private void importTextFile(DataTask task, File file, String tableName, boolean restoreUserRecords,
+                                Runnable onSuccess) {
         try {
+            if (!searchServer.isValidTableName(tableName)) {
+                task.end();
+                handleError(settingsView, context.getString(R.string.error_table_name) + ": " + tableName, null);
+                return;
+            }
             showProgress(settingsView, context.getString(R.string.setup_im_import_standard));
-            try {
+            if (!restoreUserRecords && !LIME.DB_TABLE_RELATED.equals(tableName)) {
+                // They do not come back now, but the user can still get them with a later import.
                 searchServer.backupUserRecords(tableName);
-            } catch (Exception e) {
-                handleError(settingsView, context.getString(R.string.error_backup_user_records), e);
             }
 
-            dbServer.importTxtTable(file.getAbsolutePath(), tableName, new org.limeime.global.LIMEProgressListener() {
+            dbServer.importTxtTable(file, tableName, restoreUserRecords, new org.limeime.global.LIMEProgressListener() {
                 @Override
                 public void onProgress(long percentageDone, long var2, String status) {
                     updateProgress(settingsView, (int) percentageDone, status != null ? status : "");
@@ -605,6 +841,8 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onError(int code, String source) {
+                    deleteImportedCopy(file); // LIME does not read it any more.
+                    task.end();
                     hideProgress(settingsView);
                     if (source != null && !source.isEmpty()) {
                         handleError(settingsView, source, null);
@@ -613,24 +851,20 @@ public class SetupImController extends BaseController implements ImportDialog.On
 
                 @Override
                 public void onPostExecute(boolean success, String status, int code) {
+                    deleteImportedCopy(file);
+                    task.end();
                     if (success) searchServer.resetCache();
 
-                    updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));
+                    if (success) updateProgress(settingsView, 100, context.getString(R.string.setup_im_import_complete));
                     hideProgress(settingsView);
-
-                    if (restoreUserRecords && success) {
-                        if (searchServer.checkBackupTable(tableName)) {
-                            showProgress(settingsView, context.getString(R.string.setup_im_restore_learning_data));
-                            searchServer.restoreUserRecords(tableName);
-                            hideProgress(settingsView);
-                        }
-                    }
                     refreshSetupImButtonStates();
                     refreshNavigationMenu();
                     if (success && onSuccess != null) mainHandler.post(onSuccess);
                 }
             });
         } catch (Exception e) {
+            task.end();
+            hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
         }
     }

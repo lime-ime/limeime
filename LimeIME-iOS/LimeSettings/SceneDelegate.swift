@@ -63,6 +63,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        DBServer.shared.startFirstStart()
         // Keyboard extensions cannot open URLs; they write a destination to the shared
         // App Group UserDefaults instead. Consume it here on every foreground activation.
         let suite = LIMEPreferenceManager.suiteName
@@ -71,7 +72,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         defaults.removeObject(forKey: "pending_navigation")
         defaults.synchronize()
         if destination == "settings",
-           let url = URL(string: "limeime://settings") {
+           let url = URL(string: AppIdentity.urlScheme + "://settings") {
             handleURL(url)
         }
     }
@@ -79,7 +80,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // MARK: - Private
 
     private func handleURL(_ url: URL) {
-        if url.scheme == "limeime" {
+        if url.scheme == AppIdentity.urlScheme {
             // Store for cold-launch (LimeSettingsView not yet on screen).
             pendingLimeDeepLinkURL = url
             // Notify for warm-launch (view already visible).

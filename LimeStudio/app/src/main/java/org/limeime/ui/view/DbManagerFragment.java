@@ -32,6 +32,7 @@ import com.google.android.material.card.MaterialCardView;
 
 import org.limeime.R;
 import org.limeime.ui.LIMESettings;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
 
 import java.io.File;
@@ -105,9 +106,14 @@ public class DbManagerFragment extends Fragment {
         MaterialButton btnRestore = root.findViewById(R.id.btnDbRestore);
         MaterialButton btnRestoreDefault = root.findViewById(R.id.btnDbRestoreDefault);
 
-        btnBackup.setOnClickListener(v -> backupLocalDrive());
-        btnRestore.setOnClickListener(v -> restoreLocalDrive());
-        btnRestoreDefault.setOnClickListener(v -> confirmRestoreDefault());
+        btnBackup.setOnClickListener(v -> { if (!isBusy()) backupLocalDrive(); });
+        btnRestore.setOnClickListener(v -> { if (!isBusy()) restoreLocalDrive(); });
+        btnRestoreDefault.setOnClickListener(v -> { if (!isBusy()) confirmRestoreDefault(); });
+
+        DataTask.state().observe(getViewLifecycleOwner(), state -> {
+            String result = DataTask.takeResult();
+            if (result != null) setStatus(result);
+        });
 
         return root;
     }
@@ -215,7 +221,8 @@ public class DbManagerFragment extends Fragment {
 
     private void performBackup(Uri uri) {
         try {
-            if (setupImController != null) setupImController.performBackup(uri);
+            if (setupImController == null) throw new IllegalStateException("controller unavailable");
+            setupImController.performBackup(uri);
             runOnUi(() -> setStatus(getString(R.string.db_status_backup_ok)));
         } catch (Exception e) {
             Log.e(TAG, "Failed to backup database", e);
@@ -272,15 +279,7 @@ public class DbManagerFragment extends Fragment {
             runOnUi(() -> setStatus(getString(R.string.db_status_restore_fail, "controller unavailable")));
             return;
         }
-        try {
-            setupImController.performRestore(uri);
-            // Only reached when no exception propagated from the controller/DBServer chain.
-            runOnUi(() -> setStatus(getString(R.string.db_status_restore_ok)));
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to restore database", e);
-            showToastMessage(getString(R.string.l3_initial_restore_error), Toast.LENGTH_LONG);
-            runOnUi(() -> setStatus(getString(R.string.db_status_restore_fail, e.getMessage() != null ? e.getMessage() : "unknown")));
-        }
+        setupImController.startRestore(uri);
     }
 
     // -----------------------------------------------------------------------
@@ -292,10 +291,7 @@ public class DbManagerFragment extends Fragment {
                 .setMessage(R.string.l3_restore_default_confirm)
                 .setCancelable(false)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
-                    if (setupImController != null) {
-                        setupImController.restoredToDefault();
-                        setStatus(getString(R.string.db_status_default_ok));
-                    }
+                    if (setupImController != null) setupImController.startReset();
                 })
                 .setNegativeButton(R.string.dialog_cancel, (d, w) -> {})
                 .show();
@@ -341,6 +337,10 @@ public class DbManagerFragment extends Fragment {
         super.onDestroyView();
         activity = null;
         setupImController = null;
+    }
+
+    private boolean isBusy() {
+        return setupImController != null && setupImController.refuseIfBusy();
     }
 
     private void setStatus(String message) {

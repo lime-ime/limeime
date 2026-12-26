@@ -37,7 +37,7 @@
     <TextView
         android:id="@+id/txtCode"
         android:layout_width="0dp"
-        android:layout_weight="2"
+        android:layout_weight="1"
         android:layout_height="wrap_content"
         android:textSize="16sp"
         android:fontFamily="monospace"
@@ -47,21 +47,11 @@
     <TextView
         android:id="@+id/txtWord"
         android:layout_width="0dp"
-        android:layout_weight="3"
+        android:layout_weight="1"
         android:layout_height="wrap_content"
-        android:gravity="center"
+        android:gravity="start"
         android:textSize="18sp"
         android:textAppearance="?attr/textAppearanceBody1"
         tools:text="爾" />
-
-    <TextView
-        android:id="@+id/txtScore"
-        android:layout_width="0dp"
-        android:layout_weight="2"
-        android:layout_height="wrap_content"
-        android:gravity="end"
-        android:textSize="14sp"
-        android:textColor="?android:attr/textColorSecondary"
-        tools:text="0" />
 
 </LinearLayout><!-- From: file:/C:/Data/Development/Android/Studio/LIMEIMEAS/app/src/main/res/layout/record.xml -->

@@ -79,7 +79,6 @@ final class EngineLatencyBenchmark: XCTestCase {
     // Array30: codes are 1-3 ascii characters from the array keyboard layout
     private static let arrayStrokes: [String]   = ["c", "cp", "cpu", "w", "wp", "wpu", "g", "g.", "g.;", "f"]
     // Phonetic: standard bopomofo key codes (ㄅ=1 ㄆ=q ㄇ=a ㄈ=z ...)
-    // These map through preProcessingRemappingCode inside LimeDB.
     private static let phoneticStrokes: [String] = ["su3", "hk3", "cl3", "ej3", "gj4", "ji4", "dk4", "ru4", "su4", "bm"]
     // Dayi: 1-4 character codes using digits, letters, and punctuation
     // (e.g. q=石部首, q2i=硃, q3q=硯, q5.=砡)
@@ -138,219 +137,32 @@ final class EngineLatencyBenchmark: XCTestCase {
         return ss
     }
 
-    // MARK: - Cangjie
+    // MARK: - The search
 
-    func testBenchmarkCangjie() throws {
-        server = try makeServer(imFile: "cj.zip", tableName: "cj")
+    func testBenchmarkCangjie() throws { try benchmark("cj", Self.cangjieStrokes) }
+    func testBenchmarkArray() throws { try benchmark("array", Self.arrayStrokes) }
+    func testBenchmarkPhonetic() throws { try benchmark("phonetic", Self.phoneticStrokes) }
+    func testBenchmarkDayi() throws { try benchmark("dayi", Self.dayiStrokes) }
 
-        // Warm up: fill LimeDB's internal caches and SQLite page cache.
-        // The first call per code populates the in-process mapping cache;
-        // subsequent calls in the measure block hit the cache and test the
-        // fast path only. To benchmark the cold DB path, call clearAllCaches()
-        // inside the block — not done here because we want p50/p95 of the
-        // steady-state (warm-cache) path that real users experience.
-        for code in Self.cangjieStrokes {
-            _ = server.getMappingByCode(code, isSoftKeyboard: true)
-        }
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            for code in Self.cangjieStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "cj:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
+    /// The lists of all codes, on the thread of the keyboard's search. The first pass is not measured: it opens lime-core.
+    private func benchmark(_ table: String, _ codes: [String]) throws {
+        try XCTSkipUnless(SuppliedDatabase.hasModel, "only for a build with the language model")
+        let server = try makeServer(imFile: "\(table).zip", tableName: table)
+        self.server = server
+        func run() {
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInteractive).async { // `sync` would stay on the main thread.
+                for code in codes {
+                    let id = OSSignpostID(log: Self.log)
+                    os_signpost(.begin, log: Self.log, name: "Search", signpostID: id, "%{public}s:%{public}s", table, code)
+                    _ = server.getMappingByCode(code)
+                    os_signpost(.end, log: Self.log, name: "Search", signpostID: id)
+                }
+                done.signal()
             }
+            done.wait()
         }
-    }
-
-    // MARK: - Array30
-
-    func testBenchmarkArray() throws {
-        server = try makeServer(imFile: "array.zip", tableName: "array")
-
-        for code in Self.arrayStrokes {
-            _ = server.getMappingByCode(code, isSoftKeyboard: true)
-        }
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            for code in Self.arrayStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "array:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    // MARK: - Phonetic
-
-    func testBenchmarkPhonetic() throws {
-        server = try makeServer(imFile: "phonetic.zip", tableName: "phonetic")
-
-        for code in Self.phoneticStrokes {
-            _ = server.getMappingByCode(code, isSoftKeyboard: true)
-        }
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            for code in Self.phoneticStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "phonetic:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    // MARK: - Dayi
-
-    func testBenchmarkDayi() throws {
-        server = try makeServer(imFile: "dayi.zip", tableName: "dayi")
-
-        for code in Self.dayiStrokes {
-            _ = server.getMappingByCode(code, isSoftKeyboard: true)
-        }
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            for code in Self.dayiStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "dayi:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    // MARK: - Cold-cache variants
-    //
-    // Stage 1 (getAllRecords:false, LIMIT 15): models the first-keystroke cold path.
-    //   SQLite page cache is cold; measures real disk-hit latency.
-    //   Target: eliminate via triggerPrefetch() so first stroke is always warm.
-    //
-    // Stage 2 (getAllRecords:true, LIMIT 210): models the background full-fetch.
-    //   Stage 1 runs first inside the measure block to warm the SQLite page cache,
-    //   then Swift cache is cleared and Stage 2 is measured — cold Swift cache,
-    //   warm page cache — mirroring how KeyboardViewController dispatches Stage 2
-    //   right after Stage 1 on the background thread.
-
-    func testBenchmarkArray_coldCache_stage1() throws {
-        server = try makeServer(imFile: "array.zip", tableName: "array")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.arrayStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "array-cold:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkArray_coldCache_stage2() throws {
-        server = try makeServer(imFile: "array.zip", tableName: "array")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            // Warm SQLite page cache (mirrors stage 1 running first in production)
-            server.clearAllCaches()
-            for code in Self.arrayStrokes { _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: false) }
-            // Cold Swift cache, warm page cache → Stage 2 latency
-            server.clearAllCaches()
-            for code in Self.arrayStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage2", signpostID: id, "array-s2:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage2", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkCangjie_coldCache_stage1() throws {
-        server = try makeServer(imFile: "cj.zip", tableName: "cj")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.cangjieStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "cj-cold:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkCangjie_coldCache_stage2() throws {
-        server = try makeServer(imFile: "cj.zip", tableName: "cj")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.cangjieStrokes { _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: false) }
-            server.clearAllCaches()
-            for code in Self.cangjieStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage2", signpostID: id, "cj-s2:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage2", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkPhonetic_coldCache_stage1() throws {
-        server = try makeServer(imFile: "phonetic.zip", tableName: "phonetic")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.phoneticStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "phonetic-cold:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkPhonetic_coldCache_stage2() throws {
-        server = try makeServer(imFile: "phonetic.zip", tableName: "phonetic")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.phoneticStrokes { _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: false) }
-            server.clearAllCaches()
-            for code in Self.phoneticStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage2", signpostID: id, "phonetic-s2:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage2", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkDayi_coldCache_stage1() throws {
-        server = try makeServer(imFile: "dayi.zip", tableName: "dayi")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.dayiStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage1", signpostID: id, "dayi-cold:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage1", signpostID: id)
-            }
-        }
-    }
-
-    func testBenchmarkDayi_coldCache_stage2() throws {
-        server = try makeServer(imFile: "dayi.zip", tableName: "dayi")
-
-        measure(metrics: [XCTClockMetric(), XCTCPUMetric()]) {
-            server.clearAllCaches()
-            for code in Self.dayiStrokes { _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: false) }
-            server.clearAllCaches()
-            for code in Self.dayiStrokes {
-                let id = OSSignpostID(log: Self.log)
-                os_signpost(.begin, log: Self.log, name: "DBQueryStage2", signpostID: id, "dayi-s2:%{public}s", code)
-                _ = server.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: true)
-                os_signpost(.end,   log: Self.log, name: "DBQueryStage2", signpostID: id)
-            }
-        }
+        run()
+        measure(metrics: [XCTClockMetric(), XCTCPUMetric()], block: run)
     }
 }

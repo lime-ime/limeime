@@ -45,8 +45,10 @@ import org.limeime.data.ImConfig;
 import org.limeime.global.LIME;
 import org.limeime.R;
 import org.limeime.ui.controller.ManageImController;
+import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.LIMESettings;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -167,6 +169,11 @@ public class ImportDialog extends DialogFragment {
         activity = getActivity();
 		if (activity instanceof LIMESettings) {
 			manageImController = ((LIMESettings) activity).getManageImController();
+			if (listener == null && importMode == IMPORT_MODE_FILE) { // The user turned the phone.
+				SetupImController controller = ((LIMESettings) activity).getSetupImController();
+				controller.setFileToImport(new File(filePath));
+				listener = controller;
+			}
 		}
 		getDialog().getWindow().setTitle(getResources().getString(R.string.import_dialog_title));
 
@@ -205,7 +212,7 @@ public class ImportDialog extends DialogFragment {
 		setupImportDialogButton(view, R.id.btnImportHs, LIME.DB_TABLE_HS, LIME.IM_HS, imConfigFullNameList);
 
 		// Setup related table button
-		if (importMode == IMPORT_MODE_TEXT && importText != null && importText.length() > 1) {
+		if (importMode == IMPORT_MODE_TEXT && importText != null && importText.codePointCount(0, importText.length()) > 1) {
 			setupImportDialogButton(view, R.id.btnImportRelated, LIME.DB_TABLE_RELATED, LIME.DB_TABLE_RELATED, imConfigFullNameList);
 		} else {
 			setupButtonDisabled(btnImportRelated);
@@ -227,8 +234,8 @@ public class ImportDialog extends DialogFragment {
 		Button button = view.findViewById(buttonId);
 		boolean shouldShow;
 		if (importMode == IMPORT_MODE_TEXT) {
-			// Enable if any Im in imList has code matching imCode
-			shouldShow = false;
+			// Enable if any Im in imList has code matching imCode. The related words are no input method, so they are not in it.
+			shouldShow = LIME.DB_TABLE_RELATED.equals(imCode);
 			for (ImConfig imConfig : imConfigList) {
 				if (imConfig.getCode().equals(imCode)) {
 					shouldShow = true;
@@ -294,13 +301,11 @@ public class ImportDialog extends DialogFragment {
 		builder.setPositiveButton(activity.getResources().getString(R.string.dialog_confirm),
 			(dialog, which) -> {
 				if (isRelated) {
-					importToRelatedTable();
-					dismiss();
+					if (importToRelatedTable()) dismiss();
 				} else {
-					String code = input.getText() != null ? input.getText().toString() : "";
+					String code = input.getText() != null ? input.getText().toString().trim() : "";
 					if (!code.isEmpty()) {
-						importToImTable(imName, code);
-						dismiss();
+						if (importToImTable(imName, code)) dismiss();
 					} else {
 						Toast.makeText(activity, getResources().getString(R.string.import_code_empty), Toast.LENGTH_SHORT).show();
 					}
@@ -312,26 +317,32 @@ public class ImportDialog extends DialogFragment {
 	}
 
 
-	private void importToRelatedTable(){
+	/** @return true if the pair is saved. If not, the dialog stays, so that the user can try again. */
+	private boolean importToRelatedTable(){
 
 		String[] relatedWords = splitLeadingCodePoint(importText);
 		String pWord = relatedWords[0];
 		String cWord = relatedWords[1];
 
 		// Use parameterized query to prevent SQL injection
-		manageImController.addRelatedPhrase(pWord, cWord, 1);
-		Toast.makeText(activity, getResources().getString(R.string.import_related_success), Toast.LENGTH_SHORT).show();
+		boolean saved = manageImController.addRelatedPhrase(pWord, cWord, 1);
+		Toast.makeText(activity, saved ? R.string.import_related_success : R.string.error_related_unchanged,
+				saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+		return saved;
 
 	}
 
-	private void importToImTable(String tableName, String addCode){
+	private boolean importToImTable(String tableName, String addCode){
 		
 		// Use parameterized query to prevent SQL injection
 		// Add using ManageImController API
 		//String code3r = tableName.equals(LIME.DB_TABLE_PHONETIC) ? addCode.replaceAll("[ 3467]", "") : "";
-		manageImController.addRecord(tableName, addCode, importText, 1);
+		// -1: a new word gets 1. A word that is there already must not lose the score that LIME has learned.
+		boolean saved = manageImController.addRecord(tableName, addCode, importText, -1);
 
-		Toast.makeText(activity, getResources().getString(R.string.import_word_success), Toast.LENGTH_SHORT).show();
+		Toast.makeText(activity, saved ? R.string.import_word_success : R.string.error_record_unchanged,
+				saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+		return saved;
 
 	}
 

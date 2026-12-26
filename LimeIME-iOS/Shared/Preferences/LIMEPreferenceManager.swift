@@ -31,6 +31,26 @@
 
 import Foundation
 
+// MARK: - PhoneticKeyboardType
+
+/// The names of `phonetic_keyboard_type` in the settings page of 注音.
+enum PhoneticKeyboardType {
+    /// Android has another name for 倚天 41 鍵, and KeyboardPickerView stores the code of the layout. LIME until 6.1.38 also
+    /// stored the names of an Android backup unchanged. `phoneticKeyboardType` in Java is the other direction.
+    static func normalized(_ stored: String) -> String {
+        switch stored {
+        case "eten", "et41", "phoneticet41":
+            return "et_41"
+        case "et26":
+            return "eten26_symbol"
+        case "et_41", "eten26", "eten26_symbol", "hsu", "hsu_symbol":
+            return stored
+        default: // "phonetic", and any other layout that the user picked for 注音: it types as 標準.
+            return "standard"
+        }
+    }
+}
+
 // MARK: - LIMEPreferenceManager
 
 final class LIMEPreferenceManager {
@@ -46,7 +66,7 @@ final class LIMEPreferenceManager {
 
     // MARK: - Constants
 
-    static let suiteName = "group.org.limeime"
+    static let suiteName = AppIdentity.group
 
     // MARK: - Storage
 

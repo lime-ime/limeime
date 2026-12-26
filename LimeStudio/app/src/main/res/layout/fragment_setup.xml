@@ -442,6 +442,53 @@
 
         </LinearLayout>
 
+        <!-- Its text is in the app, because it must be readable without internet. -->
+        <TextView
+            android:id="@+id/txtRelatedLicense"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:text="@string/about_related_license"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/txtCoreLicense"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:text="@string/about_core_license"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="14sp" />
+
+        <!-- Only a build with the language model shows it. -->
+        <TextView
+            android:id="@+id/txtModelLicense"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:text="@string/about_model_license"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <!-- One-line copyright banner (txtVersion: set by SetupFragment) -->
         <TextView
             android:id="@+id/txtVersion"

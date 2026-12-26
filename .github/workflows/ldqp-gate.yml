@@ -31,13 +31,27 @@ jobs:
           fetch-depth: 2
           filter: blob:none
           sparse-checkout: |
+            Database
             scripts
+            LimeIME-iOS/LimeIME.xcodeproj
             LimeIME-iOS/LimeTests
+            LimeIME-iOS/LimeUITests
             LimeIME-iOS/Shared/Database
             LimeStudio/app/src/main/java/org/limeime/limedb
+            LimeStudio/app/src/test
+            LimeStudio/app/src/androidTest
           persist-credentials: false
       - name: Test the gate itself
         run: python3 scripts/test_ldqp_gate.py
+      - name: Check the examples and the build script of lime-core
+        run: |
+          python3 scripts/test_ldqp_examples.py
+          python3 scripts/test_build_lime_core.py
+      # HEAD^1 is the base branch of a pull request, so nobody can add a line to the list of known weak tests.
+      - name: Refuse the usual forms of tests that cannot fail
+        run: |
+          python3 scripts/test_check_tests.py
+          python3 scripts/check_tests.py --base HEAD^1
       - name: Check the iOS Hsu remapping of issue 257
         run: python3 scripts/test_issue_257_ios_hsu_remap.py
       - name: Find the affected platforms
@@ -52,8 +66,8 @@ jobs:
             # HEAD is the merge commit. Its first parent is the base branch.
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             printf '%s\n' "$files"
-            shared='^(scripts/.*ldqp|\.github/workflows/ldqp-gate\.yml$)'
-            shared="$shared|^Database/phonetic(complete)?\.zip$"
+            shared='^(scripts/(.*(ldqp|lime_core)|check_tests\.py)|\.github/workflows/ldqp-gate\.yml$|\.gitmodules$|native/)'
+            shared="$shared|^Database/(phonetic|phoneticcomplete|cj)\.zip$|^Database/lime\.db$"
             grep -Eq "$shared|^LimeStudio/" <<<"$files" || android=false
             grep -Eq "$shared|^LimeIME-iOS/" <<<"$files" || ios=false
           fi
@@ -70,11 +84,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          submodules: true
+      - id: java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
           cache: gradle
+      # The key of that cache is a hash of all Gradle files, and it has no fallback. After a change of one of them the
+      # job had to download everything again, and Maven Central answered 429. An older cache has nearly all files.
+      # A run that passes saves its cache with the new key. Gradle downloads what is missing and checks it as before.
+      - name: Take an older Gradle cache if there is none for these files
+        if: steps.java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.gradle/caches  # exactly the path of setup-java, or its caches are not found
+          key: none
+          restore-keys: setup-java-Linux-x64-gradle-
+      # Cargo builds only what changed since the saved folder.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/lime-core/cargo
+            ~/.cargo/registry
+          key: lime-core-android-${{ hashFiles('native/lime-core/Cargo.lock', 'native/lime-core/src/**', 'scripts/build_lime_core.py') }}
+          restore-keys: lime-core-android-
+      - name: Install the missing tools for lime-core
+        run: |
+          python3 scripts/build_lime_core.py tools android > "$RUNNER_TEMP/tools.sh"
+          sh -ex "$RUNNER_TEMP/tools.sh"
       # Only this download may be repeated: Maven Central sometimes answers 429. The gate runs once, offline.
       - name: Download the dependencies
         run: |
@@ -111,16 +149,31 @@ jobs:
     needs: scope
     if: needs.scope.outputs.ios == 'true'
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 180
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
+      # Cargo builds only what changed since the saved folder.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/lime-core/cargo
+            ~/.cargo/registry
+          key: lime-core-ios-${{ hashFiles('native/lime-core/Cargo.lock', 'native/lime-core/src/**', 'scripts/build_lime_core.py') }}
+          restore-keys: lime-core-ios-
+      - name: Install the missing tools for lime-core
+        run: |
+          python3 scripts/build_lime_core.py tools ios > "$RUNNER_TEMP/tools.sh"
+          sh -ex "$RUNNER_TEMP/tools.sh"
+      - name: Check the script for the lime.db with the language model
+        run: python3 scripts/test_phone_database.py
       # Less than the limit of the job, so that the results are uploaded also when the time runs out.
       - name: Run the gate
-        timeout-minutes: 135
+        timeout-minutes: 165
         run: python3 scripts/ldqp_gate.py ios --derived "$RUNNER_TEMP/DerivedData"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

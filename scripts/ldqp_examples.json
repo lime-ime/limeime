@@ -1,0 +1,940 @@
+{
+  "format": 1,
+  "about": "Examples of the LD and QP rules of LIME pull request 276. docs/LDQP_EXAMPLES.md explains each field.",
+  "commit": "2ba90a4573ada43ebac5291306d090541a25a49e",
+  "sha256": {
+    "Database/cj.zip": "64b4bd63f41d35043f738136eb548ea3c1b2aec0f944dff29d4cb167a7b1113d",
+    "Database/lime.db": "8f5e8fc1f825c3ef4d75bfca54e53fd2ec736b6214a96e9a3873ee170c7d6008",
+    "Database/phonetic.zip": "400bffda4ea520b517dc898cb706de336a8ba541db3757d3a55026ac4e00e8a3",
+    "Database/phoneticcomplete.zip": "de5248ff9400cc9c0a2f7433667a1534d04a73a688b548db2f051dab9bc34929"
+  },
+  "data": {
+    "complete": {"file": "Database/phoneticcomplete.zip", "table": "phonetic", "related": "Database/lime.db"},
+    "complete-alone": {"file": "Database/phoneticcomplete.zip", "table": "phonetic"},
+    "standard": {"file": "Database/phonetic.zip", "table": "phonetic", "related": "Database/lime.db"},
+    "standard-alone": {"file": "Database/phonetic.zip", "table": "phonetic"},
+    "cj": {"file": "Database/cj.zip", "table": "cj", "related": "Database/lime.db"},
+    "small": {"table": "phonetic", "rows": [
+      ["bj3", "女", 0, 11623], ["c96", "孩", 0, 3755], ["cl3", "好", 0, 41078], ["j03", "晚", 0, 2969],
+      ["j3", "五", 0, 5727], ["s", "ㄋ", 0, 0], ["sm3", "女", 0, 11623], ["su3", "你", 0, 43541],
+      ["su6", "尼", 0, 863], ["u", "一", 0, 120245], ["wu0", "天", 0, 27164]
+    ]},
+    "three": {"table": "phonetic", "rows": [
+      ["cl3", "好", 0, 41078], ["su3", "你", 0, 43541], ["wu0", "天", 0, 27164]
+    ]},
+    "ez": {"table": "ez", "rows": [
+      ["oy", "天", 0, 1000], ["vb", "好", 0, 1000]
+    ]}
+  },
+  "cases": [
+    {
+      "id": "tones-decide-the-order",
+      "rule": "Typed tones put matching phrases first, then the characters of the first syllable.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "56j4", "first": ["植物", "職務", "植", "職", "直"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}, "contains": ["豬"], "taken": {"豬": 4, "植物": 4}}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. 059a8ea: the tone 6 ends the first syllable, so 豬 (5j) does not fit.", "steps": [{"keys": "56j4", "first": ["植物", "職務", "直", "植", "職"], "absent": ["豬"], "taken": {"植物": 4}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-first-only",
+      "rule": "Typed tones put matching phrases first, then the characters of the first syllable.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "56j", "first": ["植物", "職務", "職位", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first.", "steps": [{"keys": "56j", "first": ["植物", "職務", "職位", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-next-syllable-starts",
+      "rule": "The first key of the next syllable keeps the order.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "56j4w", "first": ["植物", "職務", "植", "職", "直"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. Rule B: with a typed tone, the unfinished 植物體 of the model can be in the first group.", "steps": [{"keys": "56j4w", "first": ["植物", "職務", "植物體", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-longer-phrase-first",
+      "rule": "A phrase that matches every key comes first, then the shorter one.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "56j4m06", "first": ["植物園", "植物", "職務", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first.", "steps": [{"keys": "56j4m06", "first": ["植物園", "植物", "職務", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-ni-hao",
+      "rule": "Typed tones put matching phrases first, then the characters of the first syllable.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "su3cl3", "first": ["你好", "妳好", "你", "妳", "擬"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "su3cl3", "first": ["你好", "妳好", "擬好", "你", "妳"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-second-only",
+      "rule": "A tone on the second syllable only is enough to use it.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "sucl3", "first": ["你好", "妳好", "你", "妳"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "sucl3", "first": ["你好", "妳好", "擬好", "你"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-neutral",
+      "rule": "A neutral tone in the keys also finds the phrase.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "a8a87", "first": ["媽媽", "媽"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "a8a87", "first": ["媽媽", "麻麻"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-first-tone-key",
+      "rule": "The first tone can have a key, the space.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "rup wu0", "first": ["今天", "今"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "rup wu0", "first": ["今天", "金田"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "tones-second-reading",
+      "rule": "A phrase is found by each reading of its character. 女 has two.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "sm3c96", "first": ["女孩"]}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "front-character-stays",
+      "rule": "A complete first syllable keeps its character in the first 35 results. A pick takes only its keys.",
+      "data": "complete", "smart": false,
+      "steps": [{"each": ["suc", "sucl", "sucl3", "suc3", "sucl3a83", "suclwu0", "sua86"], "within": {"你": 35}, "taken": {"你": 2}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "front-character-stays-every-shape",
+      "rule": "A complete first syllable keeps its character in the first 35 results. A pick takes only its keys, and a Space that is its first tone. This is so for one, two and three keys, each tone, and each start of the next syllable.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["565", "5656", "5653", "5654", "56y", "56y7", "56s", "56su", "56su3", "56j", "56j4", "56c", "56cl", "56cl3", "56a", "56a8", "56a86", "562", "562k", "562k7", "56w", "56wu", "56wu0", "565j", "56su;", "56su;6", "56v", "56vu", "56vu;", "56vu;3", "565j;", "565j;4", "565j/", "56x", "56xu", "56xu.", "56xu.6"], "within": {"植": 35}, "taken": {"植": 2}},
+        {"each": ["535", "5356", "5353", "5354", "53y", "53y7", "53s", "53su", "53su3", "53j", "53j4", "53c", "53cl", "53cl3", "53a", "53a8", "53a86", "532", "532k", "532k7", "53w", "53wu", "53wu0", "535j", "53su;", "53su;6", "53v", "53vu", "53vu;", "53vu;3", "535j;", "535j;4", "535j/", "53x", "53xu", "53xu.", "53xu.6"], "within": {"只": 35}, "taken": {"只": 2}},
+        {"each": ["545", "5456", "5453", "5454", "54y", "54y7", "54s", "54su", "54su3", "54j", "54j4", "54c", "54cl", "54cl3", "54a", "54a8", "54a86", "542", "542k", "542k7", "54w", "54wu", "54wu0", "545j", "54su;", "54su;6", "54v", "54vu", "54vu;", "54vu;3", "545j;", "545j;4", "545j/", "54x", "54xu", "54xu.", "54xu.6"], "within": {"至": 35}, "taken": {"至": 2}},
+        {"each": ["y75", "y756", "y753", "y754", "y7y", "y7y7", "y7s", "y7su", "y7su3", "y7j", "y7j4", "y7c", "y7cl", "y7cl3", "y7a", "y7a8", "y7a86", "y72", "y72k", "y72k7", "y7w", "y7wu", "y7wu0", "y75j", "y7su;", "y7su;6", "y7v", "y7vu", "y7vu;", "y7vu;3", "y75j;", "y75j;4", "y75j/", "y7x", "y7xu", "y7xu.", "y7xu.6"], "within": {"子": 35}, "taken": {"子": 2}},
+        {"each": ["5 5", "5 56", "5 53", "5 54", "5 y", "5 y7", "5 s", "5 su", "5 su3", "5 j", "5 j4", "5 c", "5 cl", "5 cl3", "5 a", "5 a8", "5 a86", "5 2", "5 2k", "5 2k7", "5 w", "5 wu", "5 wu0", "5 5j", "5 su;", "5 su;6", "5 v", "5 vu", "5 vu;", "5 vu;3", "5 5j;", "5 5j;4", "5 5j/", "5 x", "5 xu", "5 xu.", "5 xu.6"], "within": {"之": 35}, "taken": {"之": 2}},
+        {"each": ["su35", "su356", "su353", "su354", "su3y", "su3y7", "su3s", "su3su", "su3su3", "su3j", "su3j4", "su3c", "su3cl", "su3cl3", "su3a", "su3a8", "su3a86", "su32", "su32k", "su32k7", "su3w", "su3wu", "su3wu0", "su35j", "su3su;", "su3su;6", "su3v", "su3vu", "su3vu;", "su3vu;3", "su35j;", "su35j;4", "su35j/", "su3x", "su3xu", "su3xu.", "su3xu.6"], "within": {"你": 35}, "taken": {"你": 3}},
+        {"each": ["j45", "j456", "j453", "j454", "j4y", "j4y7", "j4s", "j4su", "j4su3", "j4j", "j4j4", "j4c", "j4cl", "j4cl3", "j4a", "j4a8", "j4a86", "j42", "j42k", "j42k7", "j4w", "j4wu", "j4wu0", "j45j", "j4su;", "j4su;6", "j4v", "j4vu", "j4vu;", "j4vu;3", "j45j;", "j45j;4", "j45j/", "j4x", "j4xu", "j4xu.", "j4xu.6"], "within": {"物": 35}, "taken": {"物": 2}},
+        {"each": ["cl35", "cl356", "cl353", "cl354", "cl3y", "cl3y7", "cl3s", "cl3su", "cl3su3", "cl3j", "cl3j4", "cl3c", "cl3cl", "cl3cl3", "cl3a", "cl3a8", "cl3a86", "cl32", "cl32k", "cl32k7", "cl3w", "cl3wu", "cl3wu0", "cl35j", "cl3su;", "cl3su;6", "cl3v", "cl3vu", "cl3vu;", "cl3vu;3", "cl35j;", "cl35j;4", "cl35j/", "cl3x", "cl3xu", "cl3xu.", "cl3xu.6"], "within": {"好": 35}, "taken": {"好": 3}},
+        {"each": ["a865", "a8656", "a8653", "a8654", "a86y", "a86y7", "a86s", "a86su", "a86su3", "a86j", "a86j4", "a86c", "a86cl", "a86cl3", "a86a", "a86a8", "a86a86", "a862", "a862k", "a862k7", "a86w", "a86wu", "a86wu0", "a865j", "a86su;", "a86su;6", "a86v", "a86vu", "a86vu;", "a86vu;3", "a865j;", "a865j;4", "a865j/", "a86x", "a86xu", "a86xu.", "a86xu.6"], "within": {"麻": 35}, "taken": {"麻": 3}},
+        {"each": ["2k75", "2k756", "2k753", "2k754", "2k7y", "2k7y7", "2k7s", "2k7su", "2k7su3", "2k7j", "2k7j4", "2k7c", "2k7cl", "2k7cl3", "2k7a", "2k7a8", "2k7a86", "2k72", "2k72k", "2k72k7", "2k7w", "2k7wu", "2k7wu0", "2k75j", "2k7su;", "2k7su;6", "2k7v", "2k7vu", "2k7vu;", "2k7vu;3", "2k75j;", "2k75j;4", "2k75j/", "2k7x", "2k7xu", "2k7xu.", "2k7xu.6"], "within": {"的": 35}, "taken": {"的": 3}},
+        {"each": ["wu0 5", "wu0 56", "wu0 53", "wu0 54", "wu0 y", "wu0 y7", "wu0 s", "wu0 su", "wu0 su3", "wu0 j", "wu0 j4", "wu0 c", "wu0 cl", "wu0 cl3", "wu0 a", "wu0 a8", "wu0 a86", "wu0 2", "wu0 2k", "wu0 2k7", "wu0 w", "wu0 wu", "wu0 wu0", "wu0 5j", "wu0 su;", "wu0 su;6", "wu0 v", "wu0 vu", "wu0 vu;", "wu0 vu;3", "wu0 5j;", "wu0 5j;4", "wu0 5j/", "wu0 x", "wu0 xu", "wu0 xu.", "wu0 xu.6"], "within": {"天": 35}, "taken": {"天": 4}},
+        {"each": ["5j 5", "5j 56", "5j 53", "5j 54", "5j y", "5j y7", "5j s", "5j su", "5j su3", "5j j", "5j j4", "5j c", "5j cl", "5j cl3", "5j a", "5j a8", "5j a86", "5j 2", "5j 2k", "5j 2k7", "5j w", "5j wu", "5j wu0", "5j 5j", "5j su;", "5j su;6", "5j v", "5j vu", "5j vu;", "5j vu;3", "5j 5j;", "5j 5j;4", "5j 5j/", "5j x", "5j xu", "5j xu.", "5j xu.6"], "within": {"豬": 35}, "taken": {"豬": 3}},
+        {"each": ["su;65", "su;656", "su;653", "su;654", "su;6y", "su;6y7", "su;6s", "su;6su", "su;6su3", "su;6j", "su;6j4", "su;6c", "su;6cl", "su;6cl3", "su;6a", "su;6a8", "su;6a86", "su;62", "su;62k", "su;62k7", "su;6w", "su;6wu", "su;6wu0", "su;65j", "su;6su;", "su;6su;6", "su;6v", "su;6vu", "su;6vu;", "su;6vu;3", "su;65j;", "su;65j;4", "su;65j/", "su;6x", "su;6xu", "su;6xu.", "su;6xu.6"], "within": {"娘": 35}, "taken": {"娘": 4}},
+        {"each": ["vu;35", "vu;356", "vu;353", "vu;354", "vu;3y", "vu;3y7", "vu;3s", "vu;3su", "vu;3su3", "vu;3j", "vu;3j4", "vu;3c", "vu;3cl", "vu;3cl3", "vu;3a", "vu;3a8", "vu;3a86", "vu;32", "vu;32k", "vu;32k7", "vu;3w", "vu;3wu", "vu;3wu0", "vu;35j", "vu;3su;", "vu;3su;6", "vu;3v", "vu;3vu", "vu;3vu;", "vu;3vu;3", "vu;35j;", "vu;35j;4", "vu;35j/", "vu;3x", "vu;3xu", "vu;3xu.", "vu;3xu.6"], "within": {"想": 35}, "taken": {"想": 4}},
+        {"each": ["5j;45", "5j;456", "5j;453", "5j;454", "5j;4y", "5j;4y7", "5j;4s", "5j;4su", "5j;4su3", "5j;4j", "5j;4j4", "5j;4c", "5j;4cl", "5j;4cl3", "5j;4a", "5j;4a8", "5j;4a86", "5j;42", "5j;42k", "5j;42k7", "5j;4w", "5j;4wu", "5j;4wu0", "5j;45j", "5j;4su;", "5j;4su;6", "5j;4v", "5j;4vu", "5j;4vu;", "5j;4vu;3", "5j;45j;", "5j;45j;4", "5j;45j/", "5j;4x", "5j;4xu", "5j;4xu.", "5j;4xu.6"], "within": {"狀": 35}, "taken": {"狀": 4}},
+        {"each": ["5j/ 5", "5j/ 56", "5j/ 53", "5j/ 54", "5j/ y", "5j/ y7", "5j/ s", "5j/ su", "5j/ su3", "5j/ j", "5j/ j4", "5j/ c", "5j/ cl", "5j/ cl3", "5j/ a", "5j/ a8", "5j/ a86", "5j/ 2", "5j/ 2k", "5j/ 2k7", "5j/ w", "5j/ wu", "5j/ wu0", "5j/ 5j", "5j/ su;", "5j/ su;6", "5j/ v", "5j/ vu", "5j/ vu;", "5j/ vu;3", "5j/ 5j;", "5j/ 5j;4", "5j/ 5j/", "5j/ x", "5j/ xu", "5j/ xu.", "5j/ xu.6"], "within": {"中": 35}, "taken": {"中": 4}},
+        {"each": ["xu.65", "xu.656", "xu.653", "xu.654", "xu.6y", "xu.6y7", "xu.6s", "xu.6su", "xu.6su3", "xu.6j", "xu.6j4", "xu.6c", "xu.6cl", "xu.6cl3", "xu.6a", "xu.6a8", "xu.6a86", "xu.62", "xu.62k", "xu.62k7", "xu.6w", "xu.6wu", "xu.6wu0", "xu.65j", "xu.6su;", "xu.6su;6", "xu.6v", "xu.6vu", "xu.6vu;", "xu.6vu;3", "xu.65j;", "xu.65j;4", "xu.65j/", "xu.6x", "xu.6xu", "xu.6xu.", "xu.6xu.6"], "within": {"流": 35}, "taken": {"流": 4}}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-after-the-input",
+      "rule": "A space at the end keeps the list, if it is no first tone or the first tone changes nothing.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["su3 "], "same": "su3"},
+        {"each": ["56 "], "same": "56"},
+        {"each": ["a8a87 "], "same": "a8a87"},
+        {"each": ["vu;3 "], "same": "vu;3"},
+        {"each": ["56j4 "], "same": "56j4"},
+        {"each": ["56j4w "], "same": "56j4w"},
+        {"each": ["56j4m06 "], "same": "56j4m06"},
+        {"each": ["su3cl3 "], "same": "su3cl3"},
+        {"each": ["sucl3 "], "same": "sucl3"},
+        {"each": ["sm3c96 "], "same": "sm3c96"},
+        {"each": ["suclwu0 "], "same": "suclwu0"}
+      ],
+      "core": {"reason": "v0.3.1: a space after a typed tone never changes the list, also if no character has this tone.", "steps": [
+        {"each": ["su3 "], "same": "su3"},
+        {"each": ["56 "], "same": "56"},
+        {"each": ["a8a87 "], "same": "a8a87"},
+        {"each": ["vu;3 "], "same": "vu;3"},
+        {"each": ["56j4 "], "same": "56j4"},
+        {"each": ["56j4w "], "same": "56j4w"},
+        {"each": ["56j4m06 "], "same": "56j4m06"},
+        {"each": ["su3cl3 "], "same": "su3cl3"},
+        {"each": ["sucl3 "], "same": "sucl3"},
+        {"each": ["sm3c96 "], "same": "sm3c96"},
+        {"each": ["suclwu0 "], "same": "suclwu0"},
+        {"each": ["2u7 "], "same": "2u7"}
+      ]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-after-tones",
+      "rule": "The space only picks. The front takes its keys and leaves the space.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "56j4 ", "first": ["植物", "職務", "植", "職", "直"], "taken": {"植": 2}}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first.", "steps": [{"keys": "56j4 ", "first": ["植物", "職務", "直", "植", "職"], "taken": {"植": 2}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-after-ni-hao",
+      "rule": "The space only picks.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "su3cl3 ", "first": ["你好", "妳好", "你", "妳", "擬"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "su3cl3 ", "first": ["你好", "妳好", "擬好", "你", "妳"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-without-tones",
+      "rule": "No phrase has the first tone here, so the space only picks.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "sucl ", "first": ["你好", "妳好", "你", "妳", "呢"]}],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"keys": "sucl ", "first": ["你好", "妳好", "擬好", "你", "呢"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-after-one-character",
+      "rule": "The space only picks.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["su3 "], "first": ["你", "妳"]},
+        {"each": ["wu0 "], "first": ["天"]}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-is-the-first-tone",
+      "rule": "The space is the first tone of the last syllable.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "rup wu0 ", "first": ["今天", "今"]}],
+      "core": {"reason": "059a8ea: each earlier syllable has a tone, so the Space is the first tone of the last one (rule 5). 金田 has another tone and is not there.", "steps": [{"keys": "rup wu0 ", "first": ["今天"], "absent": ["金田"], "taken": {"今天": 8}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-selects-the-first-tone",
+      "rule": "As the first tone, the space brings its characters forward.",
+      "data": "complete", "smart": false,
+      "steps": [{"keys": "5j ", "within": {"豬": 5}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-that-is-no-tone",
+      "rule": "A space that is no first tone never changes the list. Here it follows a typed tone.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["56 j4"], "same": "56j4"},
+        {"each": ["56 j4 "], "same": "56j4"},
+        {"each": ["su3 cl3"], "same": "su3cl3"},
+        {"each": ["su3 cl3 "], "same": "su3cl3"},
+        {"each": ["56j4 w"], "same": "56j4w"},
+        {"each": ["56 j4 w"], "same": "56j4w"},
+        {"each": ["sm3 c96"], "same": "sm3c96"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-no-such-character",
+      "rule": "A space that is no first tone never changes the list. Here no character has the first tone.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["su "], "same": "su"},
+        {"each": ["sm "], "same": "sm"},
+        {"each": ["gjo "], "same": "gjo"},
+        {"each": ["bj "], "same": "bj"},
+        {"each": ["aj "], "same": "aj"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-earlier-syllable-without-tone",
+      "rule": "A space that is no first tone never changes the list. Here an earlier syllable has no tone.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["ej/ru "], "same": "ej/ru"},
+        {"each": ["15 "], "same": "15"},
+        {"each": ["2g "], "same": "2g"},
+        {"each": ["5g "], "same": "5g"},
+        {"each": ["1jwj/ "], "same": "1jwj/"},
+        {"each": ["sucl "], "same": "sucl"},
+        {"each": ["sucl w"], "same": "suclw"},
+        {"each": ["sucl wu0"], "same": "suclwu0"},
+        {"each": ["sucl wu0 "], "same": "suclwu0"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-between-tones-order",
+      "rule": "A space that is no first tone never changes the list.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["56 j4"], "first": ["植物", "職務", "植", "職", "直"]},
+        {"each": ["su3 cl3"], "first": ["你好", "妳好", "你", "妳", "擬"]}
+      ],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. 059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"each": ["56 j4"], "first": ["植物", "職務", "直", "植", "職"]}, {"each": ["su3 cl3"], "first": ["你好", "妳好", "擬好", "你", "妳"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-no-tone-first-result",
+      "rule": "A space that is no first tone never changes the list.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["su "], "first": ["你"]},
+        {"each": ["sm "], "first": ["女"]},
+        {"each": ["ej/ru "], "first": ["攻擊"]},
+        {"each": ["15 "], "first": ["標準"]}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-first-tone-counts",
+      "rule": "The first tone counts if every earlier syllable has its tone, and between two syllables.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["5 "], "first": ["之"]},
+        {"each": ["wu0 "], "first": ["天"]},
+        {"each": ["5 ul4"], "first": ["只要"]},
+        {"each": ["rup wu0 "], "differs": "rupwu0"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "space-small-table",
+      "rule": "A space that is no first tone never changes the list. The same rule with the small table.",
+      "data": "small", "smart": false,
+      "steps": [
+        {"each": ["su3 cl3"], "same": "su3cl3"},
+        {"each": ["su3 cl3 "], "same": "su3cl3"},
+        {"each": ["su3cl3 "], "same": "su3cl3"},
+        {"each": ["su "], "same": "su"},
+        {"each": ["sucl "], "same": "sucl"},
+        {"each": ["sucl w"], "same": "suclw"},
+        {"each": ["sucl wu0"], "same": "suclwu0"},
+        {"each": ["su3cl3"], "contains": ["你"], "taken": {"你": 3}}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-ni-hao-hao",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "complete", "smart": true,
+      "steps": [
+        {"keys": "suclcl", "first": ["你好好"], "taken": {"你好好": 6}},
+        {"keys": " ", "same": "suclcl"},
+        {"erase": 1, "same": "suclcl"},
+        {"keys": " ", "same": "suclcl"},
+        {"keys": "w", "same": "suclclw"}
+      ],
+      "core": {"reason": "Known difference, not a right result: 妳好好 and 呢好好 come before 你好好, because the model gives the pair 妳 and 好好 a better score. Only a new model can correct it.", "steps": [{"keys": "suclcl", "contains": ["你好好"], "taken": {"你好好": 6}}, {"keys": " ", "same": "suclcl"}, {"erase": 1, "same": "suclcl"}, {"keys": " ", "same": "suclcl"}, {"keys": "w", "same": "suclclw"}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-attack",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "complete", "smart": true,
+      "steps": [
+        {"keys": "ej/ru", "first": ["攻擊"], "taken": {"攻擊": 5}},
+        {"keys": " ", "same": "ej/ru"},
+        {"erase": 1, "same": "ej/ru"},
+        {"keys": " ", "same": "ej/ru"},
+        {"keys": "w", "same": "ej/ruw"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-today",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "complete", "smart": true,
+      "steps": [
+        {"keys": "rup wu0", "first": ["今天"], "taken": {"今天": 7}},
+        {"keys": " ", "same": "rup wu0"},
+        {"erase": 1, "same": "rup wu0"},
+        {"keys": " ", "same": "rup wu0"},
+        {"keys": "w", "same": "rup wu0w"}
+      ],
+      "core": {"reason": "059a8ea: each earlier syllable has a tone, so the Space is the first tone of the last one (rule 5).", "steps": [{"keys": "rup wu0", "first": ["今天"], "taken": {"今天": 7}}, {"keys": " ", "first": ["今天"], "taken": {"今天": 8}}, {"erase": 1, "same": "rup wu0"}, {"keys": " ", "first": ["今天"], "taken": {"今天": 8}}, {"keys": "w", "contains": ["今天"], "taken": {"今天": 8}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-ni-hao-tian",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "complete", "smart": true,
+      "steps": [
+        {"keys": "su3cl3wu0", "first": ["你好天"], "taken": {"你好天": 9}},
+        {"keys": " ", "same": "su3cl3wu0"},
+        {"erase": 1, "same": "su3cl3wu0"},
+        {"keys": " ", "same": "su3cl3wu0"},
+        {"keys": "w", "same": "su3cl3wu0w"}
+      ],
+      "core": {"reason": "059a8ea: each earlier syllable has a tone, so the Space is the first tone of the last one (rule 5).", "steps": [{"keys": "su3cl3wu0", "first": ["你好天"], "taken": {"你好天": 9}}, {"keys": " ", "first": ["你好天"], "taken": {"你好天": 10}}, {"erase": 1, "same": "su3cl3wu0"}, {"keys": " ", "first": ["你好天"], "taken": {"你好天": 10}}, {"keys": "w", "contains": ["你好天"], "taken": {"你好天": 10}}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-standard-ni-hao",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "sucl", "first": ["你好"], "taken": {"你好": 4}},
+        {"keys": " ", "same": "sucl"},
+        {"erase": 1, "same": "sucl"},
+        {"keys": " ", "same": "sucl"},
+        {"keys": "w", "same": "suclw"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-standard-guo-hua",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "eji6cj84", "first": ["國華"], "taken": {"國華": 8}},
+        {"keys": " ", "same": "eji6cj84"},
+        {"erase": 1, "same": "eji6cj84"},
+        {"keys": " ", "same": "eji6cj84"},
+        {"keys": "w", "same": "eji6cj84w"}
+      ],
+      "core": {"reason": "059a8ea: both are phrases of the model, and 國畫 has the better score with this table.", "steps": [{"keys": "eji6cj84", "first": ["國畫"], "taken": {"國畫": 8}}, {"keys": " ", "same": "eji6cj84"}, {"erase": 1, "same": "eji6cj84"}, {"keys": " ", "same": "eji6cj84"}, {"keys": "w", "same": "eji6cj84w"}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-standard-bu-suan",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "1j4nj04", "first": ["不算"], "taken": {"不算": 7}},
+        {"keys": " ", "same": "1j4nj04"},
+        {"erase": 1, "same": "1j4nj04"},
+        {"keys": " ", "same": "1j4nj04"},
+        {"keys": "w", "same": "1j4nj04w"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-standard-toned",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "su3cl3", "first": ["你好"], "taken": {"你好": 6}},
+        {"keys": " ", "same": "su3cl3"},
+        {"erase": 1, "same": "su3cl3"},
+        {"keys": " ", "same": "su3cl3"},
+        {"keys": "w", "same": "su3cl3w"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "built-standard-space-between",
+      "rule": "A space that is no first tone keeps the phrase that LIME built, also after Backspace.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "su3 cl3", "first": ["你好"], "taken": {"你好": 7}},
+        {"keys": " ", "same": "su3 cl3"},
+        {"erase": 1, "same": "su3 cl3"},
+        {"keys": " ", "same": "su3 cl3"},
+        {"keys": "w", "same": "su3 cl3w"}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-te-qu",
+      "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "wk4fm ", "first": ["特區"], "taken": {"特區": 6}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-you-yu",
+      "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "u.6j ", "first": ["由於"], "taken": {"由於": 5}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-tai-xia",
+      "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "w9 vu84", "first": ["台下"], "taken": {"台下": 7}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-jin-nian",
+      "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "rup su06", "first": ["今年"], "taken": {"今年": 8}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-jin-tian",
+      "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "rup wu0 ", "first": ["今天"], "taken": {"今天": 8}}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "first-tone-and-backspace",
+      "rule": "Backspace after the first tone brings the earlier phrase back.",
+      "data": "standard", "smart": true,
+      "steps": [
+        {"keys": "wk4fm", "first": ["特去"]},
+        {"keys": " ", "first": ["特區"]},
+        {"erase": 1, "first": ["特去"]}
+      ],
+      "core": {"reason": "059a8ea: the model has 特區 and not 特去, so 特區 is first before and after the Space. Another input shows the rule.", "steps": [{"keys": "ru.4fm", "first": ["就去"]}, {"keys": " ", "first": ["舊區"], "taken": {"舊區": 7}}, {"erase": 1, "first": ["就去"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "known-phrase-before-known-tail",
+      "rule": "A phrase that the related table knows comes before a phrase of which it knows only the end.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "ej/ d9 n94", "first": ["公開賽"]}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "known-phrase-pilot",
+      "rule": "A phrase that the related table knows comes before a phrase of which it knows only the end.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "zo c;6mp6", "first": ["飛行員"]}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "known-phrase-public-safety",
+      "rule": "A phrase that the related table knows comes before a phrase of which it knows only the end.",
+      "data": "standard", "smart": true,
+      "steps": [{"keys": "ej/ ej/40 fm06", "first": ["公共安全"]}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "full-code-before-built-phrase",
+      "rule": "The character of the full code comes before a built phrase, also without a score: 㬈, not 昌月.",
+      "data": "cj", "smart": true,
+      "steps": [{"keys": "aabt", "first": ["㬈"]}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "longer-phrase-takes-all-keys",
+      "rule": "A phrase that is longer than the input takes all of it.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["wu3m4cj"], "contains": ["體育會"], "taken": {"體育會": 7}},
+        {"each": ["yk3a86m"], "contains": ["怎麼說"], "taken": {"怎麼說": 7}},
+        {"each": ["vul3m,4e"], "contains": ["小說家"], "taken": {"小說家": 8}}
+      ],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "toneless-keeps-the-order",
+      "rule": "Without a tone, no phrase moves.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"each": ["5j"], "first": ["主"], "contains": ["植物"]},
+        {"each": ["sucl"], "first": ["你好", "妳好", "你", "妳", "呢"]}
+      ],
+      "core": {"reason": "059a8ea: up to three known phrases that take all keys come before the characters, also seldom ones.", "steps": [{"each": ["5j"], "first": ["主"], "contains": ["植物"]}, {"each": ["sucl"], "first": ["你好", "妳好", "擬好", "你", "呢"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "toneless-few-phrases-first",
+      "rule": "At most three phrases come before the first single character.",
+      "data": "complete", "smart": false,
+      "steps": [{"each": ["5c", "5v", "gx", "yx"], "character": 4}],
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "used-phrase-comes-first",
+      "rule": "A phrase with uses comes before other matching phrases.",
+      "data": "complete", "smart": false,
+      "rows": [["5j", "職務", 5, 0]],
+      "steps": [{"keys": "56j4", "first": ["職務", "植物", "職", "植"]}],
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first.", "steps": [{"keys": "56j4", "first": ["職務", "植物", "直", "職", "植"]}]},
+      "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
+    },
+    {
+      "id": "front-pick-learns-the-phrase",
+      "rule": "The rest stays after the pick of the first character. The end of the input saves the phrase one time with all keys and one time with the first keys.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "su3cl3", "contains": ["你"]},
+        {"pick": "你", "text": "你cl3", "first": ["好"]},
+        {"pick": "好", "text": "你好"},
+        {"end": true},
+        {"each": ["sucl"], "first": ["你好"]},
+        {"each": ["sc"], "contains": ["你好"]}
+      ],
+      "learned": [["sc", "你好", 1], ["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/tonedFrontPickKeepsSuffixAndSavesPhrase", "LDQPHostUITest/testTonedFrontPickKeepsSuffixAndSavesPhrase"]
+    },
+    {
+      "id": "short-rest-stays",
+      "rule": "One key of the next syllable stays after the pick.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "suc"},
+        {"pick": "你", "text": "你c"}
+      ],
+      "tests": ["LDQPHostTest/shortSuffixSurvivesFrontPick", "LDQPHostUITest/testShortSuffixSurvivesFrontPick"]
+    },
+    {
+      "id": "front-pick-drops-the-front",
+      "rule": "After the pick, no result for the rest starts with the picked character.",
+      "data": "three", "smart": true,
+      "steps": [
+        {"keys": "suclwu0"},
+        {"pick": "你", "text": "你clwu0", "first": ["好"], "absent": ["你", "你好", "你好天"]}
+      ],
+      "tests": ["LDQPHostTest/frontPickDropsRuntimeHistory", "LDQPHostUITest/testFrontPickDropsRuntimeHistory"]
+    },
+    {
+      "id": "only-a-later-tone",
+      "rule": "The first character stays if only a later one has a tone.",
+      "data": "small", "smart": true,
+      "steps": [{"each": ["suc3", "sucl3", "sucl3wu0"], "contains": ["你"], "taken": {"你": 2}}],
+      "tests": ["LDQPHostTest/frontStaysWhenOnlyLaterToneIsTyped", "LDQPHostUITest/testFrontStaysWhenOnlyLaterToneIsTyped"]
+    },
+    {
+      "id": "picked-reading-is-learned",
+      "rule": "LIME saves the reading that the user picked, not the first reading of the character in the table.",
+      "data": "small", "smart": false,
+      "steps": [
+        {"keys": "smc9"},
+        {"pick": "女", "text": "女c9"},
+        {"keys": "6"},
+        {"pick": "孩", "text": "女孩"},
+        {"end": true},
+        {"keys": "sc", "first": ["女孩"]}
+      ],
+      "learned": [["sc", "女孩", 1], ["smc9", "女孩", 1]],
+      "tests": ["LDQPHostTest/pickedReadingIsLearnedAndRecalled", "LDQPHostUITest/testPickedReadingIsLearnedAndRecalledCold"]
+    },
+    {
+      "id": "repeated-phrase-gets-uses",
+      "rule": "The same phrase again raises its score.",
+      "data": "small", "smart": false,
+      "steps": [
+        {"keys": "su3cl3"},
+        {"pick": "你"},
+        {"pick": "好"},
+        {"end": true},
+        {"keys": "su3cl3"},
+        {"pick": "你"},
+        {"pick": "好"},
+        {"end": true},
+        {"keys": "sucl", "first": ["你好"]}
+      ],
+      "learned": [["sc", "你好", 2], ["sucl", "你好", 2]],
+      "tests": ["LDQPHostTest/repeatedPhraseRaisesScore", "LDQPHostUITest/testRepeatedPhraseRaisesScore"]
+    },
+    {
+      "id": "runtime-phrase-pick",
+      "rule": "A phrase that LIME built is saved one time, without the short code.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "su3cl3", "first": ["你好"]},
+        {"pick": "你好", "text": "你好"},
+        {"end": true},
+        {"each": ["su3cl3", "sucl"], "first": ["你好"]}
+      ],
+      "learned": [["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/runtimePhraseIsFoundByBothSpellings", "LDQPHostUITest/testRuntimePhraseIsFoundByBothSpellings"]
+    },
+    {
+      "id": "saved-phrase-both-spellings",
+      "rule": "A saved phrase is found with and without tones, also if LIME builds no phrases.",
+      "data": "small", "smart": false,
+      "rows": [["sucl", "你好", 1, 0]],
+      "steps": [{"each": ["su3cl3", "sucl"], "first": ["你好"]}],
+      "tests": ["LDQPHostTest/runtimePhraseIsFoundByBothSpellings", "LDQPHostUITest/testRuntimePhraseIsFoundByBothSpellings"]
+    },
+    {
+      "id": "erase-and-type-again",
+      "rule": "An input that was erased and typed again still learns its phrase.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "sucl", "first": ["你好"]},
+        {"erase": 4, "text": ""},
+        {"keys": "sucl"},
+        {"pick": "你好"},
+        {"end": true},
+        {"keys": "sucl", "first": ["你好"]}
+      ],
+      "learned": [["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/repeatedInputStillLearns", "LDQPHostUITest/testRepeatedInputStillLearns"]
+    },
+    {
+      "id": "equal-codes-one-row",
+      "rule": "If the full keys and the first keys are equal, the phrase is saved one time.",
+      "data": "small", "smart": false,
+      "steps": [
+        {"keys": "uj"},
+        {"pick": "一", "text": "一j"},
+        {"pick": "五"},
+        {"end": true},
+        {"keys": "uj", "contains": ["一五"]}
+      ],
+      "learned": [["uj", "一五", 1]],
+      "tests": ["LDQPHostTest/equalCodesAreSavedOnce", "LDQPHostUITest/testEqualCodesAreSavedOnce"]
+    },
+    {
+      "id": "learned-phrase-extends",
+      "rule": "A learned phrase starts a longer built phrase.",
+      "data": "small", "smart": true,
+      "rows": [["sucl", "你好", 1, 0]],
+      "steps": [{"keys": "suclwu0", "first": ["你好天"]}],
+      "tests": ["LDQPHostTest/learnedPhraseExtends", "LDQPHostUITest/testLearnedPhraseExtends"]
+    },
+    {
+      "id": "end-drops-an-open-phrase",
+      "rule": "The end of the input drops a phrase that is not complete.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "sucl"},
+        {"pick": "你", "text": "你cl"},
+        {"end": true},
+        {"keys": "wu0"},
+        {"pick": "天"},
+        {"end": true}
+      ],
+      "learned": [],
+      "tests": ["LDQPHostTest/endInputDiscardsOpenPhrase", "LDQPHostUITest/testEndInputDiscardsOpenPhrase"]
+    },
+    {
+      "id": "erased-rest-closes-the-phrase",
+      "rule": "If the user erases the rest, the phrase ends. The next character does not belong to it.",
+      "data": "small", "smart": true,
+      "steps": [
+        {"keys": "suclwu0"},
+        {"pick": "你"},
+        {"erase": 5, "text": "你"},
+        {"keys": "wu0"},
+        {"pick": "天", "text": "你天"},
+        {"end": true}
+      ],
+      "learned": [],
+      "tests": ["LDQPHostTest/backspaceToEmptyClosesPhrase", "LDQPHostUITest/testBackspaceToEmptyClosesPhrase"]
+    },
+    {
+      "id": "learned-phrase-appears-at-once",
+      "rule": "A learned phrase appears for keys that were typed before, without a restart.",
+      "data": "small", "smart": false,
+      "steps": [
+        {"keys": "sucl", "absent": ["你好"]},
+        {"erase": 4},
+        {"keys": "su3cl3", "absent": ["你好"]},
+        {"pick": "你"},
+        {"pick": "好"},
+        {"end": true},
+        {"each": ["su3cl3", "sucl"], "first": ["你好"]}
+      ],
+      "learned": [["sc", "你好", 1], ["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/learnedPhraseAppearsWithoutRestart", "LDQPHostUITest/testLearnedPhraseAppearsWithoutRestart"]
+    },
+    {
+      "id": "learned-phrase-appears-at-once-eten",
+      "rule": "A learned phrase appears for keys that were typed before, without a restart.",
+      "data": "small", "smart": false,
+      "keyboard": "eten",
+      "steps": [
+        {"keys": "nehz", "absent": ["你好"]},
+        {"erase": 4},
+        {"keys": "ne3hz3", "absent": ["你好"]},
+        {"pick": "你"},
+        {"pick": "好"},
+        {"end": true},
+        {"each": ["ne3hz3", "nehz"], "first": ["你好"]}
+      ],
+      "learned": [["sc", "你好", 1], ["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/learnedPhraseAppearsWithoutRestart", "LDQPHostUITest/testLearnedPhraseAppearsWithoutRestart"]
+    },
+    {
+      "id": "eten-pick-and-learn",
+      "rule": "ETEN keeps the rest after a pick, and saves the keys of the standard layout.",
+      "data": "small", "smart": true,
+      "keyboard": "eten",
+      "steps": [
+        {"keys": "ne3hz3", "first": ["你好"]},
+        {"pick": "你", "text": "你hz3", "first": ["好"]},
+        {"erase": 3, "text": "你"},
+        {"keys": "ne3hz3"},
+        {"pick": "你好"},
+        {"end": true},
+        {"keys": "ne3hz3", "first": ["你好"]}
+      ],
+      "learned": [["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/etenKeepsSuffixAndSavesStandardKeys", "LDQPHostUITest/testEtenKeepsSuffixAndSavesStandardKeys"]
+    },
+    {
+      "id": "eten-built-phrase-keeps-later-keys",
+      "rule": "A built phrase takes its own keys only.",
+      "data": "three", "smart": true,
+      "keyboard": "eten",
+      "steps": [
+        {"keys": "ne3hz3t"},
+        {"pick": "你好", "text": "你好t"}
+      ],
+      "tests": ["LDQPHostTest/etenRuntimePhraseKeepsLaterKeys", "LDQPHostUITest/testEtenRuntimePhraseKeepsLaterKeys"]
+    },
+    {
+      "id": "hsu-pick-takes-everything",
+      "rule": "This layout has two readings on one key and no LD: a pick takes all keys. Tones are read, and the keys of the standard layout are saved.",
+      "data": "small", "smart": true,
+      "keyboard": "hsu",
+      "steps": [
+        {"keys": "nehw"},
+        {"pick": "你", "text": "你"},
+        {"keys": "nefhwf", "first": ["你好"]},
+        {"pick": "你好", "text": "你你好"},
+        {"end": true},
+        {"keys": "nefhwf", "contains": ["你好"]}
+      ],
+      "learned": [["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/hsuReadsTonesAndHasLD", "LDQPHostUITest/testHsuReadsTonesAndHasLD"]
+    },
+    {
+      "id": "eten26-pick-takes-everything",
+      "rule": "This layout has two readings on one key and no LD: a pick takes all keys. Tones are read, and the keys of the standard layout are saved.",
+      "data": "small", "smart": true,
+      "keyboard": "eten26",
+      "steps": [
+        {"keys": "nehz"},
+        {"pick": "你", "text": "你"},
+        {"keys": "nejhzj", "first": ["你好"]},
+        {"pick": "你好", "text": "你你好"},
+        {"end": true},
+        {"keys": "nejhzj", "contains": ["你好"]}
+      ],
+      "learned": [["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/eten26ReadsTonesAndHasLD", "LDQPHostUITest/testEten26ReadsTonesAndHasLD"]
+    },
+    {
+      "id": "hsu-reported-keys",
+      "rule": "Keys of Hsu that users reported find their characters.",
+      "data": "small", "smart": true,
+      "keyboard": "hsu",
+      "rows": [["cp3", "很", 0, 0]],
+      "steps": [
+        {"each": ["xmf"], "contains": ["晚"]},
+        {"each": ["hnf"], "contains": ["很"]}
+      ],
+      "tests": ["LDQPHostUITest/testHsuReadsTonesAndHasLD"]
+    },
+    {
+      "id": "ez-front-pick",
+      "rule": "輕鬆 has an alias key, not two readings on one key, so a pick keeps the rest.",
+      "data": "ez", "smart": false,
+      "steps": [
+        {"keys": "vboy"},
+        {"pick": "好", "text": "好oy"},
+        {"pick": "天", "text": "好天"},
+        {"end": true},
+        {"keys": "vboy", "contains": ["好天"]}
+      ],
+      "learned": [["vboy", "好天", 1]],
+      "tests": ["LDQPHostTest/ezFrontPickKeepsRest"]
+    },
+    {
+      "id": "pick-never-lowers-a-score",
+      "rule": "The pick of a built phrase never lowers a saved score.",
+      "data": "small", "smart": true,
+      "rows": [["sc", "你好", 30, 0]],
+      "steps": [
+        {"keys": "su3cl3"},
+        {"pick": "你好"},
+        {"end": true},
+        {"keys": "sucl", "first": ["你好"]}
+      ],
+      "learned": [["sc", "你好", 30], ["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/runtimePickKeepsHigherScore"]
+    },
+    {
+      "id": "dictionary-front-then-phrase",
+      "rule": "A character far down the list is picked, then the rest. Then the whole phrase takes its keys, with and without a tone.",
+      "data": "complete-alone", "smart": false,
+      "steps": [
+        {"keys": "56j4", "contains": ["植"]},
+        {"pick": "植", "text": "植j4"},
+        {"pick": "物", "text": "植物"},
+        {"end": true},
+        {"each": ["56j4"], "taken": {"植物": 4}},
+        {"each": ["56j"], "taken": {"植物": 3}},
+        {"each": ["56j4w"], "taken": {"植物": 4}}
+      ],
+      "learned": [["5j", "植物", 1]],
+      "tests": ["LDQPHostTest/dictionaryPhraseTakesItsKeysAndFrontStays", "LDQPHostUITest/testDictionaryPhraseTakesItsKeysAndFrontStays"]
+    },
+    {
+      "id": "rest-keeps-the-space",
+      "rule": "After the pick of the front, the rest keeps the space.",
+      "data": "complete-alone", "smart": false,
+      "steps": [
+        {"keys": "56j4 "},
+        {"pick": "植", "text": "植j4 "}
+      ],
+      "tests": ["LDQPHostTest/spaceTwicePicksFirstCandidate", "LDQPHostUITest/testSpaceTwicePicksFirstCandidate"]
+    },
+    {
+      "id": "built-phrase-saves-no-space",
+      "rule": "The code of a saved phrase has no tones and no space.",
+      "data": "standard-alone", "smart": true,
+      "steps": [
+        {"keys": "eji6cj84", "first": ["國華"]},
+        {"keys": " ", "first": ["國華"]},
+        {"pick": "國華", "text": "國華"},
+        {"end": true},
+        {"keys": "ejicj8", "contains": ["國華"]}
+      ],
+      "learned": [["ejicj8", "國華", 1]],
+      "tests": ["LDQPHostTest/spaceKeepsRuntimePhrase", "LDQPHostUITest/testSpaceKeepsRuntimePhrase"]
+    },
+    {
+      "id": "picked-phrase-moves-up",
+      "rule": "Each pick counts. The phrase with more uses is first, and with equal uses the order of the table decides.",
+      "data": "complete", "smart": false,
+      "steps": [
+        {"keys": "56j4", "first": ["植物"]},
+        {"pick": "職務"},
+        {"end": true},
+        {"keys": "56j4", "first": ["職務"]},
+        {"pick": "植物"},
+        {"end": true},
+        {"keys": "56j4", "first": ["植物"]},
+        {"pick": "植物"},
+        {"end": true},
+        {"keys": "56j4", "first": ["植物"]},
+        {"pick": "職務"},
+        {"end": true},
+        {"keys": "56j4", "first": ["植物"]},
+        {"pick": "職務"},
+        {"end": true},
+        {"keys": "56j4", "first": ["職務"]}
+      ],
+      "learned": [["5j", "植物", 2], ["5j", "職務", 3]],
+      "tests": ["LDQPHostTest/pickedPhraseMovesUp", "LDQPHostUITest/testPickedPhraseMovesUp"]
+    },
+    {
+      "id": "dictionary-main-scenarios",
+      "rule": "The main rules one after the other. After a pick without a rest, the list has the related words. An erased rest closes its phrase.",
+      "data": "complete-alone", "smart": false,
+      "related": [["好", "像", 0, 200], ["好", "處", 0, 100]],
+      "steps": [
+        {"keys": "su3cl3", "first": ["你好"]},
+        {"pick": "你", "text": "你cl3"},
+        {"pick": "好", "text": "你好", "first": ["像"]},
+        {"keys": "smc9"},
+        {"pick": "女", "text": "你好女c9", "first": ["還"]},
+        {"erase": 2},
+        {"keys": "sm3c96"},
+        {"pick": "女", "text": "你好女女c96", "first": ["還"]},
+        {"pick": "孩"},
+        {"end": true}
+      ],
+      "learned": [["sc", "你好", 1], ["sc", "女孩", 1], ["smc9", "女孩", 1], ["sucl", "你好", 1]],
+      "tests": ["LDQPHostTest/dictionaryMainScenarios", "LDQPHostUITest/testDictionaryMainScenarios"]
+    },
+    {
+      "id": "phrase-takes-every-spelling",
+      "rule": "A learned phrase takes all keys, whichever tones the user types.",
+      "data": "complete-alone", "smart": false,
+      "rows": [["sc", "你好", 1, 0], ["sucl", "你好", 1, 0]],
+      "steps": [
+        {"each": ["su3cl3"], "contains": ["你好"], "taken": {"你好": 6}},
+        {"each": ["sucl"], "contains": ["你好"], "taken": {"你好": 4}},
+        {"each": ["su3cl"], "contains": ["你好"], "taken": {"你好": 5}},
+        {"each": ["sucl3"], "contains": ["你好"], "taken": {"你好": 5}}
+      ],
+      "tests": ["LDQPHostTest/dictionaryMainScenarios", "LDQPHostUITest/testDictionaryMainScenarios"]
+    }
+  ]
+}

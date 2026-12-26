@@ -69,6 +69,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     ///   "-LimeUITestPhoneticType",  "<stored phonetic_keyboard_type>"
     ///   "-LimeUITestSmartChinese",  "<0|1>"
     ///   "-LimeUITestImportPhonetic", "<path of a phonetic table zip>" (Debug builds only)
+    ///   "-LimeUITestImportTables", "<name>=<label>=<path of a zip>, separated by ;" (Debug builds only)
+    ///   "-LimeUITestPhoneticLayout", "1": also the layout of the type, as the page of 注音 does it (Debug builds only)
     private func applyUITestKeyboardPrefsIfNeeded() {
         let args = UserDefaults.standard
         guard args.object(forKey: "LimeUITestKeyboardTheme") != nil
@@ -95,6 +97,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         shared.synchronize()
 #if DEBUG
         if let zip = args.string(forKey: "LimeUITestImportPhonetic") {
+            // The table stays for tests with other types, so it gets the layout of 標準.
+            let type = shared.string(forKey: "phonetic_keyboard_type")
+            shared.set("standard", forKey: "phonetic_keyboard_type")
+            defer { shared.set(type, forKey: "phonetic_keyboard_type") }
             do {
                 try DBServer.shared.importFromZip(at: URL(fileURLWithPath: zip), tableName: "phonetic")
                 try DBServer.shared.registerIM(imName: "phonetic", tableName: "phonetic",
@@ -102,6 +108,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             } catch {
                 fatalError("UI test table import failed: \(error)")
             }
+        }
+        do {
+            for item in (args.string(forKey: "LimeUITestImportTables") ?? "").split(separator: ";") {
+                let parts = item.split(separator: "=").map(String.init), table = parts[0]
+                try DBServer.shared.importFromZip(at: URL(fileURLWithPath: parts[2]), tableName: table)
+                try DBServer.shared.registerIM(imName: table, tableName: table, label: parts[1], keyboardId: table == "cj" ? "lime_cj_number" : "lime_\(table)")
+                try DBServer.shared.publishPendingEditorChanges()
+            }
+        } catch {
+            fatalError("UI test table import failed: \(error)")
+        }
+        if args.bool(forKey: "LimeUITestPhoneticLayout") {
+            let code = LimeDB.phoneticLayout(ofType: shared.string(forKey: "phonetic_keyboard_type") ?? "standard")
+            guard let keyboard = DBServer.shared.getKeyboardConfigList()?.first(where: { $0.code == code }) else {
+                fatalError("no layout \(code)")
+            }
+            DBServer.shared.setImConfigKeyboard("phonetic", keyboard)
         }
 #endif
     }

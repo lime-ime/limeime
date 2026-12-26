@@ -64,8 +64,6 @@ public class ManageRelatedEditDialogTest {
         assertEquals("編輯資料列", context.getString(R.string.manage_related_dialog_edit));
         assertNotEquals("Related edit sheet should expose a cancel button",
                 0, R.id.btn_cancel);
-        assertNotEquals("Related edit sheet should expose an editable score field",
-                0, R.id.edt_score);
     }
 
     private String getRootTagName(Context context, int layoutId) {

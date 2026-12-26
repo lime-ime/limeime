@@ -139,8 +139,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
         await MainActor.run {
-            controller.addRecord(table: testTable, code: "abc", word: "æ¸¬è©¦",
-                                 score: 5, view: mock)
+            controller.addRecord(table: testTable, code: "abc", word: "æ¸¬è©¦", view: mock)
         }
         await waitUntil { mock.refreshCount == 1 }
 
@@ -157,7 +156,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: server)
         let meta = try syncMeta(for: url)
 
-        let add = await controller.addRecord(table: testTable, code: "i3", word: "æ°å¢", score: 1)
+        let add = await controller.addRecord(table: testTable, code: "i3", word: "æ°å¢")
         guard case .success = add else {
             XCTFail("Expected add to succeed")
             return
@@ -167,13 +166,13 @@ final class ManageImControllerTest: XCTestCase {
 
         let record = try XCTUnwrap(db.getRecordList(testTable, "i3", searchByCode: true, 10, 0).first)
         let update = await controller.updateRecord(table: testTable, id: record.id,
-                                                   code: "i3", word: "æ´æ°", score: 2)
+                                                   code: "i3", word: "æ´æ°")
         guard case .success = update else {
             XCTFail("Expected update to succeed")
             return
         }
         XCTAssertEqual(try meta.revision(forTable: testTable), 2)
-        XCTAssertEqual(try meta.generation(), 0)
+        XCTAssertEqual(try meta.generation(), 1, "a changed record brings its copy at once, because its uses moved")
 
         let delete = await controller.deleteRecord(table: testTable, id: record.id)
         guard case .success = delete else {
@@ -181,11 +180,11 @@ final class ManageImControllerTest: XCTestCase {
             return
         }
         XCTAssertEqual(try meta.revision(forTable: testTable), 3)
-        XCTAssertEqual(try meta.generation(), 0)
+        XCTAssertEqual(try meta.generation(), 1)
 
         try server.publishPendingEditorChanges()
-        XCTAssertEqual(try meta.generation(), 1,
-                       "record edits publish once when the editor exits or Settings backgrounds")
+        XCTAssertEqual(try meta.generation(), 2,
+                       "record edits without a move publish once when the editor exits or Settings backgrounds")
     }
 
     func testAddRecordEmptyCodeReportsError() async throws {
@@ -195,8 +194,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
         await MainActor.run {
-            controller.addRecord(table: testTable, code: "", word: "æ¸¬è©¦",
-                                 score: 0, view: mock)
+            controller.addRecord(table: testTable, code: "", word: "æ¸¬è©¦", view: mock)
             XCTAssertFalse(mock.errors.isEmpty)
         }
     }
@@ -208,8 +206,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
         await MainActor.run {
-            controller.addRecord(table: testTable, code: "abc", word: "",
-                                 score: 0, view: mock)
+            controller.addRecord(table: testTable, code: "abc", word: "", view: mock)
             XCTAssertFalse(mock.errors.isEmpty)
         }
     }
@@ -264,6 +261,13 @@ final class ManageImControllerTest: XCTestCase {
             return
         }
         XCTAssertEqual(db.getImConfig(testTable, "version"), "Independent Version")
+
+        // Only a table of lime-core has a version with this start. The user can save its page without a change.
+        db.setImConfig(testTable, "version", "lime-core-2026.12")
+        _ = await controller.updateIMMetadataField(tableNick: testTable, field: "version", value: "lime-core-2026.12")
+        XCTAssertEqual(db.getImConfig(testTable, "version"), "lime-core-2026.12")
+        _ = await controller.updateIMMetadataField(tableNick: testTable, field: "version", value: "Lime-Core-lime-core-my own")
+        XCTAssertEqual(db.getImConfig(testTable, "version"), "my own")
     }
 
     func testUpdateIMMetadataFieldAllowsBlankLimeEndkey() async throws {
@@ -292,7 +296,7 @@ final class ManageImControllerTest: XCTestCase {
 
     // §1.5: an `im`-metadata edit no longer writes an inbox — it publishes cold (a bare
     // generation bump) so the keyboard's next sync re-mirrors `im`. Verify the edit applied
-    // and cold.limedb was published.
+    // and the database was published.
     func testIMMetadataEditPublishesCold() async throws {
         let (url, db) = try makeDB()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -307,9 +311,79 @@ final class ManageImControllerTest: XCTestCase {
             return
         }
         XCTAssertEqual(db.getImConfig(testTable, "version"), "I3")
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: SyncPaths.coldDB(url.deletingLastPathComponent()).path),
-            "an im-metadata edit must publish cold.limedb so the keyboard re-mirrors im")
+        XCTAssertTrue(try isPublished(url), "an im-metadata edit must publish")
+        XCTAssertEqual(try SyncMetaStore(databaseURL: url).generation(), 1)
+    }
+
+    // MARK: - The layout of 注音
+
+    /// The page of the layouts stored the code of the layout as the type, so 許氏 with "LIME 預設鍵盤" was read as 標準.
+    @MainActor
+    func testLayoutNeverChangesHowPhoneticKeysAreRead() throws {
+        let (db, layouts) = try shippedDatabase()
+        let ownTypes = ["phonetic": "standard", "phoneticet41": "et_41", "et26": "eten26_symbol", "hsu": "hsu_symbol"]
+        XCTAssertTrue(Set(layouts.map(\.code)).isSuperset(of: ownTypes.keys))
+        XCTAssertGreaterThan(layouts.count, 15)
+
+        // The last ones are names that LIME until 6.1.38 stored for the same types.
+        for type in ["standard", "et_41", "eten26", "eten26_symbol", "hsu", "hsu_symbol", "phonetic", "phoneticet41", "et26"] {
+            for layout in layouts {
+                let after = LimeIME.ManageImController.phoneticType(type, withLayout: layout.code)
+                XCTAssertEqual(reading(of: after, in: db), reading(of: ownTypes[layout.code] ?? type, in: db),
+                               "\(type) with \(layout.code): \(after)")
+            }
+        }
+        // The four ways of reading must differ, or the comparison above says nothing.
+        XCTAssertEqual(Set(["standard", "et_41", "eten26", "hsu"].map { reading(of: $0, in: db) }).count, 4)
+    }
+
+    /// The keyboard shows the layout that the user picked. Only 倚天 41 鍵 always shows its own.
+    @MainActor
+    func testPickedLayoutIsShown() throws {
+        let (_, layouts) = try shippedDatabase()
+        for type in ["standard", "eten26", "eten26_symbol", "hsu", "hsu_symbol"] {
+            for layout in layouts {
+                let after = LimeIME.ManageImController.phoneticType(type, withLayout: layout.code)
+                XCTAssertEqual(KeyboardViewController.phoneticVisibleLayoutId(for: after, persistedLayoutId: layout.imkb),
+                               layout.imkb, "\(type) with \(layout.code): \(after)")
+            }
+        }
+    }
+
+    /// The type is stored together with the layout, and only for 注音.
+    @MainActor
+    func testPickedLayoutStoresThePhoneticType() async throws {
+        let (db, layouts) = try shippedDatabase()
+        for (table, before, code, expected) in [("phonetic", "hsu", "lime", "hsu"), ("phonetic", "hsu_symbol", "limenum", "hsu"),
+                                                ("phonetic", "standard", "phoneticet41", "et_41"), ("cj", "hsu_symbol", "lime", "hsu_symbol")] {
+            let name = "test.layout.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            defaults.set(before, forKey: "phonetic_keyboard_type")
+            let controller = LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db),
+                                                        prefs: LimeIME.LIMEPreferenceManager(defaults: defaults))
+            await controller.setKeyboard(forIM: table, keyboard: try XCTUnwrap(layouts.first { $0.code == code }))
+            XCTAssertEqual(db.getImConfigList(table, "keyboard").first?.keyboard, code, table)
+            XCTAssertEqual(defaults.string(forKey: "phonetic_keyboard_type"), expected, "\(table), \(before) with \(code)")
+        }
+    }
+
+    private func shippedDatabase() throws -> (LimeIME.LimeDB, [LimeIME.KeyboardConfig]) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        tempDirs.append(dir)
+        let url = dir.appendingPathComponent("lime.db")
+        try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db")), to: url)
+        let db = try LimeIME.LimeDB(path: url.path)
+        return (db, try XCTUnwrap(db.getKeyboardConfigList()).filter { !$0.isDisabled })
+    }
+
+    /// The keys that the keyboard takes for 注音, and what it searches for some inputs.
+    @MainActor
+    private func reading(of storedType: String, in db: LimeIME.LimeDB) -> [String] {
+        db.setTableName("phonetic")
+        db.phoneticKeyboardType = KeyboardViewController.phoneticPreferenceType(storedType)
+        return [db.imKeysForTable("phonetic")] + ["nefhwf", "nejhzj", "ne3hz3", "su3cl3"].map { db.preProcessingRemappingCode($0) }
     }
 
     // MARK: - updateRecord
@@ -319,7 +393,7 @@ final class ManageImControllerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
-        _ = await controller.addRecord(table: testTable, code: "xyz", word: "åæ", score: 1)
+        _ = await controller.addRecord(table: testTable, code: "xyz", word: "åæ")
 
         let records = db.getRecordList(testTable, nil, searchByCode: true, 10, 0)
         guard let first = records.first else {
@@ -330,7 +404,7 @@ final class ManageImControllerTest: XCTestCase {
         let updateMock = await MockManageImView()
         await MainActor.run {
             controller.updateRecord(table: testTable, id: first.id,
-                                    code: "xyz", word: "æ°æ", score: 2, view: updateMock)
+                                    code: "xyz", word: "æ°æ", view: updateMock)
         }
         await waitUntil { updateMock.refreshCount == 1 }
 
@@ -351,7 +425,7 @@ final class ManageImControllerTest: XCTestCase {
 
         await MainActor.run {
             controller.updateRecord(table: testTable, id: "1",
-                                    code: "", word: "test", score: 0, view: mock)
+                                    code: "", word: "test", view: mock)
             XCTAssertFalse(mock.errors.isEmpty)
         }
     }
@@ -363,7 +437,7 @@ final class ManageImControllerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
-        _ = await controller.addRecord(table: testTable, code: "del", word: "åªé¤", score: 0)
+        _ = await controller.addRecord(table: testTable, code: "del", word: "åªé¤")
 
         let records = db.getRecordList(testTable, nil, searchByCode: true, 10, 0)
         guard let toDelete = records.first(where: { $0.word == "åªé¤" }) else {
@@ -419,8 +493,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
         await MainActor.run {
-            controller.addRecord(table: testTable, code: "ui_fail", word: "不可見",
-                                 score: 1, view: mock)
+            controller.addRecord(table: testTable, code: "ui_fail", word: "不可見", view: mock)
         }
         await waitUntil { !mock.errors.isEmpty }
 
@@ -442,9 +515,9 @@ final class ManageImControllerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
-        _ = await controller.addRecord(table: testTable, code: "a", word: "ä¸", score: 0)
-        _ = await controller.addRecord(table: testTable, code: "b", word: "äº", score: 0)
-        _ = await controller.addRecord(table: testTable, code: "c", word: "ä¸", score: 0)
+        _ = await controller.addRecord(table: testTable, code: "a", word: "ä¸")
+        _ = await controller.addRecord(table: testTable, code: "b", word: "äº")
+        _ = await controller.addRecord(table: testTable, code: "c", word: "ä¸")
 
         let mock = await MockManageImView()
         await MainActor.run {
@@ -466,8 +539,8 @@ final class ManageImControllerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
-        _ = await controller.addRecord(table: testTable, code: "search1", word: "æ¾å°", score: 0)
-        _ = await controller.addRecord(table: testTable, code: "other", word: "å¶ä»", score: 0)
+        _ = await controller.addRecord(table: testTable, code: "search1", word: "æ¾å°")
+        _ = await controller.addRecord(table: testTable, code: "other", word: "å¶ä»")
 
         let mock = await MockManageImView()
         await MainActor.run {
@@ -486,8 +559,8 @@ final class ManageImControllerTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
-        _ = await controller.addRecord(table: testTable, code: "w1", word: "æ¸¬è©¦è©", score: 0)
-        _ = await controller.addRecord(table: testTable, code: "w2", word: "å¶ä»", score: 0)
+        _ = await controller.addRecord(table: testTable, code: "w1", word: "æ¸¬è©¦è©")
+        _ = await controller.addRecord(table: testTable, code: "w2", word: "å¶ä»")
 
         let mock = await MockManageImView()
         await MainActor.run {
@@ -534,7 +607,7 @@ final class ManageImControllerTest: XCTestCase {
         let controller = await LimeIME.ManageImController(dbServer: LimeIME.DBServer(_testDatasource: db))
 
         await MainActor.run {
-            controller.addRecord(table: "custom", code: "t", word: "T", score: 0, view: threadMock)
+            controller.addRecord(table: "custom", code: "t", word: "T", view: threadMock)
         }
         await waitUntil { threadMock.capturedThread != nil }
 

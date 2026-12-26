@@ -33,11 +33,18 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.BufferedReader;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import static org.junit.Assert.*;
 
@@ -63,6 +70,58 @@ public class ArchitectureComplianceTest {
         File apkFile = new File(packageCodePath);
         // Navigate to project root from APK location
         sourceRoot = apkFile.getParentFile().getParentFile().getParentFile().getParentFile();
+    }
+
+    /**
+     * The process has one SQLite, the one inside lime-core: a second one can damage the open lime.db. So neither LIME nor its tests use
+     * the classes of android.database.sqlite. This reads the installed code, because the sources are not on the device.
+     */
+    @Test
+    public void nobodyUsesTheSqliteOfAndroid() throws IOException {
+        List<String> violations = new ArrayList<>();
+        int checked = 0;
+        for (String apk : new String[]{context.getPackageCodePath(), InstrumentationRegistry.getInstrumentation().getContext().getPackageCodePath()}) {
+            try (ZipFile zip = new ZipFile(apk)) {
+                for (ZipEntry entry : Collections.list(zip.entries())) {
+                    if (!entry.getName().endsWith(".dex")) continue;
+                    ByteBuffer dex;
+                    try (DataInputStream input = new DataInputStream(zip.getInputStream(entry))) {
+                        byte[] content = new byte[(int) entry.getSize()];
+                        input.readFully(content);
+                        dex = ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN);
+                    }
+                    List<String> types = dexTypes(dex);
+                    if (!definesLime(dex, types)) continue; // only libraries
+                    checked++;
+                    for (String type : types) if (type.startsWith("Landroid/database/sqlite/")) violations.add(entry.getName() + " " + type);
+                }
+            }
+        }
+        assertTrue("the code of LIME and of the tests", checked >= 2);
+        assertEquals(new ArrayList<String>(), violations);
+    }
+
+    /** All types that this file defines or uses. The format is in source.android.com/docs/core/runtime/dex-format. */
+    private static List<String> dexTypes(ByteBuffer dex) {
+        List<String> types = new ArrayList<>();
+        int strings = dex.getInt(60), count = dex.getInt(64), first = dex.getInt(68);
+        for (int i = 0; i < count; i++) {
+            int start = dex.getInt(strings + 4 * dex.getInt(first + 4 * i));
+            while (dex.get(start++) < 0) { } // the length
+            int end = start;
+            while (dex.get(end) != 0) end++;
+            types.add(new String(dex.array(), start, end - start, StandardCharsets.UTF_8));
+        }
+        return types;
+    }
+
+    private static boolean definesLime(ByteBuffer dex, List<String> types) {
+        int count = dex.getInt(96), first = dex.getInt(100);
+        for (int i = 0; i < count; i++) {
+            String type = types.get(dex.getInt(first + 32 * i));
+            if (type.startsWith("Lorg/limeime/") || type.startsWith("Lorg/sqlite/")) return true;
+        }
+        return false;
     }
 
     /**
@@ -351,7 +410,7 @@ public class ArchitectureComplianceTest {
      * Test 7.1.2: No SQL operations outside LimeDB
      *
      * Verifies that SQL operations (execSQL, rawQuery, query, insert, update, delete)
-     * only occur in LimeDB.java and allowed exceptions (LimeHanConverter, EmojiConverter).
+     * only occur in LimeDB.java and allowed exceptions.
      */
     @Test
     public void test_7_1_2_NoSQLOperationsOutsideLimeDB() {
@@ -366,8 +425,8 @@ public class ArchitectureComplianceTest {
         // Define allowed files (exceptions)
         String[] allowedFiles = {
             "LimeDB.java",
-            "LimeHanConverter.java",
-            "EmojiConverter.java"
+            "FirstStart.java", // Only for private copies
+            "RelatedList.java" // Only inside a transaction of LimeDB
         };
 
         // Scan main source directory
@@ -407,6 +466,7 @@ public class ArchitectureComplianceTest {
         // Define allowed files (exceptions)
         String[] allowedFiles = {
             "DBServer.java",
+            "FirstStart.java", // Only for private copies
             "LIMEUtilities.java",
             "SetupImController.java" // Allowed for temporary file handling
         };

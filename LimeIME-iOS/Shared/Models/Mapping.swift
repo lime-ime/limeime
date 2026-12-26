@@ -39,6 +39,16 @@ struct Mapping {
     var pword:       String?  // parent word (for related/learned phrases)
     var related:     String?  // related info string
     var highLighted: Bool     // candidate is highlighted/pre-selected
+    /// Only from the search of lime-core: the keys of each character without tones, or "" if they are not known
+    var readings:    [String]?
+    /// The result of lime-core that this candidate shows, or nil for a result of the present search
+    var found:       LimeLd.Found?
+    /// On the record of the typed keys: the search server chose the keys, not the next record.
+    var isDefaultChoice = false
+    /// On a related word: the user used or added the pair.
+    var isOfUser = false
+    /// On a related word: it only ends the word before it, as 民國 after 中華, and is no word that follows.
+    var isEnding = false
 
     // MARK: - Record Type Constants (spec §14)
     enum RecordType {
@@ -121,6 +131,11 @@ enum LimeEndkeyPolicy {
 
     static func commitCandidateIndex(_ suggestions: [Mapping]) -> Int {
         guard !suggestions.isEmpty else { return -1 }
+        // The end key writes what Space writes.
+        if suggestions[0].isComposingCodeRecord {
+            let highlighted = CandidateSelectionPolicy.defaultHighlightedCandidateIndex(suggestions)
+            if highlighted == 1 || suggestions[0].isDefaultChoice { return highlighted }
+        }
         if let index = suggestions.firstIndex(where: isEndkeyCommitCandidate) {
             return index
         }
@@ -149,6 +164,7 @@ enum CandidateSelectionPolicy {
     static func defaultHighlightedCandidateIndex(_ suggestions: [Mapping]) -> Int {
         guard !suggestions.isEmpty else { return -1 }
         let first = suggestions[0]
+        if first.isDefaultChoice { return 0 }   // The search server chose the typed keys (issue 235).
         if suggestions.count > 1,
            suggestions[1].isExactMatchToCodeRecord
             || suggestions[1].isPartialMatchToCodeRecord

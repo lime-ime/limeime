@@ -1,0 +1,539 @@
+﻿THE DOWNLOAD FILES OF LIME
+
+本字根檔的字頻分數（basescore）由「DIME 智慧選字詞庫」計算而得，已換算為整數並依字碼調整。授權：CC BY 4.0，https://creativecommons.org/licenses/by/4.0/
+The base scores are calculated from the DIME language model ("DIME 智慧選字詞庫"), CC BY 4.0. Changes: converted to whole numbers and adjusted for each code.
+Section 4 has the sources of the language model.
+
+The present LIME packages supply these parts of the 倉頡 files:
+- codes that the projects below do not have, including codes that start with x
+- the first candidate of each present code of 倉頡五代
+- the order of the characters that are not in the language model
+Section 7 has the origin of these codes, with the credit for CNS11643.
+
+THIRD-PARTY DATA: CANGJIE AND BOPOMOFO TABLES, AND CHARACTER ORDER
+
+This product contains data from the projects below. We changed the data:
+- The format is a database table.
+- The candidates of 倉頡三代 have the order of DIME. It comes from the counts of McBopomofo.
+- Some codes from older tables are added. They come from the file
+  data/table.txt of libcangjie 1.4.0, commit
+  98241ed512cc10e33b4b023b3022780efc49182c,
+  https://gitlab.freedesktop.org/cangjie/libcangjie
+  Its authors say: "The data in the table.txt file is hereby placed under the
+  Public Domain".
+  A list of common characters from CNS11643 selected 41 of these codes. The
+  41 codes come from libcangjie. The attribution of that list is:
+  數位發展部 2026 CNS11643中文標準交換碼全字庫
+  此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
+  使用者於遵守本條款各項規定之前提下，得利用之。
+  政府資料開放授權條款：https://data.gov.tw/license
+- We derived some codes of the table 倉頡三代 from the Cangjie3-Plus table with
+  rules that Wikibooks 倉頡輸入法 describes:
+  https://zh.wikibooks.org/wiki/倉頡輸入法/特別注意
+  https://zh.wikibooks.org/wiki/倉頡輸入法/版本差異
+  The components of the characters come from the file IDS.TXT of BabelStone by
+  Andrew West, for Unicode 16.0, file date 2025-06-27,
+  https://www.babelstone.co.uk/CJK/IDS.TXT
+  SHA-256 cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1
+  The file says: "Therefore, anyone is free to make use of the IDS data provided
+  in this file for personal or commercial purposes without asking permission or
+  providing attribution. I furthermore waive any copyright claims to the
+  presentation format of the IDS data used in this file, so anyone is free to
+  fork the file, or use it as the basis for a new IDS data set."
+- Characters and readings of the table 注音 come from the file
+  DataTables/bpmf-ext.cin of OpenVanilla, commit
+  4a5ccb74df46db6872353456acd6dae8de73651b,
+  https://github.com/openvanilla/openvanilla
+  The file says that it revises phone.cin of opendesktop.org.tw and that it
+  includes characters from CNS11643 and Unicode. It also says:
+  "License：Public Domain".
+- The readings of phrases in McBopomofo divide the base scores of 注音 between the
+  readings of a character.
+
+The authors of these projects did not make, examine, or approve this product.
+
+------------------------------------------------------------------------
+1. Cangjie3-Plus (codes of the table 倉頡三代)
+https://github.com/Arthurmcarthur/Cangjie3-Plus
+
+MIT License
+
+Copyright (c) 2025 朱邦復（發明）/倉頡之友·馬來西亞（修訂）/倉頡三代補完計劃（修訂）
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+2. Cangjie5 (codes of the table 倉頡五代)
+https://github.com/Jackchows/Cangjie5
+
+MIT License
+
+Copyright (c) 2025 朱邦復（發明）/倉頡之友·馬來西亞（修訂）/倉頡五代補完計劃（修訂）
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+3. McBopomofo (counts for the order of the candidates, and readings of phrases)
+https://github.com/openvanilla/McBopomofo
+
+MIT License
+
+Copyright (c) 2011-2026 Mengjuei Hsieh et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+4. DIME 智慧選字詞庫 (base scores)
+
+DIME 智慧選字詞庫
+
+DIME 的語言模型由 DIME 專案製作，依 CC BY 4.0 授權。https://creativecommons.org/licenses/by/4.0/
+使用或散布 DIME 的語言模型時，請標示「DIME 智慧選字詞庫」、上述授權，以及是否修改。
+下列資料仍適用各自的授權。散布 DIME 的語言模型時，請一併保留本文件的來源與授權聲明。
+DIME 依下列資料篩選漢字詞、斷詞、找出新詞、統計相鄰詞次數，並換算單詞及雙詞分數。
+各提供者未認可或推薦 DIME，也不為本詞庫擔保。
+
+國家教育研究院「通用詞頻表」（定稿 1141208），CC BY 4.0
+https://coct.naer.edu.tw/page.jsp?ID=41
+https://creativecommons.org/licenses/by/4.0/
+
+MozTW 及貢獻者，繁體中文例句，CC0 1.0
+https://github.com/moztw/cc0-sentences/tree/b473f2a3ee52/zh-TW
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Tatoeba 及貢獻者，華語例句，CC BY 2.0 FR
+https://tatoeba.org/zh-tw/downloads
+https://creativecommons.org/licenses/by/2.0/fr/
+例句作者名單：https://github.com/jrywu/DIME/blob/master/docs/TATOEBA_CONTRIBUTORS.txt
+DIME 只取用繁體例句的一部分，斷詞後統計相鄰詞次數。詞庫不含完整例句。
+
+下列數位發展部資料，CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+數位發展部，2026，數位發展部新聞發布
+https://data.gov.tw/dataset/163760
+數位發展部，2026，數位發展部常見問題澄清
+https://data.gov.tw/dataset/163762
+數位發展部，2026，數位發展部資通安全署新聞稿
+https://data.gov.tw/dataset/175337
+
+下列政府開放資料，提供機關、年份及資料名稱如下：
+衛生福利部食品藥物管理署，2026，本署新聞公告資料集
+https://data.gov.tw/dataset/11060
+衛生福利部食品藥物管理署，2026，食藥闢謠專區資料集
+https://data.gov.tw/dataset/17148
+環境部，2026，環保新聞
+https://data.gov.tw/dataset/6298
+內政部警政署，2026，各警察機關新聞發布
+https://data.gov.tw/dataset/7505
+內政部警政署，2026，165反詐騙諮詢專線－詐騙闢謠專區
+https://data.gov.tw/dataset/38262
+國家發展委員會，2026，國家發展委員會新聞稿
+https://data.gov.tw/dataset/22927
+國家科學及技術委員會，2026，科技大觀園新知專欄
+https://data.gov.tw/dataset/41257
+客家委員會，2026，客家委員會新聞稿(語料庫)
+https://data.gov.tw/dataset/178226
+勞動部勞動力發展署，2026，勞動力發展署─新聞稿
+https://data.gov.tw/dataset/11205
+國立科學工藝博物館，2026，國立科學工藝博物館即時新聞
+https://data.gov.tw/dataset/173797
+經濟部智慧財產局，2026，專利問答集
+https://data.gov.tw/dataset/16414
+新竹科學園區管理局，2026，新竹科學園區管理局常見問答
+https://data.gov.tw/dataset/41245
+金融監督管理委員會，2026，金管會民意信箱FAQ
+https://data.gov.tw/dataset/11024
+此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。
+政府資料開放授權條款：https://data.gov.tw/license
+
+McBopomofo 的 BPMFMappings.txt（讀音）及 phrase.occ（詞頻），MIT 授權。著作權聲明及授權全文見下方。
+https://github.com/openvanilla/McBopomofo/tree/154a5537b6e2/Source/Data
+
+McBopomofo 注音對照表與標點符號表（將注音符號轉成大千鍵碼，合併重複的標點及符號）
+https://github.com/openvanilla/McBopomofo/blob/154a5537b6e2/Source/Data/BPMFPunctuations.txt
+https://github.com/openvanilla/McBopomofo/blob/154a5537b6e2/Source/Data/BPMFMappings.txt
+MIT License
+
+Copyright (c) 2011-2026 Mengjuei Hsieh et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+5. 三碼 (tricode.limedb)
+
+Author: 無書自通，改編自王堯世先生創作之象形王碼輸入法
+Source: https://3code-type.github.io/3code.cin
+Version: v.20261222.1, page last changed on 2026-12-21 (UTC)
+SHA-256: ffc9fca855ceceba7d5109c4e9c6d5b77e1b193ce52c7331c16753b3c300257d
+The file says: "授權宣告：CC BY-NC-SA 4.0（免費分享、禁止商用）"
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+In https://github.com/lime-ime/limeime/issues/159 the author also permits LIME to keep, convert, pack, distribute and
+update the table, for free use only.
+Changes: converted to a database table; one row that is in the file two times is there once; base scores added.
+The file tricode.limedb has the same license. The base scores alone have the license of section 4.
+
+------------------------------------------------------------------------
+6. 行列30 (array.limedb)
+
+Method: 廖明德
+File: gontera, https://github.com/gontera/array30, folder LIME, LIME_array30-regular.lime
+Version: v2026-1.11 of 2026-10-14
+SHA-256: b3cd517b91a9dcecfb7d99f9379f8057be6f6f3e9ac131a17668f0b4f884f20c
+Statement of 廖明德, from https://github.com/gontera/array30/wiki:
+"行列輸入法公開免費授權給各中文系統作者及廠商，歡迎把行列輸入法加入任何中文系統，不需另外要授權書，也不需付任何權利金，
+也沒有告知行列輸入法發明人的義務。"
+"行列輸入法的方法本身和對照表是免費授權的，就像倉頡、注音一樣，每一家廠商都可以植入系統"
+Changes: converted to a database table; base scores added.
+
+------------------------------------------------------------------------
+7. Origin of the older 倉頡 codes (cj, cjbig5, cjhk and cj5.limedb)
+
+The 倉頡 files keep all codes of the older LIME tables. Most of these codes are
+also in Cangjie3-Plus, in Cangjie5, or in the codes that we derived. This section
+is about the other codes. The history of the LIME repository shows the origin of
+the older tables (https://github.com/lime-ime/limeime):
+
+倉頡 (cj, cjbig5, cjhk):
+- LIME/res/raw/cj.cin, commit 1ce08a40, 2010: the table cj.cin of OpenVanilla. The
+  file says: "CangJie input method table tweaked by b6s for OVIMGeneric(SQLite) in
+  UTF-8 encoding. This table also extended to include HKSCS encodings."
+- cangjie.cin, commit 19c16e78, 2012: 正體倉頡輸入法 94.2 of CNS11643. The file says:
+  網址: http://www.cns11643.gov.tw/web/download.jsp
+  格式轉換(無附加限制): 趙惟倫, 2007
+  授權方式: Public Domain
+- cj_CJK.lime, commit f0da2add, 2012, has no source. It adds 14,730 pairs of code and
+  character to the table before it. All of them are in cangjie.cin.
+No text says that LIME joined these tables. This is our conclusion from a
+comparison of the files.
+
+倉頡五代 (cj5):
+- cj5.lime, commit 6f55e9f2, 2011. The file says: "倉頡之友 http://www.chinesecj.com"
+  and "第五代倉頡輸入法 (http://www.chinesecj.com) ver.20110705".
+  All codes of the last older LIME package are in it, except one symbol.
+
+These sources have the codes that Cangjie3-Plus and Cangjie5 do not have:
+
+a. CNS11643
+   In the files cj and cjhk, 285 pairs of code and character are only in CNS11643,
+   among the sources with a stated license. cjbig5 has 100 of them.
+
+   16 of the 285 pairs are in the present data (4 of the 100 in cjbig5). This credit
+   and this license are for them:
+   數位發展部 2026 CNS11643中文標準交換碼全字庫
+   https://www.cns11643.gov.tw
+   此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
+   使用者於遵守本條款各項規定之前提下，得利用之。
+   政府資料開放授權條款：https://data.gov.tw/license
+
+   The other 269 pairs (96 of the 100 in cjbig5) are not in the present data. They are
+   in the older edition 94.2, in the file cangjie.cin. This file is in the LIME
+   repository since 2012 (commit 19c16e78). It says "授權方式: Public Domain" and names
+   the converter: "格式轉換(無附加限制): 趙惟倫, 2007".
+   We found no license text of the agency that names this edition. In 2009 and 2011 the
+   website of the agency claimed the copyright for its data. It permitted wide use, but
+   it did not permit selling the data on its own or other commercial use, and it asked
+   products to name the source:
+   https://web.archive.org/web/20090205142015/http://www.cns11643.gov.tw/AIDB/copyright.do
+   A later copy of cangjie.cin says "Open Government Data License" since 2024. It has 246
+   of the 269 pairs:
+   https://github.com/chinese-opendesktop/cin-tables (commit 0ae4f387)
+
+   Changes by LIME to all 285 pairs: another file format, a selection of the codes, and scores.
+
+b. libcangjie 1.4.0, data/table.txt
+   https://gitlab.freedesktop.org/cangjie/libcangjie
+   "The data in the table.txt file is hereby placed under the Public Domain".
+
+c. ibus-table-chinese, tables/cangjie/cangjie3.txt and cangjie5.txt
+   https://github.com/mike-fabian/ibus-table-chinese
+   Source: chinesecj.com (倉頡之友‧馬來西亞). Author of cangjie3.txt: Roy Hiu-yueng Chan.
+   Both files say: "LICENSE = Freely redistributable without restriction".
+
+d. Unihan, kCangjie (18 pairs in cjhk, 4 of them also in cj)
+   https://www.unicode.org/charts/unihan.html
+   Copyright © 1991-2026 Unicode, Inc. Unicode License V3:
+   https://www.unicode.org/license.txt
+
+In cj and cjhk together, 105 older pairs are in none of the sources a to d. Most of
+them are symbols.
+- 47 of them are in the OpenVanilla table, which has no license text in the file. They
+  are in the table of LIME since 2010-04-05 (commit 1ce08a40).
+- 58 of them are in the table of LIME since 2011-07-10 (cj.lime, commit bc07a042). The
+  file names no source for them.
+In cj5, two older pairs are in none of the sources: 顾 xmumb and 亇 xon. They are in the
+table of LIME since 2011-07-19 (cj5.lime, commit 6f55e9f2). The file names 倉頡之友.
+
+------------------------------------------------------------------------
+Tatoeba 例句作者名單
+
+DIME 的語言模型使用 Tatoeba 的華語例句統計相鄰詞。下列使用者是這些例句目前的作者或管理者，依例句數排列。
+資料：https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_detailed.tsv.bz2（2026-12-19 匯出）
+授權：CC BY 2.0 FR，https://creativecommons.org/licenses/by/2.0/fr/
+沒有列出帳號的例句在 Tatoeba 沒有作者。每一句的資料見 https://tatoeba.org/zh-tw/sentences/show/例句編號
+
+Martha
+LeviHighway
+nickyeow
+xjjAstrus
+DaoSeng
+verdastelo9604
+egg0073
+mimosawang
+cienias
+tsayng
+atitarev
+fengli
+cherylting
+corina
+offdare
+treskro3
+Tajfun
+Adelpa
+FishlandicFishy
+Leolaaziano
+LeeSooHa
+fucongcong
+umidake
+kanaorange
+rayshih715
+shou
+jjbraam
+EDOBEAR
+Rebeca
+uhasan
+zvzuibqx
+Zifre
+kaenif
+wangchou
+cc_neko
+eltacodemex
+jenny5752
+GlossaMatik
+hkfreddy
+michu
+moonoops
+qazz0003
+penelope0707
+Glossika
+Verna0072001
+sadhen
+valhentai
+janTuki
+pftest2382785
+pocket_lab
+S01
+eastasiastudent
+tigro1973
+jacquiceung
+wolfwind
+SofiaLee
+Pengaterch
+frankou
+funghsu
+soueihin
+zhouj1955
+zzztat
+andymakespasta
+hanchingame
+holger_reinherzen
+npes89033
+robbieheslop
+slo_oth
+tim1452
+YueBei
+enzubii
+RickShaw
+Sethlang
+Vortarulo
+Yashanti
+bekindtoall
+michaelkyb
+Atomo
+JSakuragi
+Raccoonwao
+magicalrpetz47
+Balamax
+shanghainese
+shangkuanlc
+sysko
+Imp
+elenachang
+enebi
+hanksudo
+ken123ben123
+newtonlkh
+rokito
+timmerix
+trieuho
+Arraroak
+U2FS
+User106598
+boanw
+elizabethchan
+iiujik
+ninefi
+pllim
+Laoan
+frpzzd
+jan_OkulaJu
+limmy
+mml
+remo
+tskat
+witchrin
+HAGNi
+Ivanovb
+KevinWang
+Lily_at_School
+dispy
+flysun
+hoishing
+jeanne1102
+kefesh09305d1L
+krrk
+lochiwei
+marupiter
+menyo
+migl
+minshirui
+mochico
+mrtaistoi
+purple_pulp
+rcdroid
+rsd0324
+theachaean
+thepaperwings
+wzhd
+yuiyu
+21violins
+Aharlekyn
+Amberwei
+CynthiaGAN
+DeSha
+Dusun_Les
+Enzo
+FXB
+Hans07
+Iye_Tete
+JimiYoru
+Josephlingo
+Malape
+NigerianSmiths
+Rovo
+Theocracy
+Tximist
+User55521
+Vintotal
+Vivian
+Wezel
+Wu
+Yetiowin
+ZPVIP
+Zoe
+acamacho
+argentum
+aye1995
+cntrational
+cutebunny
+di7
+elena_chang
+everylanguage
+fenfang557
+fercheung
+freeair
+gumblex
+iainmb93
+jamesforsyth
+jkao
+kaistanb
+kchen52
+koenfoo
+lihsun
+liseteja
+liting
+liyongtao
+myblessing
+neximus
+oooo3
+rramphal
+s0m30n3
+schur
+serenaliu
+shekitten
+sodajuice
+soredewa
+sorpaas
+tatomeimei
+terrylin328
+tzutinghsu
+u4u40
+untruth0423
+vanda_t
+victor831009
+xtofu80
+yapefan
+youngprocreate

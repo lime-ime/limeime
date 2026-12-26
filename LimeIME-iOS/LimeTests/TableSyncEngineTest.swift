@@ -482,7 +482,6 @@ final class TableSyncEngineTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
         let liveCold = appGroup.appendingPathComponent("lime.db")
-        let coldSnapshot = SyncPaths.coldDB(appGroup)
         let hot = root.appendingPathComponent("hot/lime.db")
 
         try makeDatabase(at: liveCold,
@@ -491,6 +490,7 @@ final class TableSyncEngineTest: XCTestCase {
                          revisions: ["custom": 1])
         let liveDB = try LimeDB(path: liveCold.path)
         try publish(liveCold, appGroup: appGroup)
+        let coldSnapshot = try leaveSnapshotOfLime6(liveCold)
         try FileManager.default.createDirectory(at: hot.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: coldSnapshot, to: hot)
@@ -508,7 +508,8 @@ final class TableSyncEngineTest: XCTestCase {
 
         let expectedFence = ["custom|replace|\(expectedFenceRevision)"]
         XCTAssertEqual(try tableFenceRows(in: liveCold), expectedFence, name)
-        XCTAssertEqual(try tableFenceRows(in: coldSnapshot), expectedFence, name)
+        XCTAssertTrue(try isPublished(liveCold), name)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coldSnapshot.path), name)
 
         _ = try engine.scanAndApply(hasFullAccess: false)
 
@@ -875,10 +876,9 @@ final class TableSyncEngineTest: XCTestCase {
         try coldServer.registerIM(imName: "cj", tableName: "cj", label: "倉頡", keyboardId: "lime")
         try coldServer.registerIM(imName: "dayi", tableName: "dayi", label: "大易", keyboardId: "lime")
 
-        // registerIM must have published cold.limedb (the generation bump that re-mirrors
+        // registerIM must have published the database (the generation bump that re-mirrors
         // cold's `im` into hot — §1.5). No im inbox any more.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: SyncPaths.coldDB(coldDir).path),
-                      "install must publish cold.limedb")
+        XCTAssertTrue(try isPublished(coldURL), "install must publish")
 
         // Keyboard side: real sync.
         let hotDB = try LimeDB(path: hotURL.path)
@@ -1175,9 +1175,6 @@ final class TableSyncEngineTest: XCTestCase {
         try hotMeta.setValue("epoch-a", forKey: SyncMetaStore.epochUUIDKey)
         try hotMeta.setAppliedGeneration(4)
         try writeMeta("legacy_transition_done", "1", in: hot)
-        try SyncDatabaseConnection(databaseURL: cold).writeWithoutTransaction { db in
-            try db.execute(sql: "VACUUM INTO ?", arguments: [SyncPaths.coldDB(appGroup).path])
-        }
 
         try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply()
 
@@ -1366,6 +1363,46 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(try customRows(in: cold),
                        ["base|基|0", "hotonly|熱|4", "learned|學|8"])
         XCTAssertEqual(try outboxRows(in: hot), [])
+    }
+
+    /// 你好 was learned and is not in the new table. Phrases are mostly typed without tones.
+    func testLearnedPhoneticRowsComeBackWithTonelessCode() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let cold = appGroup.appendingPathComponent("lime.db")
+        let hot = root.appendingPathComponent("hot/lime.db")
+        for (url, revision, row) in [(cold, 3, "'su3', 'su', '你', 0"), (hot, 1, "'su3cl3', 'sucl', '你好', 4")] {
+            try makeDatabase(at: url, epoch: "epoch-a", revisions: ["phonetic": revision])
+            try editCustomRows(in: url) { db in
+                try db.execute(sql: """
+                    CREATE TABLE phonetic (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT,
+                        score INTEGER DEFAULT 0, basescore INTEGER DEFAULT 0)
+                    """)
+                try db.execute(sql: "INSERT INTO phonetic (code, code3r, word, score) VALUES (\(row))")
+            }
+        }
+        try markProtocolReady(cold: cold, hot: hot)
+        try writeLifecycleIntent(in: cold, table: "phonetic", revision: 2, action: "delete", preserveLearning: true)
+        try writeLifecycleIntent(in: cold, table: "phonetic", revision: 3, action: "install", preserveLearning: true)
+        try writeTableFence(in: cold, table: "phonetic", action: "replace", revision: 3)
+        try publish(cold, appGroup: appGroup)
+        func rows(_ url: URL) throws -> [String] {
+            let queue = try DatabaseQueue(path: url.path)
+            defer { try? queue.close() }
+            return try queue.read { db in
+                try String.fetchAll(db, sql: "SELECT code || '|' || IFNULL(code3r, 'NULL') || '|' || word || '|' || score FROM phonetic ORDER BY _id")
+            }
+        }
+
+        let engine = TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot)
+        try engine.scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try rows(hot), ["su3|su|你|0", "su3cl3|sucl|你好|4"])
+
+        // A keyboard of 6.1.38 has rows without the toneless code. The app must not take that over.
+        try editCustomRows(in: hot) { try $0.execute(sql: "UPDATE phonetic SET code3r = NULL WHERE word = '你好'") }
+        try engine.flushPendingLearning(hasFullAccess: true)
+        XCTAssertEqual(try rows(cold), ["su3|su|你|0", "su3cl3|sucl|你好|4"])
     }
 
     func testPendingLearningCountReportsOutboxSize() throws {
@@ -1890,6 +1927,90 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertEqual(leftovers, [])
     }
 
+    /// The keyboard fills its empty related table while it copies an imported table. The copy
+    /// must wait for that write, not end with "database is locked".
+    func testScanAndApplyWaitsForAnotherWriterOfHot() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold,
+                         rows: [("a", "冷", 7)],
+                         epoch: "epoch-a",
+                         revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a")
+        try publish(cold, appGroup: appGroup)
+
+        let locked = expectation(description: "hot write lock acquired")
+        let unlocked = expectation(description: "hot write lock released")
+        let release = DispatchSemaphore(value: 0)
+        let writer = try DatabaseQueue(path: hot.path)
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? writer.writeWithoutTransaction { db in
+                try db.inTransaction(.immediate) {
+                    locked.fulfill()
+                    release.wait()
+                    return .commit
+                }
+            }
+            try? writer.close()
+            unlocked.fulfill()
+        }
+        wait(for: [locked], timeout: 5)
+
+        // Opening the metadata and reading it needs no write lock.
+        XCTAssertNoThrow(try SyncMetaStore(databaseURL: hot, busyTimeoutMilliseconds: 0).generation())
+
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { release.signal() }
+        XCTAssertNoThrow(try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply())
+        wait(for: [unlocked], timeout: 5)
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
+    }
+
+    /// A table that the keyboard makes from the published one, and a table from an older version, get their index here.
+    func testScanAndApplyCreatesMissingCodeIndexes() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold, rows: [("a", "冷", 7)], epoch: "epoch-a", revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a", includeCustomTable: false)
+        try editCustomRows(in: hot) { try $0.execute(sql: "CREATE TABLE wb (_id INTEGER PRIMARY KEY, code TEXT, word TEXT)") }
+        try publish(cold, appGroup: appGroup)
+
+        try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply()
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        let queue = try DatabaseQueue(path: hot.path)
+        defer { try? queue.close() }
+        XCTAssertEqual(try queue.read { try String.fetchAll($0, sql: """
+            SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('custom', 'wb') ORDER BY 1
+            """) }, ["custom_idx_code", "wb_idx_code"])
+    }
+
+    /// The keyboard takes over a table also if its index cannot be created. A table with the name of the index stands
+    /// for a full storage, because the keyboard opens a connection of its own, which the test cannot limit.
+    func testScanAndApplyKeepsTheTableWithoutItsIndex() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
+        let hot = root.appendingPathComponent("hot/lime.db")
+        let cold = appGroup.appendingPathComponent("lime.db")
+        try makeDatabase(at: cold, rows: [("a", "冷", 7)], epoch: "epoch-a", revisions: ["custom": 1])
+        try makeDatabase(at: hot, epoch: "epoch-a", includeCustomTable: false)
+        try editCustomRows(in: hot) { try $0.execute(sql: "CREATE TABLE custom_idx_code (_id INTEGER PRIMARY KEY)") }
+        try publish(cold, appGroup: appGroup)
+
+        XCTAssertTrue(try TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: hot).scanAndApply())
+
+        XCTAssertEqual(try customWords(in: hot), ["冷"])
+        XCTAssertEqual(try SyncMetaStore(databaseURL: hot).revision(forTable: "custom"), 1)
+    }
+
     func testCloseReconcileAppliesColdAddEditAndDeleteToHot() throws {
         let root = try tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2054,6 +2175,7 @@ final class TableSyncEngineTest: XCTestCase {
         try meta.setValue("1", forKey: "rev:custom")
         _ = db.addRecord("custom", ["code": "dup", "word": "重", "score": 4])
         try ColdPublisher(liveColdDatabaseURL: liveCold, appGroupBaseURL: appGroup).publish()
+        try leaveSnapshotOfLime6(liveCold)
 
         let legacyInbox = appGroup.appendingPathComponent("inbox/lifecycle.json")
         try FileManager.default.createDirectory(at: legacyInbox.deletingLastPathComponent(),
@@ -2064,7 +2186,7 @@ final class TableSyncEngineTest: XCTestCase {
         try DBServer(_testDatasource: db).publishPendingEditorChanges()
 
         XCTAssertEqual(try protocolMarker(in: liveCold), "1")
-        XCTAssertEqual(try protocolMarker(in: SyncPaths.coldDB(appGroup)), "1")
+        XCTAssertTrue(try isPublished(liveCold))
         XCTAssertEqual(try tableFenceRows(in: liveCold), ["custom|replace|2"],
                        "EXCEPT-style content checks collapse duplicates; the baseline must preserve multiplicity")
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyInbox.path),
@@ -2081,11 +2203,9 @@ final class TableSyncEngineTest: XCTestCase {
 
         try DBServer(_testDatasource: db).publishPendingEditorChanges()
 
-        let coldSnapshot = SyncPaths.coldDB(appGroup)
         XCTAssertEqual(try protocolMarker(in: liveCold), "1")
-        XCTAssertEqual(try protocolMarker(in: coldSnapshot), "1")
+        XCTAssertTrue(try isPublished(liveCold))
         XCTAssertEqual(try tableFenceRows(in: liveCold), [])
-        XCTAssertEqual(try tableFenceRows(in: coldSnapshot), [])
     }
 
     func testLegacyTransitionSeedsGaplessHotLearningAndFlushWaitsForBaselineMarker() throws {
@@ -2099,6 +2219,7 @@ final class TableSyncEngineTest: XCTestCase {
                          revisions: ["custom": 1])
         let liveDB = try LimeDB(path: liveCold.path)
         try publish(liveCold, appGroup: appGroup)
+        try leaveSnapshotOfLime6(liveCold)
         try makeDatabase(at: hot,
                          rows: [("same", "同", 8)],
                          revisions: ["custom": 1])
@@ -2135,6 +2256,7 @@ final class TableSyncEngineTest: XCTestCase {
                              generation: 1,
                              revisions: ["custom": 2])
             try publish(liveCold, appGroup: appGroup)
+            try leaveSnapshotOfLime6(liveCold)
             try makeDatabase(at: hot,
                              rows: [("hot", "熱", 9)],
                              revisions: ["custom": 1])
@@ -2142,7 +2264,8 @@ final class TableSyncEngineTest: XCTestCase {
 
             if appFirst {
                 try DBServer(_testDatasource: LimeDB(path: liveCold.path)).publishPendingEditorChanges()
-                XCTAssertEqual(try protocolMarker(in: SyncPaths.coldDB(appGroup)), "1")
+                XCTAssertEqual(try protocolMarker(in: liveCold), "1")
+                XCTAssertTrue(try isPublished(liveCold))
             }
 
             _ = try TableSyncEngine(appGroupBaseURL: appGroup,
@@ -2211,7 +2334,7 @@ final class TableSyncEngineTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
         let liveCold = appGroup.appendingPathComponent("lime.db")
-        let coldSnapshot = SyncPaths.coldDB(appGroup)
+        let coldSnapshot = SyncPaths.oldSnapshot(appGroup)
         try makeDatabase(at: liveCold,
                          rows: [("keep", "留", 1)],
                          generation: 1,
@@ -2227,7 +2350,9 @@ final class TableSyncEngineTest: XCTestCase {
         try DBServer(_testDatasource: LimeDB(path: liveCold.path)).publishPendingEditorChanges()
 
         XCTAssertEqual(try customRows(in: liveCold), ["keep|留|1"])
-        XCTAssertEqual(try customRows(in: coldSnapshot), ["keep|留|1"])
+        XCTAssertTrue(try isPublished(liveCold))
+        XCTAssertEqual(try tableFenceRows(in: liveCold), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coldSnapshot.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: lifecycleInboxURL(appGroup).path))
     }
 
@@ -2242,6 +2367,7 @@ final class TableSyncEngineTest: XCTestCase {
                          generation: 1,
                          revisions: ["custom": 1])
         try publish(liveCold, appGroup: appGroup)
+        try leaveSnapshotOfLime6(liveCold)
         try makeDatabase(at: hot,
                          rows: [("same", "同", 8)],
                          revisions: ["custom": 1])
@@ -2261,7 +2387,7 @@ final class TableSyncEngineTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
         let liveCold = appGroup.appendingPathComponent("lime.db")
-        let coldSnapshot = SyncPaths.coldDB(appGroup)
+        let coldSnapshot = SyncPaths.oldSnapshot(appGroup)
         try makeDatabase(at: liveCold,
                          rows: [("same", "同", 1)],
                          generation: 1,
@@ -2277,15 +2403,16 @@ final class TableSyncEngineTest: XCTestCase {
         XCTAssertThrowsError(try DBServer(_testDatasource: LimeDB(path: liveCold.path)).publishPendingEditorChanges())
 
         XCTAssertNil(try protocolMarker(in: liveCold))
-        XCTAssertNil(try protocolMarker(in: coldSnapshot))
+        XCTAssertFalse(try isPublished(liveCold))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: coldSnapshot.path), "the next try needs it")
     }
 
-    func testInterruptedBaselinePublicationRepublishesMarkedSnapshot() throws {
+    func testInterruptedBaselinePublicationPublishesTheMarkedDatabase() throws {
         let root = try tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let appGroup = root.appendingPathComponent("app-group", isDirectory: true)
         let liveCold = appGroup.appendingPathComponent("lime.db")
-        let coldSnapshot = SyncPaths.coldDB(appGroup)
+        let coldSnapshot = SyncPaths.oldSnapshot(appGroup)
         try makeDatabase(at: liveCold,
                          rows: [("live", "新", 2)],
                          generation: 1,
@@ -2299,9 +2426,11 @@ final class TableSyncEngineTest: XCTestCase {
 
         try DBServer(_testDatasource: LimeDB(path: liveCold.path)).publishPendingEditorChanges()
 
-        XCTAssertEqual(try protocolMarker(in: coldSnapshot), "1")
-        XCTAssertEqual(try tableFenceRows(in: coldSnapshot), ["custom|replace|2"])
-        XCTAssertEqual(try customRows(in: coldSnapshot), ["live|新|2"])
+        XCTAssertTrue(try isPublished(liveCold))
+        XCTAssertEqual(try SyncMetaStore(databaseURL: liveCold).generation(), 2)
+        XCTAssertEqual(try tableFenceRows(in: liveCold), ["custom|replace|2"])
+        XCTAssertEqual(try customRows(in: liveCold), ["live|新|2"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coldSnapshot.path))
     }
 
     func testInterruptedKeyboardTransitionRerunsIdempotently() throws {
@@ -2315,6 +2444,7 @@ final class TableSyncEngineTest: XCTestCase {
                          generation: 1,
                          revisions: ["custom": 1])
         try publish(liveCold, appGroup: appGroup)
+        try leaveSnapshotOfLime6(liveCold)
         try makeDatabase(at: hot,
                          rows: [("same", "同", 8)],
                          revisions: ["custom": 1])

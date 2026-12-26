@@ -1,0 +1,708 @@
+# Tests that cannot fail or that have a part that checks nothing. They were here before check_tests.py.
+# This list can only become shorter: correct or remove a test, then run python3 scripts/check_tests.py --shorten
+# Never add a line. The third column is only a note.
+android ArchitectureComplianceTest/testImportDialogUsesListenerPattern  can return before its first check
+android DBServerTest/testDBServerBackupDatabaseWithNullUri  only always true
+android DBServerTest/testDBServerBackupDatabaseWithUri  only always true
+android DBServerTest/testDBServerBackupDefaultSharedPreference  an exception hides its checks
+android DBServerTest/testDBServerBackupDefaultSharedPreferenceAndRestorePair  an exception hides its checks
+android DBServerTest/testDBServerBackupDefaultSharedPreferenceEdgeCases  only always true
+android DBServerTest/testDBServerBackupDefaultSharedPreferenceWithNullFile  only always true
+android DBServerTest/testDBServerCompressFile  only always true
+android DBServerTest/testDBServerCompressFileEdgeCases  only always true
+android DBServerTest/testDBServerDecompressFile  only always true
+android DBServerTest/testDBServerDecompressFileEdgeCases  only always true
+android DBServerTest/testDBServerImportBackupDb  only always true
+android DBServerTest/testDBServerImportBackupDbEdgeCases  only always true
+android DBServerTest/testDBServerImportBackupRelatedDb  only always true
+android DBServerTest/testDBServerImportBackupRelatedDbEdgeCases  only always true
+android DBServerTest/testDBServerImportDbWithNonExistentFile  also always true
+android DBServerTest/testDBServerImportDbWithNullSourceDb  also always true
+android DBServerTest/testDBServerImportMappingEdgeCases  only always true
+android DBServerTest/testDBServerImportTxtTableDelegatesToLimeDB  only always true
+android DBServerTest/testDBServerImportTxtTableWithEmptyFile  also always true
+android DBServerTest/testDBServerImportTxtTableWithFile  only always true
+android DBServerTest/testDBServerImportTxtTableWithInvalidTableName  only always true
+android DBServerTest/testDBServerImportTxtTableWithNonExistentFile  can return before its first check
+android DBServerTest/testDBServerImportTxtTableWithNullFile  only always true
+android DBServerTest/testDBServerImportTxtTableWithProgressListener  only always true
+android DBServerTest/testDBServerImportTxtTableWithStringFilename  only always true
+android DBServerTest/testDBServerIsDatabaseOnHold  only always true
+android DBServerTest/testDBServerLimeDBOnlyHasTextFileOperations  an exception hides its checks
+android DBServerTest/testDBServerMainActivityUsesDBServerForFileOperations  an exception hides its checks
+android DBServerTest/testDBServerMultipleOperationsSequence  also always true
+android DBServerTest/testDBServerResetCache  no assertion
+android DBServerTest/testDBServerResetMappingEdgeCases  no assertion
+android DBServerTest/testDBServerRestoreDatabaseWithDataIntegrity  also always true
+android DBServerTest/testDBServerRestoreDatabaseWithNullUri  also always true
+android DBServerTest/testDBServerRestoreDatabaseWithStringPath  also always true
+android DBServerTest/testDBServerRestoreDefaultSharedPreference  only always true
+android DBServerTest/testDBServerRestoreDefaultSharedPreferenceEdgeCases  only always true
+android DBServerTest/testDBServerRestoreDefaultSharedPreferenceWithNonExistentFile  also always true
+android DBServerTest/testDBServerRunnableClassesUseDBServerForFileOperations  an exception hides its checks
+android DBServerTest/testDBServerUIFragmentsUseDBServerForFileOperations  an exception hides its checks
+android IntegrationTestUIDBServer/test_5_4_ErrorHandlingInFileOperations  also always true
+android IntentHandlerTest/processTextPlainIntent_doesNotCrash  also always true
+android IntentHandlerTest/processViewIntentWithFileSchemeAndLimeExtension_doesNotCrash  also always true
+android IntentHandlerTest/processViewIntentWithInvalidScheme_gracefullyFails  also always true
+android LIMEPreferenceTest/testLIMEPreferenceActivityLaunches  only always true
+android LIMEServiceTest/test_5_10_1_1_IMPicker  also always true
+android LIMEServiceTest/test_5_11_1_2_OnEvaluateFullscreenMode  only always true
+android LIMEServiceTest/test_5_12_1_1_WindowInsetsHandling  also always true
+android LIMEServiceTest/test_5_13_1_5_OnDisplayCompletions  no assertion
+android LIMEServiceTest/test_5_13_1_6_KeyDownUp  no assertion
+android LIMEServiceTest/test_5_14_1_4_RequestFullRecords  no assertion
+android LIMEServiceTest/test_5_15_1_3_ValidationHelpers  an exception hides its checks
+android LIMEServiceTest/test_5_16_1_1_PreferenceManagerIntegration  also always true
+android LIMEServiceTest/test_5_16_1_4_SelkeyOptionSetting  also always true
+android LIMEServiceTest/test_5_17_1_1_SearchServerLookup  also always true
+android LIMEServiceTest/test_5_1_1_3_DelayConstant  also always true
+android LIMEServiceTest/test_5_1_1_5_SystemServiceAccess  also always true
+android LIMEServiceTest/test_5_1_2_1_IMListHandling  also always true
+android LIMEServiceTest/test_5_1_2_2_LifecycleMethods  no assertion
+android LIMEServiceTest/test_5_1_2_3_InputMethodServiceMethods  also always true
+android LIMEServiceTest/test_5_1_2_4_OnFinishInput  no assertion
+android LIMEServiceTest/test_5_1_2_5_OnStartInputView  no assertion
+android LIMEServiceTest/test_5_1_3_3_OnConfigurationChanged  no assertion
+android LIMEServiceTest/test_5_20_10_VoiceInputMonitoringTimeout  only always true
+android LIMEServiceTest/test_5_20_11_VoiceInputFromCandidateView  only always true
+android LIMEServiceTest/test_5_20_12_VoiceInputResultsInsertion  also always true
+android LIMEServiceTest/test_5_20_13_VoiceInputWithComposingText  only always true
+android LIMEServiceTest/test_5_20_14_MultipleVoiceInputInvocations  only always true
+android LIMEServiceTest/test_5_20_15_VoiceInputDisabledPreference  only always true
+android LIMEServiceTest/test_5_20_1_VoiceInputLaunch  only always true
+android LIMEServiceTest/test_5_20_2_VoiceIMEUnavailableFallback  only always true
+android LIMEServiceTest/test_5_20_3_VoiceInputIntentConfiguration  also always true
+android LIMEServiceTest/test_5_20_4_IMEChangeMonitoringSetup  only always true
+android LIMEServiceTest/test_5_20_5_SwitchBackToLIME  only always true
+android LIMEServiceTest/test_5_20_6_VoiceInputBroadcastReceiver  only always true
+android LIMEServiceTest/test_5_20_7_VoiceInputNullIMM  only always true
+android LIMEServiceTest/test_5_20_8_VoiceInputSecurityException  only always true
+android LIMEServiceTest/test_5_20_9_VoiceInputReceiverUnregisterError  only always true
+android LIMEServiceTest/test_5_21_10_SwitchToNextIMForward  also always true
+android LIMEServiceTest/test_5_21_11_SwitchToNextIMBackward  only always true
+android LIMEServiceTest/test_5_21_12_IMSwitchingSingleIM  only always true
+android LIMEServiceTest/test_5_21_13_BuildActivatedIMList_EmptyState  also always true
+android LIMEServiceTest/test_5_21_14_BuildActivatedIMList_WithState  only always true
+android LIMEServiceTest/test_5_21_15_SwitchToNextIM_Forward  only always true
+android LIMEServiceTest/test_5_21_16_SwitchToNextIM_Backward  only always true
+android LIMEServiceTest/test_5_21_17_SwitchToNextIM_WrapForward  only always true
+android LIMEServiceTest/test_5_21_18_SwitchToNextIM_WrapBackward  only always true
+android LIMEServiceTest/test_5_21_19_SwitchToNextIM_SingleIM  only always true
+android LIMEServiceTest/test_5_21_1_OptionsMenuInvocation  only always true
+android LIMEServiceTest/test_5_21_20_BuildActivatedIMList_IndexOutOfBounds  only always true
+android LIMEServiceTest/test_5_21_21_SwitchToNextIM_ActiveNotInList  only always true
+android LIMEServiceTest/test_5_21_22_BuildActivatedIMList_CacheHit  also always true
+android LIMEServiceTest/test_5_21_2_IMPickerMenuItemSelection  only always true
+android LIMEServiceTest/test_5_21_3_SettingsMenuItemSelection  only always true
+android LIMEServiceTest/test_5_21_4_HanConverterMenuItemSelection  only always true
+android LIMEServiceTest/test_5_21_5_IMPickerDialogCreation  only always true
+android LIMEServiceTest/test_5_21_6_IMSelectionFromPicker  only always true
+android LIMEServiceTest/test_5_21_7_IMPickerEmptyList  only always true
+android LIMEServiceTest/test_5_21_8_IMPickerDialogDismissal  only always true
+android LIMEServiceTest/test_5_22_1_KeyboardThemeRetrieval  also always true
+android LIMEServiceTest/test_5_22_2_ThemeApplicationToKeyboard  only always true
+android LIMEServiceTest/test_5_22_3_InvalidThemeIDHandling  only always true
+android LIMEServiceTest/test_5_22_4_NavigationBarIconStyling  only always true
+android LIMEServiceTest/test_5_22_5_NavigationBarStylingAPILevel  only always true
+android LIMEServiceTest/test_5_22_6_NavigationBarStylingException  only always true
+android LIMEServiceTest/test_5_23_10_UpdateShiftKeyStateWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_11_RestoreKeyboardViewWithMocks  only always true
+android LIMEServiceTest/test_5_23_12_IsKeyboardViewHiddenWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_13_SetSuggestionsWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_14_HandleCharacterWithMocks  no assertion
+android LIMEServiceTest/test_5_23_15_HandleSelkeyWithMocks  no assertion
+android LIMEServiceTest/test_5_23_16_PickCandidateManuallyWithMocks  only always true
+android LIMEServiceTest/test_5_23_17_SwitchChiEngWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_18_OnPressWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_19_UpdateCandidatesWithMocks  no assertion
+android LIMEServiceTest/test_5_23_1_ClearSuggestionsWithMockCandidateView  an exception hides its checks
+android LIMEServiceTest/test_5_23_20_UpdateRelatedPhraseWithMocks  no assertion
+android LIMEServiceTest/test_5_23_21_ShowIMPickerWithMocks  only always true
+android LIMEServiceTest/test_5_23_22_ShowHanConvertPickerWithMocks  only always true
+android LIMEServiceTest/test_5_23_23_SwitchToNextActivatedIMWithMocks  only always true
+android LIMEServiceTest/test_5_23_24_BuildActivatedIMListWithMocks  only always true
+android LIMEServiceTest/test_5_23_25_StartVoiceInputWithMocks  only always true
+android LIMEServiceTest/test_5_23_26_LaunchRecognizerIntentWithMocks  only always true
+android LIMEServiceTest/test_5_23_27_VibrateWithMocks  only always true
+android LIMEServiceTest/test_5_23_28_CheckToggleCapsLockWithMocks  only always true
+android LIMEServiceTest/test_5_23_29_InitCandidateViewWithMocks  also always true
+android LIMEServiceTest/test_5_23_2_FinishComposingWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_30_ShowCandidateViewWithMocks  also always true
+android LIMEServiceTest/test_5_23_31_SetCandidatesViewShownWithMocks  also always true
+android LIMEServiceTest/test_5_23_32_OnComputeInsetsWithMocks  only always true
+android LIMEServiceTest/test_5_23_33_OnEvaluateFullscreenModeWithMocks  only always true
+android LIMEServiceTest/test_5_23_34_OnCreateWithMocks  also always true
+android LIMEServiceTest/test_5_23_35_OnInitializeInterfaceWithMocks  only always true
+android LIMEServiceTest/test_5_23_36_OnCreateCandidatesViewWithMocks  only always true
+android LIMEServiceTest/test_5_23_37_HandleOptionsWithMocks  only always true
+android LIMEServiceTest/test_5_23_38_HandleOptionsLambdaWithMocks  only always true
+android LIMEServiceTest/test_5_23_39_CommitTypedWithMocks  only always true
+android LIMEServiceTest/test_5_23_3_HandleShiftWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_40_InitOnStartInputWithMocks  only always true
+android LIMEServiceTest/test_5_23_41_TranslateKeyDownWithMocks  only always true
+android LIMEServiceTest/test_5_23_42_TranslateKeyDownLambdaWithMocks  only always true
+android LIMEServiceTest/test_5_23_43_GetVibratorWithMocks  only always true
+android LIMEServiceTest/test_5_23_44_UpdateEnglishPredictionWithMocks  only always true
+android LIMEServiceTest/test_5_23_45_OnTextWithMocks  only always true
+android LIMEServiceTest/test_5_23_46_RestoreKeyboardLambdaWithMocks  only always true
+android LIMEServiceTest/test_5_23_47_SwitchBackToLIMEWithMocks  only always true
+android LIMEServiceTest/test_5_23_48_StartMonitoringIMEChangesLambdaWithMocks  only always true
+android LIMEServiceTest/test_5_23_49_RegisterVoiceInputReceiverWithMocks  only always true
+android LIMEServiceTest/test_5_23_4_DoVibrateSoundWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_50_SetNavigationBarIconsDarkWithMocks  only always true
+android LIMEServiceTest/test_5_23_5_SwitchKeyboardWithMocks  only always true
+android LIMEServiceTest/test_5_23_6_InitialIMKeyboardWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_7_InitialViewAndSwitcherWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_8_HideCandidateViewWithMocks  an exception hides its checks
+android LIMEServiceTest/test_5_23_9_ToggleCapsLockWithMocks  only always true
+android LIMEServiceTest/test_5_2_1_2_KeyboardThemeConstants  also always true
+android LIMEServiceTest/test_5_2_1_4_RestoreKeyboardViewIfHidden  no assertion
+android LIMEServiceTest/test_5_2_1_5_OnCreateInputView  no assertion
+android LIMEServiceTest/test_5_2_2_1_KeyboardSwitching  also always true
+android LIMEServiceTest/test_5_2_3_5_OnPress  no assertion
+android LIMEServiceTest/test_5_2_3_6_OnRelease  no assertion
+android LIMEServiceTest/test_5_2_4_1_KeyboardModeConstants  also always true
+android LIMEServiceTest/test_5_2_4_2_SplitKeyboardConstants  also always true
+android LIMEServiceTest/test_5_2_5_2_UpdateShiftKeyState  no assertion
+android LIMEServiceTest/test_5_3_1_2_SetCandidatesViewShown  no assertion
+android LIMEServiceTest/test_5_3_1_3_OnCreateCandidatesView  no assertion
+android LIMEServiceTest/test_5_3_2_2_PickCandidateManually  no assertion
+android LIMEServiceTest/test_5_3_3_2_UpdateCandidateViewWidthConstraint  no assertion
+android LIMEServiceTest/test_5_3_3_3_UpdateCandidates  no assertion
+android LIMEServiceTest/test_5_3_3_4_UpdateCandidatesOverload  no assertion
+android LIMEServiceTest/test_5_4_1_3_OnKey  no assertion
+android LIMEServiceTest/test_5_4_1_4_OnKeyBranches  no assertion
+android LIMEServiceTest/test_5_4_2_1_ComposingTextManagement  also always true
+android LIMEServiceTest/test_5_4_3_1_ComposingTextEdgeCases  also always true
+android LIMEServiceTest/test_5_4_3_2_OnText  no assertion
+android LIMEServiceTest/test_5_5_1_3_SetSuggestions  no assertion
+android LIMEServiceTest/test_5_5_1_4_ResetTempEnglishWord  no assertion
+android LIMEServiceTest/test_5_6_1_1_UnicodeSurrogateHandling  also always true
+android LIMEServiceTest/test_5_6_2_2_EmojiDisplayPositionSetting  also always true
+android LIMEServiceTest/test_5_7_2_1_VibrationFeedback  also always true
+android LIMEServiceTest/test_5_7_2_2_VibrationEffectCompatibility  also always true
+android LIMEServiceTest/test_5_7_2_3_VibratorManagerCompatibility  also always true
+android LIMEServiceTest/test_5_7_3_1_DoVibrateSound  no assertion
+android LIMEServiceTest/test_5_8_1_1_SwipeMethods  no assertion
+android LIMEServiceTest/test_5_8_1_2_SwipeMethodsDirect  no assertion
+android LIMEServiceTest/test_5_9_1_3_VoiceRecognitionAvailability  also always true
+android LIMEServiceTest/test_5_9_1_4_VoiceIMEDetection  also always true
+android LIMEServiceTest/test_5_9_2_3_VoiceInputBroadcastReceiverRegistration  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_2_ShowIMPickerWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_3_ShowHanConvertPickerWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_4_HandleOptionsWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_5_LaunchPreferenceWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_6_LaunchRecognizerIntentWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_7_VibrateWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_8_DoVibrateSoundWithContext  also always true
+android LIMEServiceWithStubActivityTest/test_5_24_9_SwitchToNextActivatedIMWithContext  also always true
+android LimeDBTest/testLimeDBAddOperation  also always true
+android LimeDBTest/testLimeDBAddOrUpdateMappingRecordBranches  also always true
+android LimeDBTest/testLimeDBAddOrUpdateMappingRecordEdgeCases  only always true
+android LimeDBTest/testLimeDBAddOrUpdateMappingRecordScoreBranches  also always true
+android LimeDBTest/testLimeDBAddOrUpdateMappingRecordWithDifferentTables  also always true
+android LimeDBTest/testLimeDBAddOrUpdateRelatedPhraseRecordEdgeCases  also always true
+android LimeDBTest/testLimeDBAddRecordDeleteRecordUpdateRecordBranches  also always true
+android LimeDBTest/testLimeDBAddRecordWithInvalidInputs  also always true
+android LimeDBTest/testLimeDBBackupUserRecords  only always true
+android LimeDBTest/testLimeDBCheckAndUpdateRelatedTable  also always true
+android LimeDBTest/testLimeDBCheckBackupTable  only always true
+android LimeDBTest/testLimeDBCheckPhoneticKeyboardSetting  also always true
+android LimeDBTest/testLimeDBCheckPhoneticKeyboardSettingBranches  also always true
+android LimeDBTest/testLimeDBClearTableBranches  also always true
+android LimeDBTest/testLimeDBClearTableEdgeCases  only always true
+android LimeDBTest/testLimeDBConcurrentOperations  only always true
+android LimeDBTest/testLimeDBCountWithEdgeCases  also always true
+android LimeDBTest/testLimeDBCursorHelperMethods  also always true
+android LimeDBTest/testLimeDBDatabaseHoldWithOperations  also always true
+android LimeDBTest/testLimeDBDeleteRecordWithInvalidInputs  also always true
+android LimeDBTest/testLimeDBEmojiConvertEdgeCases  only always true
+android LimeDBTest/testLimeDBFilenameOperations  only always true
+android LimeDBTest/testLimeDBGetAllRelated  also always true
+android LimeDBTest/testLimeDBGetCodeListStringByWord  also always true
+android LimeDBTest/testLimeDBGetEnglishSuggestions  only always true
+android LimeDBTest/testLimeDBGetEnglishSuggestionsEdgeCases  only always true
+android LimeDBTest/testLimeDBGetHighestScoreIDOnDB  also always true
+android LimeDBTest/testLimeDBGetImConfigList  also always true
+android LimeDBTest/testLimeDBGetImConfigListWithNullParameters  only always true
+android LimeDBTest/testLimeDBGetImListKeyboardConfigConfigListWithNullCode  only always true
+android LimeDBTest/testLimeDBGetKeyboardConfigList  also always true
+android LimeDBTest/testLimeDBGetMappingByWord  also always true
+android LimeDBTest/testLimeDBGetMappingByWordEdgeCases  also always true
+android LimeDBTest/testLimeDBGetMappingFromWord  also always true
+android LimeDBTest/testLimeDBGetRecord  an exception hides its checks
+android LimeDBTest/testLimeDBGetRecordList  also always true
+android LimeDBTest/testLimeDBGetRecordListEdgeCases  only always true
+android LimeDBTest/testLimeDBGetRelatedPhraseBranches  also always true
+android LimeDBTest/testLimeDBGetRelatedPhraseEdgeCases  only always true
+android LimeDBTest/testLimeDBGetRelatedPhraseHasMoreRecordsBranch  also always true
+android LimeDBTest/testLimeDBGetRelatedPhraseWithAllRecords  only always true
+android LimeDBTest/testLimeDBHasRelatedEdgeCases  no assertion
+android LimeDBTest/testLimeDBHelperMethods  also always true
+android LimeDBTest/testLimeDBImListOperations  also always true
+android LimeDBTest/testLimeDBImportBackupWithInvalidFile  also always true
+android LimeDBTest/testLimeDBInsertOperation  also always true
+android LimeDBTest/testLimeDBInsertWithContentValues  also always true
+android LimeDBTest/testLimeDBInvalidTableNameHandling  also always true
+android LimeDBTest/testLimeDBIsMappingExistOnDBBranches  also always true
+android LimeDBTest/testLimeDBIsRelatedPhraseExistEdgeCases  also always true
+android LimeDBTest/testLimeDBKeyToKeyNameEdgeCases  also always true
+android LimeDBTest/testLimeDBKeyboardOperations  also always true
+android LimeDBTest/testLimeDBLoadRelatedEdgeCases  only always true
+android LimeDBTest/testLimeDBMultipleOperationsInSequence  also always true
+android LimeDBTest/testLimeDBQueryWithPaginationWithLimitAndOffset  also always true
+android LimeDBTest/testLimeDBQueryWithPaginationWithNoLimit  also always true
+android LimeDBTest/testLimeDBQueryWithPaginationWithWhereClause  also always true
+android LimeDBTest/testLimeDBRawQuery  also always true
+android LimeDBTest/testLimeDBRelatedPhraseOperations  also always true
+android LimeDBTest/testLimeDBRemoveImConfigEdgeCases  only always true
+android LimeDBTest/testLimeDBRemoveOperation  also always true
+android LimeDBTest/testLimeDBRenameTableName  also always true
+android LimeDBTest/testLimeDBRenameTableNameEdgeCases  only always true
+android LimeDBTest/testLimeDBResetImConfigEdgeCases  only always true
+android LimeDBTest/testLimeDBSQLInjectionPreventionInAddRecord  also always true
+android LimeDBTest/testLimeDBSQLInjectionPreventionInDeleteRecord  also always true
+android LimeDBTest/testLimeDBSQLInjectionPreventionInUpdateRecord  also always true
+android LimeDBTest/testLimeDBSetFilename  only always true
+android LimeDBTest/testLimeDBSetIMConfigKeyboardWithNullParameters  only always true
+android LimeDBTest/testLimeDBSetIMKeyboardWithConfigConfigKeyboardObject  only always true
+android LimeDBTest/testLimeDBSetImConfigEdgeCases  also always true
+android LimeDBTest/testLimeDBSetImKeyboardWithConfigConfigKeyboard  only always true
+android LimeDBTest/testLimeDBTransactionRollback  only always true
+android LimeDBTest/testLimeDBUpdateOperation  also always true
+android LimeDBTest/testLimeDBUpdateRecordWithInvalidInputs  also always true
+android NewsDialogTest/testNewsDialogSurvivesRecreation  no assertion
+android ProgressManagerTest/testProgressManagerHandlesNullEmptyMessages  no assertion
+android ProgressManagerTest/testProgressManagerIsUIThreadSafe  no assertion
+android ProgressManagerTest/testProgressManagerMultipleShowDismissCycles  no assertion
+android ProgressManagerTest/testProgressManagerUpdateMessage  no assertion
+android ProgressManagerTest/testProgressManagerUpdatePercentage  no assertion
+android RegressionTest/test_8_4_1_LearnRelatedPhraseAndUpdateScore  also always true
+android RegressionTest/test_8_4_2_LearnRelatedPhraseConsecutive  only always true
+android RegressionTest/test_8_4_2_LearnRelatedPhraseDisabled  only always true
+android RegressionTest/test_8_4_2_LearnRelatedPhraseSingleWord  only always true
+android RegressionTest/test_8_4_2_LearnRelatedPhraseSkipNull  also always true
+android RegressionTest/test_8_4_2_LearnRelatedPhraseWithPunctuation  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseAbandonOnFailedLookup  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseFourCharLimit  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseMultiCharBase  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseReverseLookup  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseSkipsComposing  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseSkipsEnglish  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseSkipsPartialMatch  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseThreeChar  only always true
+android RegressionTest/test_8_4_3_LearnLDPhraseTwoChar  only always true
+android RegressionTest/test_8_4_4_CompleteLearningFlow  also always true
+android RegressionTest/test_8_4_4_LearningPersistenceAcrossSessions  also always true
+android RegressionTest/test_8_4_4_LearningPreferenceCombinations  also always true
+android SearchServerTest/test_3_2_5_3_getCodeListStringFromWord_with_notification  also always true
+android SearchServerTest/test_3_2_6_1_postFinishInput_null_scorelist  only always true
+android SearchServerTest/test_3_2_6_2_postFinishInput_empty_list  only always true
+android SearchServerTest/test_3_2_6_3_postFinishInput_triggers_learning_paths  only always true
+android SearchServerTest/test_3_2_6_4_postFinishInput_snapshot_restoration  only always true
+android SearchServerTest/test_3_2_6_5_postFinishInput_with_scorelist  also always true
+android SearchServerTest/test_3_4_5_7_isValidTableName_invalid_names_false  also always true
+android SearchServerTest/test_3_5_10_4_getKeyboardInfo_with_valid_dbadapter  also always true
+android SearchServerTest/test_3_5_10_5_getImAllConfigList_with_valid_dbadapter  also always true
+android SearchServerTest/test_3_5_10_6_getKeyboardConfig_with_valid_dbadapter  also always true
+android SearchServerTest/test_3_5_2_6_setImConfig_special_characters  also always true
+android SearchServerTest/test_3_5_3_12_setIMConfigKeyboard_string_null_dbadapter  also always true
+android SearchServerTest/test_3_5_3_3_setIMKeyboard_string_null_dbadapter  also always true
+android SearchServerTest/test_3_5_3_5_setIMKeyboard_keyboard_null_dbadapter  also always true
+android SearchServerTest/test_3_5_3_8_setIMKeyboard_string_null_or_empty_keyboardcode  also always true
+android SearchServerTest/test_3_5_3_9_setIMKeyboard_keyboard_missing_fields  also always true
+android SearchServerTest/test_3_5_6_2_checkPhoneticKeyboardSetting_null_dbadapter  also always true
+android SearchServerTest/test_3_5_8_3_removeImInfo_null_inputs  only always true
+android SearchServerTest/test_3_5_8_4_removeImInfo_removes_field  also always true
+android SearchServerTest/test_3_5_8_5_resetImConfig_null_code  only always true
+android SearchServerTest/test_3_5_8_6_resetImConfig_restores_defaults  also always true
+android SearchServerTest/test_3_5_8_7_removeImInfo_null_dbadapter  also always true
+android SearchServerTest/test_3_5_8_8_resetImConfig_null_dbadapter  also always true
+android SearchServerTest/test_3_5_9_1_restoredToDefault_no_changes  only always true
+android SearchServerTest/test_3_5_9_2_restoredToDefault_after_reset  also always true
+android SearchServerTest/test_3_5_9_3_restoredToDefault_null_dbadapter  also always true
+android SearchServerTest/test_3_6_1_1_backupUserRecords_null_db_or_invalid_table  only always true
+android SearchServerTest/test_3_6_1_4_restoreUserRecords_null_dbadapter  also always true
+android SearchServerTest/test_3_6_1_5_restoreUserRecords_exception_handling  also always true
+android SearchServerTest/test_3_6_3_1_hanConvert_empty_input  also always true
+android SearchServerTest/test_3_6_3_2_hanConvert_mixed_unsupported  also always true
+android SearchServerTest/test_3_6_3_3_hanConvert_correctness  also always true
+android SearchServerTest/test_3_7_2_6_learnRelatedPhrase_null_mappings_skipped  also always true
+android SearchServerTest/test_3_7_3_1_learnLDPhrase_input_validation  also always true
+android VoiceInputActivityTest/testActivityDestruction  no assertion
+android VoiceInputActivityTest/testActivityFinishesAfterLaunch  no assertion
+android VoiceInputActivityTest/testActivityFinishesWithoutCrash  no assertion
+android VoiceInputActivityTest/testActivityLifecycleWithQuickFinish  no assertion
+android VoiceInputActivityTest/testMultipleActivityLaunches  no assertion
+android VoiceInputActivityTest/testRecognizerIntentAvailabilityCheck  no assertion
+ios-ui LimeUITests/testExample  no assertion
+ios-ui LimeUITests/testLaunchPerformance  no assertion
+ios-unit DBServerTest/testDBServerBackupDatabaseAndRestoreWithDataConsistency  only always true
+ios-unit DBServerTest/testDBServerBackupDatabaseReopensConnectionForSubsequentWrites  also always true
+ios-unit DBServerTest/testDBServerBackupDatabaseWithDataIntegrity  also always true
+ios-unit DBServerTest/testDBServerBackupDatabaseWithNullUri  only always true
+ios-unit DBServerTest/testDBServerBackupDatabaseWithUri  only always true
+ios-unit DBServerTest/testDBServerBackupDefaultSharedPreferenceAndRestorePair  also always true
+ios-unit DBServerTest/testDBServerBackupDefaultSharedPreferenceEdgeCases  only always true
+ios-unit DBServerTest/testDBServerBackupDefaultSharedPreferenceWithNullFile  only always true
+ios-unit DBServerTest/testDBServerDecompressFileEdgeCases  only always true
+ios-unit DBServerTest/testDBServerExportImDatabaseWithProgressCallback  only always true
+ios-unit DBServerTest/testDBServerExportImDatabaseWithValidTableName  also always true
+ios-unit DBServerTest/testDBServerExportRelatedDatabase  also always true
+ios-unit DBServerTest/testDBServerExportTxtTableAndImportTxtTablePair  also always true
+ios-unit DBServerTest/testDBServerExportTxtTableRelatedAndImportTxtTablePair  also always true
+ios-unit DBServerTest/testDBServerExportZippedDbAndImportWithDataConsistency  also always true
+ios-unit DBServerTest/testDBServerExportZippedDbRelatedAndImportWithDataConsistency  also always true
+ios-unit DBServerTest/testDBServerExportZippedDbWithDataIntegrity  also always true
+ios-unit DBServerTest/testDBServerExportZippedDbWithExistingTargetFile  also always true
+ios-unit DBServerTest/testDBServerImportBackupDb  only always true
+ios-unit DBServerTest/testDBServerImportBackupDbDelegation  also always true
+ios-unit DBServerTest/testDBServerImportBackupDbEdgeCases  only always true
+ios-unit DBServerTest/testDBServerImportBackupRelatedDb  also always true
+ios-unit DBServerTest/testDBServerImportBackupRelatedDbDelegation  also always true
+ios-unit DBServerTest/testDBServerImportDbRelatedWithUncompressedDatabase  also always true
+ios-unit DBServerTest/testDBServerImportDbWithNonExistentFile  also always true
+ios-unit DBServerTest/testDBServerImportDbWithNullSourceDb  only always true
+ios-unit DBServerTest/testDBServerImportDbWithUncompressedDatabase  also always true
+ios-unit DBServerTest/testDBServerImportMapping  also always true
+ios-unit DBServerTest/testDBServerImportMappingEdgeCases  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableDelegatesToLimeDB  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithEmptyFile  also always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithFile  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithInvalidTableName  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithNullFile  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithProgressListener  only always true
+ios-unit DBServerTest/testDBServerImportTxtTableWithStringFilename  only always true
+ios-unit DBServerTest/testDBServerIsDatabaseOnHold  only always true
+ios-unit DBServerTest/testDBServerLimeDBOnlyHasTextFileOperations  only always true
+ios-unit DBServerTest/testDBServerMainActivityUsesDBServerForFileOperations  only always true
+ios-unit DBServerTest/testDBServerResetCache  only always true
+ios-unit DBServerTest/testDBServerResetMappingEdgeCases  only always true
+ios-unit DBServerTest/testDBServerRestoreDatabaseWithDataIntegrity  only always true
+ios-unit DBServerTest/testDBServerRestoreDefaultSharedPreference  only always true
+ios-unit DBServerTest/testDBServerRestoreDefaultSharedPreferenceEdgeCases  only always true
+ios-unit DBServerTest/testDBServerRestoreDefaultSharedPreferenceWithNonExistentFile  also always true
+ios-unit DBServerTest/testDBServerRunnableClassesUseDBServerForFileOperations  only always true
+ios-unit DBServerTest/testDBServerUIFragmentsUseDBServerForFileOperations  only always true
+ios-unit EngineLatencyBenchmark/testBenchmarkArray  no assertion
+ios-unit EngineLatencyBenchmark/testBenchmarkCangjie  no assertion
+ios-unit EngineLatencyBenchmark/testBenchmarkDayi  no assertion
+ios-unit EngineLatencyBenchmark/testBenchmarkPhonetic  no assertion
+ios-unit LimeDBTest/testLimeDBAddOperation  only always true
+ios-unit LimeDBTest/testLimeDBAddOrUpdateMappingRecordBranches  only always true
+ios-unit LimeDBTest/testLimeDBAddOrUpdateMappingRecordEdgeCases  also always true
+ios-unit LimeDBTest/testLimeDBAddOrUpdateMappingRecordScoreBranches  only always true
+ios-unit LimeDBTest/testLimeDBAddOrUpdateMappingRecordWithDifferentTables  only always true
+ios-unit LimeDBTest/testLimeDBAddOrUpdateRelatedPhraseRecordEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBAddRecordDeleteRecordUpdateRecordBranches  also always true
+ios-unit LimeDBTest/testLimeDBAddRecordWithNullContentValues  only always true
+ios-unit LimeDBTest/testLimeDBAddRecordWithValidData  only always true
+ios-unit LimeDBTest/testLimeDBAddScoreBranches  only always true
+ios-unit LimeDBTest/testLimeDBBackupUserRecords  only always true
+ios-unit LimeDBTest/testLimeDBCheckAndUpdateRelatedTable  only always true
+ios-unit LimeDBTest/testLimeDBCheckBackupTable  only always true
+ios-unit LimeDBTest/testLimeDBCheckPhoneticKeyboardSetting  only always true
+ios-unit LimeDBTest/testLimeDBCheckPhoneticKeyboardSettingBranches  only always true
+ios-unit LimeDBTest/testLimeDBClearTableEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBConcurrentOperations  only always true
+ios-unit LimeDBTest/testLimeDBCursorHelperMethods  also always true
+ios-unit LimeDBTest/testLimeDBDropBackupTable  also always true
+ios-unit LimeDBTest/testLimeDBExportTxtTableAndImportTxtTableWithDataConsistency  only always true
+ios-unit LimeDBTest/testLimeDBExportTxtTableRelatedAndImportTxtTableWithDataConsistency  only always true
+ios-unit LimeDBTest/testLimeDBExportTxtTableWithNullFile  only always true
+ios-unit LimeDBTest/testLimeDBExportTxtTableWithRegularTable  only always true
+ios-unit LimeDBTest/testLimeDBExportTxtTableWithRelatedTable  only always true
+ios-unit LimeDBTest/testLimeDBFilenameOperations  only always true
+ios-unit LimeDBTest/testLimeDBGetAllRecords  only always true
+ios-unit LimeDBTest/testLimeDBGetBackupTableRecordsWithValidBackupTable  only always true
+ios-unit LimeDBTest/testLimeDBGetCodeListStringByWord  only always true
+ios-unit LimeDBTest/testLimeDBGetEnglishSuggestions  only always true
+ios-unit LimeDBTest/testLimeDBGetEnglishSuggestionsEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBGetHighestScoreIDOnDB  only always true
+ios-unit LimeDBTest/testLimeDBGetImConfigListInfoEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBGetKeyboardConfigList  only always true
+ios-unit LimeDBTest/testLimeDBGetKeyboardConfigListInfoEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBGetMappingByWordBranches  only always true
+ios-unit LimeDBTest/testLimeDBGetMappingFromWord  only always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseBranches  only always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseEdgeCases  also always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseHasMoreRecordsBranch  also always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseLengthBranches  only always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseSimiliarEnableBranch  only always true
+ios-unit LimeDBTest/testLimeDBGetRelatedPhraseWithAllRecords  only always true
+ios-unit LimeDBTest/testLimeDBHasRelatedEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBImportBackupDbDelegatesToImportBackup  only always true
+ios-unit LimeDBTest/testLimeDBImportBackupRelatedDbDelegatesToImportBackup  only always true
+ios-unit LimeDBTest/testLimeDBImportBackupWithInvalidFile  only always true
+ios-unit LimeDBTest/testLimeDBImportBackupWithOverwriteExisting  only always true
+ios-unit LimeDBTest/testLimeDBImportDBWithSingleTable  only always true
+ios-unit LimeDBTest/testLimeDBImportDbDelegatesToImportBackup  only always true
+ios-unit LimeDBTest/testLimeDBImportDbRelatedDelegatesToImportDb  only always true
+ios-unit LimeDBTest/testLimeDBImportDbWithIncludeRelated  only always true
+ios-unit LimeDBTest/testLimeDBImportDbWithMultipleTables  only always true
+ios-unit LimeDBTest/testLimeDBImportDbWithOverwriteExistingFalse  only always true
+ios-unit LimeDBTest/testLimeDBImportDbWithSingleTableAndVerify  only always true
+ios-unit LimeDBTest/testLimeDBInsertOperation  only always true
+ios-unit LimeDBTest/testLimeDBInsertWithContentValues  only always true
+ios-unit LimeDBTest/testLimeDBIsMappingExistOnDBBranches  only always true
+ios-unit LimeDBTest/testLimeDBKeyboardOperations  also always true
+ios-unit LimeDBTest/testLimeDBMultipleOperationsInSequence  also always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupDbDelegatesToPrepareBackup  only always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupRelatedDbDelegatesToPrepareBackup  only always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupWithIncludeRelated  only always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupWithInvalidTableName  only always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupWithMultipleTables  only always true
+ios-unit LimeDBTest/testLimeDBPrepareBackupWithSingleTable  only always true
+ios-unit LimeDBTest/testLimeDBQueryWithPaginationWithLimitAndOffset  only always true
+ios-unit LimeDBTest/testLimeDBQueryWithPaginationWithNoLimit  only always true
+ios-unit LimeDBTest/testLimeDBQueryWithPaginationWithWhereClause  only always true
+ios-unit LimeDBTest/testLimeDBRawQuery  also always true
+ios-unit LimeDBTest/testLimeDBRelatedPhraseOperations  also always true
+ios-unit LimeDBTest/testLimeDBRemoveImConfigEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBRemoveOperation  only always true
+ios-unit LimeDBTest/testLimeDBRenameTableName  only always true
+ios-unit LimeDBTest/testLimeDBRenameTableNameEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBResetImConfigEdgeCases  only always true
+ios-unit LimeDBTest/testLimeDBSetFilename  only always true
+ios-unit LimeDBTest/testLimeDBSetIMConfigKeyboardWithNullParameters  only always true
+ios-unit LimeDBTest/testLimeDBSetIMKeyboardWithConfigConfigKeyboardObject  only always true
+ios-unit LimeDBTest/testLimeDBSetImConfigEdgeCases  also always true
+ios-unit LimeDBTest/testLimeDBSetImKeyboardWithConfigConfigKeyboard  only always true
+ios-unit LimeDBTest/testLimeDBTransactionRollback  only always true
+ios-unit LimeDBTest/testLimeDBUpdateOperation  only always true
+ios-unit LimeDBTest/testLimeDBUpdateRecordWithValidData  only always true
+ios-unit LimeDBTest/testLimeDBWrapperMethodsDelegationComplete  only always true
+ios-unit ManageImControllerTest/testToggleIMEnabledDoesNotCrash  no assertion
+ios-unit SearchServerTest/test_3_1_10_10_remapcache_appends_existing  only always true
+ios-unit SearchServerTest/test_3_1_10_1_null_pref_returns_empty  only always true
+ios-unit SearchServerTest/test_3_1_10_2_abandon_phrase_reset_single_char  only always true
+ios-unit SearchServerTest/test_3_1_10_3_prefetch_skips_runtime_suggestion  only always true
+ios-unit SearchServerTest/test_3_1_10_4_getAllRecords_refreshes_hasMore_branch  only always true
+ios-unit SearchServerTest/test_3_1_10_5_wayback_loop_terminates_on_prefix_hit  only always true
+ios-unit SearchServerTest/test_3_1_10_6_english_suggestion_empty_path  only always true
+ios-unit SearchServerTest/test_3_1_10_7_bestSuggestion_inserted_when_high_score  only always true
+ios-unit SearchServerTest/test_3_1_10_8_remapcache_updates_on_exact_match  only always true
+ios-unit SearchServerTest/test_3_1_10_9_db_exception_returns_safe_list  only always true
+ios-unit SearchServerTest/test_3_1_1_2_getMappingByCode_null_dbadapter_returns_empty  only always true
+ios-unit SearchServerTest/test_3_1_2_1_getMappingByCode_soft_vs_physical_toggles_flag  only always true
+ios-unit SearchServerTest/test_3_1_3_2_getMappingByCode_cache_hit_returns_cached  only always true
+ios-unit SearchServerTest/test_3_1_3_3_getMappingByCode_prefetch_warms_cache  only always true
+ios-unit SearchServerTest/test_3_1_3_4_getMappingByCode_table_change_resets_cache  only always true
+ios-unit SearchServerTest/test_3_1_3_5_getMappingByCode_getAllRecords_refreshes_has_more_and_keynamecache  only always true
+ios-unit SearchServerTest/test_3_1_5_4_getMappingByCode_abandon_phrase_suggestion_on_prefetch  only always true
+ios-unit SearchServerTest/test_3_1_6_2_getMappingByCode_english_suggestion_threshold_clears_runtime_stack  only always true
+ios-unit SearchServerTest/test_3_1_7_1_getMappingByCode_wayback_fallback_when_empty  only always true
+ios-unit SearchServerTest/test_3_1_7_2_getMappingByCode_result_sorting_basescore  only always true
+ios-unit SearchServerTest/test_3_1_8_1_getMappingByCode_cachekey_and_remapcache_population  only always true
+ios-unit SearchServerTest/test_3_2_1_10_makeRunTimeSuggestion_skips_low_remaining_phrase  only always true
+ios-unit SearchServerTest/test_3_2_1_11_makeRunTimeSuggestion_unrelated_phrase_still_added  only always true
+ios-unit SearchServerTest/test_3_2_1_12_makeRunTimeSuggestion_snapshot_with_multiple_history  only always true
+ios-unit SearchServerTest/test_3_2_1_13_makeRunTimeSuggestion_snapshot_prefix_matching  only always true
+ios-unit SearchServerTest/test_3_2_1_1_makeRunTimeSuggestion_empty_list  only always true
+ios-unit SearchServerTest/test_3_2_1_2_makeRunTimeSuggestion_depth_cap  only always true
+ios-unit SearchServerTest/test_3_2_1_3_makeRunTimeSuggestion_disabled_flag  only always true
+ios-unit SearchServerTest/test_3_2_1_4_makeRunTimeSuggestion_algorithmic_merge  only always true
+ios-unit SearchServerTest/test_3_2_1_5_makeRunTimeSuggestion_backspace_prunes_stack  only always true
+ios-unit SearchServerTest/test_3_2_1_6_makeRunTimeSuggestion_start_over_clears  only always true
+ios-unit SearchServerTest/test_3_2_1_7_makeRunTimeSuggestion_related_phrase_wins  only always true
+ios-unit SearchServerTest/test_3_2_1_8_makeRunTimeSuggestion_no_remaining_adds_seed_back  only always true
+ios-unit SearchServerTest/test_3_2_1_9_makeRunTimeSuggestion_reorders_best_on_highest_score  only always true
+ios-unit SearchServerTest/test_3_2_2_1_clearRunTimeSuggestion_full_reset  only always true
+ios-unit SearchServerTest/test_3_2_2_2_clearRunTimeSuggestion_partial_reset  only always true
+ios-unit SearchServerTest/test_3_2_3_2_getRealCodeLength_dual_code  only always true
+ios-unit SearchServerTest/test_3_2_3_3_getRealCodeLength_runtime_phrase_learning  only always true
+ios-unit SearchServerTest/test_3_2_5_1_getCodeListStringFromWord_found  only always true
+ios-unit SearchServerTest/test_3_2_5_1_getCodeListStringFromWord_returns_string_or_nil  only always true
+ios-unit SearchServerTest/test_3_2_5_2_getCodeListStringFromWord_not_found  only always true
+ios-unit SearchServerTest/test_3_2_5_3_getCodeListStringFromWord_with_notification  only always true
+ios-unit SearchServerTest/test_3_2_6_1_postFinishInput_no_crash  only always true
+ios-unit SearchServerTest/test_3_2_6_1_postFinishInput_null_scorelist  only always true
+ios-unit SearchServerTest/test_3_2_6_2_postFinishInput_empty_list  only always true
+ios-unit SearchServerTest/test_3_2_6_3_postFinishInput_triggers_learning_paths  only always true
+ios-unit SearchServerTest/test_3_2_6_4_postFinishInput_snapshot_restoration  only always true
+ios-unit SearchServerTest/test_3_2_6_5_postFinishInput_with_scorelist  only always true
+ios-unit SearchServerTest/test_3_3_1_1_initialCache_recreates_all_maps  only always true
+ios-unit SearchServerTest/test_3_3_1_2_resetCache_flag_triggers_initialCache_on_next_query  only always true
+ios-unit SearchServerTest/test_3_3_1_3_initialCache_handles_exception  only always true
+ios-unit SearchServerTest/test_3_3_2_1_prefetchCache_numbers  only always true
+ios-unit SearchServerTest/test_3_3_2_2_prefetchCache_symbols  only always true
+ios-unit SearchServerTest/test_3_3_2_3_prefetchCache_both  only always true
+ios-unit SearchServerTest/test_3_3_3_1_removeRemappedCodeCachedMappings_invalidates_entries  only always true
+ios-unit SearchServerTest/test_3_3_5_10_updateScoreCache_exact_match_at_position_zero  only always true
+ios-unit SearchServerTest/test_3_3_5_11_updateScoreCache_exact_match_jump_to_end  only always true
+ios-unit SearchServerTest/test_3_3_5_13_updateScoreCache_exact_match_reorder_with_insertion  only always true
+ios-unit SearchServerTest/test_3_3_5_14_updateScoreCache_sort_disabled_soft_keyboard  only always true
+ios-unit SearchServerTest/test_3_3_5_15_updateScoreCache_sort_disabled_physical_keyboard  only always true
+ios-unit SearchServerTest/test_3_3_5_16_updateScoreCache_sort_disabled_updates_score  only always true
+ios-unit SearchServerTest/test_3_3_5_17_updateScoreCache_related_removal_path  only always true
+ios-unit SearchServerTest/test_3_3_5_18_updateScoreCache_reorder_without_insert  only always true
+ios-unit SearchServerTest/test_3_3_5_19_updateScoreCache_partial_match  only always true
+ios-unit SearchServerTest/test_3_3_5_19_updateScoreCache_sorting_disabled  only always true
+ios-unit SearchServerTest/test_3_3_5_3_updateScoreCache_related_phrase_record  only always true
+ios-unit SearchServerTest/test_3_3_5_4_updateScoreCache_exact_match_no_reorder_needed  only always true
+ios-unit SearchServerTest/test_3_3_5_5_updateScoreCache_code_not_in_cache  only always true
+ios-unit SearchServerTest/test_3_3_5_6_updateScoreCache_exact_match_jump_multiple_positions  only always true
+ios-unit SearchServerTest/test_3_3_5_7_updateScoreCache_exact_match_large_score_increase  only always true
+ios-unit SearchServerTest/test_3_3_5_8_updateScoreCache_score_increment_small  only always true
+ios-unit SearchServerTest/test_3_3_5_9_updateScoreCache_related_phrase_removal_cache_hit  only always true
+ios-unit SearchServerTest/test_3_3_7_1_cacheKey_phonetic_table  only always true
+ios-unit SearchServerTest/test_3_3_7_2_cacheKey_custom_table  only always true
+ios-unit SearchServerTest/test_3_3_7_3_cacheKey_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_3_7_4_cacheKey_case_sensitive  only always true
+ios-unit SearchServerTest/test_3_3_7_5_cacheKey_numeric_codes  only always true
+ios-unit SearchServerTest/test_3_3_7_6_cacheKey_physical_keyboard_phonetic  only always true
+ios-unit SearchServerTest/test_3_3_7_7_cacheKey_physical_keyboard_custom_table  only always true
+ios-unit SearchServerTest/test_3_3_7_8_cacheKey_soft_keyboard_phonetic_table  only always true
+ios-unit SearchServerTest/test_3_3_7_9_cacheKey_soft_keyboard_non_phonetic_table  only always true
+ios-unit SearchServerTest/test_3_4_1_4_getRecords_null_dbadapter_returns_empty  only always true
+ios-unit SearchServerTest/test_3_4_1_5_getRecord_null_dbadapter_returns_null  only always true
+ios-unit SearchServerTest/test_3_4_1_6_getRecord_delegates_to_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_2_10_getRelatedByWord_null_dbadapter_returns_empty_list  only always true
+ios-unit SearchServerTest/test_3_4_2_11_getRelatedPhrase_delegates_to_db  only always true
+ios-unit SearchServerTest/test_3_4_2_12_countRecordsRelated_empty_parent_uses_null_whereArgs  only always true
+ios-unit SearchServerTest/test_3_4_2_13_hasRelated_empty_parent_and_child_paths  only always true
+ios-unit SearchServerTest/test_3_4_2_1_getRelated_pagination_empty  only always true
+ios-unit SearchServerTest/test_3_4_2_2_countRecordsRelated_accuracy  only always true
+ios-unit SearchServerTest/test_3_4_2_6_countRecordsRelated_null_dbadapter_returns_zero  only always true
+ios-unit SearchServerTest/test_3_4_2_7_countRecordsRelated_null_parent_uses_null_whereArgs  only always true
+ios-unit SearchServerTest/test_3_4_2_8_hasRelated_null_dbadapter_returns_false  only always true
+ios-unit SearchServerTest/test_3_4_2_9_hasRelated_null_parent_null_child_whereargs_null  only always true
+ios-unit SearchServerTest/test_3_4_3_3_countRecordsByWordOrCode_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_3_5_countRecords_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_3_6_countRecordsByWordOrCode_null_query_uses_null_args  only always true
+ios-unit SearchServerTest/test_3_4_4_10_resetCache_null_dbadapter_noop  only always true
+ios-unit SearchServerTest/test_3_4_4_12_addOrUpdateMappingRecord_delegates_to_db  only always true
+ios-unit SearchServerTest/test_3_4_4_2_add_update_delete_invalid_table  only always true
+ios-unit SearchServerTest/test_3_4_4_3_clearTable_behavior  only always true
+ios-unit SearchServerTest/test_3_4_4_4_deleteRecord_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_4_5_addOrUpdateMappingRecord_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_4_6_addRecord_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_4_7_updateRecord_null_dbadapter_returns_negative  only always true
+ios-unit SearchServerTest/test_3_4_4_8_clearTable_null_dbadapter_noop  only always true
+ios-unit SearchServerTest/test_3_4_4_9_clearTable_generic_exception_swallowed  only always true
+ios-unit SearchServerTest/test_3_4_5_1_setTableName_null_or_empty_ignores  only always true
+ios-unit SearchServerTest/test_3_4_5_5_isValidTableName_custom_table_true  only always true
+ios-unit SearchServerTest/test_3_4_5_7_isValidTableName_invalid_names_false  only always true
+ios-unit SearchServerTest/test_3_4_5_8_isValidTableName_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_4_6_1_updateSimilarCodeCache_code_length_1  only always true
+ios-unit SearchServerTest/test_3_4_6_2_updateSimilarCodeCache_longer_code  only always true
+ios-unit SearchServerTest/test_3_5_10_1_getKeyboardInfo_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_10_2_getImAllConfigList_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_10_3_getKeyboardConfig_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_10_4_getKeyboardInfo_with_valid_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_10_6_getKeyboardConfig_with_valid_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_1_1_getImConfigList_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_2_1_getImConfig_null_db_or_code  only always true
+ios-unit SearchServerTest/test_3_5_2_3_getImConfig_invalid_field  only always true
+ios-unit SearchServerTest/test_3_5_2_4_setImConfig_null_dbadapter_returns_false  only always true
+ios-unit SearchServerTest/test_3_5_2_5_setImConfig_valid_dbadapter_delegates  only always true
+ios-unit SearchServerTest/test_3_5_2_6_setImConfig_special_characters  only always true
+ios-unit SearchServerTest/test_3_5_3_12_setIMConfigKeyboard_string_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_3_1_setIMKeyboard_string_overload  only always true
+ios-unit SearchServerTest/test_3_5_3_2_setIMKeyboard_object_overload  only always true
+ios-unit SearchServerTest/test_3_5_3_3_setIMKeyboard_string_no_crash  only always true
+ios-unit SearchServerTest/test_3_5_3_3_setIMKeyboard_string_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_3_4_setIMKeyboard_string_valid  only always true
+ios-unit SearchServerTest/test_3_5_3_4_setIMKeyboard_string_valid_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_3_5_setIMKeyboard_keyboard_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_3_6_setIMKeyboard_keyboard_valid_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_3_7_setIMKeyboard_string_calls_setIMConfigKeyboard  only always true
+ios-unit SearchServerTest/test_3_5_3_8_setIMKeyboard_keyboard_null_object  only always true
+ios-unit SearchServerTest/test_3_5_3_8_setIMKeyboard_string_null_or_empty_keyboardcode  only always true
+ios-unit SearchServerTest/test_3_5_3_9_setIMKeyboard_keyboard_missing_fields  only always true
+ios-unit SearchServerTest/test_3_5_4_2_keyToKeyname_cache_hit_miss  only always true
+ios-unit SearchServerTest/test_3_5_5_1_getSelkey_phonetic_vs_nonphonetic  only always true
+ios-unit SearchServerTest/test_3_5_5_2_getSelkey_number_symbol_combos  only always true
+ios-unit SearchServerTest/test_3_5_5_3_getSelkey_invalid_db_value_fallback  only always true
+ios-unit SearchServerTest/test_3_5_5_4_getSelkey_cache_reuse  only always true
+ios-unit SearchServerTest/test_3_5_6_1_checkPhoneticKeyboardSetting_no_crash  only always true
+ios-unit SearchServerTest/test_3_5_6_1_checkPhoneticKeyboardSetting_pref_db_mismatch_hsu_eten_eten26_standard  only always true
+ios-unit SearchServerTest/test_3_5_6_2_checkPhoneticKeyboardSetting_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_6_2_checkPhoneticKeyboardSetting_valid  only always true
+ios-unit SearchServerTest/test_3_5_6_3_checkPhoneticKeyboardSetting_valid_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_6_4_checkPhoneticKeyboardSetting_calls_setIMConfigKeyboard  only always true
+ios-unit SearchServerTest/test_3_5_6_5_checkPhoneticKeyboardSetting_getKeyboardInfo_called  only always true
+ios-unit SearchServerTest/test_3_5_7_1_getKeyboard_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_7_2_getKeyboard_returns_keyboard_object  only always true
+ios-unit SearchServerTest/test_3_5_7_3_getKeyboardInfo_null_inputs  only always true
+ios-unit SearchServerTest/test_3_5_7_4_getKeyboardInfo_valid_lookup  only always true
+ios-unit SearchServerTest/test_3_5_7_5_getKeyboardConfig_null_code  only always true
+ios-unit SearchServerTest/test_3_5_7_6_getKeyboardConfig_valid_code  only always true
+ios-unit SearchServerTest/test_3_5_8_1_getImAllConfigList_null_field  only always true
+ios-unit SearchServerTest/test_3_5_8_3_removeImInfo_null_inputs  only always true
+ios-unit SearchServerTest/test_3_5_8_4_removeImInfo_removes_field  only always true
+ios-unit SearchServerTest/test_3_5_8_5_resetImConfig_null_code  only always true
+ios-unit SearchServerTest/test_3_5_8_5_resetImConfig_valid_code  only always true
+ios-unit SearchServerTest/test_3_5_8_6_resetImConfig_restores_defaults  only always true
+ios-unit SearchServerTest/test_3_5_8_7_removeImInfo_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_8_8_resetImConfig_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_5_9_1_restoredToDefault_no_changes  only always true
+ios-unit SearchServerTest/test_3_5_9_1_restoredToDefault_no_crash  only always true
+ios-unit SearchServerTest/test_3_5_9_2_restoredToDefault_after_reset  only always true
+ios-unit SearchServerTest/test_3_5_9_3_restoredToDefault_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_6_1_1_backupUserRecords_null_db_or_invalid_table  only always true
+ios-unit SearchServerTest/test_3_6_1_1_backupUserRecords_valid_table  only always true
+ios-unit SearchServerTest/test_3_6_1_4_restoreUserRecords_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_6_1_5_restoreUserRecords_exception_handling  only always true
+ios-unit SearchServerTest/test_3_6_2_3_getBackupTableRecords_happy_cursor  only always true
+ios-unit SearchServerTest/test_3_6_2_3_getBackupTableRecords_happy_path  only always true
+ios-unit SearchServerTest/test_3_6_2_4_checkBackupTable_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_6_2_5_getBackupTableRecords_null_dbadapter  only always true
+ios-unit SearchServerTest/test_3_6_4_1_emojiConvert_null_empty  only always true
+ios-unit SearchServerTest/test_3_6_4_2_emojiConvert_cache_hit  only always true
+ios-unit SearchServerTest/test_3_6_4_3_emojiConvert_db_fallback_type_variation  only always true
+ios-unit SearchServerTest/test_3_6_4_4_emojiConvert_cache_initialization  only always true
+ios-unit SearchServerTest/test_3_7_1_1_learnRelatedPhraseAndUpdateScore_no_crash  only always true
+ios-unit SearchServerTest/test_3_7_1_1_learnRelatedPhraseAndUpdateScore_null_mapping  only always true
+ios-unit SearchServerTest/test_3_7_1_2_learnRelatedPhraseAndUpdateScore_adds_to_scorelist  only always true
+ios-unit SearchServerTest/test_3_7_1_2_learnRelatedPhraseAndUpdateScore_does_not_crash_for_zero_id  only always true
+ios-unit SearchServerTest/test_3_7_1_3_learnRelatedPhraseAndUpdateScore_consecutive_pairs_trigger_rp  only always true
+ios-unit SearchServerTest/test_3_7_1_3_learnRelatedPhraseAndUpdateScore_spawns_thread  only always true
+ios-unit SearchServerTest/test_3_7_1_4_learnRelatedPhraseAndUpdateScore_concurrent_calls  only always true
+ios-unit SearchServerTest/test_3_7_1_4_learnRelatedPhraseAndUpdateScore_thread_completes  only always true
+ios-unit SearchServerTest/test_3_7_1_5_learnRelatedPhraseAndUpdateScore_concurrent_calls  only always true
+ios-unit SearchServerTest/test_3_7_1_6_learnRelatedPhraseAndUpdateScore_mapping_copy  only always true
+ios-unit SearchServerTest/test_3_7_2_10_learnRelatedPhrase_calls_addOrUpdateRelatedPhraseRecord  only always true
+ios-unit SearchServerTest/test_3_7_2_11_learnRelatedPhrase_high_score_triggers_LD  only always true
+ios-unit SearchServerTest/test_3_7_2_12_learnRelatedPhrase_multiple_pairs  only always true
+ios-unit SearchServerTest/test_3_7_2_13_learnRelatedPhrase_high_score_but_LD_disabled  only always true
+ios-unit SearchServerTest/test_3_7_2_14_learnRelatedPhrase_null_words  only always true
+ios-unit SearchServerTest/test_3_7_2_15_learnRelatedPhrase_invalid_record_types  only always true
+ios-unit SearchServerTest/test_3_7_2_16_learnRelatedPhrase_score_below_threshold  only always true
+ios-unit SearchServerTest/test_3_7_2_17_learnRelatedPhrase_record_type_and_LD_filters  only always true
+ios-unit SearchServerTest/test_3_7_2_1_learnRelatedPhrase_null_list  only always true
+ios-unit SearchServerTest/test_3_7_2_2_learnRelatedPhrase_empty_list  only always true
+ios-unit SearchServerTest/test_3_7_2_3_learnRelatedPhrase_single_mapping  only always true
+ios-unit SearchServerTest/test_3_7_2_4_learnRelatedPhrase_pref_disabled  only always true
+ios-unit SearchServerTest/test_3_7_2_5_learnRelatedPhrase_consecutive_words  only always true
+ios-unit SearchServerTest/test_3_7_2_6_learnRelatedPhrase_null_mappings_skipped  only always true
+ios-unit SearchServerTest/test_3_7_2_7_learnRelatedPhrase_empty_word_skipped  only always true
+ios-unit SearchServerTest/test_3_7_2_8_learnRelatedPhrase_record_type_filters  only always true
+ios-unit SearchServerTest/test_3_7_2_9_learnRelatedPhrase_unit2_accepts_punctuation_emoji  only always true
+ios-unit SearchServerTest/test_3_7_2_learning_updates_related_cache_after_learn  only always true
+ios-unit SearchServerTest/test_3_7_3_10_learnLDPhrase_remaining_branches  only always true
+ios-unit SearchServerTest/test_3_7_3_1_learnLDPhrase_empty_state_no_crash  only always true
+ios-unit SearchServerTest/test_3_7_3_1_learnLDPhrase_input_validation  only always true
+ios-unit SearchServerTest/test_3_7_3_2_learnLDPhrase_length_boundaries  only always true
+ios-unit SearchServerTest/test_3_7_3_2_learnLDPhrase_single_mapping_skipped  only always true
+ios-unit SearchServerTest/test_3_7_3_2_learnLDPhrase_two_char_phrase  only always true
+ios-unit SearchServerTest/test_3_7_3_3_learnLDPhrase_phonetic_tone_stripped  only always true
+ios-unit SearchServerTest/test_3_7_3_3_learnLDPhrase_unit1_validation  only always true
+ios-unit SearchServerTest/test_3_7_3_4_learnLDPhrase_four_char_phrase  only always true
+ios-unit SearchServerTest/test_3_7_3_4_learnLDPhrase_reverse_lookup  only always true
+ios-unit SearchServerTest/test_3_7_3_5_learnLDPhrase_five_items_skipped  only always true
+ios-unit SearchServerTest/test_3_7_3_5_learnLDPhrase_multi_char_scenarios  only always true
+ios-unit SearchServerTest/test_3_7_3_6_learnLDPhrase_phonetic_and_cache  only always true
+ios-unit SearchServerTest/test_3_7_3_7_learnLDPhrase_reverse_lookup_failures  only always true
+ios-unit SearchServerTest/test_3_7_3_8_learnLDPhrase_unit2_validation  only always true
+ios-unit SearchServerTest/test_3_7_3_9_learnLDPhrase_multi_char_reverse_lookup_fails  only always true
+ios-unit SearchServerTest/test_3_7_4_1_addLDPhrase_initializes_and_adds  only always true
+ios-unit SearchServerTest/test_3_7_4_1_addLDPhrase_initializes_arrays  only always true
+ios-unit SearchServerTest/test_3_7_4_2_addLDPhrase_adds_mapping_to_list  only always true
+ios-unit SearchServerTest/test_3_7_4_2_addLDPhrase_ending_false_continues  only always true
+ios-unit SearchServerTest/test_3_7_4_3_addLDPhrase_ending_false_continues  only always true
+ios-unit SearchServerTest/test_3_7_4_3_addLDPhrase_ending_true_saves_and_resets  only always true
+ios-unit SearchServerTest/test_3_7_4_4_addLDPhrase_ending_true_saves_and_resets  only always true
+ios-unit SearchServerTest/test_3_7_4_4_addLDPhrase_nil_mapping_ending_true  only always true
+ios-unit SetupImControllerTest/testBackupDBCreatesFileOrThrows  an exception hides its checks

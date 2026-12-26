@@ -115,11 +115,9 @@ final class DBServerTest: XCTestCase {
                 INSERT INTO sync_meta(key, value) VALUES ('editor_fence_protocol', '1')
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
                 """)
-        }
-
-        let snapshot = SyncPaths.coldDB(dbURL.deletingLastPathComponent())
-        try connection.writeWithoutTransaction { database in
-            try database.execute(sql: "VACUUM INTO ?", arguments: [snapshot.path])
+            // All is published. The generation stays at 0, so that a test sees the next publication.
+            try LastPublication.note(in: database)
+            try database.execute(sql: "DELETE FROM sync_meta WHERE key = ?", arguments: [SyncMetaStore.generationKey])
         }
     }
 
@@ -236,16 +234,13 @@ final class DBServerTest: XCTestCase {
 
         let result = try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                                   code: "aa",
-                                                                  word: "原子",
-                                                                  score: 7))
+                                                                  word: "原子"))
 
         XCTAssertGreaterThan(result.rowID ?? 0, 0)
         XCTAssertEqual(try meta.revision(forTable: LIME.DB_TABLE_CUSTOM), 1)
         XCTAssertEqual(try meta.generation(), 0)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: SyncPaths.coldDB(tempURL.deletingLastPathComponent()).path),
-            "record edits must not publish a snapshot until editor exit/background")
-        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'aa' AND word = '原子' AND score = 7",
+        XCTAssertFalse(try isPublished(tempURL), "record edits must not be published until editor exit/background")
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'aa' AND word = '原子' AND score = 0",
                                     in: db), 1)
 
         let fences = try fenceRows(in: db, table: LIME.DB_TABLE_CUSTOM)
@@ -264,16 +259,13 @@ final class DBServerTest: XCTestCase {
 
         _ = try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                          code: "a",
-                                                         word: "一",
-                                                         score: 1))
+                                                         word: "一"))
         _ = try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                          code: "b",
-                                                         word: "二",
-                                                         score: 2))
+                                                         word: "二"))
         _ = try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                          code: "c",
-                                                         word: "三",
-                                                         score: 3))
+                                                         word: "三"))
 
         XCTAssertEqual(try meta.revision(forTable: LIME.DB_TABLE_CUSTOM), 3)
         XCTAssertEqual(try meta.generation(), 0)
@@ -281,10 +273,8 @@ final class DBServerTest: XCTestCase {
         try server.publishPendingEditorChanges()
 
         XCTAssertEqual(try meta.generation(), 1)
-        let snapshot = SyncPaths.coldDB(tempURL.deletingLastPathComponent())
-        XCTAssertTrue(FileManager.default.fileExists(atPath: snapshot.path))
-        XCTAssertEqual(try SyncMetaStore(databaseURL: snapshot).revision(forTable: LIME.DB_TABLE_CUSTOM), 3)
-        XCTAssertEqual(try SyncMetaStore(databaseURL: snapshot).generation(), 1)
+        XCTAssertTrue(try isPublished(tempURL))
+        XCTAssertEqual(try meta.revision(forTable: LIME.DB_TABLE_CUSTOM), 3)
     }
 
     func testClearThenAddKeepsTableFenceBeforeLaterRowFence() throws {
@@ -294,8 +284,7 @@ final class DBServerTest: XCTestCase {
 
         _ = try server.performEditorMutation(.clearTable("related"))
         _ = try server.performEditorMutation(.addRelated(parentWord: "後",
-                                                         childWord: "加",
-                                                         score: 2))
+                                                         childWord: "加"))
 
         let meta = try syncMeta(for: db)
         XCTAssertEqual(try meta.revision(forTable: "related"), 2)
@@ -323,12 +312,11 @@ final class DBServerTest: XCTestCase {
         _ = try server.performEditorMutation(.updateMapping(table: LIME.DB_TABLE_CUSTOM,
                                                             id: "\(firstID)",
                                                             code: "dup2",
-                                                            word: "重改",
-                                                            score: 5))
+                                                            word: "重改"))
 
         XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'dup' AND word = '重'",
                                     in: db), 0)
-        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'dup2' AND word = '重改' AND score = 5",
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'dup2' AND word = '重改' AND score = 2",
                                     in: db), 2)
         let renameFences = try fenceRows(in: db, table: LIME.DB_TABLE_CUSTOM)
         XCTAssertTrue(renameFences.contains {
@@ -344,8 +332,7 @@ final class DBServerTest: XCTestCase {
 
         XCTAssertThrowsError(try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                                           code: "dup2",
-                                                                          word: "重改",
-                                                                          score: 9)))
+                                                                          word: "重改")))
         XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'dup2' AND word = '重改'",
                                     in: db), 2,
                        "add of an existing logical key must not create a third copy")
@@ -373,8 +360,7 @@ final class DBServerTest: XCTestCase {
 
         XCTAssertThrowsError(try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                                           code: "fail",
-                                                                          word: "不應存在",
-                                                                          score: 1)))
+                                                                          word: "不應存在")))
         XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'fail'",
                                     in: db), 0)
         XCTAssertEqual(try syncMeta(for: db).revision(forTable: LIME.DB_TABLE_CUSTOM), 0)
@@ -391,8 +377,7 @@ final class DBServerTest: XCTestCase {
 
         XCTAssertThrowsError(try server.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM,
                                                                           code: "rev_fail",
-                                                                          word: "不應存在",
-                                                                          score: 1)))
+                                                                          word: "不應存在")))
         XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'rev_fail'",
                                     in: db), 0)
         XCTAssertFalse(try tableExists("editor_fence", in: db),
@@ -407,6 +392,7 @@ final class DBServerTest: XCTestCase {
 
         try server.performTableLifecycleMutation(.replaceFromStaging(table: LIME.DB_TABLE_CUSTOM,
                                                                      stagingDatabaseURL: stagingURL,
+                                                                     sourceTable: nil,
                                                                      preserveLearning: true,
                                                                      publishImmediately: false))
 
@@ -426,6 +412,179 @@ final class DBServerTest: XCTestCase {
         XCTAssertTrue(try tableExists("im_lifecycle_intent", in: db))
     }
 
+    func testDatabaseBackupImportUsesCustomAsSourceForDistinctDestination() throws {
+        let db = try makeLimeDB()
+        let server = DBServer(_testDatasource: db)
+        let stagingURL = try makeStagingDB(rows: [("backup", "備份", 7)])
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+        defer { try? stagingQueue.close() }
+        try stagingQueue.write { database in
+            try database.execute(sql: "DELETE FROM im")
+            try database.execute(sql: """
+                INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                VALUES ('dayi', 'name', 'Backup Dayi', '', 0, '', '', '')
+                """)
+            try database.execute(sql: """
+                INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                VALUES ('dayi', 'keyboard', 'limenumsym2', '', 0, '', '', '')
+                """)
+        }
+
+        try server.importFromAttachedDB(sourcePath: stagingURL.path,
+                                        tableName: "dayi",
+                                        publish: false)
+
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'backup' AND word = '備份' AND score = 7",
+                                    in: db), 1)
+        XCTAssertEqual(db.getImConfig("dayi", "name"), "Backup Dayi")
+        XCTAssertEqual(db.getImConfig("dayi", "keyboard"), "limenumsym2")
+    }
+
+    // An older Android LIME wrote "false" or "" into im.disable. Reading such a value as Int
+    // stops the app, so the import has to accept text as well as numbers.
+    func testDatabaseImportReadsDisableStoredAsText() throws {
+        let values: [(stored: String, expected: Int)] = [
+            ("'false'", 0), ("''", 0), ("'0'", 0), ("NULL", 0), ("'true'", 1), ("1", 1)
+        ]
+        for value in values {
+            let db = try makeLimeDB()
+            let server = DBServer(_testDatasource: db)
+            let stagingURL = try makeStagingDB(rows: [("text", "文字", 3)])
+            defer { try? FileManager.default.removeItem(at: stagingURL) }
+            let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+            try stagingQueue.write { try $0.execute(sql: "UPDATE im SET disable = \(value.stored)") }
+            try stagingQueue.close()
+
+            try server.importFromAttachedDB(sourcePath: stagingURL.path,
+                                            tableName: LIME.DB_TABLE_CUSTOM,
+                                            publish: false)
+
+            XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'text'", in: db), 1, value.stored)
+            XCTAssertEqual(try intValue("SELECT disable FROM im WHERE code = 'custom' AND title = 'name'", in: db),
+                           value.expected, value.stored)
+
+            // The older function of LimeDB reads the same column.
+            let old = try makeLimeDB()
+            try old.importFromAttachedDB(sourcePath: stagingURL.path, tableName: LIME.DB_TABLE_CUSTOM)
+            XCTAssertEqual(try intValue("SELECT disable FROM im WHERE code = 'custom' AND title = 'name'", in: old),
+                           value.expected, "LimeDB, " + value.stored)
+        }
+    }
+
+    func testDatabaseBackupImportFallsBackToRequestedSourceTableWhenCustomIsAbsent() throws {
+        let db = try makeLimeDB()
+        let server = DBServer(_testDatasource: db)
+        let stagingURL = try makeStagingDB(rows: [("direct", "直接", 5)])
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+        defer { try? stagingQueue.close() }
+        try stagingQueue.write { database in
+            try database.execute(sql: "ALTER TABLE custom RENAME TO dayi")
+        }
+
+        try server.importFromAttachedDB(sourcePath: stagingURL.path,
+                                        tableName: "dayi",
+                                        publish: false)
+
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'direct' AND word = '直接' AND score = 5",
+                                    in: db), 1)
+    }
+
+    func testExplicitNamedSourceWinsOverPopulatedCustomAndCommitsLifecycleState() throws {
+        let db = try makeLimeDB()
+        let server = DBServer(_testDatasource: db)
+        let stagingURL = try makeStagingDB(rows: [("backup", "備份", 7)])
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+        defer { try? stagingQueue.close() }
+        try stagingQueue.write { database in
+            try database.execute(sql: "CREATE TABLE dayi AS SELECT * FROM custom WHERE 0")
+            try database.execute(sql: "INSERT INTO dayi (code, word, score) VALUES ('named', '指定', 11)")
+            try database.execute(sql: """
+                INSERT INTO im (code, title, desc, keyboard, disable, selkey, endkey, spacestyle)
+                VALUES ('dayi', 'name', 'Named Dayi', 'limenumsym2', 0, '', '', '')
+                """)
+        }
+
+        try server.performTableLifecycleMutation(.replaceFromStaging(table: "dayi",
+                                                                     stagingDatabaseURL: stagingURL,
+                                                                     sourceTable: "dayi",
+                                                                     preserveLearning: true,
+                                                                     publishImmediately: false))
+
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'named' AND word = '指定' AND score = 11",
+                                    in: db), 1)
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'backup'",
+                                    in: db), 0)
+        XCTAssertEqual(db.getImConfig("dayi", "name"), "Named Dayi")
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM im WHERE code = 'dayi' AND title = 'name'",
+                                    in: db), 1)
+        XCTAssertEqual(try syncMeta(for: db).revision(forTable: "dayi"), 1)
+        let lifecycle = try lifecycleIntentRows(in: db, table: "dayi")
+        XCTAssertEqual(lifecycle.count, 1)
+        XCTAssertEqual(lifecycle[0]["action"] as String?, "install")
+        XCTAssertEqual(lifecycle[0]["preserve_learning"] as Int?, 1)
+        let tableFence = try tableFenceRows(in: db, table: "dayi")
+        XCTAssertEqual(tableFence.count, 1)
+        XCTAssertEqual(tableFence[0]["action"] as String?, "replace")
+        XCTAssertEqual(tableFence[0]["revision"] as Int?, 1)
+    }
+
+    func testInvalidUnspecifiedSourceIsRejectedBeforeFallbackInterpolation() throws {
+        let db = try makeLimeDB()
+        let server = DBServer(_testDatasource: db)
+        let stagingURL = try makeStagingDB(rows: [("bad", "無效", 1)])
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        let stagingQueue = try DatabaseQueue(path: stagingURL.path)
+        defer { try? stagingQueue.close() }
+        try stagingQueue.write { database in
+            try database.execute(sql: "ALTER TABLE custom RENAME TO \"invalid;drop\"")
+        }
+
+        XCTAssertThrowsError(try server.importFromAttachedDB(sourcePath: stagingURL.path,
+                                                              tableName: "invalid;drop",
+                                                              publish: false)) { error in
+            guard case LimeDBError.invalidTableName(let tableName) = error else {
+                return XCTFail("Expected invalidTableName, got \(error)")
+            }
+            XCTAssertEqual(tableName, "invalid;drop")
+        }
+        XCTAssertFalse(try tableExists("im_lifecycle_intent", in: db))
+        XCTAssertFalse(try tableExists("editor_table_fence", in: db))
+    }
+
+    func testInvalidOrMissingExplicitSourceLeavesLiveTableUntouched() throws {
+        let db = try makeLimeDB()
+        let server = DBServer(_testDatasource: db)
+        let liveQueue = try DatabaseQueue(path: db.dbPath())
+        defer { try? liveQueue.close() }
+        try liveQueue.write { database in
+            try database.execute(sql: "CREATE TABLE dayi AS SELECT * FROM custom WHERE 0")
+            try database.execute(sql: "INSERT INTO dayi (code, word, score) VALUES ('old', '原有', 3)")
+        }
+        let stagingURL = try makeStagingDB(rows: [("new", "不應匯入", 9)])
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+
+        for sourceTable in ["invalid;drop", "dayi"] {
+            XCTAssertThrowsError(try server.performTableLifecycleMutation(
+                .replaceFromStaging(table: "dayi",
+                                    stagingDatabaseURL: stagingURL,
+                                    sourceTable: sourceTable,
+                                    preserveLearning: false,
+                                    publishImmediately: false)
+            ))
+        }
+
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'old' AND word = '原有' AND score = 3",
+                                    in: db), 1)
+        XCTAssertEqual(try intValue("SELECT COUNT(*) FROM dayi WHERE code = 'new'",
+                                    in: db), 0)
+        XCTAssertEqual(try syncMeta(for: db).revision(forTable: "dayi"), 0)
+        XCTAssertFalse(try tableExists("im_lifecycle_intent", in: db))
+        XCTAssertFalse(try tableExists("editor_table_fence", in: db))
+    }
+
     func testTableLifecycleMutationRollsBackLiveRowsWhenIntentInsertFails() throws {
         let db = try makeLimeDB()
         let server = DBServer(_testDatasource: db)
@@ -440,6 +599,7 @@ final class DBServerTest: XCTestCase {
 
         XCTAssertThrowsError(try server.performTableLifecycleMutation(.replaceFromStaging(table: LIME.DB_TABLE_CUSTOM,
                                                                                           stagingDatabaseURL: stagingURL,
+                                                                                          sourceTable: nil,
                                                                                           preserveLearning: false,
                                                                                           publishImmediately: false)))
         XCTAssertEqual(try intValue("SELECT COUNT(*) FROM custom WHERE code = 'old' AND word = '舊'",
@@ -454,12 +614,12 @@ final class DBServerTest: XCTestCase {
         let server = DBServer(_testDatasource: db)
         let stagingURL = try makeStagingDB()
         defer { try? FileManager.default.removeItem(at: stagingURL) }
-        let blockingSnapshot = SyncPaths.coldDB(tempURL.deletingLastPathComponent())
-        try FileManager.default.createDirectory(at: blockingSnapshot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: blockingSnapshot) }
+        ColdPublisher.testHook = { if $0 == .isPublishing { throw DBServerError.writeFailed } }
+        defer { ColdPublisher.testHook = nil }
 
         XCTAssertThrowsError(try server.performTableLifecycleMutation(.replaceFromStaging(table: LIME.DB_TABLE_CUSTOM,
                                                                                           stagingDatabaseURL: stagingURL,
+                                                                                          sourceTable: nil,
                                                                                           preserveLearning: false,
                                                                                           publishImmediately: true)))
 
@@ -577,7 +737,8 @@ final class DBServerTest: XCTestCase {
         }
         _ = try LimeDB(path: bundledDB.path)
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.coldDB(appGroupDir).path))
+        XCTAssertFalse(try isPublished(legacyDB))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.oldSnapshot(appGroupDir).path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: SyncPaths.imJSON(appGroupDir).path))
 
         let bootstrap = try SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
@@ -590,11 +751,10 @@ final class DBServerTest: XCTestCase {
 
         XCTAssertEqual(context.initialIM, LIME.DB_TABLE_CUSTOM)
         XCTAssertEqual(context.activatedIMs.map(\.tableNick), [LIME.DB_TABLE_CUSTOM])
-        XCTAssertTrue(
-            context.searchServer
-                .getMappingByCode("aa", isSoftKeyboard: true, getAllRecords: true)
-                .contains { $0.code == "aa" && $0.word == "候選" },
-            "Keyboard runtime should query candidates from the adopted 6.1.27 legacy lime.db")
+        let rows = try DatabaseQueue(path: hotDB.path).read {
+            try String.fetchAll($0, sql: "SELECT word FROM custom WHERE code='aa'")
+        }
+        XCTAssertEqual(rows, ["候選"], "the keyboard has the words of the adopted lime.db of 6.1.27")
     }
 
     func testKeyboardRoleRuntimeJournalsLearningThroughProductionSeam() throws {
@@ -720,12 +880,13 @@ final class DBServerTest: XCTestCase {
 
         let db = try makeLimeDB()
         // Create a valid related-table backup via prepareBackup
+        db.addOrUpdateRelatedPhraseRecord("測試", "詞彙")
         db.prepareBackup(targetFile: backupURL, tableNames: [], includeRelated: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path), "Backup file should be created")
 
         // importDbRelated should not crash
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated should handle file operations")
     }
 
@@ -1148,9 +1309,7 @@ final class DBServerTest: XCTestCase {
     func testDBServerImportBackupRelatedDbEdgeCases() {
         let server = DBServer()
 
-        // non-existent file
-        server.importDbRelated(sourcedb: URL(fileURLWithPath: "/nonexistent_\(UUID()).db"))
-        XCTAssertTrue(true, "importDbRelated with non-existent file should handle gracefully")
+        XCTAssertThrowsError(try server.importDbRelated(sourcedb: URL(fileURLWithPath: "/nonexistent_\(UUID()).db")))
     }
 
     func testDBServerResetMappingEdgeCases() {
@@ -1313,7 +1472,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated with uncompressed database should complete")
     }
 
@@ -1465,7 +1624,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(db.countRecords(LIME.DB_TABLE_RELATED, nil, nil), 0)
 
         let server = DBServer()
-        server.importZippedDbRelated(compressedSourceDB: zipURL)
+        try server.importZippedDbRelated(compressedSourceDB: zipURL)
         XCTAssertTrue(true, "importZippedDbRelated should complete without crashing")
     }
 
@@ -1558,6 +1717,11 @@ final class DBServerTest: XCTestCase {
         let standardKeys = expected.keys.filter { isStandardOnlyPreferenceKey($0) }
         let originalShared = snapshotDefaults(sharedKeys, defaults: sharedDefaults)
         let originalStandard = snapshotDefaults(standardKeys, defaults: standardDefaults)
+        // The simulator can have switches of other tables from earlier use. A backup rightly has them too.
+        let otherSwitches = snapshotDefaults(standardDefaults.dictionaryRepresentation().keys
+            .filter { isStandardOnlyPreferenceKey($0) && expected[$0] == nil }, defaults: standardDefaults)
+        otherSwitches.keys.forEach { standardDefaults.removeObject(forKey: $0) }
+        defer { restoreDefaults(otherSwitches, defaults: standardDefaults) }
 
         for (key, value) in expected {
             let defaults = isStandardOnlyPreferenceKey(key) ? standardDefaults : sharedDefaults
@@ -1607,7 +1771,7 @@ final class DBServerTest: XCTestCase {
         let manifestValues = expected.merging(androidOnlyPrefsTableFixture()) { current, _ in current }
         try writeCrossPlatformFixtureZip(
             to: fixtureURL,
-            databaseURL: URL(fileURLWithPath: db.dbPath()),
+            database: db,
             sourcePlatform: "android",
             preferences: manifestValues)
 
@@ -1656,7 +1820,7 @@ final class DBServerTest: XCTestCase {
         defaults.synchronize()
         try writeCrossPlatformFixtureZip(
             to: fixtureURL,
-            databaseURL: URL(fileURLWithPath: db.dbPath()),
+            database: db,
             sourcePlatform: "ios",
             preferences: [:])
 
@@ -1756,12 +1920,16 @@ final class DBServerTest: XCTestCase {
 
     private func writeCrossPlatformFixtureZip(
         to zipURL: URL,
-        databaseURL: URL,
+        database: LimeDB,
         sourcePlatform: String,
         preferences: [String: Any]
     ) throws {
         try? FileManager.default.removeItem(at: zipURL)
         let archive = try Archive(url: zipURL, accessMode: .create)
+        // The file of an open database is not complete, the rest is in its WAL.
+        let databaseURL = tempFile(".db")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        try database.exportDB(to: databaseURL.path)
         try archive.addEntry(with: "databases/lime.db", fileURL: databaseURL)
 
         let legacyURL = tempFile(".bak")
@@ -2136,7 +2304,7 @@ final class DBServerTest: XCTestCase {
 
         // importDbRelated via a DBServer that shares the same underlying db path
         let server = DBServer()
-        server.importDbRelated(sourcedb: backupURL)
+        try server.importDbRelated(sourcedb: backupURL)
         XCTAssertTrue(true, "importDbRelated delegation should complete without crashing")
     }
 

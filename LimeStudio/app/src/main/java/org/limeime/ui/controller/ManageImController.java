@@ -1,5 +1,6 @@
 package org.limeime.ui.controller;
 
+import android.os.Looper;
 import android.util.Log;
 
 import org.limeime.DBServer;
@@ -12,9 +13,12 @@ import org.limeime.data.Record;
 import org.limeime.data.Related;
 import org.limeime.global.LIME;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Controller for IM-related operations.
@@ -129,37 +133,58 @@ public class ManageImController extends BaseController {
      * @param table The table name
      * @param code The code
      * @param word The word
-     * @param score The score
+     * @param score The score of a new row, or -1 for 1. After the first start of LIME 7, a row that exists does not change.
+     * @return true if the word is saved
      */
-    public void addRecord(String table, String code, String word, int score) {
+    public boolean addRecord(String table, String code, String word, int score) {
         if (!searchServer.isValidTableName(table)) {
             handleError(manageImView, "Invalid table name: " + table, null);
-            return;
+            return false;
         }
         
         try {
             searchServer.addOrUpdateMappingRecord(table, code, word, score);
+            // It cannot save the word while another task uses the database.
+            boolean saved = searchServer.hasRecord(table, code, word);
+            if (!saved) reportUnchangedRecord();
             searchServer.initialCache();
 
             if (manageImView != null) {
                 manageImView.refreshRecordList();
             }
+            return saved;
         } catch (Exception e) {
             handleError(manageImView, "Failed to add record: " + e.getMessage(), e);
+            return false;
         }
     }
 
     
+    /** The row of a word, found in the same way as {@link #SAME_RELATED}. */
+    private static String sameRecord(String table) {
+        return LIME.DB_COLUMN_ID + " = (SELECT " + LIME.DB_COLUMN_ID + " FROM " + table + " WHERE coalesce("
+                + LIME.DB_COLUMN_CODE + ", '') = ? AND coalesce(" + LIME.DB_COLUMN_WORD + ", '') = ? ORDER BY "
+                + LIME.DB_COLUMN_ID + " = ? DESC LIMIT 1)";
+    }
+
+    private static String[] wordAndId(Record old) {
+        return new String[]{old.getCodeorig() == null ? "" : old.getCodeorig(), old.getWord() == null ? "" : old.getWord(), old.getId()};
+    }
+
+    private void reportUnchangedRecord() {
+        Log.e(TAG, "The record is not saved");
+        if (manageImView != null) manageImView.onUnchanged();
+    }
+
     /**
      * Updates an existing record.
      * 
      * @param table The table name
-     * @param id The record ID
+     * @param old The record as the page shows it
      * @param code The new code
      * @param word The new word
-     * @param score The new score
      */
-    public void updateRecord(String table, long id, String code, String word, int score) {
+    public void updateRecord(String table, Record old, String code, String word) {
         if (!searchServer.isValidTableName(table)) {
             handleError(manageImView, "Invalid table name: " + table, null);
             return;
@@ -169,8 +194,15 @@ public class ManageImController extends BaseController {
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_COLUMN_CODE, code);
             cv.put(LIME.DB_COLUMN_WORD, word);
-            cv.put(LIME.DB_COLUMN_SCORE, score);
-            searchServer.updateRecord(table, cv, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            String[] before = wordAndId(old);
+            if (searchServer.updateRecord(table, cv, sameRecord(table), before) <= 0) reportUnchangedRecord();
+            else if (!code.equals(before[0]) || !word.equals(before[1])) {
+                notInMainThread(() -> searchServer.movePicks(table, before[0], before[1], code, word), moved -> {
+                    searchServer.initialCache();
+                    if (manageImView != null) manageImView.refreshRecordList();
+                });
+                return;
+            }
             searchServer.initialCache();
 
             if (manageImView != null) {
@@ -186,16 +218,16 @@ public class ManageImController extends BaseController {
      * Deletes a record.
      * 
      * @param table The table name
-     * @param id The record ID
+     * @param old The record as the page shows it
      */
-    public void deleteRecord(String table, long id) {
+    public void deleteRecord(String table, Record old) {
         if (!searchServer.isValidTableName(table)) {
             handleError(manageImView, "Invalid table name: " + table, null);
             return;
         }
         
         try {
-            searchServer.deleteRecord(table, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            if (searchServer.deleteRecord(table, sameRecord(table), wordAndId(old)) <= 0) reportUnchangedRecord();
             searchServer.initialCache();
 
             if (manageImView != null) {
@@ -206,7 +238,48 @@ public class ManageImController extends BaseController {
         }
     }
     
+    /**
+     * lime-core needs up to some tenths of a second to move uses, so the main thread must not wait for it. The page then reads its list after
+     * the move, because it uses the same thread. Another thread does the work itself.
+     *
+     * @param after gets the result, in the main thread if the call came from there
+     */
+    private void notInMainThread(BooleanSupplier work, Consumer<Boolean> after) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            after.accept(work.getAsBoolean());
+            return;
+        }
+        executor.execute(() -> {
+            boolean done = false;
+            try {
+                done = work.getAsBoolean();
+            } catch (RuntimeException e) {
+                Log.e(TAG, "The uses are not moved", e);
+            }
+            boolean result = done;
+            mainHandler.post(() -> after.accept(result));
+        });
+    }
+
     // ========== Related Phrase Operations ==========
+
+    /**
+     * The row of a pair. A restore, a reset or the first start of LIME 7 can give its number to another pair while the page is open,
+     * so the words decide. The number only selects one of two rows with the same words.
+     */
+    private static final String SAME_WORDS = "coalesce(" + LIME.DB_RELATED_COLUMN_PWORD + ", '') = ? AND coalesce("
+            + LIME.DB_RELATED_COLUMN_CWORD + ", '') = ?";
+    private static final String SAME_RELATED = LIME.DB_COLUMN_ID + " = (SELECT " + LIME.DB_COLUMN_ID + " FROM "
+            + LIME.DB_TABLE_RELATED + " WHERE " + SAME_WORDS + " ORDER BY " + LIME.DB_COLUMN_ID + " = ? DESC LIMIT 1)";
+
+    private static String[] wordsAndId(Related old) {
+        return new String[]{old.getPword() == null ? "" : old.getPword(), old.getCword() == null ? "" : old.getCword(), old.getId()};
+    }
+
+    private void reportUnchangedRelated() {
+        Log.e(TAG, "The related phrase is not saved");
+        if (manageRelatedView != null) manageRelatedView.onUnchanged();
+    }
     
     /**
      * Loads related phrases.
@@ -231,47 +304,71 @@ public class ManageImController extends BaseController {
     }
     
     /**
-     * Adds a related phrase.
+     * Adds a related phrase. If the pair is there already, the higher score stays.
      * 
      * @param pWord The parent word
      * @param cWord The child word
      * @param score The score
+     * @return true if the pair is saved
      */
-    public void addRelatedPhrase(String pWord, String cWord, int score) {
+    public boolean addRelatedPhrase(String pWord, String cWord, int score) {
         try {
+            long result = 0;
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-            if (searchServer.hasRelated(pWord, cWord)) {
-                searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND " + LIME.DB_RELATED_COLUMN_CWORD + " = ?", new String[]{pWord, cWord});
+            if (searchServer.keepsPairsInCore()) {
+                result = searchServer.addPair(pWord, cWord) ? 0 : -1;
+            } else if (searchServer.hasRelated(pWord, cWord)) {
+                // With 0 it would still count as one of our pairs, and a newer table of LIME could remove it.
+                score = Math.max(score, 1);
+                cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
+                result = searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_RELATED_COLUMN_PWORD + " = ? AND "
+                        + LIME.DB_RELATED_COLUMN_CWORD + " = ? AND " + LIME.DB_RELATED_COLUMN_USERSCORE + " < ?",
+                        new String[]{pWord, cWord, String.valueOf(score)});
             } else {
-                searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
+                result = searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
             }
+            if (result == -1) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();
             }
+            return result != -1;
         } catch (Exception e) {
             handleError(manageRelatedView, "Failed to add related phrase: " + e.getMessage(), e);
+            return false;
         }
     }
     
     /**
      * Updates a related phrase.
      * 
-     * @param id The phrase ID
+     * @param old The phrase as the page shows it
      * @param pWord The new parent word
      * @param cWord The new child word
-     * @param score The new score
      */
-    public void updateRelatedPhrase(long id, String pWord, String cWord, int score) {
+    public void updateRelatedPhrase(Related old, String pWord, String cWord) {
         try {
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
-            cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, score);
-            searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            boolean changed;
+            if (searchServer.keepsPairsInCore()) {
+                String first = old.getPword(), second = old.getCword();
+                if (!pWord.equals(first) || !cWord.equals(second)) {
+                    notInMainThread(() -> searchServer.movePair(first, second, pWord, cWord), moved -> {
+                        if (!moved) reportUnchangedRelated();
+                        if (manageRelatedView != null) manageRelatedView.refreshPhraseList();
+                    });
+                    return;
+                }
+                changed = searchServer.addPair(pWord, cWord);
+            } else {
+                changed = searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, SAME_RELATED, wordsAndId(old)) > 0;
+            }
+            if (!changed) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();
@@ -282,13 +379,15 @@ public class ManageImController extends BaseController {
     }
     
     /**
-     * Deletes a related phrase.
+     * Deletes a related phrase. The supplied database has some pairs twice, and the second one would still be suggested.
      * 
-     * @param id The phrase ID
+     * @param old The phrase as the page shows it
      */
-    public void deleteRelatedPhrase(long id) {
+    public void deleteRelatedPhrase(Related old) {
         try {
-            searchServer.deleteRecord(LIME.DB_TABLE_RELATED, LIME.DB_COLUMN_ID + " = ?", new String[]{String.valueOf(id)});
+            boolean changed = searchServer.keepsPairsInCore() ? searchServer.removePair(old.getPword(), old.getCword())
+                    : searchServer.deleteRecord(LIME.DB_TABLE_RELATED, SAME_WORDS, Arrays.copyOf(wordsAndId(old), 2)) > 0;
+            if (!changed) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
                 manageRelatedView.refreshPhraseList();
@@ -310,6 +409,25 @@ public class ManageImController extends BaseController {
         }
         List<ImConfig> result = searchServer.getImConfigList(null, LIME.IM_FULL_NAME);
         return result != null ? result : new java.util.ArrayList<>();
+    }
+
+    /**
+     * Removes an input method.
+     *
+     * @param keepLearned If true, the learned words are saved for the next import of this table.
+     * @return false if they cannot be saved or removed. Then nothing is removed.
+     */
+    public boolean removeTable(String table, boolean keepLearned) {
+        try {
+            if (keepLearned) searchServer.backupUserRecords(table);
+            else searchServer.clearWithoutLearned(table);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Failed to save or to remove the learned words of " + table, e);
+            return false;
+        }
+        if (keepLearned) searchServer.clearTable(table);
+        searchServer.resetImConfig(table);
+        return true;
     }
 
     /**

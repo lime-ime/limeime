@@ -79,7 +79,9 @@
 		<Key limehd:codes="78" limehd:keyLabel="N" />
 		<Key limehd:codes="77" limehd:keyLabel="M" />
 		<Key limehd:codes="91" limehd:keyLabel="[" />
-		<Key limehd:codes="93" limehd:keyLabel="]" />
+		<Key limehd:codes="93" limehd:keyLabel="] \\"
+			limehd:popupKeyboard="@xml/popup_template"
+			limehd:popupCharacters="\\" />
 		<Key limehd:codes="-5" limehd:keyIcon="@drawable/sym_keyboard_delete_light" limehd:isModifier="true"
 			limehd:isRepeatable="true" />
 	</Row>

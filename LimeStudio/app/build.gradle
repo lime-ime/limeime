@@ -20,8 +20,63 @@
  *  *
  *
  */
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
     id 'com.android.application'
+}
+
+// lime-core: Rust and a small C file. The script explains what is missing, and it installs nothing.
+abstract class BuildLimeCore extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getSources()
+
+    @Internal
+    abstract RegularFileProperty getScript()
+
+    @Internal
+    abstract DirectoryProperty getSdk()
+
+    /** Empty: all */
+    @Input
+    abstract ListProperty<String> getAbis()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @Inject
+    abstract ExecOperations getExec()
+
+    @TaskAction
+    void build() {
+        def python = System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'
+        def command = [python, script.get().asFile.path, 'android', '--sdk', sdk.get().asFile.path, '--out', outputDir.get().asFile.path]
+        abis.get().each { command += ['--abi', it] }
+        exec.exec { it.commandLine(command) }
+    }
+}
+
+// lime-core has the emoji in a file beside its source code.
+abstract class CopyCoreEmoji extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getEmoji()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void copy() {
+        files.copy {
+            it.from emoji
+            it.into outputDir
+        }
+    }
 }
 
 // Load release signing credentials from keystore.properties (gitignored).
@@ -34,8 +89,24 @@ if (keystorePropsFile.exists()) {
     hasReleaseSigning = keystoreProps['storeFile'] && keystoreProps['storePassword'] != 'CHANGE_ME'
 }
 
+// A folder with the lime.db of LIME 7, which has the language model, and licenses/ld_model.txt. scripts/phone_database.py makes it. It is not in the repository.
+// Only a build with it is LIME 7.
+def lime7Model = findProperty('lime7Model') ? file(findProperty('lime7Model')) : null
+if (lime7Model != null) {
+    for (name in ['lime.db', 'licenses/ld_model.txt']) {
+        if (!new File(lime7Model, name).isFile()) throw new GradleException("lime7Model has no $name")
+    }
+}
+
+// The build type lime7Test needs a model. Without the property, it is the one that scripts/phone_database.py makes for both phones.
+def lime7TestModel = lime7Model ?: rootProject.file('../LimeIME-iOS/Model')
+def lime7TestAbis = ['arm64-v8a', 'armeabi-v7a']
+
 android {
     namespace = 'org.limeime'
+    buildFeatures {
+        buildConfig = true
+    }
     signingConfigs {
         if (hasReleaseSigning) {
             release {
@@ -54,6 +125,7 @@ android {
         targetSdkVersion 37
         versionCode 202661380
         versionName 'v6.1.38'
+        buildConfigField 'boolean', 'LIME7', "${lime7Model != null}"
 
         //multiDexEnabled = true
 
@@ -78,6 +150,18 @@ android {
             enableUnitTestCoverage = true
             enableAndroidTestCoverage = true
         }
+        // LIME 7 beside an installed LIME, with its own data: ./gradlew :app:assembleLime7Test
+        // It is as fast as a release, but only signed for tests.
+        lime7Test {
+            applicationIdSuffix '.lime7'
+            versionNameSuffix '-lime7'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+            buildConfigField 'boolean', 'LIME7', 'true'
+            ndk {
+                abiFilters.addAll(lime7TestAbis)
+            }
+        }
     }
     productFlavors {
     }
@@ -85,6 +169,14 @@ android {
         resources {
             excludes += ['META-INF/LICENSE', 'META-INF/NOTICE', 'META-INF/LICENSE.txt', 'META-INF/NOTICE.txt']
         }
+        jniLibs {
+            // The script removes the symbols already. Without this line, Gradle looks for its own NDK.
+            keepDebugSymbols += '**/liblimecore.so'
+        }
+    }
+    androidResources {
+        // LimeEmoji maps it into the memory.
+        noCompress += 'emoji.bin'
     }
     lint {
         abortOnError = false
@@ -105,13 +197,18 @@ android {
                 srcDirs = ['src/main/res']
             }
             assets {
-                srcDirs = ['src/main/assets']
+                srcDirs = ['src/main/assets'] + (lime7Model != null ? [lime7Model] : [])
             }
             aidl {
                 srcDirs = ['src/main/aidl']
             }
             manifest {
                 srcFile 'src/main/AndroidManifest.xml'
+            }
+        }
+        lime7Test {
+            assets {
+                srcDirs = [lime7TestModel]
             }
         }
         androidTest {
@@ -131,7 +228,26 @@ android {
 // The LD/QP tests need a full dictionary with phrases, and one without them, where LIME builds the phrases itself.
 // Small fixtures hid real faults.
 def testDictionary = tasks.register('copyTestDictionary', Copy) {
-    from "$rootDir/../Database/phoneticcomplete.zip", "$rootDir/../Database/phonetic.zip", "$rootDir/../Database/cj.zip"
+    from "$rootDir/../Database/phoneticcomplete.zip", "$rootDir/../Database/phonetic.zip", "$rootDir/../Database/cj.zip",
+            "$rootDir/../Database/array10.zip", "$rootDir/../Database/array.zip", "$rootDir/../Database/dayi.zip",
+            "$rootDir/../Database/ez.zip", "$rootDir/../Database/scj.zip",
+            "$rootDir/../Database/cj5.zip", "$rootDir/../Database/ecj.zip", "$rootDir/../Database/hs.zip",
+            "$rootDir/../Database/pinyin.zip", "$rootDir/../Database/wb.zip", "$rootDir/../Database/tricode.limedb",
+            "$rootDir/../scripts/input_method_cases.txt",
+            // A file that is not in the repository yet is left out.
+            "$rootDir/../Database/phonetic.limedb", "$rootDir/../Database/cj.limedb",
+            "$rootDir/../scripts/ldqp_examples.json", "$rootDir/../scripts/lime_text_cases.txt",
+            "$rootDir/../scripts/next_word_cases.txt",
+            "$rootDir/../native/lime-core/txt/emoji_flag_cases.txt", "$rootDir/../native/lime-core/txt/han_words_examples.txt"
+    // The common tables of LIME 7. Files with the old names are there already.
+    from("$rootDir/../Database/lime7") {
+        include '*.limedb'
+        rename { "lime7-$it" }
+    }
+    // The text tables that the iOS tests use too.
+    from "$rootDir/../LimeIME-iOS/LimeTests/Fixtures", {
+        include "import_order*", "3code_v.20260816.2_utf8-corrected.cin"
+    }
     into "$buildDir/test-dictionary"
 }
 tasks.configureEach { task ->
@@ -141,9 +257,32 @@ tasks.configureEach { task ->
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("LIMEHD${android.defaultConfig.versionCode}-${android.defaultConfig.versionName}.apk")
+            output.outputFileName.set(variant.buildType == 'lime7Test' ? 'LIME7-test.apk'
+                    : "LIMEHD${android.defaultConfig.versionCode}-${android.defaultConfig.versionName}.apk")
         }
+        def limeCore = tasks.register("build${variant.name.capitalize()}LimeCore", BuildLimeCore) {
+            script = rootProject.layout.projectDirectory.file('../scripts/build_lime_core.py')
+            sdk = androidComponents.sdkComponents.sdkDirectory
+            abis = variant.buildType == 'lime7Test' ? lime7TestAbis : []
+            sources.from(script, 'src/main/cpp', '../../native/lime-core/src', '../../native/lime-core/include',
+                    '../../native/lime_core_check.h',
+                    '../../native/lime-core/Cargo.toml', '../../native/lime-core/Cargo.lock')
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(limeCore) { it.outputDir }
+        def coreEmoji = tasks.register("copy${variant.name.capitalize()}CoreEmoji", CopyCoreEmoji) {
+            emoji = rootProject.layout.projectDirectory.file('../native/lime-core/src/emoji/emoji.bin')
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(coreEmoji) { it.outputDir }
     }
+}
+
+// It stops with a clear sentence if the file is missing or if it is another one.
+def checkLime7Model = tasks.register('checkLime7Model', Exec) {
+    def python = System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'
+    commandLine python, rootProject.file('../scripts/phone_database.py').path, '--check', new File(lime7TestModel, 'lime.db').path
+}
+tasks.configureEach { task ->
+    if (task.name == 'preLime7TestBuild') task.dependsOn checkLime7Model
 }
 
 def currentReleaseApkName = "LIMEHD${android.defaultConfig.versionCode}-${android.defaultConfig.versionName}.apk"

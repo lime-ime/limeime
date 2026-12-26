@@ -51,6 +51,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -163,6 +164,26 @@ public class LIMEServiceTest {
         assertEquals(4, LIMEService.adjustedEmojiInsertionPosition(periodCandidates, 3));
     }
 
+    /** The table of the user can have an emoji too. */
+    @Test
+    public void emojiThatTheTableHasIsListedOnce() {
+        List<Mapping> list = new ArrayList<>();
+        for (String word : new String[]{"a", "甲", "😀", "乙", "丙"}) list.add(createCandidate("a", word));
+        List<Mapping> emojis = new ArrayList<>();
+        for (String word : new String[]{"😺", "😀", "🎈"}) emojis.add(createCandidate("", word));
+
+        LIMEService.insertNewEmoji(list, emojis, 3);
+        assertEquals("a 甲 😀 😺 🎈 乙 丙", wordsOf(list));
+        LIMEService.insertNewEmoji(list, emojis, 3);
+        assertEquals("nothing new", "a 甲 😀 😺 🎈 乙 丙", wordsOf(list));
+    }
+
+    private static String wordsOf(List<Mapping> list) {
+        List<String> words = new ArrayList<>();
+        for (Mapping m : list) words.add(m.getWord());
+        return String.join(" ", words);
+    }
+
     @Test
     public void keypressVibratePreferenceValuesMapToStrongerPulseDurations() {
         assertEquals(30, LIMEService.mapKeypressVibrateDuration(20));
@@ -201,6 +222,138 @@ public class LIMEServiceTest {
         candidates.add(punctuation);
 
         assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+    }
+
+    /** Issue 235: the mark of the search server decides, also for the end key. */
+    @Test
+    public void markedTypedKeysAreTheDefaultForEveryKey() {
+        Mapping typed = createPlainCandidate("12345", "12345");
+        typed.setComposingCodeRecord();
+        Mapping partial = createPlainCandidate("1", "一");
+        partial.setPartialMatchToCodeRecord();
+        List<Mapping> candidates = new ArrayList<>(Arrays.asList(typed, partial));
+
+        assertEquals(1, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(partial, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
+        typed.setDefaultChoice(true);
+        assertEquals(0, LIMEService.defaultHighlightedCandidateIndex(candidates, false));
+        assertSame(typed, LIMEService.endkeyCommitCandidateForSuggestions(candidates));
+    }
+
+    /** Space comes before the search for the last key has ended. The typed keys are then the whole input. */
+    @Test
+    public void typedKeysOfAnOlderListAreTheWholeInput() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any()))
+                .thenAnswer(call -> Math.min(((Mapping) call.getArgument(0)).getCode().length(), ((String) call.getArgument(1)).length()));
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "0912345678", true);
+        Mapping typed = createPlainCandidate("091234567", "091234567");
+        typed.setComposingCodeRecord();
+        typed.setDefaultChoice(true);
+        setPrivateField(service, "selectedCandidate", typed);
+
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("0912345678", 1);
+        assertEquals("", getPrivateField(service, "mComposing").toString());
+    }
+
+    /** With a 五筆 keyboard too, a pick counts and gets its next words. An exception ended the commit before both once. */
+    @Test(timeout = 20000)
+    public void aPickOf五筆IsLearnedAndHasNextWords() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any())).thenAnswer(call -> ((String) call.getArgument(1)).length());
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "wb", "lime_wb", "ab", true);
+        setPrivateField(service, "hasMappingList", true);
+        Mapping picked = createPlainCandidate("ab", "天");
+        picked.setExactMatchToCodeRecord();
+        setPrivateField(service, "selectedCandidate", picked);
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("天", 1);
+        verify(searchServer).learnRelatedPhraseAndUpdateScore(argThat(one -> "天".equals(one.getWord())));
+        assertEquals("", getPrivateField(service, "mComposing").toString());
+        while (mockingDetails(searchServer).getInvocations().stream().noneMatch(call -> call.getMethod().getName().equals("getRelatedByWord"))) Thread.sleep(10);
+    }
+
+    /** A picked emoji or sign comes to the learning. An exception ended the commit before it once. */
+    @Test
+    public void aPickedMarkIsLearned() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        SearchServer searchServer = mock(SearchServer.class);
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "a", true);
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        for (String word : new String[]{"\uD83D\uDE00", "\u2600\uFE0F", "，"}) {
+            Mapping mark = createPlainCandidate("a", word);
+            if (word.equals("，")) mark.setChinesePunctuationSymbolRecord();
+            else mark.setEmojiRecord();
+            setPrivateField(service, "mComposing", new StringBuilder("a"));
+            setPrivateField(service, "selectedCandidate", mark);
+            commitTyped.invoke(service, inputConnection);
+            verify(inputConnection).commitText(word, 1);
+            verify(searchServer).learnMark(mark);
+            assertEquals("", getPrivateField(service, "mComposing").toString());
+        }
+    }
+
+    /** The search for related words clears the candidate if it finds none. The pick is learned before it, as the next words need it. */
+    @Test(timeout = 20000)
+    public void pickWithoutRelatedWordsIsLearned() throws Exception {
+        InputConnection inputConnection = mock(InputConnection.class);
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return inputConnection;
+            }
+        };
+        List<String> events = new ArrayList<>();
+        SearchServer searchServer = mock(SearchServer.class);
+        when(searchServer.getRealCodeLength(any(), any())).thenReturn(3);
+        when(searchServer.getRelatedByWord(any(), anyBoolean())).thenReturn(new LinkedList<>());
+        doAnswer(call -> events.add("learned " + ((Mapping) call.getArgument(0)).getWord()))
+                .when(searchServer).learnRelatedPhraseAndUpdateScore(any());
+        initializeEndkeyTestService(service, InstrumentationRegistry.getInstrumentation().getTargetContext(), searchServer,
+                "custom", "custom", "cl3", true);
+        setPrivateField(service, "hasMappingList", true);
+        Mapping picked = createPlainCandidate("cl3", "好");
+        picked.setExactMatchToCodeRecord();
+        setPrivateField(service, "selectedCandidate", picked);
+
+        Method commitTyped = LIMEService.class.getDeclaredMethod("commitTyped", InputConnection.class);
+        commitTyped.setAccessible(true);
+        commitTyped.invoke(service, inputConnection);
+
+        verify(inputConnection).commitText("好", 1);
+        assertEquals(Arrays.asList("learned 好"), events);
+        verify(searchServer).getCodeListStringFromWord("好");
     }
 
     // The exact-match rule is code-equality driven, not record-type driven: a candidate whose
@@ -1404,11 +1557,17 @@ public class LIMEServiceTest {
             String currentSoftKeyboard,
             String composing,
             boolean candidatesShown) throws Exception {
+        // A pick writes its text inside SearchServer.commit, so the mock must do this too.
+        if (mockingDetails(searchServer).isMock()) {
+            doAnswer(call -> {
+                ((Runnable) call.getArgument(3)).run();
+                return null;
+            }).when(searchServer).commit(any(), anyBoolean(), anyBoolean(), any());
+        }
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext)
                 .edit()
                 .putString("han_convert_option", "0")
                 .putBoolean("english_dictionary_enable", false)
-                .putString("physical_keyboard_type", "normal_keyboard")
                 .putBoolean("disable_physical_selkey", false)
                 .putString("selkey_option", "0")
                 .putBoolean("persistent_language_mode", false)
@@ -1965,8 +2124,6 @@ public class LIMEServiceTest {
         int selkeyOption = prefManager.getSelkeyOption();
         assertTrue("Selkey option should be valid", selkeyOption >= 0 && selkeyOption <= 2);
         
-        String physicalKeyboardType = prefManager.getPhysicalKeyboardType();
-        assertNotNull("Physical keyboard type should not be null", physicalKeyboardType);
     }
 
     /**
@@ -6575,119 +6732,6 @@ public class LIMEServiceTest {
             limeService.onKeyUp(android.view.KeyEvent.KEYCODE_SPACE, spaceProcessedEvent);
         } catch (Exception e) {
             // Expected - code executed
-        }
-        
-        // Test onKeyDown with physical keyboard type = "xperiapro" for translateKeyDown branches (line 990-1018)
-        try {
-            java.lang.reflect.Field limePrefField = LIMEService.class.getDeclaredField("mLIMEPref");
-            limePrefField.setAccessible(true);
-            Object limePref = limePrefField.get(limeService);
-            if (limePref != null) {
-                java.lang.reflect.Method setPhysicalKeyboardTypeMethod = limePref.getClass().getMethod("setPhysicalKeyboardType", String.class);
-                setPhysicalKeyboardTypeMethod.invoke(limePref, "xperiapro");
-            }
-            java.lang.reflect.Field hasPhysicalField = LIMEService.class.getDeclaredField("hasPhysicalKeyPressed");
-            hasPhysicalField.setAccessible(true);
-            hasPhysicalField.setBoolean(limeService, true);
-            // Test KEYCODE_AT with xperiapro (line 994-997)
-            android.view.KeyEvent xperiaAtEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_AT,
-                0
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_AT, xperiaAtEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Test onKeyDown with xperiapro APOSTROPHE key (line 998-1001)
-        try {
-            android.view.KeyEvent xperiaApostropheEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_APOSTROPHE,
-                0
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_APOSTROPHE, xperiaApostropheEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Test onKeyDown with xperiapro GRAVE key (line 1002-1005)
-        try {
-            android.view.KeyEvent xperiaGraveEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_GRAVE,
-                0
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_GRAVE, xperiaGraveEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Test onKeyDown with xperiapro COMMA key (line 1006-1009)
-        try {
-            android.view.KeyEvent xperiaCommaEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_COMMA,
-                0
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_COMMA, xperiaCommaEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Test onKeyDown with xperiapro PERIOD key (line 1010-1013)
-        try {
-            android.view.KeyEvent xperiaPeriodEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_PERIOD,
-                0
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_PERIOD, xperiaPeriodEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Test onKeyDown with xperiapro keys with SHIFT (line 995, 999, 1003, 1007, 1011 branches)
-        try {
-            // Set META_SHIFT_ON in mMetaState
-            java.lang.reflect.Field metaStateField = LIMEService.class.getDeclaredField("mMetaState");
-            metaStateField.setAccessible(true);
-            metaStateField.setLong(limeService, 1L); // META_SHIFT_ON
-            android.view.KeyEvent xperiaAtShiftEvent = new android.view.KeyEvent(
-                android.os.SystemClock.uptimeMillis(),
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_DOWN,
-                android.view.KeyEvent.KEYCODE_AT,
-                0,
-                android.view.KeyEvent.META_SHIFT_ON
-            );
-            limeService.onKeyDown(android.view.KeyEvent.KEYCODE_AT, xperiaAtShiftEvent);
-        } catch (Exception e) {
-            // Expected - code executed
-        }
-        
-        // Reset physical keyboard type to normal
-        try {
-            java.lang.reflect.Field limePrefField = LIMEService.class.getDeclaredField("mLIMEPref");
-            limePrefField.setAccessible(true);
-            Object limePref = limePrefField.get(limeService);
-            if (limePref != null) {
-                java.lang.reflect.Method setPhysicalKeyboardTypeMethod = limePref.getClass().getMethod("setPhysicalKeyboardType", String.class);
-                setPhysicalKeyboardTypeMethod.invoke(limePref, "normal_keyboard");
-            }
-        } catch (Exception e) {
-            // Expected
         }
         
         // Test onKeyDown with SPACE + hasQuickSwitch && hasShiftPress (line 1252-1253 branch)
@@ -13434,4 +13478,149 @@ public class LIMEServiceTest {
         verify(ic, never()).commitText(any(), anyInt());
     }
 
+    /** Issue 253: a field that starts the input again when it gets empty must not lose the 中文標點. */
+    @Test
+    public void restartKeepsChinesePunctuation() throws Exception {
+        android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(
+                InstrumentationRegistry.getInstrumentation().getTargetContext());
+        boolean before = prefs.getBoolean("auto_chinese_symbol", false);
+        prefs.edit().putBoolean("auto_chinese_symbol", true).commit();
+        try {
+            EditorInfo field = new EditorInfo();
+            field.inputType = EditorInfo.TYPE_CLASS_TEXT;
+            LIMEService service = startedService253(createMockInputConnection(), field);
+            for (boolean restarting : new boolean[]{true, false}) {
+                setPrivateField(service, "mEnglishOnly", false);
+                setPrivateField(service, "hasCandidatesShown", true);
+                runOnMainAndRethrow(() -> invokePrivateNoArg(service, "clearSuggestions"));
+                assertTrue((Boolean) getPrivateField(service, "hasChineseSymbolCandidatesShown"));
+                runOnMainAndRethrow(() -> service.onStartInputView(field, restarting));
+                assertEquals(restarting, getPrivateField(service, "hasCandidatesShown"));
+                hideStrip(service);
+            }
+        } finally {
+            prefs.edit().putBoolean("auto_chinese_symbol", before).commit();
+        }
+    }
+
+    private void hideStrip(LIMEService service) throws Exception {
+        runOnMainAndRethrow(() -> invokePrivateNoArg(service, "hideCandidateView"));
+    }
+
+    private LIMEService startedService253(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
+
+    /** Issue 252: a field that starts the input again with the same text must not lose the typed keys. */
+    @Test
+    public void restartKeepsTypedKeys() throws Exception {
+        assertEquals("hqi", keysAfterStart("hqi", 5, true, 1));
+        assertEquals("the app cleared the field", "", keysAfterStart("", 0, true, 1));
+        assertEquals("the app changed the text", "", keysAfterStart("abc", 5, true, 1));
+        assertEquals("a new input", "", keysAfterStart("hqi", 5, false, 1));
+        assertEquals("another field", "", keysAfterStart("hqi", 5, true, 2));
+    }
+
+    /** hqi is being typed. Then the input starts with this text before the cursor. */
+    private String keysAfterStart(String before, int cursor, boolean restarting, int fieldId) throws Exception {
+        InputConnection connection = createMockInputConnection();
+        EditorInfo first = new EditorInfo();
+        first.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        first.fieldId = 1;
+        LIMEService service = startedService252(connection, first);
+        when(connection.getTextBeforeCursor(anyInt(), anyInt())).thenReturn(before);
+        when(connection.setComposingRegion(anyInt(), anyInt())).thenReturn(true);
+        EditorInfo second = new EditorInfo();
+        second.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        second.fieldId = fieldId;
+        second.initialSelStart = second.initialSelEnd = cursor;
+        setPrivateField(service, "mEnglishOnly", false);
+        setPrivateField(service, "mComposing", new StringBuilder("hqi"));
+        runOnMainAndRethrow(() -> service.onStartInput(second, restarting));
+        runOnMainAndRethrow(() -> service.onStartInputView(second, restarting));
+        return getPrivateField(service, "mComposing").toString();
+    }
+
+    private LIMEService startedService252(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
+
+    /** Issue 250: some apps close a keyboard that gets lower, so 123 and the number pad must keep the height. */
+    @Test
+    public void symbolPagesKeepHeight() throws Exception {
+        EditorInfo field = new EditorInfo();
+        field.inputType = EditorInfo.TYPE_CLASS_TEXT;
+        LIMEService service = startedService250(createMockInputConnection(), field);
+        LIMEKeyboardSwitcher switcher = getPrivateField(service, "mKeyboardSwitcher");
+        List<ImConfig> configs = new ArrayList<>();
+        configs.add(createImConfig(LIME.IM_PHONETIC, "注音", LIME.IM_PHONETIC));
+        org.limeime.data.Keyboard layout = new org.limeime.data.Keyboard();
+        layout.setCode(LIME.IM_PHONETIC);
+        layout.setImkb("lime_phonetic");
+        layout.setEngkb("lime_english_number");
+        runOnMainAndRethrow(() -> {
+            switcher.setKeyboardConfigList(java.util.Collections.singletonList(layout));
+            switcher.setImConfigKeyboardList(configs);
+            switcher.setKeyboardMode(LIME.IM_PHONETIC, 0, 0, true, false, false);
+        });
+        Method press = LIMEService.class.getDeclaredMethod("switchKeyboard", int.class);
+        press.setAccessible(true);
+        int letters = measuredHeight(service);
+        assertTrue("the keyboard is not shown, only the bar: " + letters, letters > 400);
+        for (int key : new int[]{-2, -15, -15, LIMEKeyboardView.KEYCODE_PHONE_SIMPLE_LONGPRESS, -2}) {
+            runOnMainAndRethrow(() -> press.invoke(service, key));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals("after key " + key, letters, measuredHeight(service));
+        }
+    }
+
+    private int measuredHeight(LIMEService service) throws Exception {
+        View all = getPrivateField(service, "mCandidateInInputView");
+        int[] height = new int[1];
+        runOnMainAndRethrow(() -> {
+            all.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            height[0] = all.getMeasuredHeight();
+        });
+        return height[0];
+    }
+
+    private LIMEService startedService250(InputConnection connection, EditorInfo field) throws Exception {
+        LIMEService service = new LIMEService() {
+            @Override
+            public InputConnection getCurrentInputConnection() {
+                return connection;
+            }
+        };
+        attachTargetContext(service);
+        runOnMainAndRethrow(service::onCreate);
+        runOnMainAndRethrow(service::onInitializeInterface);
+        runOnMainAndRethrow(() -> service.onStartInput(field, false));
+        runOnMainAndRethrow(service::onCreateInputView);
+        runOnMainAndRethrow(() -> service.onStartInputView(field, false));
+        return service;
+    }
 }

@@ -30,9 +30,12 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import org.limeime.R;
+import org.limeime.SearchServer;
 import org.limeime.data.ImConfig;
 import org.limeime.data.Keyboard;
 import org.limeime.global.LIME;
+import org.limeime.global.LIMEPreferenceManager;
+import org.limeime.limedb.SharedTables;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 
@@ -61,6 +64,7 @@ public class ImDetailFragment extends Fragment {
     private TextView txtImVersion;
     private TextView txtImEndkey;
     private TextView tvKeyboardValue;
+    private Spinner spinnerPhonetic;
     private TextView tvHeading;
 
     public static ImDetailFragment newInstance(ImConfig im) {
@@ -271,26 +275,20 @@ public class ImDetailFragment extends Fragment {
         if ("phonetic".equals(tableCode)) {
             rootView.findViewById(R.id.section_phonetic).setVisibility(View.VISIBLE);
             // TODO §7 backport — spinner wiring for phonetic_keyboard_type
-            Spinner spinnerPhonetic = rootView.findViewById(R.id.spinnerPhoneticType);
+            spinnerPhonetic = rootView.findViewById(R.id.spinnerPhoneticType);
             String[] phoneticLabels = getResources().getStringArray(R.array.phonetic_keyboard_type);
             String[] phoneticValues = getResources().getStringArray(R.array.phonetic_keyboard_type_values);
             ArrayAdapter<String> phoneticAdapter = new ArrayAdapter<>(requireContext(),
                     android.R.layout.simple_spinner_item, phoneticLabels);
             phoneticAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
             spinnerPhonetic.setAdapter(phoneticAdapter);
-            String savedPhonetic = sp.getString("phonetic_keyboard_type", "standard");
-            for (int i = 0; i < phoneticValues.length; i++) {
-                if (phoneticValues[i].equals(savedPhonetic)) {
-                    spinnerPhonetic.setSelection(i);
-                    break;
-                }
-            }
+            showStoredPhoneticType();
             final String[] phoneticValuesFinal = phoneticValues;
             spinnerPhonetic.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
                 public void onItemSelected(AdapterView<?> parent, View v, int pos, long id) {
                     String newType = phoneticValuesFinal[pos];
-                    String oldType = sp.getString("phonetic_keyboard_type", "standard");
+                    String oldType = LIMEPreferenceManager.phoneticKeyboardType(sp.getString("phonetic_keyboard_type", "standard"));
                     sp.edit().putString("phonetic_keyboard_type", newType).apply();
                     if (!newType.equals(oldType)) {
                         applyPhoneticKeyboardType(newType);
@@ -304,47 +302,8 @@ public class ImDetailFragment extends Fragment {
         MaterialButton btnRemove = rootView.findViewById(R.id.btn_remove_im);
         btnRemove.setOnClickListener(v -> showRemoveConfirmDialog());
 
-        // Load version from IM metadata, retaining legacy SharedPreferences fallback.
-        if (tableCode != null) {
-            String version = "";
-            String endkey = "";
-            try {
-                if (manageImController != null && manageImController.getSearchServer() != null) {
-                    org.limeime.SearchServer searchServer = manageImController.getSearchServer();
-                    version = searchServer.getImConfig(tableCode, "version");
-                    endkey = searchServer.getImConfig(tableCode, LIME.IM_LIME_ENDKEY);
-                }
-            } catch (Exception ignored) {
-                version = "";
-                endkey = "";
-            }
-            if (version == null || version.isEmpty()) {
-                android.content.SharedPreferences versionSp = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext());
-                version = versionSp.getString(tableCode + "mapping_version", "");
-            }
-            if (version == null || version.isEmpty()) {
-                try {
-                    if (manageImController != null && manageImController.getSearchServer() != null) {
-                        version = manageImController.getSearchServer().getImConfig(tableCode, "source");
-                    }
-                } catch (Exception ignored) {
-                    version = "";
-                }
-            }
-            if (version == null || version.isEmpty()) {
-                try {
-                    if (manageImController != null && manageImController.getSearchServer() != null) {
-                        version = manageImController.getSearchServer().getImConfig(tableCode, "name");
-                    }
-                } catch (Exception ignored) {
-                    version = "";
-                }
-            }
-            if (version == null || version.isEmpty()) version = "-";
-            if (txtImVersion != null) txtImVersion.setText(version);
-            if (endkey == null || endkey.isEmpty()) endkey = "-";
-            if (txtImEndkey != null) txtImEndkey.setText(endkey);
-        }
+        showVersionAndEndkey();
+        showUpdate(rootView);
 
         // Share button (plain ImageButton overlaying toolbar — direct click handler)
         android.widget.ImageButton btnShare = rootView.findViewById(R.id.btn_im_share);
@@ -360,6 +319,17 @@ public class ImDetailFragment extends Fragment {
         loadCurrentKeyboard();
 
         return rootView;
+    }
+
+    /** The list of the layouts can change the stored type too. */
+    private void showStoredPhoneticType() {
+        if (spinnerPhonetic == null || !isAdded()) return;
+        String stored = LIMEPreferenceManager.phoneticKeyboardType(PreferenceManager.getDefaultSharedPreferences(requireContext())
+                .getString("phonetic_keyboard_type", "standard"));
+        String[] values = getResources().getStringArray(R.array.phonetic_keyboard_type_values);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(stored)) spinnerPhonetic.setSelection(i);
+        }
     }
 
     /**
@@ -547,6 +517,73 @@ public class ImDetailFragment extends Fragment {
         }
     }
 
+    private void showVersionAndEndkey() {
+        // Load version from IM metadata, retaining legacy SharedPreferences fallback.
+        if (tableCode != null) {
+            String version = "";
+            String endkey = "";
+            try {
+                if (manageImController != null && manageImController.getSearchServer() != null) {
+                    org.limeime.SearchServer searchServer = manageImController.getSearchServer();
+                    version = searchServer.getImConfig(tableCode, "version");
+                    endkey = searchServer.getImConfig(tableCode, LIME.IM_LIME_ENDKEY);
+                }
+            } catch (Exception ignored) {
+                version = "";
+                endkey = "";
+            }
+            if (version == null || version.isEmpty()) {
+                android.content.SharedPreferences versionSp = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext());
+                version = versionSp.getString(tableCode + "mapping_version", "");
+            }
+            if (version == null || version.isEmpty()) {
+                try {
+                    if (manageImController != null && manageImController.getSearchServer() != null) {
+                        version = manageImController.getSearchServer().getImConfig(tableCode, "source");
+                    }
+                } catch (Exception ignored) {
+                    version = "";
+                }
+            }
+            if (version == null || version.isEmpty()) {
+                try {
+                    if (manageImController != null && manageImController.getSearchServer() != null) {
+                        version = manageImController.getSearchServer().getImConfig(tableCode, "name");
+                    }
+                } catch (Exception ignored) {
+                    version = "";
+                }
+            }
+            if (version == null || version.isEmpty()) version = "-";
+            if (txtImVersion != null) txtImVersion.setText(version);
+            if (endkey == null || endkey.isEmpty()) endkey = "-";
+            if (txtImEndkey != null) txtImEndkey.setText(endkey);
+        }
+    }
+
+    /** An older table of LIME: the user can update it here. Without a tap, nothing changes. */
+    private void showUpdate(View root) {
+        View row = root.findViewById(R.id.row_update);
+        SearchServer server = manageImController == null ? null : manageImController.getSearchServer();
+        int update = server == null || tableCode == null ? SharedTables.NONE : server.updateOf(tableCode);
+        row.setVisibility(update == SharedTables.NONE ? View.GONE : View.VISIBLE);
+        if (update == SharedTables.NONE) return;
+        String text = getString(R.string.im_update_available);
+        if (update == SharedTables.OLDER_WITH_PHRASES) text += "\n" + getString(R.string.im_update_without_phrases);
+        ((TextView) root.findViewById(R.id.tv_update)).setText(text);
+        root.findViewById(R.id.btn_update).setOnClickListener(v -> {
+            String url = ImInstallFragment.urlOf(tableCode);
+            if (url == null || !(activity instanceof LIMESettings)) return;
+            ((LIMESettings) activity).getSetupImController().updateTable(tableCode, url, () -> {
+                if (!isAdded() || getView() == null) return;
+                showVersionAndEndkey();
+                showUpdate(getView());
+                loadRecordCount();
+                loadCurrentKeyboard();
+            });
+        });
+    }
+
     private void loadRecordCount() {
         final ManageImController ctrl = manageImController;
         final Activity act = activity;
@@ -614,7 +651,10 @@ public class ImDetailFragment extends Fragment {
                             if (tvKeyboardValue != null) {
                                 tvKeyboardValue.setText(selected.getDesc());
                             }
-                            new Thread(() -> ctrl.setIMKeyboard(tbl, selected)).start();
+                            new Thread(() -> {
+                                ctrl.setIMKeyboard(tbl, selected);
+                                act.runOnUiThread(this::showStoredPhoneticType);
+                            }).start();
                             dialog.dismiss();
                         })
                         .setNegativeButton(android.R.string.cancel, null)
@@ -639,13 +679,18 @@ public class ImDetailFragment extends Fragment {
                         final android.content.Context ctx = requireContext().getApplicationContext();
                         final org.limeime.ui.controller.ManageImController ctrl = manageImController;
                         final String tbl = tableCode;
+                        final boolean keepLearned = backupLearning;
                         if (ss != null) {
                             android.util.Log.i("ImDetailFragment", "Remove confirm: tbl=" + tbl);
                             final Fragment parent = getParentFragment();
                             // Run DB ops on background, THEN pop on main thread so IM List sees fresh data
                             new Thread(() -> {
-                                ss.clearTable(tbl);
-                                ss.resetImConfig(tbl);
+                                if (!ctrl.removeTable(tbl, keepLearned)) {
+                                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                                            android.widget.Toast.makeText(ctx, R.string.error_backup_user_records,
+                                                    android.widget.Toast.LENGTH_LONG).show());
+                                    return;
+                                }
                                 java.util.List<org.limeime.data.ImConfig> imList =
                                         ctrl.getImConfigFullNameList();
                                 android.util.Log.i("ImDetailFragment", "After resetImConfig, list size=" + (imList==null?0:imList.size()));
@@ -684,6 +729,7 @@ public class ImDetailFragment extends Fragment {
         tvImRecords = null;
         txtImVersion = null;
         tvKeyboardValue = null;
+        spinnerPhonetic = null;
         tvHeading = null;
     }
 }

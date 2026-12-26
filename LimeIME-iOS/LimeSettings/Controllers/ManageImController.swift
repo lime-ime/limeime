@@ -102,8 +102,7 @@ final class ManageImController: BaseController {
 
     // MARK: - Add record
 
-    func addRecord(table: String, code: String, word: String,
-                   score: Int) async -> Result<Void, Error> {
+    func addRecord(table: String, code: String, word: String) async -> Result<Void, Error> {
         guard !code.isEmpty, !word.isEmpty else {
             return .failure(ControllerError.validation("字根和文字不能為空"))
         }
@@ -112,8 +111,7 @@ final class ManageImController: BaseController {
             do {
                 _ = try server.performEditorMutation(.addMapping(table: table,
                                                                   code: code,
-                                                                  word: word,
-                                                                  score: score))
+                                                                  word: word))
                 return .success(())
             } catch {
                 return .failure(error)
@@ -127,8 +125,7 @@ final class ManageImController: BaseController {
 
     // MARK: - Update record
 
-    func updateRecord(table: String, id: String, code: String, word: String,
-                      score: Int) async -> Result<Void, Error> {
+    func updateRecord(table: String, id: String, old: LimeRecord? = nil, code: String, word: String) async -> Result<Void, Error> {
         guard !code.isEmpty, !word.isEmpty else {
             return .failure(ControllerError.validation("字根和文字不能為空"))
         }
@@ -137,9 +134,9 @@ final class ManageImController: BaseController {
             do {
                 let result = try server.performEditorMutation(.updateMapping(table: table,
                                                                              id: id,
+                                                                             old: old,
                                                                              code: code,
-                                                                             word: word,
-                                                                             score: score))
+                                                                             word: word))
                 guard result.affectedRows > 0 else {
                     return .failure(ControllerError.operation("更新失敗"))
                 }
@@ -156,11 +153,11 @@ final class ManageImController: BaseController {
 
     // MARK: - Delete record
 
-    func deleteRecord(table: String, id: String) async -> Result<Void, Error> {
+    func deleteRecord(table: String, id: String, old: LimeRecord? = nil) async -> Result<Void, Error> {
         let server = self.dbServer
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let result = try server.performEditorMutation(.deleteMapping(table: table, id: id))
+                let result = try server.performEditorMutation(.deleteMapping(table: table, id: id, old: old))
                 guard result.affectedRows > 0 else {
                     return .failure(ControllerError.operation("刪除失敗"))
                 }
@@ -182,6 +179,12 @@ final class ManageImController: BaseController {
         return await Task.detached(priority: .userInitiated) {
             (try? server.getAllImConfigs()) ?? []
         }.value
+    }
+
+    /// Why the list is empty, if the database cannot be opened.
+    func openProblem() async -> String? {
+        let server = self.dbServer
+        return await Task.detached(priority: .userInitiated) { server.openProblem() }.value
     }
 
     // MARK: - Toggle IM enabled
@@ -233,11 +236,11 @@ final class ManageImController: BaseController {
         }.value
     }
 
-    /// Counts rows in the `related` table via DBServer (related has pword/cword, not word).
+    /// Counts the pairs of the page of the related words.
     func countRelated() async -> Int {
         let server = self.dbServer
         return await Task.detached(priority: .userInitiated) {
-            server.countRecords("related", nil, nil)
+            server.countRelatedForManagement(nil)
         }.value
     }
 
@@ -246,7 +249,29 @@ final class ManageImController: BaseController {
         await Task.detached(priority: .background) {
             server.setImConfigKeyboard(tableNick, keyboard)
         }.value
+        if tableNick == "phonetic" {
+            let type = ManageImController.phoneticType(prefs.phoneticKeyboardType, withLayout: keyboard.code)
+            if type != prefs.phoneticKeyboardType { prefs.phoneticKeyboardType = type }
+        }
         ManageImController.markKeyboardCacheDirty()
+    }
+
+    /// The type says how LIME reads the keys of 注音. Only the four layouts with 注音 symbols stand for a type.
+    /// Every other layout shows the same type with other keys, so the keys must still be read in the same way.
+    nonisolated static func phoneticType(_ present: String, withLayout code: String) -> String {
+        switch code {
+        case "phonetic": return "standard"
+        case "phoneticet41": return "et_41"
+        case "et26": return "eten26_symbol"
+        case "hsu": return "hsu_symbol"
+        default:
+            // The symbol types always show their own layout. The English types read the keys in the same way.
+            switch present {
+            case "eten26_symbol", "et26": return "eten26"
+            case "hsu_symbol": return "hsu"
+            default: return present
+            }
+        }
     }
 
     func updateIMMetadata(tableNick: String, name: String, version: String) async -> Result<Void, Error> {
@@ -262,12 +287,18 @@ final class ManageImController: BaseController {
         let server = self.dbServer
         await Task.detached(priority: .userInitiated) {
             server.setImConfig(tableNick, "name", trimmedName)
-            server.setImConfig(tableNick, "version", trimmedVersion)
+            Self.setVersion(trimmedVersion, of: tableNick, server)
         }.value
 
         ManageImController.markKeyboardCacheDirty()
         invalidate()
         return .success(())
+    }
+
+    /// A page that saves the version as it was changes nothing, also for a table of lime-core.
+    private nonisolated static func setVersion(_ version: String, of table: String, _ server: DBServer) {
+        guard version != server.getImConfig(table, "version") else { return }
+        server.setImConfig(table, "version", LimeDB.ownVersion(version))
     }
 
     func updateIMMetadataField(tableNick: String, field: String, value: String) async -> Result<Void, Error> {
@@ -284,7 +315,11 @@ final class ManageImController: BaseController {
 
         let server = self.dbServer
         await Task.detached(priority: .userInitiated) {
-            server.setImConfig(tableNick, field, trimmedValue)
+            if field == "version" {
+                Self.setVersion(trimmedValue, of: tableNick, server)
+            } else {
+                server.setImConfig(tableNick, field, trimmedValue)
+            }
         }.value
 
         ManageImController.markKeyboardCacheDirty()
@@ -294,8 +329,7 @@ final class ManageImController: BaseController {
 
     // MARK: - Protocol-based methods (kept for unit tests with mock views)
 
-    func addRecord(table: String, code: String, word: String,
-                   score: Int, view: (any ManageImView)?) {
+    func addRecord(table: String, code: String, word: String, view: (any ManageImView)?) {
         guard !code.isEmpty, !word.isEmpty else {
             view?.onError("字根和文字不能為空"); return
         }
@@ -305,8 +339,7 @@ final class ManageImController: BaseController {
             do {
                 _ = try server.performEditorMutation(.addMapping(table: table,
                                                                  code: code,
-                                                                 word: word,
-                                                                 score: score))
+                                                                 word: word))
                 ManageImController.markKeyboardCacheDirty()
                 result = .success(())
             } catch {
@@ -323,8 +356,7 @@ final class ManageImController: BaseController {
         }
     }
 
-    func updateRecord(table: String, id: String, code: String, word: String,
-                      score: Int, view: (any ManageImView)?) {
+    func updateRecord(table: String, id: String, old: LimeRecord? = nil, code: String, word: String, view: (any ManageImView)?) {
         guard !code.isEmpty, !word.isEmpty else {
             view?.onError("字根和文字不能為空"); return
         }
@@ -334,9 +366,9 @@ final class ManageImController: BaseController {
             do {
                 let mutation = try server.performEditorMutation(.updateMapping(table: table,
                                                                                id: id,
+                                                                               old: old,
                                                                                code: code,
-                                                                               word: word,
-                                                                               score: score))
+                                                                               word: word))
                 if mutation.affectedRows > 0 {
                     ManageImController.markKeyboardCacheDirty()
                     result = .success(())
@@ -357,12 +389,12 @@ final class ManageImController: BaseController {
         }
     }
 
-    func deleteRecord(table: String, id: String, view: (any ManageImView)?) {
+    func deleteRecord(table: String, id: String, old: LimeRecord? = nil, view: (any ManageImView)?) {
         let server = self.dbServer
         Task.detached(priority: .userInitiated) {
             let result: Result<Void, Error>
             do {
-                let mutation = try server.performEditorMutation(.deleteMapping(table: table, id: id))
+                let mutation = try server.performEditorMutation(.deleteMapping(table: table, id: id, old: old))
                 if mutation.affectedRows > 0 {
                     ManageImController.markKeyboardCacheDirty()
                     result = .success(())

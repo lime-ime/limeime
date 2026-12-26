@@ -1,0 +1,56 @@
+# The expected words after a commit in LIME 7, the same for Android (NextWordTest.java) and iOS (NextWordTest.swift). The model and the
+# pairs are made up. The rules are in native/lime-core/docs/DESIGN_NEXT_WORD.md and LIME7.md.
+# Fields with a tab between them:
+#   model    the context or "-", the word, its score
+#   related  a row of the table before the first start: the first word, the second word, the uses, the supplied number or "-" for NULL.
+#            It replaces the supplied row of the same words. The other supplied rows stay in the table.
+#   removed  a phrase that the user removed
+#   words    what the case shows, the text before the cursor, the last commit, the words or "-"
+#   before   what the case shows, 1 if the 繁簡 conversion is on, the text of the field or "-", the commits as original>shown, the result
+model	-	電	-4.0
+model	-	電話	-3.0
+model	-	電腦	-3.2
+model	-	電影院	-4.0
+model	電	的	-0.5
+model	電	話	-0.6
+model	-	中華	-3.0
+model	-	中華民國	-2.5
+model	-	華	-4.5
+model	-	華人	-4.0
+model	中華	電信	-0.4
+model	中華	民國	-1.5
+model	華	山	-0.2
+model	-	的	-1.0
+model	-	的確	-4.0
+model	的	人	-1.5
+model	的	時候	-1.7
+related	中華	料理	4	0
+related	中華	飯店	1	-
+related	中華	一番	0	500
+related	中華	隊	2	1708
+related	電	信	0	233
+related	電	燈泡	0	120
+related	大中華	電視網	1	0
+related	三四五六七八九十	百	1	0
+related	二三四五六七八九十	千	1	0
+related	電	影院	6	972
+related	3C	產品	2	0
+related	3C	賣場	0	9
+removed	影院
+removed	電話
+words	the learned pairs, the own pair, and the model	中華	中華	料理 隊 飯店 一番 電信 民國 山 人
+words	one more character of text before the commit	大中華	中華	電視網 料理 隊 飯店 一番 電信 民國 山 人
+words	the commit is the last character only	中華	華	料理 隊 飯店 一番 民國 電信 人 山
+words	a removed phrase, and a supplied pair that the user moved up	電	電	燈泡 腦 的
+words	the last eight characters count, also of a pair with nine	一二三四五六七八九十	十	千 百
+words	letters before the Chinese characters	abc的	的	人 時候 確
+words	the pairs of a word that is not Chinese	買3C	3C	產品 賣場
+words	no text	，	，	-
+words	nothing known	𠀀	𠀀	-
+before	the whole text of the field	0	天中華	中華>中華	天中華
+before	an empty field	0	-	中華>中華	中華
+before	a field that changed the text	0	中華。	中華>中華	中華
+before	converted text	1	头发	頭>头 髮>发	頭髮
+before	only the commits of LIME	1	好头发	髮>发	髮
+before	another text between two commits	1	头a发	頭>头 髮>发	髮
+before	converted text, and an empty field	1	-	頭髮>头发	頭髮

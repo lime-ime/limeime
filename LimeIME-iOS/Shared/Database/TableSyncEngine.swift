@@ -23,6 +23,7 @@
 
 import Foundation
 import GRDB
+import LimeCoreC
 
 final class TableSyncEngine {
     private let appGroupBaseURL: URL
@@ -104,19 +105,46 @@ final class TableSyncEngine {
     /// those are FA-on operations, so a stale request never triggers an FA-off write.
     @discardableResult
     func scanAndApply(hasFullAccess: Bool = true) throws -> Bool {
+        // The check is inside too, so a second takeover of the same snapshot finds nothing to do.
+        try dbServer.alone {
+            let applied = try scanAndApplyAlone(hasFullAccess: hasFullAccess)
+            if applied { dbServer.contentChanged() }
+            return applied
+        }
+    }
+
+    private func scanAndApplyAlone(hasFullAccess: Bool) throws -> Bool {
+        let applied: Bool
+        do {
+            // First, because a copy from before it can be older than the new database of the keyboard.
+            let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
+            let done = try AppDatabase.withCopy(SyncPaths.coldDB(appGroupBaseURL)) { copy, state -> Bool in
+                let applied = try applyColdChanges(from: copy, rebuiltHot: rebuiltHot, hasFullAccess: hasFullAccess)
+                dbServer.whileFileStays { takeLearnedRows(from: copy, state) }
+                return applied
+            }
+            applied = try done ?? applyColdChanges(from: nil, rebuiltHot: rebuiltHot, hasFullAccess: hasFullAccess)
+        } catch {
+            if hasFullAccess { refuseBackupRequest(because: error) }
+            throw error
+        }
+        // Only now, because a backup right after a restore must have the restored data.
         if hasFullAccess {
-            try processBackupExportRequestIfNeeded()
+            do {
+                try processBackupExportRequestIfNeeded()
+            } catch {
+                refuseBackupRequest(because: error)
+            }
         }
+        return applied
+    }
 
-        let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
-        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path),
-              Self.quickCheckOK(hotDatabaseURL) else {
-            return false
-        }
+    /// - Parameter copy: of the present database of the app, nil if there is none
+    private func applyColdChanges(from copy: URL?, rebuiltHot: Bool, hasFullAccess: Bool) throws -> Bool {
+        guard try hotDatabaseState() == .usable else { return false }
 
-        let coldSnapshotURL = SyncPaths.coldDB(appGroupBaseURL)
-        guard FileManager.default.fileExists(atPath: coldSnapshotURL.path) else {
-            // No cold snapshot yet (fresh keyboard / App Group unavailable) → nothing to
+        guard let coldSnapshotURL = copy, try Self.isPublished(coldSnapshotURL) else {
+            // Nothing published yet (fresh keyboard / App Group unavailable) → nothing to
             // sync; the keyboard reads its bundled-default `im` (or the last `im.json`, §1.5).
             if hasFullAccess {
                 _ = try flushPendingLearning(hasFullAccess: true)
@@ -157,6 +185,7 @@ final class TableSyncEngine {
             // also stamp applied_epoch so an install-only (nil-epoch) cold is not re-read as a
             // new lineage next scan. An interrupted copy leaves hot on its old epoch and
             // re-applies here; a completed copy matches above via hot.epoch_uuid — no re-copy.
+            try hotMeta.close() // iOS ends a read of a replaced file with "disk I/O error".
             try dbServer.replaceDatabaseFromSnapshot(coldSnapshotURL)
             let refreshedHotMeta = try SyncMetaStore(databaseURL: hotDatabaseURL)
             try Self.stampAppliedEpoch(coldEpoch, on: refreshedHotMeta)
@@ -182,6 +211,11 @@ final class TableSyncEngine {
         return true
     }
 
+    /// LIME until 6.1.38 could leave the database of another app here, see `undoForeignRestore`. It must not replace the words of the user.
+    private static func isPublished(_ copy: URL) throws -> Bool {
+        try SyncMetaStore(databaseURL: copy).generation() > 0 && !DatabaseFile.isForeign(copy)
+    }
+
     /// Record the applied cold epoch on hot. A nil cold epoch (install-only lineage) removes
     /// the marker so `nil == nil` reads as converged on the next scan.
     private static func stampAppliedEpoch(_ epoch: String?, on meta: SyncMetaStore) throws {
@@ -193,12 +227,26 @@ final class TableSyncEngine {
     }
 
     private func ensureHotDatabaseUsable(hasFullAccess: Bool) throws -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: hotDatabaseURL.path), Self.quickCheckOK(hotDatabaseURL) {
-            return false
-        }
-        guard hasFullAccess else { return false }
+        guard try hotDatabaseState() != .usable, hasFullAccess else { return false }
         return try rebuildHotFromLiveCold()
+    }
+
+    private enum HotDatabaseState {
+        case usable, missing, damaged
+    }
+
+    /// Only a damaged database may be replaced. If it is busy or cannot be read just now, this throws, because
+    /// it may have learned words that the app does not have yet.
+    private func hotDatabaseState() throws -> HotDatabaseState {
+        guard FileManager.default.fileExists(atPath: hotDatabaseURL.path) else { return .missing }
+        do {
+            try DatabaseFile.checkIntact(hotDatabaseURL)
+            return .usable
+        } catch let error as DatabaseError where DatabaseFile.isDamage(error) {
+            return .damaged
+        } catch DBServerError.unusableBackup {
+            return .damaged
+        }
     }
 
     private func rebuildHotFromLiveCold() throws -> Bool {
@@ -213,10 +261,9 @@ final class TableSyncEngine {
             try FileManager.default.createDirectory(
                 at: hotDatabaseURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
-            let liveConnection = try SyncDatabaseConnection(databaseURL: liveColdURL)
-            try liveConnection.writeWithoutTransaction { db in
-                try db.execute(sql: "VACUUM INTO ?", arguments: [tempURL.path])
-            }
+            // Never SQLite on the file of the app: a restore can replace it at any moment.
+            guard try AppDatabase.withCopy(liveColdURL, { copy, _ in try FileManager.default.moveItem(at: copy, to: tempURL) }) != nil else { return false }
+            try DatabaseFile.checkIntact(tempURL)
 
             let capturedEpoch: String?
             let capturedGeneration: Int
@@ -226,15 +273,15 @@ final class TableSyncEngine {
                 capturedGeneration = try tempMeta.generation()
                 try Self.stampAppliedEpoch(capturedEpoch, on: tempMeta)
                 try tempMeta.setAppliedGeneration(capturedGeneration)
+                try tempMeta.close()
             }
             try initializeRecoveredHotMetadata(tempURL)
 
             try beforeHotRebuildInstallForTest?()
-            let liveEpoch = try SyncMetaStore(databaseURL: liveColdURL).epochUUID()
-            guard liveEpoch == capturedEpoch else { continue }
+            let isSame = try AppDatabase.withCopy(liveColdURL) { copy, _ in try SyncMetaStore(databaseURL: copy).epochUUID() == capturedEpoch }
+            guard isSame == true else { continue }
 
-            try installRebuiltHot(tempURL)
-            dbServer.reopenDatabaseFromDisk()
+            try dbServer.replaceDamagedDatabase(hotDatabaseURL, with: tempURL)
             return true
         }
         throw TableSyncEngineError.hotRebuildEpochChanged
@@ -262,39 +309,11 @@ final class TableSyncEngine {
         }
     }
 
-    private func installRebuiltHot(_ tempURL: URL) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: hotDatabaseURL.deletingLastPathComponent(),
-                               withIntermediateDirectories: true)
-        try Self.removeSQLiteFileSet(hotDatabaseURL)
-        try fm.moveItem(at: tempURL, to: hotDatabaseURL)
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = URL(fileURLWithPath: tempURL.path + suffix)
-            do {
-                try fm.moveItem(at: sidecar, to: URL(fileURLWithPath: hotDatabaseURL.path + suffix))
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
-            }
-        }
-    }
-
     private static func discardSQLiteFileSet(_ databaseURL: URL) {
         for url in sqliteFileSet(for: databaseURL) {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-            }
-        }
-    }
-
-    private static func removeSQLiteFileSet(_ databaseURL: URL) throws {
-        for url in sqliteFileSet(for: databaseURL) {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                continue
             }
         }
     }
@@ -307,25 +326,16 @@ final class TableSyncEngine {
         ]
     }
 
-    private static func quickCheckOK(_ databaseURL: URL) -> Bool {
-        do {
-            let connection = try SyncDatabaseConnection(databaseURL: databaseURL)
-            return try connection.read { db in
-                try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok"
-            }
-        } catch {
-            return false
-        }
-    }
-
     private func processBackupExportRequestIfNeeded() throws {
         let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
         guard FileManager.default.fileExists(atPath: requestURL.path) else { return }
-        defer { try? FileManager.default.removeItem(at: requestURL) }
 
         let request = try JSONDecoder().decode(ExportRequest.self,
                                                from: Data(contentsOf: requestURL))
-        guard request.expiresAt >= Date().timeIntervalSince1970 else { return }
+        guard request.expiresAt >= Date().timeIntervalSince1970 else {
+            try? FileManager.default.removeItem(at: requestURL)
+            return
+        }
 
         let snapshotURL = SyncPaths.backupSnapshot(appGroupBaseURL)
         let tempURL = SyncPaths.outboxDir(appGroupBaseURL)
@@ -350,6 +360,21 @@ final class TableSyncEngine {
                                     at: Date().timeIntervalSince1970)
         try atomicWrite(try JSONEncoder().encode(receipt),
                         to: SyncPaths.receipt(appGroupBaseURL))
+        try? FileManager.default.removeItem(at: requestURL)
+    }
+
+    /// Tells the app at once that there is no backup. An old snapshot must not look like a new one.
+    private func refuseBackupRequest(because error: Error) {
+        let requestURL = SyncPaths.exportRequest(appGroupBaseURL)
+        guard let data = try? Data(contentsOf: requestURL) else { return }
+        NSLog("TableSyncEngine: no backup: \(error)")
+        try? FileManager.default.removeItem(at: SyncPaths.backupSnapshot(appGroupBaseURL))
+        if let request = try? JSONDecoder().decode(ExportRequest.self, from: data),
+           let receipt = try? JSONEncoder().encode(ExportReceipt(requestUUID: request.requestUUID, epochUUID: "",
+                                                                 at: Date().timeIntervalSince1970, failed: true)) {
+            try? atomicWrite(receipt, to: SyncPaths.receipt(appGroupBaseURL))
+        }
+        try? FileManager.default.removeItem(at: requestURL)
     }
 
     /// §1.8: copy the active device profile's keyboard-owned prefs from the extension's own container
@@ -465,13 +490,20 @@ final class TableSyncEngine {
             }
         }
 
+        var firstError: Error?
         for table in tables where Self.isSafeTableName(table) {
             if coldState.marker {
-                try applyFencedTable(table,
-                                     coldRevision: coldRevisions[table],
-                                     hotRevision: hotRevisions[table] ?? 0,
-                                     state: coldState,
-                                     connection: connection)
+                do {
+                    try applyFencedTable(table,
+                                         coldRevision: coldRevisions[table],
+                                         hotRevision: hotRevisions[table] ?? 0,
+                                         state: coldState,
+                                         connection: connection)
+                } catch {
+                    // Each table has its own transaction, so this one is unchanged and the others can still arrive.
+                    NSLog("TableSyncEngine: \(table) is not taken over: \(error)")
+                    firstError = firstError ?? error
+                }
                 continue
             }
 
@@ -504,6 +536,17 @@ final class TableSyncEngine {
                 try Self.upsertMeta("rev:\(table)", value: String(coldRevision), in: db)
             }
         }
+
+        // For the new tables, and for a keyboard that has its tables from an older version. This runs only after a change
+        // in the app, when the keyboard writes anyway. Each index has its own transaction after the rows are saved: a
+        // search works without it, so a full storage or another error does not fail the synchronization.
+        for table in Set(tables).union(LimeDB.tablesShippedWithoutIndex) where Self.isSafeTableName(table) {
+            try? connection.write { try LimeDB.ensureCodeIndexes(table, in: $0) }
+        }
+
+        // The caller then does not note this generation, so the next scan tries the missing table again. It also
+        // makes no backup and hands over no learned words, because both need all tables.
+        if let firstError { throw firstError }
 
         // §1.5: `im` is NOT synced into hot. It is app-published as `im.json` and read by the
         // keyboard directly (no mirror, no cold-DB open). A metadata-only edit changes no
@@ -598,6 +641,11 @@ final class TableSyncEngine {
                                   state: ColdSyncState,
                                   connection: SyncDatabaseConnection) throws {
         let targetRevision = coldRevision ?? 0
+        if targetRevision < hotRevision {
+            return try connection.write { db in
+                try Self.replaceNewerTable(table, coldRevision: coldRevision, in: db)
+            }
+        }
         let tableFence = state.tableFences[table].flatMap {
             $0.revision > hotRevision && $0.revision <= targetRevision ? $0 : nil
         }
@@ -618,12 +666,19 @@ final class TableSyncEngine {
 
         try connection.write { db in
             for intent in lifecycleIntents where intent.action == .delete && intent.preserveLearning {
-                try Self.backupUserRecords(table, in: db)
+                try Self.addUserRecordsToBackup(table, in: db)
+            }
+            // An import over an installed table comes without a delete. The app's table has no learned
+            // scores any more, so they are only here.
+            if !lifecycleIntents.contains(where: { $0.action == .delete }),
+               lifecycleIntents.contains(where: { $0.action == .install && $0.preserveLearning }) {
+                try Self.addUserRecordsToBackup(table, in: db)
             }
 
             var tableFloor = hotRevision
             if let tableFence {
-                try apply(tableFence, in: db)
+                // An import of related words always keeps what the user learned.
+                try apply(tableFence, keepsPendingLearning: table == "related", in: db)
                 tableFloor = tableFence.revision
             }
 
@@ -643,7 +698,7 @@ final class TableSyncEngine {
         }
     }
 
-    private func apply(_ fence: TableFence, in db: Database) throws {
+    private func apply(_ fence: TableFence, keepsPendingLearning: Bool, in db: Database) throws {
         switch fence.action {
         case .clear:
             if try Self.tableExists(fence.table, in: db) {
@@ -651,12 +706,107 @@ final class TableSyncEngine {
             }
         case .replace:
             if try Self.tableExists(fence.table, schema: "cold_snapshot", in: db) {
+                let pending = keepsPendingLearning
+                    ? try Self.pendingLearning(table: fence.table, in: db) : []
                 try Self.copy(fence.table, fromSchema: "cold_snapshot", in: db)
+                try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+                for row in pending {
+                    try Self.restorePendingLearning(row, table: fence.table,
+                                                    observedRevision: fence.revision, in: db)
+                }
             } else {
                 try Self.drop(fence.table, in: db)
             }
         }
         try Self.clearOutbox(table: fence.table, beforeRevision: fence.revision, in: db)
+    }
+
+    /// The app counts only up. If its number is lower, it has an older database again, for example after a
+    /// restore that LIME 6.1.38 could not finish. Its changes would never arrive here, because they have old numbers.
+    /// So the table of the app counts, together with the words that were learned here and are missing there.
+    private static func replaceNewerTable(_ table: String, coldRevision: Int?, in db: Database) throws {
+        let revision = coldRevision ?? 0
+        let isInApp = try tableExists(table, schema: "cold_snapshot", in: db)
+        let isEmptyInApp = try !isInApp || Int.fetchOne(db, sql: """
+            SELECT 1 FROM cold_snapshot.\(quotedIdentifier(table)) LIMIT 1
+            """) == nil
+        var learned: [Row] = []
+        if table != "related", isEmptyInApp {
+            // Without its table, an input method must not come back with a few words. An import can bring them back.
+            try addUserRecordsToBackup(table, in: db)
+        } else if isInApp {
+            learned = try learnedOnlyHere(table, in: db)
+        }
+
+        if isInApp {
+            try copy(table, fromSchema: "cold_snapshot", in: db)
+        } else {
+            try drop(table, in: db)
+        }
+        try deleteOutbox(table: table, in: db)
+        for row in learned {
+            if table == "related" {
+                try restorePendingLearning(row, table: table, observedRevision: revision, in: db)
+            } else {
+                let code: String = row["k1"], word: String = row["k2"]
+                try updateOrInsertMapping(table: table, code: code, word: word, score: row["score"], in: db)
+                try upsertOutbox(table: table, k1: code, k2: word, observedRevision: revision, in: db)
+            }
+        }
+
+        if let coldRevision {
+            try upsertMeta("rev:\(table)", value: String(coldRevision), in: db)
+        } else {
+            try deleteMeta("rev:\(table)", in: db)
+        }
+    }
+
+    /// The words with a higher learned score than in the app
+    private static func learnedOnlyHere(_ table: String, in db: Database) throws -> [Row] {
+        guard try tableExists(table, in: db) else { return [] }
+        let key = keyColumns(for: table)
+        let k1 = quotedIdentifier(key.k1), k2 = quotedIdentifier(key.k2)
+        // A join, because SQLite makes an index for it if the table has none. A large table would take minutes otherwise.
+        return try Row.fetchAll(db, sql: """
+            SELECT hot.\(k1) AS k1, hot.\(k2) AS k2, MAX(hot.score) AS score, hot.basescore
+            FROM \(quotedIdentifier(table)) hot
+            LEFT JOIN cold_snapshot.\(quotedIdentifier(table)) cold ON cold.\(k1) = hot.\(k1) AND cold.\(k2) = hot.\(k2)
+            WHERE hot.score > 0 AND hot.\(k1) <> '' AND hot.\(k2) <> ''
+            GROUP BY hot.\(k1), hot.\(k2)
+            HAVING MAX(hot.score) > MAX(IFNULL(cold.score, 0))
+            """)
+    }
+
+    /// The related words that this keyboard has learned and the app does not have yet
+    private static func pendingLearning(table: String, in db: Database) throws -> [Row] {
+        guard try tableExists("learn_outbox", in: db), try tableExists(table, in: db) else { return [] }
+        let key = keyColumns(for: table)
+        return try Row.fetchAll(db, sql: """
+            SELECT o.k1, o.k2, MAX(t.score) AS score, t.basescore
+            FROM learn_outbox o JOIN \(quotedIdentifier(table)) t
+              ON t.\(quotedIdentifier(key.k1)) = o.k1 AND t.\(quotedIdentifier(key.k2)) = o.k2
+            WHERE o.tbl = ?
+            GROUP BY o.k1, o.k2
+            """, arguments: [table])
+    }
+
+    /// The higher learned score wins. The row goes to the app with the next flush.
+    private static func restorePendingLearning(_ row: Row, table: String,
+                                               observedRevision: Int, in db: Database) throws {
+        let k1: String = row["k1"], k2: String = row["k2"], score = row["score"] as Int? ?? 0
+        let key = keyColumns(for: table)
+        try db.execute(sql: """
+            UPDATE \(quotedIdentifier(table)) SET score = MAX(IFNULL(score, 0), ?)
+            WHERE \(quotedIdentifier(key.k1)) = ? AND \(quotedIdentifier(key.k2)) = ?
+            """, arguments: [score, k1, k2])
+        if db.changesCount == 0 {
+            try db.execute(sql: """
+                INSERT INTO \(quotedIdentifier(table))
+                    (\(quotedIdentifier(key.k1)), \(quotedIdentifier(key.k2)), score, basescore)
+                VALUES (?, ?, ?, ?)
+                """, arguments: [k1, k2, score, row["basescore"] as Int? ?? 0])
+        }
+        try upsertOutbox(table: table, k1: k1, k2: k2, observedRevision: observedRevision, in: db)
     }
 
     private func apply(_ fence: RowFence, in db: Database) throws {
@@ -826,9 +976,21 @@ final class TableSyncEngine {
         try db.execute(sql: "DROP TABLE IF EXISTS \(backup)")
         try db.execute(sql: """
             CREATE TABLE \(backup) AS
-            SELECT * FROM \(quotedIdentifier(table))
-            WHERE word IS NOT NULL AND score > 0
+            SELECT * FROM \(quotedIdentifier(table)) AS t
+            WHERE word IS NOT NULL AND \(LimePicks.largest(table, row: "t", in: db)) > 0
             ORDER BY score DESC
+            """)
+    }
+
+    /// Like `backupUserRecords`, but keeps an older backup that was not restored yet.
+    private static func addUserRecordsToBackup(_ table: String, in db: Database) throws {
+        guard try tableExists(table + "_user", in: db) else { return try backupUserRecords(table, in: db) }
+        guard try tableExists(table, in: db) else { return }
+        // The restore takes them in this order, so the present score wins.
+        try db.execute(sql: """
+            INSERT INTO \(quotedIdentifier(table + "_user")) (code, word, score)
+            SELECT code, word, score FROM \(quotedIdentifier(table)) AS t
+            WHERE word IS NOT NULL AND \(LimePicks.largest(table, row: "t", in: db)) > 0
             """)
     }
 
@@ -841,6 +1003,7 @@ final class TableSyncEngine {
             SELECT code, word, score FROM \(quotedIdentifier(backup))
             WHERE code IS NOT NULL AND code <> ''
               AND word IS NOT NULL AND word <> ''
+            ORDER BY rowid
             """)
         for row in records {
             guard let code = row["code"] as String?,
@@ -860,6 +1023,7 @@ final class TableSyncEngine {
                              in: db)
         }
         try db.execute(sql: "DROP TABLE IF EXISTS \(quotedIdentifier(backup))")
+        try FirstStart.runAgain(in: db)
     }
 
     private static func updateOrInsertMapping(table: String,
@@ -878,8 +1042,8 @@ final class TableSyncEngine {
         if columns.contains("code3r") {
             try db.execute(sql: """
                 INSERT INTO \(quotedIdentifier(table)) (code, word, score, basescore, code3r)
-                VALUES (?, ?, ?, 0, NULL)
-                """, arguments: [code, word, score])
+                VALUES (?, ?, ?, 0, ?)
+                """, arguments: [code, word, score, table == "phonetic" ? LimeDB.tonelessCode(code) : nil])
         } else {
             try db.execute(sql: """
                 INSERT INTO \(quotedIdentifier(table)) (code, word, score, basescore)
@@ -930,6 +1094,8 @@ final class TableSyncEngine {
         let coldK2 = "cold.\(quotedIdentifier(key.k2))"
         let hotScore = "IFNULL(hot.\(quotedIdentifier("score")), 0)"
         let coldScore = "IFNULL(cold.\(quotedIdentifier("score")), 0)"
+        // The first start removes supplied pairs from the app's table. They are nothing that the keyboard learned.
+        let own = table == "related" ? " AND \(hotScore) > 0" : ""
         let rows: [Row]
         if try tableExists(table, schema: "cold_snapshot", in: db) {
             rows = try Row.fetchAll(db, sql: """
@@ -941,7 +1107,7 @@ final class TableSyncEngine {
                  AND \(coldK2) IS NOT NULL
                 WHERE \(hotK1) IS NOT NULL AND \(hotK1) <> ''
                   AND \(hotK2) IS NOT NULL AND \(hotK2) <> ''
-                  AND (cold.rowid IS NULL OR \(coldScore) <> \(hotScore))
+                  AND (cold.rowid IS NULL OR \(coldScore) <> \(hotScore))\(own)
                 GROUP BY \(hotK1), \(hotK2)
                 """)
         } else {
@@ -979,6 +1145,10 @@ final class TableSyncEngine {
     @discardableResult
     func flushPendingLearning(hasFullAccess: Bool = true) throws -> Bool {
         guard hasFullAccess else { return false }
+        return try dbServer.alone { try flushPendingLearningAlone() }
+    }
+
+    private func flushPendingLearningAlone() throws -> Bool {
         let liveColdURL = appGroupBaseURL.appendingPathComponent(SyncDatabaseLocator.databaseName)
         guard FileManager.default.fileExists(atPath: liveColdURL.path) else { return false }
 
@@ -1006,6 +1176,10 @@ final class TableSyncEngine {
         }
 
         let snapshot = try capturePendingLearning()
+        // lime-core has its own list of what waits, so this also runs if no row of a table does.
+        if try SyncDatabaseConnection(databaseURL: liveColdURL).read({ try Self.takesLearning($0, snapshot.appliedEpoch, snapshot.hotEpoch) }) {
+            dbServer.whileFileStays { sendLearnedRows(to: liveColdURL) }
+        }
         guard !snapshot.items.isEmpty else { return false }
         try beforeColdFlushWriteForTest?()
 
@@ -1013,21 +1187,7 @@ final class TableSyncEngine {
         do {
             let coldConnection = try SyncDatabaseConnection(databaseURL: liveColdURL)
             try coldConnection.write { db in
-                let marker = try String.fetchOne(db,
-                                                 sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1"
-                let coldEpoch = try String.fetchOne(db,
-                                                    sql: "SELECT value FROM sync_meta WHERE key = ?",
-                                                    arguments: [SyncMetaStore.epochUUIDKey])
-                // Mirror scanAndApply's convergence rule exactly (§4.3): applied_epoch
-                // records the applied cold epoch and is deliberately ABSENT for an
-                // install-only (nil-epoch) cold — nil == nil is a match, NOT a mismatch.
-                // hot.epoch_uuid covers a completed restore copy whose applied_epoch stamp
-                // was interrupted (the whole-file swap self-marks hot with cold's epoch).
-                // The old `appliedEpoch ?? hotEpoch` collapse compared cold(nil) against
-                // hot's random bootstrap UUID and rejected every install-only flush forever.
-                let epochApplied = coldEpoch == snapshot.appliedEpoch
-                    || coldEpoch == snapshot.hotEpoch
-                guard marker, epochApplied else {
+                guard try Self.takesLearning(db, snapshot.appliedEpoch, snapshot.hotEpoch) else {
                     throw FlushAbort.markerOrEpochRejected
                 }
 
@@ -1039,6 +1199,8 @@ final class TableSyncEngine {
                     guard try Self.applyLearning(item, in: db) else { continue }
                     acknowledged.append(item)
                 }
+                // Such a score is of the time before the first start of the keyboard, or of a word that an import brought back. The app must count it too.
+                if acknowledged.contains(where: { $0.score > 0 }) { try FirstStart.runAgain(in: db) }
             }
         } catch FlushAbort.markerOrEpochRejected {
             NSLog("TableSyncEngine: learning flush rejected by protocol marker or epoch")
@@ -1049,6 +1211,90 @@ final class TableSyncEngine {
         guard !acknowledged.isEmpty else { return false }
         try acknowledge(acknowledged)
         return true
+    }
+
+    /// The app's database takes what the keyboard learned only if it knows the protocol and if the keyboard has its data.
+    private static func takesLearning(_ cold: Database, _ appliedEpoch: String?, _ hotEpoch: String?) throws -> Bool {
+        guard try tableExists("sync_meta", in: cold) else { return false }
+        let marker = try String.fetchOne(cold, sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1"
+        let coldEpoch = try String.fetchOne(cold, sql: "SELECT value FROM sync_meta WHERE key = ?",
+                                            arguments: [SyncMetaStore.epochUUIDKey])
+        // Mirror scanAndApply's convergence rule exactly (§4.3): applied_epoch
+        // records the applied cold epoch and is deliberately ABSENT for an
+        // install-only (nil-epoch) cold — nil == nil is a match, NOT a mismatch.
+        // hot.epoch_uuid covers a completed restore copy whose applied_epoch stamp
+        // was interrupted (the whole-file swap self-marks hot with cold's epoch).
+        // The old `appliedEpoch ?? hotEpoch` collapse compared cold(nil) against
+        // hot's random bootstrap UUID and rejected every install-only flush forever.
+        return marker && (coldEpoch == appliedEpoch || coldEpoch == hotEpoch)
+    }
+
+    // MARK: The learned rows of ngram
+
+    // lime-core moves them between the two lime.db: the rules are in native/lime-core/include/lime_learn.h. An error stops nothing else,
+    // and the next time does the rest.
+
+    /// Each call of lime-core has at most 500 rows. A first exchange can need many calls, and the rest comes the next time.
+    private static let callsAtOnce = 20
+
+    /// A state of the database of the app, and the database of the keyboard that took it
+    private struct Taken: Equatable {
+        let state: AppDatabase.State, file: Int
+    }
+    private static let takenLock = NSLock()
+    /// The last one of this process, so that it does not read the same copy at each start of an input
+    private static var taken: Taken?
+    /// The one that was taken at the last complete `sendLearnedRows`
+    private static var takenAtSend: Taken?
+
+    /// Into the live database of the app. The caller holds `keyboard.flush.lock`.
+    private func sendLearnedRows(to cold: URL) {
+        guard Self.hasLearnedRows(hotDatabaseURL), Self.hasLearnedRows(cold) else { return }
+        let isComplete = Self.callUntilComplete("send") { more in
+            LimeLd.withText(hotDatabaseURL.path) { hot in LimeLd.withText(cold.path) { lime_learn_transfer(hot, $0, &more) } }
+        }
+        // If the app has a new file, lime-core ignores a copy that comes before this. So each copy is taken one more time after it.
+        guard isComplete else { return }
+        Self.takenLock.withLock {
+            guard Self.taken != Self.takenAtSend else { return }
+            Self.takenAtSend = Self.taken
+            Self.taken = nil
+        }
+    }
+
+    /// From the database of the app, also without Full Access. After `applyColdChanges`, so both have the same data.
+    private func takeLearnedRows(from copy: URL, _ state: AppDatabase.State) {
+        guard let file = try? DatabaseFile.fileNumber(hotDatabaseURL.path) else { return }
+        let new = Taken(state: state, file: file)
+        guard Self.takenLock.withLock({ Self.taken != new }), Self.hasLearnedRows(copy), Self.hasLearnedRows(hotDatabaseURL) else { return }
+        let isComplete = Self.callUntilComplete("take") { more in
+            LimeLd.withText(copy.path) { copy in LimeLd.withText(hotDatabaseURL.path) { lime_learn_take(copy, $0, &more) } }
+        }
+        if isComplete { Self.takenLock.withLock { Self.taken = new } }
+    }
+
+    private static func callUntilComplete(_ what: String, _ work: (inout Int32) -> LimeResult) -> Bool {
+        for _ in 0..<callsAtOnce {
+            var more: Int32 = 0
+            let result = work(&more)
+            guard result.code == LIME_OK else {
+                NSLog("TableSyncEngine: %@ of the learned rows stops: %d, SQLite %d", what, result.code, result.sqlite)
+                return false
+            }
+            if more == 0 { return true }
+        }
+        return false
+    }
+
+    /// Before the end of the first start, some learned words are only in the tables.
+    private static func hasLearnedRows(_ database: URL) -> Bool {
+        guard SuppliedDatabase.hasModel, LimeCore.hasUsableSQLite else { return false }
+        do {
+            return try !SyncDatabaseConnection(databaseURL: database).read(FirstStart.isNeeded)
+        } catch {
+            NSLog("TableSyncEngine: no exchange of the learned rows: \(error)")
+            return false
+        }
     }
 
     /// Amendment A2: undelivered learning rows, reported to the app in the relay answer
@@ -1191,7 +1437,7 @@ final class TableSyncEngine {
                     item.k2,
                     item.score,
                     item.baseScore ?? 0,
-                    item.code3r,
+                    item.table == "phonetic" ? LimeDB.tonelessCode(item.k1) : item.code3r,
                     item.k1,
                     item.k2,
                 ])
@@ -1248,6 +1494,22 @@ final class TableSyncEngine {
             INSERT OR REPLACE INTO \(tableName) (\(columnList))
             SELECT \(columnList) FROM \(quotedIdentifier(schema)).\(tableName)
             """)
+        // The app can have sent the table before it wrote the right toneless codes.
+        // The learned words of a table must also go into ngram.
+        let hasLearning = try columns.contains("score")
+            && Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(tableName) WHERE score > 0)") == true
+        if table == "phonetic" || hasLearning { try FirstStart.runAgain(in: db) }
+        guard table == "related" else { return }
+        // A backup comes from the keyboard, so this database must also say which supplied table it has.
+        let hasVersion = try tableExists("supplied_version", schema: schema, in: db)
+        let version = try hasVersion ? Int.fetchOne(db, sql: """
+            SELECT version FROM \(quotedIdentifier(schema)).supplied_version WHERE name = 'related'
+            """) : nil
+        if let version {
+            try LimeDB.setSuppliedRelatedVersion(version, db: db)
+        } else if try tableExists("supplied_version", in: db) {
+            try db.execute(sql: "DELETE FROM main.supplied_version WHERE name = 'related'")
+        }
     }
 
     private static func drop(_ table: String, in db: Database) throws {

@@ -673,7 +673,7 @@ JSON encoding (no schema change required):
     "popupKeyboard": "", "popupCharacters": "" }
   ```
   `code = 33` (`!`) is the tap result; `longPressCode = 49` (`1`) is the slide-down / long-press result.
-- Layout author convention: top row uses `\n`-split labels; other rows do not. Detection in code: a key is "iPad dual-row key" iff `longPressCode != 0` **and** `popupKeyboard` is empty (so it is not confused with a popup key).
+- Layout author convention: top row uses `\n`-split labels; other rows do not. Detection in code: a key is "iPad dual-row key" iff `longPressCode != 0` **and** `popupKeyboard` is empty (so it is not confused with a popup key). A key with both, like `>\n.`, is a popup key: a long press opens the popup, and a slide down still types the secondary glyph (`KeyboardGesturePolicy.hasSlideCharacter`).
 
 Touch handling additions in `KeyboardView` (touch handlers in `keyDown / keyUp` already exist around line 730+):
 - Track touch start point. In `touchesMoved` (or via a new `UIPanGestureRecognizer` attached only to dual-row keys), if vertical translation exceeds a threshold (`24pt` portrait, `16pt` landscape — roughly half a key height) **and** the key has a non-zero `longPressCode`:
@@ -957,15 +957,15 @@ Excluded from generator output and intentionally absent here: `lime_ez_ipad*.jso
 ### lime_et_41_ipad.json
 - Row 1 (row, 14 keys): `` ~\n` `` | `1/˙` | `2/ˊ` | `3/ˇ` | `4/ˋ` | `%\n5` | `^\n6` | `7/ㄑ` | `8/ㄢ` | `9/ㄣ` | `0/ㄤ` | `-/ㄥ` | `=/ㄦ` | `backspace`
 - Row 2 (row, 14 keys): `tab` | `q/ㄟ` | `w/ㄝ` | `e/一` | `r/ㄜ` | `t/ㄊ` | `y/ㄡ` | `u/ㄩ` | `i/ㄞ` | `o/ㄛ` | `p/ㄆ` | `『\n「` | `』\n」` | `？\n、`
-- Row 3 (row, 13 keys): `abc` | `a/ㄚ` | `s/ㄙ` | `d/ㄉ` | `f/ㄈ` | `g/ㄐ` | `h/ㄏ` | `j/ㄖ` | `k/ㄎ` | `l/ㄌ` | `;/ㄗ` | `。\n，` | `enter`
-- Row 4 (row, 12 keys): `shift` | `z/ㄠ` | `x/ㄨ` | `c/ㄒ` | `v/ㄍ` | `b/ㄅ` | `n/ㄋ` | `m/ㄇ` | `,/ㄓ` | `./ㄔ` | `//ㄕ` | `shift`
+- Row 3 (row, 13 keys): `abc` | `a/ㄚ` | `s/ㄙ` | `d/ㄉ` | `f/ㄈ` | `g/ㄐ` | `h/ㄏ` | `j/ㄖ` | `k/ㄎ` | `l/ㄌ` | `;/ㄗ` | `'/ㄘ` | `enter`
+- Row 4 (row, 13 keys): `shift` | `z/ㄠ` | `x/ㄨ` | `c/ㄒ` | `v/ㄍ` | `b/ㄅ` | `n/ㄋ` | `m/ㄇ` | `,/ㄓ` | `./ㄔ` | `//ㄕ` | `。\n，` | `shift`
 - Row 5 (bottom, 6 keys): `globe` | `.?123` | `emoji` | `space` | `.?123` | `dismiss`
 
 ### lime_et_41_ipad_shift.json
 - Row 1 (row, 14 keys): `~` | `!/˙` | `@/ˊ` | `#/ˇ` | `$/ˋ` | `%` | `^` | `&/ㄑ` | `*/ㄢ` | `(/ㄣ` | `)/ㄤ` | `…` | `+` | `backspace`
 - Row 2 (row, 14 keys): `tab` | `Q/ㄟ` | `W/ㄝ` | `E/一` | `R/ㄜ` | `T/ㄊ` | `Y/ㄡ` | `U/ㄩ` | `I/ㄞ` | `O/ㄛ` | `P/ㄆ` | `『` | `』` | `？`
-- Row 3 (row, 13 keys): `abc` | `A/ㄚ` | `S/ㄙ` | `D/ㄉ` | `F/ㄈ` | `G/ㄐ` | `H/ㄏ` | `J/ㄖ` | `K/ㄎ` | `L/ㄌ` | `:` | `。` | `enter`
-- Row 4 (row, 12 keys): `shift` | `Z/ㄠ` | `X/ㄨ` | `C/ㄒ` | `V/ㄍ` | `B/ㄅ` | `N/ㄋ` | `M/ㄇ` | `<` | `>` | `?` | `shift`
+- Row 3 (row, 13 keys): `abc` | `A/ㄚ` | `S/ㄙ` | `D/ㄉ` | `F/ㄈ` | `G/ㄐ` | `H/ㄏ` | `J/ㄖ` | `K/ㄎ` | `L/ㄌ` | `:` | `"` | `enter`
+- Row 4 (row, 13 keys): `shift` | `Z/ㄠ` | `X/ㄨ` | `C/ㄒ` | `V/ㄍ` | `B/ㄅ` | `N/ㄋ` | `M/ㄇ` | `<` | `>` | `?` | `。` | `shift`
 - Row 5 (bottom, 6 keys): `globe` | `.?123` | `emoji` | `space` | `.?123` | `dismiss`
 
 ### lime_hsu_ipad.json

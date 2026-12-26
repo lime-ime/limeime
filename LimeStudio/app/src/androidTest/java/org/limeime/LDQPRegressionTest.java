@@ -45,6 +45,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -73,21 +74,15 @@ public class LDQPRegressionTest {
         volatile CountDownLatch expectedWrites = new CountDownLatch(0);
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
-        /** Runs once, after the next lookup has read its rows and before it returns them. */
+        /** Runs once, after the next lookup of the test has read its rows and before it returns them. */
         volatile Runnable afterRead;
+        /** LIME also searches in the background. Those lookups must not use up {@link #afterRead}. */
+        volatile Thread test;
         /** Runs once, between the table switch of the database and the one of the search server. */
         volatile Runnable afterTableSwitch;
         final List<String> scored = Collections.synchronizedList(new ArrayList<>());
 
         TestDB(Context context) { super(context); }
-
-        @Override public List<Mapping> getMappingByCode(String code, boolean soft, boolean all) {
-            List<Mapping> found = rows.get(getTableName() + ":" + code);
-            Runnable hook = afterRead;
-            afterRead = null;
-            if (hook != null) hook.run();
-            return found == null ? new ArrayList<>() : new ArrayList<>(found);
-        }
 
         @Override public List<Mapping> getMappingByWord(String word, String table) {
             List<Mapping> found = rows.get(table + "=" + word);
@@ -192,30 +187,6 @@ public class LDQPRegressionTest {
         }
     }
 
-    /** Bug 16: the longest rest that can complete a runtime phrase depends on the current table. */
-    @Test(timeout = 10000)
-    public void bug16_maxCodeLengthFollowsTable() throws Exception {
-        // Two keys, because the table prefetch caches every single key.
-        for (String table : new String[]{"cj", "phonetic"}) {
-            Mapping partial = row("甲", "aa", 100);
-            partial.setPartialMatchToCodeRecord();
-            db.rows.put(table + ":aa", Collections.singletonList(row("甲", "aa", 100)));
-            for (String rest : new String[]{"bcde", "bcdef"}) {
-                db.rows.put(table + ":aa" + rest, Collections.singletonList(partial));
-                db.rows.put(table + ":" + rest, Collections.singletonList(row("乙", rest, 100)));
-            }
-        }
-        for (String table : new String[]{"cj", "phonetic"}) {
-            server.setTableName(table, false, false);
-            for (String rest : new String[]{"bcde", "bcdef"}) {
-                List<String> found = words(search("aa", "aa" + rest));
-                assertEquals(table + " " + rest + " " + found,
-                        table.equals("cj") || rest.length() == 4, found.contains("甲乙"));
-                server.clearRunTimeSuggestion(false);
-            }
-        }
-    }
-
     /** Bug 17: a null code must not stop the worker of the real end of input. */
     @Test(timeout = 10000)
     public void bug17_finishWorkerSkipsNullCodeAndLearnsNext() throws Exception {
@@ -225,42 +196,6 @@ public class LDQPRegressionTest {
         // 你 with a null code can be looked up. 天 cannot, so only its phrase is skipped.
         db.rows.put("phonetic=你", Collections.singletonList(row("你", "su3", 100)));
         finishAndExpect("phonetic sucl 你好", "phonetic sc 你好", "phonetic sucl 你好", "phonetic sc 你好");
-    }
-
-    /** Bug 18: ranking must not raise the base score of cached rows. */
-    @Test(timeout = 10000)
-    public void bug18_rankingKeepsCachedBaseScores() throws Exception {
-        db.rows.put("phonetic:su", Arrays.asList(row("你", "su3", 400), row("尼", "su6", 150), row("妳", "su3", 90)));
-        for (int i = 0; i < 3; i++) {
-            List<Integer> scores = new ArrayList<>();
-            for (Mapping mapping : search("su")) {
-                if (!mapping.isComposingCodeRecord()) scores.add(mapping.getBasescore());
-            }
-            assertEquals("search " + i, Arrays.asList(400, 150, 90), scores);
-            server.clearRunTimeSuggestion(false);
-        }
-    }
-
-    /** Bug 19: learning evicts every typed alias of its own table, and nothing of another table. */
-    @Test(timeout = 10000)
-    public void bug19_aliasesAreEvictedInTheirOwnTableOnly() throws Exception {
-        String[] aliases = {"su3cl3", "su3cl", "sucl3"};
-        for (String table : new String[]{"cj", "phonetic"}) {
-            server.setTableName(table, false, false);
-            for (String alias : aliases) {
-                db.rows.put(table + ":" + alias, Collections.singletonList(row("舊", "sucl", 100)));
-                assertEquals("舊", last(alias));
-                db.rows.put(table + ":" + alias, Collections.singletonList(row("新", "sucl", 100)));
-                assertEquals("cached " + alias, "舊", last(alias));
-            }
-        }
-        phrase(row("你", "su3", 100), row("好", "cl3", 100));
-        finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
-        // The last write signals before its eviction. The following empty input ends after it.
-        awaitWorkers();
-        for (String alias : aliases) assertEquals(alias, "新", last(alias));
-        server.setTableName("cj", false, false);
-        for (String alias : aliases) assertEquals("cj " + alias, "舊", last(alias));
     }
 
     /** Bug 20: the worker of the last input must not touch the phrase that the user picks now. */
@@ -304,21 +239,6 @@ public class LDQPRegressionTest {
         assertEquals(Collections.singletonList("天晚"), db.related);
     }
 
-    /** The best front wins a tie, no matter how many searches fast typing skipped. */
-    @Test(timeout = 10000)
-    public void tiedPhrasesKeepBestFrontAtAnyTypingSpeed() throws Exception {
-        db.rows.put("phonetic:su", Arrays.asList(row("你", "su3", 43541), row("尼", "su6", 863)));
-        db.rows.put("phonetic:cl", Collections.singletonList(row("好", "cl3", 41078)));
-        Mapping partial = row("你", "su3", 43541);
-        partial.setPartialMatchToCodeRecord();
-        db.rows.put("phonetic:suc", Collections.singletonList(partial));
-        db.rows.put("phonetic:sucl", Collections.singletonList(partial));
-        for (String[] typed : new String[][]{{"su", "suc", "sucl"}, {"su", "sucl"}}) {
-            assertEquals(Arrays.toString(typed), "你好", words(search(typed)).get(1));
-            server.clearRunTimeSuggestion(false);
-        }
-    }
-
     /** A phrase is saved in the table it was typed in, even if the user switches the table first. */
     @Test(timeout = 10000)
     public void phraseStaysInItsTable() throws Exception {
@@ -333,129 +253,6 @@ public class LDQPRegressionTest {
         assertEquals(Arrays.asList("phonetic sucl 你好", "phonetic sc 你好"), new ArrayList<>(db.writes));
     }
 
-    /** Review 1: a learned phrase appears under every spelling that was typed before, without a restart. */
-    @Test(timeout = 10000)
-    public void learnedPhraseReplacesEveryTypedSpelling() throws Exception {
-        String[] spellings = {"su", "su3", "su3c", "su3cl", "su3cl3", "sucl3", "suc", "sucl", "sc"};
-        for (String typed : spellings) {
-            Mapping front = row("你", "su3", 100);
-            front.setPartialMatchToCodeRecord();
-            db.rows.put("phonetic:" + typed, Collections.singletonList(front));
-            assertEquals("你", last(typed));
-            db.rows.put("phonetic:" + typed, Collections.singletonList(row("你好", "sucl", 0)));
-            assertEquals("cached " + typed, "你", last(typed));
-        }
-        phrase(row("你", "su3", 100), row("好", "cl3", 100));
-        finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
-        for (String typed : spellings) assertEquals(typed, "你好", last(typed));
-    }
-
-    /** Review 1: a search that read its rows before the write must not cache them after it. */
-    @Test(timeout = 10000)
-    public void slowSearchDoesNotRestoreOldRows() throws Exception {
-        db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你", "su3", 100)));
-        phrase(row("你", "su3", 100), row("好", "cl3", 100));
-        db.afterRead = () -> {
-            try {
-                finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
-            } catch (Exception e) {
-                throw new AssertionError(e);
-            }
-        };
-        assertEquals("你", last("su3cl3"));
-        db.rows.put("phonetic:su3cl3", Collections.singletonList(row("你好", "sucl", 0)));
-        assertEquals("你好", last("su3cl3"));
-    }
-
-    /** Review 11: a search during a table switch must not keep rows of one table for the other one. */
-    @Test(timeout = 10000)
-    public void tableSwitchDoesNotMixCachedRows() throws Exception {
-        db.rows.put("phonetic:ab", Collections.singletonList(row("注", "ab", 100)));
-        db.rows.put("cj:ab", Collections.singletonList(row("倉", "ab", 100)));
-        db.afterTableSwitch = () -> {
-            try {
-                search("ab");
-            } catch (Exception e) {
-                throw new AssertionError(e);
-            }
-        };
-        server.setTableName("cj", false, false);
-        assertEquals("倉", last("ab"));
-        server.setTableName("phonetic", false, false);
-        assertEquals("注", last("ab"));
-    }
-
-    /** Fifth review: the phrases of the old input method end with it. */
-    @Test(timeout = 10000)
-    public void tableSwitchDropsRuntimePhrases() throws Exception {
-        db.rows.put("phonetic:su", Collections.singletonList(row("你", "su3", 43541)));
-        search("su");
-        server.setTableName("phonetic", false, false);
-        assertFalse("the same table keeps them", ((List<?>) field("suggestionLoL").get(null)).isEmpty());
-        server.setTableName("cj", false, false);
-        assertTrue(((List<?>) field("suggestionLoL").get(null)).isEmpty());
-    }
-
-    /** Review 9: searches for the old input that end after the pick must not bring the old front back. */
-    @Test(timeout = 10000)
-    public void lateSearchDoesNotBringOldFrontBack() throws Exception {
-        Mapping ni = row("你", "su3", 43541), front = row("你", "su3", 43541), rest = row("好", "cl3", 41078);
-        front.setPartialMatchToCodeRecord();
-        rest.setPartialMatchToCodeRecord();
-        db.rows.put("phonetic:su", Collections.singletonList(ni));
-        db.rows.put("phonetic:sucl", Arrays.asList(row("你好", "sucl", 0), front));
-        db.rows.put("phonetic:suclwu0", Collections.singletonList(front));
-        db.rows.put("phonetic:cl", Collections.singletonList(row("好", "cl3", 41078)));
-        db.rows.put("phonetic:clwu0", Collections.singletonList(rest));
-        db.rows.put("phonetic:wu0", Collections.singletonList(row("天", "wu0", 27164)));
-        for (String[] late : new String[][]{{"suclwu0"}, {"sucl"}, {"sucl", "suclwu0"}}) {
-            server.initialCache();
-            search("su");
-            assertEquals(2, server.getRealCodeLength(ni, "suclwu0"));
-            search(late);
-            for (String typed : new String[]{"clwu0", "cl", "clwu0"}) {
-                List<String> found = words(search(typed));
-                for (String word : found) assertFalse(Arrays.toString(late) + typed + found, word.startsWith("你"));
-            }
-            assertTrue("the rest builds its own phrase", words(search("clwu0")).contains("好天"));
-        }
-    }
-
-    /** Second review M1: a pick changes the order of every list that can show the word, at every pick. */
-    @Test(timeout = 15000)
-    public void pickRefreshesEveryTypedSpelling() throws Exception {
-        String[] spellings = {"b", "s", "sm3", "smc9", "sm3c96", "bj3"};
-        db.rows.put("phonetic=女", Arrays.asList(row("女", "bj3", 100), row("女", "sm3", 100)));
-        db.rows.put("phonetic:x", Collections.singletonList(row("舊", "x", 100)));
-        for (String typed : spellings) db.rows.put("phonetic:" + typed, Collections.singletonList(row("0", "sm3", 100)));
-        // The prefetch of the table has read the single keys already.
-        server.initialCache();
-        assertEquals("舊", last("x"));
-        db.rows.put("phonetic:x", Collections.singletonList(row("新", "x", 100)));
-        for (int pick = 1; pick <= 3; pick++) {
-            for (String typed : spellings) {
-                assertEquals(typed, "" + (pick - 1), last(typed));
-                db.rows.put("phonetic:" + typed, Collections.singletonList(row("" + pick, "sm3", 100)));
-                assertEquals("cached " + typed, "" + (pick - 1), last(typed));
-            }
-            server.learnRelatedPhraseAndUpdateScore(row("女", "sm3", 100));
-            for (int i = 0; i < 100 && db.scored.size() < pick; i++) Thread.sleep(20);
-            awaitWorkers();
-            for (String typed : spellings) assertEquals("pick " + pick + " " + typed, "" + pick, last(typed));
-        }
-        assertEquals("a single key of other codes keeps its list", "舊", last("x"));
-    }
-
-    /** Second review L4: a search that read its rows before a reset must not cache them after it. */
-    @Test(timeout = 10000)
-    public void resetDuringSearchDropsItsRows() throws Exception {
-        db.rows.put("phonetic:ab", Collections.singletonList(row("舊", "ab", 100)));
-        db.afterRead = () -> server.initialCache();
-        search("ab");
-        db.rows.put("phonetic:ab", Collections.singletonList(row("新", "ab", 100)));
-        assertEquals("新", last("ab"));
-    }
-
     /** Review 6: a picked runtime phrase has no row, so its pick must not write a score. */
     @Test(timeout = 10000)
     public void runtimePhrasePickWritesNoScore() throws Exception {
@@ -468,6 +265,29 @@ public class LDQPRegressionTest {
         for (int i = 0; i < 100 && db.scored.isEmpty(); i++) Thread.sleep(20);
         awaitWorkers();
         assertEquals("the score belongs to the table of the pick", Collections.singletonList("phonetic 天"), db.scored);
+    }
+
+    /** LIME and its settings open in the process of the keyboard, and a changed table resets the caches: neither ends the input. */
+    @Test(timeout = 20000)
+    public void picksStayUntilTheInputEnds() throws Exception {
+        Callable<?>[] events = {
+                () -> new SearchServer(context),
+                () -> { server.initialCache(); return null; },
+                () -> { SearchServer.resetCache(true); return search("ab"); },
+        };
+        for (int i = 0; i < events.length; i++) {
+            pickPair();
+            events[i].call();
+            db.related.clear();
+            finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+            assertEquals("event " + i, Collections.singletonList("你好"), db.related);
+        }
+    }
+
+    private void pickPair() throws Exception {
+        server.learnRelatedPhraseAndUpdateScore(row("你", "su3", 100));
+        server.learnRelatedPhraseAndUpdateScore(row("好", "cl3", 100));
+        assertEquals("both picks wait for the end of the input", 2, scoreList().size());
     }
 
     // Helpers

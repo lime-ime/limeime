@@ -17,19 +17,19 @@
 # "sr 啊！") are kept as-is.
 #
 # basescore is looked up per single-character candidate word in
-# LimeStudio/app/src/main/res/raw/hanconvertv2.db table TCSC(code, word, score),
+# Database/hanconvertv2.db table TCSC(code, word, score),
 # matched on TCSC.code = word -- the same frequency source the runtime
-# getBaseScore() importer uses. basescore is 0 when the word is absent from
-# TCSC or is multi-character.
+# getBaseScore() importer uses. ordered_basescores() then limits the scores for
+# each code, so that they never contradict the order of the author's file.
 #
 # Usage:
 #   python3 scripts/build_tricode_db.py --date "2026-07-20 00:00:00 +0800"
 #
 # Optional overrides (defaults match the repo layout):
-#   --cin PATH             input .cin (default Database/tricode-20260816.2.cin)
+#   --cin PATH             input .cin (default Database/tricode-20261222.1.cin)
 #   --out PATH              output .limedb (default Database/tricode.limedb)
 #   --hanconvert-db PATH    basescore source (default
-#                           LimeStudio/app/src/main/res/raw/hanconvertv2.db)
+#                           Database/hanconvertv2.db)
 #   --version STR           override the version string parsed from the cin's
 #                           header comment ("#版本：v.<version>")
 
@@ -45,7 +45,10 @@ import zipfile
 
 IM_CODE = "tricode"
 IM_NAME = "三碼"
-IM_SOURCE_URL = "https://3code-type.github.io/3code.cin"
+SCORE_CREDIT = "basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/"
+IM_SOURCE = f"無書自通 (CC BY-NC-SA 4.0), https://3code-type.github.io/3code.cin; {SCORE_CREDIT}"
+# Smart input uses no word below this score.
+LOWEST_FIRST_SCORE = 2
 KEYBOARD_DESC = "LIME+數字符號鍵盤2"
 KEYBOARD_CODE = "limenumsym2"
 
@@ -166,6 +169,32 @@ def lookup_basescores(rows, hanconvert_path):
     return scores
 
 
+def ordered_basescores(rows, scores):
+    """Return one basescore for each row, in the order of the rows.
+
+    This is the rule of ImportScores in both apps for a text file without scores (CIN_LIME_SPEC 2.5.1): LIME sorts by the
+    score, so a row never gets more than a row before it with the same code.
+    """
+    lowest = {}
+    codes_with_phrase = set()
+    result = []
+    for code, word in rows:
+        score = scores.get(word, 0)
+        single = len(word) == 1
+        if code not in lowest:
+            score = max(score, LOWEST_FIRST_SCORE)
+        elif single and code in codes_with_phrase:
+            # LIME shows single characters with a score before every phrase of the code.
+            score = 0
+        else:
+            score = min(score, lowest[code])
+        lowest[code] = score
+        if not single:
+            codes_with_phrase.add(code)
+        result.append(score)
+    return result
+
+
 def build_inner_db(db_path, cin_data, basescores, date_str, version):
     """Create the inner SQLite db (custom + im tables) and return the row count."""
     con = sqlite3.connect(db_path)
@@ -189,7 +218,7 @@ def build_inner_db(db_path, cin_data, basescores, date_str, version):
         con.executemany(
             "INSERT INTO custom(code, code3r, word, related, score, basescore) "
             "VALUES (?, '', ?, NULL, 0, ?)",
-            [(code, word, basescores.get(word, 0)) for code, word in rows],
+            [(code, word, score) for (code, word), score in zip(rows, ordered_basescores(rows, basescores))],
         )
 
         con.execute(
@@ -215,7 +244,7 @@ def build_inner_db(db_path, cin_data, basescores, date_str, version):
         # the value lives in `desc` for every row except "keyboard", where `desc`
         # holds the display name and `keyboard` holds the keyboard code.
         prop_rows = [
-            ("source", IM_SOURCE_URL, ""),
+            ("source", IM_SOURCE, ""),
             ("version", version, ""),
             ("name", IM_NAME, ""),
             ("amount", str(len(rows)), ""),
@@ -258,13 +287,13 @@ def main():
     ap = argparse.ArgumentParser(description="Build Database/tricode.limedb from 3code.cin")
     ap.add_argument(
         "--cin",
-        default="Database/tricode-20260816.2.cin",
+        default="Database/tricode-20261222.1.cin",
         help="input .cin path",
     )
     ap.add_argument("--out", default="Database/tricode.limedb", help="output .limedb path")
     ap.add_argument(
         "--hanconvert-db",
-        default="LimeStudio/app/src/main/res/raw/hanconvertv2.db",
+        default="Database/hanconvertv2.db",
         help="basescore source (TCSC table)",
     )
     ap.add_argument(

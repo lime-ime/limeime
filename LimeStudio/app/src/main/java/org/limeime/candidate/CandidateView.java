@@ -42,6 +42,8 @@ import android.os.Message;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import android.util.AttributeSet;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Display;
@@ -63,12 +65,16 @@ import android.widget.TextView;
 
 import org.limeime.LIMEService;
 import org.limeime.R;
+import org.limeime.core.LimePhrases;
 import org.limeime.data.Mapping;
 import org.limeime.global.LIME;
 import org.limeime.global.LIMEPreferenceManager;
+import org.limeime.limedb.LimeDB;
 import org.limeime.voice.DictationState;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -96,11 +102,12 @@ public class CandidateView extends View implements View.OnClickListener {
     protected Rect mBgPadding;
 
 
-    private static final int MAX_SUGGESTIONS = 500;
+    /** A list up to this length gets more as soon as the user scrolls or opens it. A longer one waits until the user is near its end. */
+    private static final int FIRST_LIST = 100;
     private static final int SCROLL_PIXELS = 20;
 
     // Add by Jeremy '10, 3, 29.
-    // Suggestions size. Set to MAX_SUGGESTIONS if larger then it.
+    // Suggestions size
     protected int mCount = 0;
     //Composing view
     private TextView mComposingTextView;
@@ -109,8 +116,8 @@ public class CandidateView extends View implements View.OnClickListener {
 
     //private String mComposingText = "";
 
-    protected int[] mWordWidth = new int[MAX_SUGGESTIONS];
-    protected int[] mWordX = new int[MAX_SUGGESTIONS];
+    protected int[] mWordWidth = new int[FIRST_LIST];
+    protected int[] mWordX = new int[FIRST_LIST];
 
     protected static int X_GAP = 12;
 
@@ -303,6 +310,12 @@ public class CandidateView extends View implements View.OnClickListener {
         //Jeremy '12,4,23 add mContext parameter.  The constructor without context is deprecated
         mGestureDetector = new GestureDetector(mContext, new GestureDetector.SimpleOnGestureListener() {
             @Override
+            public void onLongPress(@NonNull MotionEvent e) {
+                if (mEditing || mScrolled || isShowingDictationStatus()) return;
+                mHeld = startEditing(indexAt((int) e.getX() + getScrollX()));
+            }
+
+            @Override
             public boolean onScroll(MotionEvent e1, MotionEvent e2,
                                     float distanceX, float distanceY) {
 
@@ -360,6 +373,7 @@ public class CandidateView extends View implements View.OnClickListener {
         mColorComposingCode = accentColor;
         mColorSelKeyShifted = accentColor;
         mColorNormalTextHighlight = darkTheme ? 0xFFFFFFFF : 0xFF000000;
+        mColorComposingCodeHighlight = mColorNormalTextHighlight;
         invalidate();
     }
 
@@ -587,6 +601,11 @@ public class CandidateView extends View implements View.OnClickListener {
     * Contains requestLayout() which can only call from UI thread
     */
     private void resetWidth() {
+        if (mEditing && getWidth() > 0 && mHeight > 0) { // The container gives the width.
+            if (getLayoutParams().height != mHeight) getLayoutParams().height = mHeight;
+            requestLayout();
+            return;
+        }
         if (DEBUG)
             Log.i(TAG, "resetWidth() mHeight:" + mHeight);
         int candiWidth = mScreenWidth;
@@ -666,6 +685,9 @@ public class CandidateView extends View implements View.OnClickListener {
             }
 
             mPopupScrollView = mCandidatePopupContainer.findViewById(R.id.sv);
+            mPopupScrollView.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+                if (y > oldY) checkHasMoreRecords();
+            });
 
             CandidateExpandedView popupCandidate =
                     mCandidatePopupContainer.findViewById(R.id.candidatePopup);
@@ -693,14 +715,19 @@ public class CandidateView extends View implements View.OnClickListener {
         }
         int candidateViewHeight = getHeight();
         configurePopupOverlayControls(candidateViewHeight);
+        configurePopupEditTools(candidateViewHeight);
         int availableSpaceAbove = offsetOnScreen[1];
         int availableSpaceBelow = mScreenHeight - offsetOnScreen[1] - candidateViewHeight;
 
         int myHeight = getHeight();
         mPopupCandidateView.setSuggestions(mSuggestions);
-        // SPLIT_ONE_HAND_KB: the expanded view wraps rows to the popup width (it
-        // cannot read the anchor insets itself from inside the popup hierarchy).
-        mPopupCandidateView.setContentWidth(mScreenWidth - anchorInsetLeft() - anchorInsetRight());
+        // SPLIT_ONE_HAND_KB: match the anchored key block (one-hand / numpad anchor) —
+        // insets come from the rendered keyboard, like the candidate strip's padding.
+        // The expanded view wraps rows to the popup width (it cannot read the anchor
+        // insets itself from inside the popup hierarchy).
+        final int anchorLeft = anchorInsetLeft();
+        final int popWidth = keyboardWidth() - anchorLeft - anchorInsetRight();
+        mPopupCandidateView.setContentWidth(popWidth);
         mPopupCandidateView.prepareLayout();
 
         mPopupCandidateView.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
@@ -736,13 +763,6 @@ public class CandidateView extends View implements View.OnClickListener {
             );
 
 
-        
-        // SPLIT_ONE_HAND_KB: match the anchored key block (one-hand / numpad anchor) —
-        // insets come from the rendered keyboard, like the candidate strip's padding.
-        final int anchorLeft = anchorInsetLeft();
-        final int anchorRight = anchorInsetRight();
-        final int popWidth = mScreenWidth - anchorLeft - anchorRight;
-
         if (mCandidatePopupWindow.isShowing()) {
             if (DEBUG)
                 Log.i(TAG, "doUpdateCandidatePopup(),mCandidatePopup.isShowing ");
@@ -765,8 +785,32 @@ public class CandidateView extends View implements View.OnClickListener {
 
         mPopupScrollView.setLayoutParams(
                 popupFrameContentLayoutParams(scrollContentHeight));
+        mPopupScrollView.setPadding(0, 0, 0, expandUpward ? 0 : navigationBarHeight());
 
 
+    }
+
+    /** The container of the candidate bar and the keys. It stands beside or above the navigation bar. */
+    private View keyboardContainer() {
+        for (ViewParent parent = getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof CandidateInInputViewContainer) return (View) parent;
+        }
+        return null;
+    }
+
+    /**
+     * The height that the keyboard keeps free for the navigation bar, 0 before Android 15.
+     * The popup covers this place too, so the end of its list must stop above it.
+     */
+    private int navigationBarHeight() {
+        View container = keyboardContainer();
+        return container == null ? 0 : container.getPaddingBottom();
+    }
+
+    /** The width of the keyboard. In landscape it is less than the display when the navigation bar is at the side. */
+    private int keyboardWidth() {
+        View container = keyboardContainer();
+        return container == null || container.getWidth() == 0 ? mScreenWidth : container.getWidth();
     }
 
     // SPLIT_ONE_HAND_KB: horizontal insets of the anchored key block, read from the
@@ -919,7 +963,6 @@ public class CandidateView extends View implements View.OnClickListener {
 
         Paint paint = mComposingTextView.getPaint();
         Paint.FontMetrics metrics = paint.getFontMetrics();
-        final int popupWidth = (int) paint.measureText(composingText);
         final int popupHeight = (int)(metrics.bottom - metrics.top);
 
 
@@ -927,6 +970,9 @@ public class CandidateView extends View implements View.OnClickListener {
         this.getLocationInWindow(offsetInWindow);
         int mPopupComposingY = offsetInWindow[1];
         int mPopupComposingX = popupBaseXInWindow(offsetInWindow[0]);
+        // A line that is too long loses its start (android:ellipsize), so the user sees the newest keys.
+        final int popupWidth = Math.min((int) Math.ceil(paint.measureText(composingText)),
+                Math.max(1, getRootView().getWidth() - mPopupComposingX));
 
         mPopupComposingY -= popupHeight;
 
@@ -1246,11 +1292,13 @@ public class CandidateView extends View implements View.OnClickListener {
     }
 
     int popupDismissButtonWidth() {
+        if (mEditing) return 0;
         if (mPopupDismissButtonWidth > 0) return mPopupDismissButtonWidth;
         return mContext.getResources().getDimensionPixelSize(R.dimen.candidate_dismiss_button_width);
     }
 
     int popupExpandButtonWidth() {
+        if (mEditing && mPopupEditTools != null) return editToolsWidth(mPopupEditTools);
         return mExpandButtonWidth;
     }
 
@@ -1264,6 +1312,7 @@ public class CandidateView extends View implements View.OnClickListener {
     }
 
     private void configurePopupOverlayControl(ImageButton button, int width, int height, int gravity) {
+        if (button != null) button.setVisibility(mEditing ? GONE : VISIBLE);
         if (button == null || width <= 0 || height <= 0) return;
         FrameLayout.LayoutParams params;
         ViewGroup.LayoutParams current = button.getLayoutParams();
@@ -1333,6 +1382,152 @@ public class CandidateView extends View implements View.OnClickListener {
         }
     }
 
+
+    // ---------------------------------------------------------------- Editing mode: × and 記住新詞. CandidateBarView.swift has the same.
+
+    private boolean mEditing = false, mCanRemember = false;
+    /** The present touch started the mode, so it picks nothing. */
+    boolean mHeld = false;
+    private LinearLayout mPopupEditTools;
+
+    public boolean isEditing() {
+        return mCandidateView == this ? mEditing : mCandidateView.isEditing();
+    }
+
+    /** What the list shows for a candidate. Null: nothing, because the line above shows the typed keys, and the room is for the phrases. */
+    String label(int index, List<Mapping> suggestions) {
+        Mapping candidate = suggestions.get(index);
+        if (!isEditing()) return candidate.getWord() == null ? null : CandidateExpandedView.displaySuggestion(index, suggestions);
+        if (candidate.isComposingCodeRecord()) return null;
+        return LimeDB.isRemovable(candidate) ? candidate.getWord() + " ⓧ" : candidate.getWord();
+    }
+
+    /** Typed keys get at most a third of the bar, so that the first candidate is readable. A long input loses its start, as on the iPhone. */
+    static String shownKeys(String keys, Paint paint, float bar) {
+        float room = bar / 3 - X_GAP * 2;
+        return bar <= 0 || paint.measureText(keys) <= room ? keys
+                : TextUtils.ellipsize(keys, new TextPaint(paint), room, TextUtils.TruncateAt.START).toString();
+    }
+
+    /** The label in the bar. The expanded list has room for all keys. Chosen keys, and keys without a candidate, stay complete. */
+    private String barLabel(int index, List<Mapping> suggestions) {
+        String text = label(index, suggestions);
+        return index > 0 || text == null || mSelectedIndex == 0 || suggestions.size() < 2 || !suggestions.get(0).isComposingCodeRecord()
+                ? text : shownKeys(text, mCandidatePaint, getWidth());
+    }
+
+    /** @param index the held candidate, or -1. False: no mode in this field. */
+    boolean startEditing(int index) {
+        Mapping held = mSuggestions != null && index >= 0 && index < mSuggestions.size() ? mSuggestions.get(index) : null;
+        if (mService == null || !mService.startEditing(held)) return false;
+        mService.doVibrateSound(0);
+        return true;
+    }
+
+    private int indexAt(int x) {
+        for (int i = 0; i < mCount; i++) if (x >= mWordX[i] && x < mWordX[i] + mWordWidth[i]) return i;
+        return -1;
+    }
+
+    /** In the main thread. @param held it goes to the left side, so that its × is visible */
+    public void setEditing(boolean on, boolean canRemember, Mapping held) {
+        if (mEditing == on) return;
+        mEditing = on;
+        mCanRemember = canRemember;
+        mSelectedIndex = -1;
+        mTouchX = OUT_OF_BOUNDS;
+        prepareLayout();
+        if (isExpandedPopupShowing()) {
+            doUpdateCandidatePopup();
+        } else {
+            int index = held == null || mSuggestions == null ? -1 : mSuggestions.indexOf(held);
+            currentX = on && index >= 0 ? mWordX[index] : 0;
+            mTargetScrollX = currentX;
+            scrollTo(currentX, 0);
+            if (!on && mSuggestions != null && !mSuggestions.isEmpty()) {
+                mSelectedIndex = LIMEService.defaultHighlightedCandidateIndex(mSuggestions, false);
+            }
+        }
+        requestLayout();
+        invalidate();
+    }
+
+    private boolean isExpandedPopupShowing() {
+        return mCandidatePopupWindow != null && mCandidatePopupWindow.isShowing();
+    }
+
+    /** The word is gone. The list keeps its place, so the user can remove several words. In the main thread. */
+    public synchronized void removeWord(String word) {
+        if (mSuggestions == null) return;
+        mSuggestions.removeIf(candidate -> word.equals(candidate.getWord()));
+        mCount = mSuggestions.size();
+        mSelectedIndex = -1;
+        prepareLayout();
+        doUpdateUI();
+    }
+
+    /** ＋ 記住新詞 and 完成, in the place of the other buttons */
+    LinearLayout makeEditTools() {
+        LinearLayout tools = new LinearLayout(mContext);
+        tools.setBackgroundColor(mColorBackground);
+        tools.addView(makeEditTool("＋ 記住新詞", () -> mService.openPhraseEditor()));
+        tools.addView(makeEditTool("完成", () -> mService.endPhraseEditing()));
+        tools.setVisibility(GONE);
+        return tools;
+    }
+
+    private TextView makeEditTool(String text, Runnable action) {
+        TextView tool = new TextView(mContext);
+        tool.setText(text);
+        tool.setTextSize(16);
+        tool.setTextColor(mColorNormalText);
+        tool.setGravity(Gravity.CENTER);
+        tool.setSingleLine(true);
+        tool.setPadding(dpToPx(10), 0, dpToPx(10), 0);
+        tool.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        tool.setOnClickListener(view -> {
+            if (mService == null) return;
+            mService.doVibrateSound(0);
+            action.run();
+        });
+        return tool;
+    }
+
+    /** 記住新詞 is not there while 自動學習新詞 is off. */
+    void showEditTools(LinearLayout tools) {
+        tools.setVisibility(mEditing ? VISIBLE : GONE);
+        tools.getChildAt(0).setVisibility(mCanRemember ? VISIBLE : GONE);
+    }
+
+    /** The editor of 記住新詞 below the bar, or above it if the keys are hidden. The caller closes it. */
+    public PopupWindow showPhraseEditor(List<LimePhrases.Unit> units, int count, boolean isCommitted, boolean above, PhraseEditorView.Listener listener) {
+        PhraseEditorView editor = new PhraseEditorView(mContext, units, count, isCommitted, mColorNormalText, mColorBackground, listener);
+        int left = anchorInsetLeft() + dpToPx(6);
+        PopupWindow popup = new PopupWindow(editor, mScreenWidth - left - anchorInsetRight() - dpToPx(6), LayoutParams.WRAP_CONTENT);
+        popup.setClippingEnabled(false);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (getWindowToken() == null) return popup;
+        int[] place = new int[2];
+        getLocationInWindow(place);
+        if (above) popup.showAtLocation(getRootView(), Gravity.BOTTOM | Gravity.START, left, getRootView().getHeight() - place[1] + dpToPx(4));
+        else popup.showAtLocation(getRootView(), Gravity.TOP | Gravity.START, left, place[1] + getHeight() + dpToPx(4));
+        return popup;
+    }
+
+    static int editToolsWidth(View tools) {
+        int any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+        tools.measure(any, any);
+        return tools.getMeasuredWidth();
+    }
+
+    private void configurePopupEditTools(int rowHeight) {
+        if (mPopupEditTools == null) {
+            mPopupEditTools = makeEditTools();
+            ((ViewGroup) mCandidatePopupContainer).addView(mPopupEditTools);
+        }
+        showEditTools(mPopupEditTools);
+        mPopupEditTools.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, rowHeight, Gravity.TOP | Gravity.END));
+    }
 
     public boolean isCandidateExpanded() {
         return candidateExpanded;
@@ -1445,15 +1640,14 @@ public class CandidateView extends View implements View.OnClickListener {
         // Modified by jeremy '10, 3, 29.  Update mselectedindex if touched and build wordX[i] and wordwidth[i]
         int x = 0;
         final int count = mCount; //Cache count here '11,8,18
+        String firstLabel = null; // A touch in this loop can choose the typed keys. Their width is the one of this text.
         for (int i = 0; i < count; i++) {
             if (count != mCount || mSuggestions == null || count != mSuggestions.size())
                     //|| mSuggestions.isEmpty()|| i >= mSuggestions.size()) //redundant check
                 return;  // mSuggestion is updated, force abort
 
-            String suggestion = mSuggestions.get(i).getWord();
-            if (i == 0 && mSuggestions.size() > 1 && mSuggestions.get(1).isRuntimeBuiltPhraseRecord() && suggestion.length() > 8) {
-                suggestion = suggestion.substring(0, 2) + "..";
-            }
+            String suggestion = barLabel(i, mSuggestions);
+            if (i == 0) firstLabel = suggestion;
             float base = (suggestion == null)? 0: candidatePaint.measureText("。");
             float textWidth = (suggestion == null)? 0: candidatePaint.measureText(suggestion);
 
@@ -1462,7 +1656,7 @@ public class CandidateView extends View implements View.OnClickListener {
             }
 
 
-            final int wordWidth = (int) textWidth + X_GAP * 2;
+            final int wordWidth = suggestion == null ? 0 : (int) textWidth + X_GAP * 2;
 
             mWordX[i] = x;
 
@@ -1519,12 +1713,11 @@ public class CandidateView extends View implements View.OnClickListener {
                 if (count != mCount || mSuggestions == null || count != mSuggestions.size())
                     //    || mSuggestions.isEmpty() || i >= mSuggestions.size()) //redundant check
                     break;
+                if (mWordX[i] + mWordWidth[i] < scrollX || mWordX[i] > scrollX + getWidth()) continue; // Nobody sees it.
 
                 boolean isEmoji = mSuggestions.get(i).isEmojiRecord();
-                String suggestion = mSuggestions.get(i).getWord();
-                if (i == 0 && mSuggestions.size() > 1 && mSuggestions.get(1).isRuntimeBuiltPhraseRecord() && suggestion.length() > 8) {
-                    suggestion = suggestion.substring(0, 2) + "..";
-                }
+                String suggestion = i == 0 ? firstLabel : label(i, mSuggestions);
+                if (suggestion == null) continue;
 
                 int c = i + 1;
                 switch (mSuggestions.get(i).getRecordType()) {
@@ -1600,6 +1793,7 @@ public class CandidateView extends View implements View.OnClickListener {
 
         if (waitingForMoreRecords)
             return; //Jeremy '12,7,6 avoid repeated calls of requestFullrecords().
+        if (!isNearEnd()) return;
         if (mSuggestions != null && !mSuggestions.isEmpty() &&
                 mSuggestions.get(mSuggestions.size() - 1).getCode() != null &&
                 mSuggestions.get(mSuggestions.size() - 1).isHasMoreRecordsMarkRecord()) {  //getCode().equals("has_more_records")) {
@@ -1612,6 +1806,12 @@ public class CandidateView extends View implements View.OnClickListener {
             };
             updatingThread.start();
         }
+    }
+
+    private boolean isNearEnd() {
+        if (mCount <= FIRST_LIST) return true;
+        if (mCandidatePopupWindow == null || !mCandidatePopupWindow.isShowing()) return getScrollX() + 2 * getWidth() >= mTotalWidth;
+        return mPopupScrollView.getScrollY() + 2 * mPopupScrollView.getHeight() >= mPopupCandidateView.getHeight();
     }
 
     private void scrollToTarget() {
@@ -1663,7 +1863,7 @@ public class CandidateView extends View implements View.OnClickListener {
         mVerticalPadding = (int) (res.getDimensionPixelSize(R.dimen.candidate_vertical_padding) * mLIMEPref.getFontSize());
         mHeight = configHeight + mVerticalPadding;
 
-        currentX = 0;
+        if (!waitingForMoreRecords) currentX = 0;
         mTouchX = OUT_OF_BOUNDS;
         mCount = 0;
         mSelectedIndex = -1;
@@ -1681,7 +1881,8 @@ public class CandidateView extends View implements View.OnClickListener {
 
 
         if (suggestions != null) {
-            mSuggestions = new LinkedList<>();
+            mSuggestions = new ArrayList<>(); // lime-core can give more than 1,000 results.
+            // doDraw needs exactly the words that it shows.
             for (Mapping suggestion : suggestions) {
                 if (suggestion != null && suggestion.getWord() != null) {
                     mSuggestions.add(suggestion);
@@ -1690,8 +1891,11 @@ public class CandidateView extends View implements View.OnClickListener {
 
             if (!mSuggestions.isEmpty()) {
                 // Add by Jeremy '10, 3, 29
+                if (mWordX.length < mSuggestions.size()) {
+                    mWordX = Arrays.copyOf(mWordX, mSuggestions.size());
+                    mWordWidth = Arrays.copyOf(mWordWidth, mSuggestions.size());
+                }
                 mCount = mSuggestions.size();
-                if (mCount > MAX_SUGGESTIONS) mCount = MAX_SUGGESTIONS;
 
                 if (DEBUG)
                     Log.i(TAG, "setSuggestions():mSuggestions.size():" + mSuggestions.size()
@@ -1705,7 +1909,7 @@ public class CandidateView extends View implements View.OnClickListener {
                     Log.i(TAG, "setSuggestions():mSuggestions=null");
             }
         } else {
-            mSuggestions = new LinkedList<>();
+            mSuggestions = new ArrayList<>();
             hideCandidatePopup();
         }
 
@@ -1793,10 +1997,11 @@ public class CandidateView extends View implements View.OnClickListener {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 mScrolled = false;
+                mHeld = false;
                 invalidate();
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (y <= 0) {
+                if (y <= 0 && !mEditing) {
                     // Fling up!?
                     if (mSelectedIndex >= 0) {
                         takeSelectedSuggestion(true);
@@ -1815,7 +2020,10 @@ public class CandidateView extends View implements View.OnClickListener {
                     performClick();
                     return true;
                 }
-                if (!mScrolled) {
+                if (!mScrolled && !mHeld) {
+                    // A short tap can end before the next drawing, which finds the touched word otherwise.
+                    int touched = indexAt(x + getScrollX());
+                    if (touched >= 0 || mEditing) mSelectedIndex = touched;
                     if (mSelectedIndex >= 0) {
                         takeSelectedSuggestion(true);
                     }
@@ -1980,6 +2188,11 @@ public class CandidateView extends View implements View.OnClickListener {
 
 
         if (mSuggestions != null && index >= 0 && index < mSuggestions.size()) {
+            if (mEditing) { // No tap writes a word.
+                Mapping candidate = mSuggestions.get(index);
+                if (LimeDB.isRemovable(candidate)) mService.removeLearned(candidate);
+                return true;
+            }
             mService.pickCandidateManually(index);
             return true;  // Selection picked
         } else
@@ -2088,7 +2301,7 @@ public class CandidateView extends View implements View.OnClickListener {
         if (vibrateSound) mService.doVibrateSound(0);
         hideComposing(); //Jeremy '12,5,6
         if (mCandidatePopupWindow != null && mCandidatePopupWindow.isShowing()) {
-            hideCandidatePopup();
+            if (!mEditing) hideCandidatePopup();
             return takeSuggstionAtIndex(mPopupCandidateView.mSelectedIndex);
         } else
             return takeSuggstionAtIndex(mSelectedIndex);

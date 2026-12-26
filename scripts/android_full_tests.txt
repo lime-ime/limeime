@@ -1,0 +1,74 @@
+# The complete Android test set, for android_full_tests.py. The tests themselves come from the source.
+
+# If the source has fewer tests, some were removed. Lower the number only if that was on purpose.
+least unit 70
+least device 1453
+
+# These tests do not run. A test that does not run and is not here fails the run, and so does one that is here and passes.
+not-run Cj4LimedbGenerationTest/generateCj4LimedbFromPreparedLimeFile needs a file that a person puts on the device first
+not-run Cj4LimedbGenerationTest/importIssue194ArchivePreservesReportedCandidateOrder needs a file that a person puts on the device first
+not-run HelpDialogTest/testHelpDialogSurvivesRecreation switched off in the source: the help at the first start is gone
+not-run LIMEPreferenceTest/testReverseLookupNestedScreenOpensFromStandalonePreferenceActivity switched off in the source: the settings moved into another page
+not-run MainActivityTest/testActivityLifecycleMaintainsSingletons switched off in the source: the start of the settings changed
+not-run NewsDialogTest/testNewsDialogSurvivesRecreation switched off in the source: the news at the first start are gone
+not-run ProgressManagerTest/testProgressManagerSurvivesActivityRecreation switched off in the source: the start of the settings changed
+not-run VoiceInputActivityTest/testTransparentWindowConfiguration switched off in the source: the page ends before the test can look at it
+
+# This class is divided by its tests, because it needs two thirds of the time. Each of its tests writes its own words and
+# starts the keyboard again. It runs in a process of its own after the other classes, as in the gate.
+split LDQPHostTest
+
+# Measured seconds. They only divide the work, so an old value makes a job longer and hides nothing.
+time DataSafetyTest 221
+time LDQPHostTest/everyKeyWritesTheSameGuess 104
+time LDQPHostTest/spaceKeepsRuntimePhrase 81
+time LDQPHostTest/fastSpacesPickHighlightedCandidate 75
+time LDQPHostTest/learnedPhraseAppearsWithoutRestart 47
+time LDQPHostTest/spaceTwicePicksFirstCandidate 46
+time VoiceInputActivityTest 42
+time LDQPHostTest/lastToneCounts 40
+time DBServerTest 37
+time LDQPHostTest/cancelledInputClosesPhrase 36
+time LDQPHostTest/dictionaryMainScenarios 35
+time LDQPHostTest/runtimePhraseIsFoundByBothSpellings 30
+time LDQPHostTest/otherKeyClosesPhrase 30
+time LDQPHostTest/dictionaryPhraseTakesItsKeysAndFrontStays 28
+time LDQPHostTest/pickedPhraseMovesUp 24
+time RegressionTest 22
+time LDQPHostTest/frontStaysWhenOnlyLaterToneIsTyped 22
+time LDQPHostTest/repeatedPhraseRaisesScore 19
+time LDQPHostTest/etenKeepsSuffixAndSavesStandardKeys 18
+time LIMEPreferenceTest 17
+time LDQPHostTest/pickedReadingIsLearnedAndRecalled 17
+time LimeDB105IntegrationTest 16
+time LIMEServiceTest 16
+time LimeDBTest 14
+time LDQPHostTest/endInputDiscardsOpenPhrase 14
+time LDQPHostTest/backspaceToEmptyClosesPhrase 13
+time LDQPHostTest/enterTakesFirstCandidateAfterScrolledPick 13
+time LDQPDictionaryTest 12
+time LDQPHostTest/eten26ReadsTonesAndHasLD 12
+time LDQPHostTest/hsuReadsTonesAndHasLD 11
+time LDQPHostTest/ezFrontPickKeepsRest 11
+time LDQPHostTest/repeatedInputStillLearns 11
+time IntentHandlerTest 10
+time ShareManagerTest 10
+time LDQPHostTest/tonedFrontPickKeepsSuffixAndSavesPhrase 9
+time LDQPHostTest/runtimePickKeepsHigherScore 9
+time LDQPHostTest/frontPickDropsRuntimeHistory 9
+time ProgressManagerTest 9
+time LDQPHostTest/etenRuntimePhraseKeepsLaterKeys 9
+time LDQPHostTest/equalCodesAreSavedOnce 8
+time LDQPHostTest/shortSuffixSurvivesFrontPick 6
+time LDQPHostTest/learnedPhraseExtends 6
+time ManageImFragmentTest 6
+time MainActivityTest 6
+time PerformanceTest 5
+time SearchServerTest 4
+time IntegrationTestUISearchServer 4
+time IntegrationTestBackupRestore 4
+time DefaultChoiceTest 3
+time ManageRelatedDeletionRefreshTest 3
+time CandidateViewTest 3
+time IntegrationTestUIDBServer 3
+time HelpDialogTest 1

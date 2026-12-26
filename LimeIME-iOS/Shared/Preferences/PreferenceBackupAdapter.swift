@@ -99,6 +99,12 @@ enum PreferenceBackupAdapter {
         Spec(key: "physical_keyboard_sort", type: .bool, iosSupported: false)
     ]
 
+    static func isFromIphone(_ manifest: Data) -> Bool {
+        guard manifest.count <= maxManifestBytes,
+              let root = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any] else { return false }
+        return (root["sourcePlatform"] as? String)?.lowercased() == "ios"
+    }
+
     static func exportManifestData(
         defaults: UserDefaults,
         sourcePlatform: String,
@@ -159,7 +165,8 @@ enum PreferenceBackupAdapter {
                     defaults.set(intValue, forKey: spec.key)
                 }
             case .string:
-                if let stringValue = value as? String {
+                if var stringValue = value as? String {
+                    if spec.key == "phonetic_keyboard_type" { stringValue = PhoneticKeyboardType.normalized(stringValue) }
                     defaults.set(stringValue, forKey: spec.key)
                 }
             }

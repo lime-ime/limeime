@@ -118,6 +118,7 @@ struct LimeSettingsView: View {
     // (pend>0/-1). Each probe appearance re-runs the flush, so this converges; the cap
     // keeps a never-draining outbox (epoch mismatch) from probing forever.
     @State private var pendingSyncRetries = 0
+    @State private var restoreNotice: String?
 #if DEBUG
     @State private var didRunUITestRestore = false
     @State private var didPrepareRelayOnlyPrefs = false
@@ -176,6 +177,7 @@ struct LimeSettingsView: View {
             Task {
                 await setupController.seedRelatedIfNeeded()
                 manageRelatedController.invalidate()
+                restoreNotice = await setupController.foreignRestoreNotice()
 #if DEBUG
                 await runUITestRestoreIfNeeded()
 #endif
@@ -201,10 +203,16 @@ struct LimeSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             pendingSyncRetries = 0   // A2: fresh foreground session, fresh re-probe budget
+            Task { restoreNotice = await setupController.foreignRestoreNotice() }
             triggerRootRelay()
         }
         .onReceive(NotificationCenter.default.publisher(for: .limeTriggerRelay)) { note in
             triggerRootRelay(mode: ActiveKeyboardProbeMode(notificationUserInfo: note.userInfo))
+        }
+        .alert("資料庫", isPresented: Binding(get: { restoreNotice != nil }, set: { if !$0 { restoreNotice = nil } })) {
+            Button("確定") { setupController.clearForeignRestoreNotice() }
+        } message: {
+            Text(restoreNotice ?? "")
         }
         .onChange(of: rootRelayText) { _ in
             handleRootRelayTextChange()
@@ -361,7 +369,7 @@ struct LimeSettingsView: View {
     // MARK: - Deep link
 
     private func handleDeepLink(_ url: URL) {
-        guard url.scheme == "limeime" else { return }
+        guard url.scheme == AppIdentity.urlScheme else { return }
         switch url.host {
         case "settings":
             navManager.selectTab(3)   // 喜好設定

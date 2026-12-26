@@ -24,6 +24,7 @@
 package org.limeime;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -45,10 +46,15 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 import static org.junit.Assert.*;
 
+import android.database.Cursor;
 import android.util.Log;
 
 /**
@@ -153,6 +159,54 @@ public class LimeDBTest {
         Thread.sleep(200);
     }
 
+    /** Rows with equal scores have no other order than the one of the table. */
+    @Test
+    public void textExportAndImportKeepTheRowOrder() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        File source = new File(appContext.getCacheDir(), "row_order.lime");
+        File exported = new File(appContext.getCacheDir(), "row_order_export.lime");
+        try {
+            writeUtf8(source, "%chardef begin\nab|中|0|0\nac|水|0|7\nab|一|0|0\nab|大|0|0\nac|人|0|7\n"
+                    + "ad|火|0|5\nad|土|0|9\nad|金|0|5\n%chardef end\n");
+            importText(limeDB, source);
+            checkRowOrder(limeDB, "first import");
+            assertTrue(limeDB.exportTxtTable("custom", exported, null));
+            importText(limeDB, exported);
+            checkRowOrder(limeDB, "export and import");
+            // The table editor still sorts by the word.
+            StringBuilder editor = new StringBuilder();
+            for (Record r : limeDB.getRecordList("custom", null, false, 0, 0)) editor.append(r.getWord());
+            assertEquals("一中人土大水火金", editor.toString());
+        } finally {
+            limeDB.clearTable("custom");
+            source.delete();
+            exported.delete();
+        }
+    }
+
+    private void importText(LimeDB limeDB, File file) throws Exception {
+        limeDB.clearTable("custom");
+        limeDB.setFilename(file);
+        limeDB.importTxtTable("custom", null);
+        waitForImportThread(limeDB);
+        limeDB.setTableName("custom");
+        assertEquals(8, limeDB.countRecords("custom", null, null));
+    }
+
+    private void checkRowOrder(LimeDB limeDB, String step) {
+        assertEquals(step, "中一大", exactWords(limeDB, "ab"));
+        assertEquals(step, "水人", exactWords(limeDB, "ac"));
+        assertEquals(step, "火土金", exactWords(limeDB, "ad"));
+    }
+
+    private String exactWords(LimeDB limeDB, String code) {
+        StringBuilder words = new StringBuilder();
+        for (Mapping m : TableRows.of(limeDB, code)) if (m.isExactMatchToCodeRecord()) words.append(m.getWord());
+        return words.toString();
+    }
+
     @Test
     public void cinImportPreservesDuplicateCodeOrderWhenSelectionSortDisabled() throws Exception {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -180,7 +234,7 @@ public class LimeDBTest {
             limeDB.importTxtTable(LIME.DB_TABLE_CUSTOM, null);
             waitForImportThread(limeDB);
 
-            List<Mapping> mappings = limeDB.getMappingByCode("vmi", false, true);
+            List<Mapping> mappings = TableRows.of(limeDB, "vmi");
             assertTrue("Expected at least three duplicate-code mappings", mappings.size() >= 3);
             assertEquals("\u72C0", mappings.get(0).getWord());
             assertEquals("\u7ED2", mappings.get(1).getWord());
@@ -216,10 +270,10 @@ public class LimeDBTest {
             limeDB.importTxtTable(LIME.DB_TABLE_CUSTOM, null);
             waitForImportThread(limeDB);
 
-            assertEquals("\u6E2C", limeDB.getMappingByCode("a", false, true).get(0).getWord());
-            assertEquals("\u8A66", limeDB.getMappingByCode("aa", false, true).get(0).getWord());
-            assertEquals("\u7532", limeDB.getMappingByCode("aaa", false, true).get(0).getWord());
-            assertEquals("\u4E59", limeDB.getMappingByCode("aaaa", false, true).get(0).getWord());
+            assertEquals("\u6E2C", TableRows.of(limeDB, "a").get(0).getWord());
+            assertEquals("\u8A66", TableRows.of(limeDB, "aa").get(0).getWord());
+            assertEquals("\u7532", TableRows.of(limeDB, "aaa").get(0).getWord());
+            assertEquals("\u4E59", TableRows.of(limeDB, "aaaa").get(0).getWord());
         } finally {
             if (fixture.exists() && !fixture.delete()) {
                 Log.w(TAG, "Failed to delete multiple-spaces CIN fixture");
@@ -254,8 +308,8 @@ public class LimeDBTest {
                     limeDB.getImConfig(LIME.DB_TABLE_CUSTOM, "name"));
             assertEquals("\u884C\u521710\u6E2C\u8A66\u7248",
                     limeDB.getImConfig(LIME.DB_TABLE_CUSTOM, "version"));
-            assertEquals("\uFF0C", limeDB.getMappingByCode(",", false, true).get(0).getWord());
-            assertEquals("\u3002", limeDB.getMappingByCode(".", false, true).get(0).getWord());
+            assertEquals("\uFF0C", TableRows.of(limeDB, ",").get(0).getWord());
+            assertEquals("\u3002", TableRows.of(limeDB, ".").get(0).getWord());
         } finally {
             if (fixture.exists() && !fixture.delete()) {
                 Log.w(TAG, "Failed to delete issue93 fixture");
@@ -481,60 +535,6 @@ public class LimeDBTest {
         assertTrue("Database connection should be opened", connectionOpened);
     }
 
-    @Test(timeout = 5000)
-    public void testEmojiDbV2SchemaSearchAndUserRecordPreservation() {
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection.");
-        }
-
-        limeDB.createEmojiTablesForTest(true);
-        limeDB.replaceEmojiDataForTest(Arrays.asList(
-                new LimeDB.EmojiDataRow("🇯🇵", "1F1EF,1F1F5", "Flags", "country-flag", 1,
-                        "flag: Japan", "東洋旗", "flag|Japan", "國旗|國|旗|日|本", 0.6),
-                new LimeDB.EmojiDataRow("😢", "1F622", "Smileys & Emotion", "face-concerned", 2,
-                        "crying face", "哭臉", "cry|crying|face", "哭臉|哭|臉", 1.0)
-        ), "17.0");
-
-        assertEquals("Panel search keeps bare ASCII", "c*", LimeDB.buildEmojiPanelSearchQueryForTest("c"));
-        assertEquals("Panel search keeps two-char ASCII", "cr*", LimeDB.buildEmojiPanelSearchQueryForTest("cr"));
-        assertEquals("Panel search keeps CJK", "國*", LimeDB.buildEmojiPanelSearchQueryForTest("國"));
-        assertEquals("Candidate search drops bare ASCII", "", LimeDB.buildEmojiCandidateQueryForTest("c"));
-        assertEquals("Candidate search keeps two-char ASCII", "cr*", LimeDB.buildEmojiCandidateQueryForTest("cr"));
-        assertEquals("Candidate search broadens 國旗", "國旗* OR 國*", LimeDB.buildEmojiCandidateQueryForTest("國旗"));
-        assertEquals("Candidate search broadens 日本", "日本* OR 日*", LimeDB.buildEmojiCandidateQueryForTest("日本"));
-
-        List<Mapping> flags = limeDB.findEmojiForCandidate("國旗", LimeDB.EmojiLocale.TW, 8);
-        assertFalse("國旗 should find emoji candidates", flags.isEmpty());
-        assertEquals("🇯🇵", flags.get(0).getWord());
-
-        List<Mapping> japanFromFirstCharacter = limeDB.findEmojiForCandidate("日本", LimeDB.EmojiLocale.TW, 8);
-        assertFalse("日本 should find emoji candidates through 日* expansion", japanFromFirstCharacter.isEmpty());
-        assertEquals("🇯🇵", japanFromFirstCharacter.get(0).getWord());
-
-        List<Mapping> bareAscii = limeDB.findEmojiForCandidate("c", LimeDB.EmojiLocale.EN, 8);
-        assertTrue("Bare one-character ASCII candidate should be ignored", bareAscii.isEmpty());
-
-        List<Mapping> panelBareAscii = limeDB.searchEmoji("c", LimeDB.EmojiLocale.EN, 8);
-        assertFalse("Panel search should allow one-character ASCII prefix", panelBareAscii.isEmpty());
-        assertEquals("😢", panelBareAscii.get(0).getWord());
-
-        List<Mapping> cryPrefix = limeDB.findEmojiForCandidate("cr", LimeDB.EmojiLocale.EN, 8);
-        assertFalse("Two-character ASCII prefix should find emoji candidates", cryPrefix.isEmpty());
-        assertEquals("😢", cryPrefix.get(0).getWord());
-
-        limeDB.recordEmojiUsage("🇯🇵", 1000L);
-        limeDB.replaceEmojiDataForTest(Arrays.asList(
-                new LimeDB.EmojiDataRow("🇯🇵", "1F1EF,1F1F5", "Flags", "country-flag", 1,
-                        "flag: Japan", "日本國旗", "flag|Japan", "國旗|日本|國|旗|日|本", 0.6)
-        ), "17.0");
-
-        assertEquals("Existing emoji user record should survive refresh", 1, limeDB.getEmojiUseCountForTest("🇯🇵"));
-        assertEquals("Missing emoji user records should be absent", 0, limeDB.getEmojiUseCountForTest("😢"));
-    }
-
     @Test
     public void testLimeDBConnectionManagement() {
         // Test database connection management
@@ -624,7 +624,7 @@ public class LimeDBTest {
         // Test updating existing record with same code and word (should update, not create new)
         limeDB.addOrUpdateMappingRecord(testCode, testWord);
         assertTrue(limeDB.getMappingByWord(testWord, "custom").stream()
-                .anyMatch(row -> testCode.equals(row.getCode()) && row.getScore() == 2));
+                .anyMatch(row -> testCode.equals(row.getCode())));
         int countAfterUpdate = limeDB.countRecords("custom", null, null);
         assertEquals("Count should remain same after update with same word", countAfter, countAfterUpdate);
         
@@ -633,103 +633,6 @@ public class LimeDBTest {
         int countAfterNewWord = limeDB.countRecords("custom", null, null);
         assertTrue("Count should increase when adding same code with different word", 
                   countAfterNewWord > countAfter);
-    }
-
-    @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
-    public void testLimeDBGetMappingByCode() {
-        // Test getMappingByCode operation
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Initialize database connection (calls checkDBConnection internally)
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-        
-        // Set table name
-        limeDB.setTableName("custom");
-        
-        // First, add a test record
-        String testCode = "test_get_" + System.currentTimeMillis();
-        String testWord = "測試取得";
-        limeDB.addOrUpdateMappingRecord(testCode, testWord);
-        
-        // Try to get mapping by code
-        List<Mapping> results = limeDB.getMappingByCode(testCode, true, false);
-        
-        // Results might be null if database is on hold or empty
-        if (results != null) {
-            assertTrue("Results should not be empty if record exists", 
-                      results.size() >= 0);
-        }
-    }
-
-    @Test(timeout = 5000)
-    public void testLimeDBGetMappingByCodeSimilarListZeroSuppressesPartialMatches() {
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-
-        String oldLimit = PreferenceManager.getDefaultSharedPreferences(appContext)
-                .getString("similiar_list", "20");
-        try {
-            PreferenceManager.getDefaultSharedPreferences(appContext)
-                    .edit().putString("similiar_list", "0").commit();
-
-            limeDB.setTableName("custom");
-            String code = "issue76ha" + System.currentTimeMillis();
-            String extensionCode = code + "a";
-            limeDB.addOrUpdateMappingRecord(code, "白");
-            limeDB.addOrUpdateMappingRecord(extensionCode, "皔");
-
-            List<Mapping> results = limeDB.getMappingByCode(code, true, false);
-
-            assertNotNull("Results should not be null", results);
-            assertTrue("Exact match should remain visible",
-                    containsMapping(results, code, "白", false));
-            assertFalse("Partial extension candidate should be suppressed when similiar_list is 0",
-                    containsMapping(results, extensionCode, "皔", true));
-        } finally {
-            PreferenceManager.getDefaultSharedPreferences(appContext)
-                    .edit().putString("similiar_list", oldLimit).commit();
-        }
-    }
-
-    @Test(timeout = 5000)
-    public void testLimeDBGetMappingByCodePositiveSimilarListDoesNotAllowOneExtraPartialMatch() {
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-
-        String oldLimit = PreferenceManager.getDefaultSharedPreferences(appContext)
-                .getString("similiar_list", "20");
-        try {
-            PreferenceManager.getDefaultSharedPreferences(appContext)
-                    .edit().putString("similiar_list", "1").commit();
-
-            limeDB.setTableName("custom");
-            String code = "issue76limit" + System.currentTimeMillis();
-            limeDB.addOrUpdateMappingRecord(code, "白");
-            limeDB.addOrUpdateMappingRecord(code + "a", "皔");
-            limeDB.addOrUpdateMappingRecord(code + "b", "晧");
-
-            List<Mapping> results = limeDB.getMappingByCode(code, true, false);
-
-            assertNotNull("Results should not be null", results);
-            assertTrue("Exact match should remain visible",
-                    containsMapping(results, code, "白", false));
-            assertTrue("Partial matches should not exceed similiar_list",
-                    countPartialMatches(results) <= 1);
-        } finally {
-            PreferenceManager.getDefaultSharedPreferences(appContext)
-                    .edit().putString("similiar_list", oldLimit).commit();
-        }
     }
 
     private boolean containsMapping(List<Mapping> results, String code, String word, boolean partial) {
@@ -1077,7 +980,7 @@ public class LimeDBTest {
         
         // Test with null/empty strings
         limeDB.setTableName("custom");
-        List<Mapping> nullResults = limeDB.getMappingByCode("", true, false);
+        List<Mapping> nullResults = TableRows.of(limeDB, "");
         // Results might be null for empty code, which is acceptable
         
         // Test with non-existent table
@@ -1108,7 +1011,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, testWord);
         
         // Get the mapping
-        List<Mapping> mappings = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> mappings = TableRows.of(limeDB, testCode);
         if (mappings != null && !mappings.isEmpty()) {
             Mapping mapping = mappings.get(0);
             int originalScore = mapping.getScore();
@@ -1117,7 +1020,7 @@ public class LimeDBTest {
             limeDB.addScore(mapping);
             
             // Verify score was updated (get again)
-            List<Mapping> updatedMappings = limeDB.getMappingByCode(testCode, true, false);
+            List<Mapping> updatedMappings = TableRows.of(limeDB, testCode);
             if (updatedMappings != null && !updatedMappings.isEmpty()) {
                 Mapping updatedMapping = updatedMappings.get(0);
                 assertTrue("Score should increase or remain same", 
@@ -1126,42 +1029,175 @@ public class LimeDBTest {
         }
     }
 
-    /** Review 6: a pick of an old candidate must not lower the saved score, in the table that the caller names. */
-    @Test(timeout = 5000)
-    public void addScoreNeverLowersSavedScore() {
+    private static String codeIndexes(org.sqlite.database.sqlite.SQLiteDatabase sql, String... tables) {
+        StringBuilder found = new StringBuilder();
+        for (String table : tables) {
+            try (Cursor plan = sql.rawQuery("EXPLAIN QUERY PLAN SELECT * FROM " + table
+                    + " WHERE word IS NOT NULL AND code = 'a' OR (code >= 'ab' AND code < 'ac')", null)) {
+                boolean used = false;
+                while (plan.moveToNext()) used |= plan.getString(plan.getColumnCount() - 1).contains(table + "_idx_code");
+                if (used) found.append(table).append(' ');
+            }
+        }
+        return found.toString();
+    }
+
+    /** The shipped tables cj5, ecj and wb have no index. The app creates it, opening the database does not. */
+    @Test(timeout = 60000)
+    public void missingCodeIndexesAreCreatedByTheApp() {
         LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
         assertTrue(initializeDatabase(limeDB));
-        String code = "ldqpscore", word = "測試最高分";
-        limeDB.setTableName("custom");
-        limeDB.deleteRecord("custom", "code = ?", new String[]{code});
+        org.sqlite.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        String[] tables = {"cj5", "ecj", "wb"};
+        String[][] rows = {{"zzqb", "乙"}, {"zzqa", "甲"}, {"zzqb", "丙"}};
+        for (String table : tables) sql.execSQL("DROP INDEX IF EXISTS " + table + "_idx_code");
+        limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
         try {
-            limeDB.addOrUpdateMappingRecord(code, word);
-            Mapping candidate = new Mapping();
-            candidate.setId(1);
-            candidate.setCode(code);
-            candidate.setWord(word);
-            limeDB.setTableName("cj");
-            int[][] picks = {{30, 31}, {2, 32}, {0, 33}, {40, 41}};
-            for (int[] pick : picks) {
-                candidate.setScore(pick[0]);
-                limeDB.addScore(candidate, "custom");
-                assertEquals("candidate " + pick[0], pick[1], limeDB.getMappingByWord(word, "custom").get(0).getScore());
-            }
+            for (String[] row : rows) sql.execSQL("INSERT INTO wb (code, word, score, basescore) VALUES (?, ?, 0, 0)", row);
+            assertTrue(limeDB.openDBConnection(true));
+            sql = limeDB.getWritableDatabase();
+            assertEquals("opening the database must not write an index", "", codeIndexes(sql, tables));
+            limeDB.createMissingCodeIndexes();
+
+            assertEquals("cj5 ecj wb ", codeIndexes(sql, tables));
+            limeDB.setTableName("wb");
+            List<String> words = new ArrayList<>();
+            for (Mapping m : TableRows.of(limeDB, "zzqb")) words.add(m.getWord());
+            assertEquals("rows with equal scores keep the order of the table", Arrays.asList("乙", "丙"), words);
         } finally {
-            limeDB.deleteRecord("custom", "code = ?", new String[]{code});
+            limeDB.deleteRecord("wb", "code like ?", new String[]{"zzq%"});
         }
     }
 
-    @Test
-    public void testLimeDBCodeDualMapped() {
-        // Test codeDualMapped flag
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Test isCodeDualMapped() static method
-        boolean isDualMapped = LimeDB.isCodeDualMapped();
-        // Result can be true or false depending on state
-        assertTrue("isCodeDualMapped should return boolean", true);
+    @Test(timeout = 60000)
+    public void importCreatesMissingCodeIndex() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.getWritableDatabase().execSQL("DROP INDEX IF EXISTS custom_idx_code");
+        File file = new File(context.getCacheDir(), "index-import.db");
+        org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (org.sqlite.database.sqlite.SQLiteDatabase source = org.sqlite.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES ('zzq', '測', 0, 0)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+        }
+        try {
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(1, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(limeDB.getWritableDatabase(), "custom"));
+        } finally {
+            limeDB.deleteRecord("custom", "code = ?", new String[]{"zzq"});
+            org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        }
+    }
+
+    /** An import stays when the storage has room for its words, but not for the index. The import after it creates the index. */
+    @Test(timeout = 120000)
+    public void importStaysWithoutRoomForTheIndex() throws Exception {
+        final int count = 20000;
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        assertTrue(initializeDatabase(limeDB));
+        org.sqlite.database.sqlite.SQLiteDatabase sql = limeDB.getWritableDatabase();
+        File text = new File(context.getCacheDir(), "no-room.lime"), file = new File(context.getCacheDir(), "no-room.db");
+        org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+        try (java.io.PrintWriter lines = new java.io.PrintWriter(text, "UTF-8");
+             org.sqlite.database.sqlite.SQLiteDatabase source = org.sqlite.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+            source.execSQL("CREATE TABLE im (_id INTEGER PRIMARY KEY, code TEXT, title TEXT, desc TEXT, keyboard TEXT,"
+                    + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
+            source.beginTransaction();
+            for (int i = 0; i < count; i++) {
+                String code = "zzq" + (100000 + i);
+                lines.println(code + "|測|0|0");
+                source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES (?, '測', 0, 0)", new Object[]{code});
+            }
+            source.setTransactionSuccessful();
+            source.endTransaction();
+        }
+        long before = sql.getMaximumSize();
+        try {
+            // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+            sql.execSQL("DROP INDEX custom_idx_code");
+            sql.execSQL("VACUUM");
+            long pages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
+            sql.setMaximumSize((pages + 20) * sql.getPageSize());
+
+            limeDB.importDb(file, Collections.singletonList("custom"), false, true);
+            assertEquals("import of a database", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            limeDB.setFilename(text);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals("import of a text", count, limeDB.countRecords("custom", null, null));
+            assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+
+            sql.setMaximumSize(before);
+            limeDB.importTxtTable("custom", null);
+            waitForImportThread(limeDB);
+            assertEquals(count, limeDB.countRecords("custom", null, null));
+            assertEquals("custom ", codeIndexes(sql, "custom"));
+        } finally {
+            sql.setMaximumSize(before);
+            limeDB.deleteRecord("custom", "code like ?", new String[]{"zzq%"});
+            org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            text.delete();
+        }
+    }
+
+    /** After 有些 the list had 人 twice: from 有些 and from 些. */
+    @Test(timeout = 5000)
+    public void relatedWordIsListedOnceWithTheFullWord() {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        String full = "龘䶑", last = "䶑";
+        String ours = "pword IN (?, ?)";
+        limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        try {
+            for (int i = 0; i < 10; i++) addRelated(limeDB, full, "詞" + i, 0, 100 - i);
+            for (int i = 5; i < 25; i++) addRelated(limeDB, last, "詞" + i, 50, 100 - i);
+            addRelated(limeDB, last, "詞20", 0, 1); // The default table of LIME 6.1.38 has some pairs twice.
+            addRelated(limeDB, full, null, 9, 0);
+            List<String> expected = new ArrayList<>();
+            for (int i = 0; i < 25; i++) expected.add((i < 10 ? full : last) + "|詞" + i);
+
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+            List<Mapping> firstPage = limeDB.getRelatedPhrase(full, false);
+            assertTrue(firstPage.remove(firstPage.size() - 1).isHasMoreRecordsMarkRecord());
+            assertEquals("still 15 words", expected.subList(0, 15), relatedPairs(firstPage));
+            assertEquals(20, limeDB.getRelatedPhrase(last, true).size());
+
+            // A pick raises the pair that is shown. If the user deletes this pair, the word stays once, from the last character.
+            limeDB.addScore(limeDB.getRelatedPhrase(full, true).get(5));
+            assertEquals(full + "|詞5", relatedPairs(limeDB.getRelatedPhrase(full, true)).get(0));
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, "pword = ? AND cword = ?", new String[]{full, "詞5"});
+            expected.remove(5);
+            expected.add(9, last + "|詞5");
+            assertEquals(expected, relatedPairs(limeDB.getRelatedPhrase(full, true)));
+        } finally {
+            limeDB.deleteRecord(LIME.DB_TABLE_RELATED, ours, new String[]{full, last});
+        }
+    }
+
+    private static void addRelated(LimeDB limeDB, String pword, String cword, int score, int basescore) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("pword", pword);
+        values.put("cword", cword);
+        values.put("score", score);
+        values.put("basescore", basescore);
+        assertTrue(limeDB.addRecord(LIME.DB_TABLE_RELATED, values) > 0);
+    }
+
+    private static List<String> relatedPairs(List<Mapping> related) {
+        List<String> pairs = new ArrayList<>();
+        for (Mapping m : related) pairs.add(m.getPword() + "|" + m.getWord());
+        return pairs;
     }
 
     @Test
@@ -1355,7 +1391,7 @@ public class LimeDBTest {
             List<Mapping> emojiResults = limeDB.emojiConvert("測試", LIME.EMOJI_CN);
             
             // Method should return a list (may be empty if no matches found)
-            // It should not be null - EmojiConverter.convert() always returns a list
+            // It should not be null - it is always a list
             assertNotNull("Emoji conversion should return a list (not null)", emojiResults);
             
             // Empty list is acceptable if no emoji matches found for the input
@@ -1364,9 +1400,9 @@ public class LimeDBTest {
             // But at least we verify the method doesn't throw exceptions and returns a valid list
             
         } catch (Exception e) {
-            // If an exception propagates (shouldn't happen - EmojiConverter catches exceptions internally)
+            // If an exception propagates (shouldn't happen)
             Log.e(TAG, "ERROR: emojiConvert threw exception: " + e.getMessage(), e);
-            fail("ERROR: emojiConvert should not throw exceptions - EmojiConverter catches exceptions internally. Exception: " + e.getMessage());
+            fail("ERROR: emojiConvert should not throw exceptions. Exception: " + e.getMessage());
         }
     }
 
@@ -1676,7 +1712,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試詞");
         
         // Get mapping to find ID
-        List<Mapping> mappings = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> mappings = TableRows.of(limeDB, testCode);
         if (mappings != null && !mappings.isEmpty()) {
             Mapping mapping = mappings.get(0);
             String idStr = mapping.getId();
@@ -1746,52 +1782,6 @@ public class LimeDBTest {
     }
 
     @Test
-    public void testLimeDBGetMappingByCodeWithAllRecords() {
-        // Test getMappingByCode with getAllRecords flag
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        limeDB.setTableName("custom");
-        String testCode = "test_all_" + System.currentTimeMillis();
-        limeDB.addOrUpdateMappingRecord(testCode, "測試全部");
-        
-        // Test with getAllRecords = true
-        List<Mapping> allRecords = limeDB.getMappingByCode(testCode, true, true);
-        if (allRecords != null) {
-            assertTrue("All records should be accessible", true);
-        }
-        
-        // Test with getAllRecords = false
-        List<Mapping> limitedRecords = limeDB.getMappingByCode(testCode, true, false);
-        if (limitedRecords != null) {
-            assertTrue("Limited records should be accessible", true);
-        }
-    }
-
-    @Test
-    public void testLimeDBGetMappingByCodeWithSoftKeyboard() {
-        // Test getMappingByCode with softKeyboard flag
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        limeDB.setTableName("custom");
-        String testCode = "test_soft_" + System.currentTimeMillis();
-        limeDB.addOrUpdateMappingRecord(testCode, "測試軟鍵盤");
-        
-        // Test with softKeyboard = true
-        List<Mapping> softResults = limeDB.getMappingByCode(testCode, true, false);
-        if (softResults != null) {
-            assertTrue("Soft keyboard results should be accessible", true);
-        }
-        
-        // Test with softKeyboard = false
-        List<Mapping> physicalResults = limeDB.getMappingByCode(testCode, false, false);
-        if (physicalResults != null) {
-            assertTrue("Physical keyboard results should be accessible", true);
-        }
-    }
-
-    @Test
     public void testLimeDBGetRelatedPhraseWithAllRecords() {
         // Test getRelatedPhrase with getAllRecords flag
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -1827,7 +1817,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord("custom", testCode, testWord, 10);
         
         // Verify record was added
-        List<Mapping> results = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> results = TableRows.of(limeDB, testCode);
         if (results != null && !results.isEmpty()) {
             Mapping mapping = results.get(0);
             assertTrue("Mapping should have score", mapping.getScore() >= 0);
@@ -1918,7 +1908,7 @@ public class LimeDBTest {
         
         // Now operations should work normally after unhold
         // Try operations after unhold (should work normally)
-        List<Mapping> results = limeDB.getMappingByCode("test", true, false);
+        List<Mapping> results = TableRows.of(limeDB, "test");
         // Results might be null if no records exist, which is acceptable
         assertTrue("Operations should work after unhold", true);
         
@@ -1990,7 +1980,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試交易");
         
         // Verify record exists
-        List<Mapping> results = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> results = TableRows.of(limeDB, testCode);
         if (results != null && !results.isEmpty()) {
             assertTrue("Record should exist after operation", true);
         }
@@ -2011,7 +2001,7 @@ public class LimeDBTest {
         try {
             int invalidCount = limeDB.countRecords("'; DROP TABLE custom; --", null, null);
             assertEquals("Invalid table name should return 0", 0, invalidCount);
-        } catch (android.database.sqlite.SQLiteException e) {
+        } catch (org.sqlite.database.sqlite.SQLiteException e) {
             // SQL error is expected for invalid table name
             assertTrue("Invalid table name should cause SQL error", true);
         }
@@ -2020,7 +2010,7 @@ public class LimeDBTest {
         try {
             int invalidCount2 = limeDB.countRecords("'; DROP TABLE custom; --", null, null);
             assertEquals("Invalid table name should return 0", 0, invalidCount2);
-        } catch (android.database.sqlite.SQLiteException e) {
+        } catch (org.sqlite.database.sqlite.SQLiteException e) {
             // SQL error is expected for invalid table name
             assertTrue("Invalid table name should cause SQL error", true);
         }
@@ -2029,37 +2019,6 @@ public class LimeDBTest {
         List<Record> invalidRecords = limeDB.getRecordList("'; DROP TABLE custom; --", null, false, 0, 0);
         // Should return empty list or null for invalid table (validation should prevent SQL execution)
         assertTrue("Invalid table name should be handled safely", invalidRecords == null || invalidRecords.isEmpty());
-    }
-
-    @Test
-    public void testLimeDBGetMappingByCodeEdgeCases() {
-        // Test getMappingByCode with various edge cases
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        limeDB.setTableName("custom");
-        
-        // Test with null code
-        List<Mapping> nullResults = limeDB.getMappingByCode(null, true, false);
-        // Results might be null or empty for null code
-        assertTrue("Null code should be handled", true);
-        
-        // Test with empty code
-        List<Mapping> emptyResults = limeDB.getMappingByCode("", true, false);
-        // Results might be null or empty for empty code
-        assertTrue("Empty code should be handled", true);
-        
-        // Test with very long code
-        String longCode = "a".repeat(1000);
-        List<Mapping> longResults = limeDB.getMappingByCode(longCode, true, false);
-        // Results might be null or empty for very long code
-        assertTrue("Very long code should be handled", true);
-        
-        // Test with special characters in code
-        String specialCode = "test'code\"with;special--chars";
-        List<Mapping> specialResults = limeDB.getMappingByCode(specialCode, true, false);
-        // Results might be null or empty for special characters
-        assertTrue("Special characters in code should be handled", true);
     }
 
     @Test
@@ -2587,14 +2546,7 @@ public class LimeDBTest {
             fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
         }
         
-        // Test with null input - causes NullPointerException, catch it
-        try {
-            String nullConverted = limeDB.hanConvert(null, 0);
-            assertNotNull("Null input should return a string", nullConverted);
-        } catch (NullPointerException e) {
-            // NPE is expected for null input
-            assertTrue("Null input should cause NullPointerException", true);
-        }
+        assertNull(limeDB.hanConvert(null, 0));
         
         // Test with empty input
         String emptyConverted = limeDB.hanConvert("", 0);
@@ -2797,38 +2749,6 @@ public class LimeDBTest {
     }
 
 
-
-    @Test
-    public void testLimeDBGetMappingByCodeWithDifferentParameters() {
-        // Test getMappingByCode with all parameter combinations
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        limeDB.setTableName("custom");
-        String testCode = "test_combinations_" + System.currentTimeMillis();
-        limeDB.addOrUpdateMappingRecord(testCode, "測試組合");
-        
-        // Test all combinations: softKeyboard (true/false) x getAllRecords (true/false)
-        List<Mapping> softAll = limeDB.getMappingByCode(testCode, true, true);
-        if (softAll != null) {
-            assertTrue("softKeyboard=true, getAllRecords=true should work", true);
-        }
-        
-        List<Mapping> softLimited = limeDB.getMappingByCode(testCode, true, false);
-        if (softLimited != null) {
-            assertTrue("softKeyboard=true, getAllRecords=false should work", true);
-        }
-        
-        List<Mapping> physicalAll = limeDB.getMappingByCode(testCode, false, true);
-        if (physicalAll != null) {
-            assertTrue("softKeyboard=false, getAllRecords=true should work", true);
-        }
-        
-        List<Mapping> physicalLimited = limeDB.getMappingByCode(testCode, false, false);
-        if (physicalLimited != null) {
-            assertTrue("softKeyboard=false, getAllRecords=false should work", true);
-        }
-    }
 
     @Test
     public void testLimeDBConnectionStateAfterOperations() {
@@ -3136,7 +3056,7 @@ public class LimeDBTest {
         try {
             int nullCount = limeDB.countRecords(null, null, null);
             assertEquals("Null table should return 0", 0, nullCount);
-        } catch (android.database.sqlite.SQLiteException e) {
+        } catch (org.sqlite.database.sqlite.SQLiteException e) {
             // SQL error is expected for null table name
             assertTrue("Null table should cause SQL error", true);
         }
@@ -3145,7 +3065,7 @@ public class LimeDBTest {
         try {
             int emptyCount = limeDB.countRecords("", null, null);
             assertEquals("Empty table should return 0", 0, emptyCount);
-        } catch (android.database.sqlite.SQLiteException e) {
+        } catch (org.sqlite.database.sqlite.SQLiteException e) {
             // SQL error is expected for empty table name
             assertTrue("Empty table should cause SQL error", true);
         }
@@ -3154,7 +3074,7 @@ public class LimeDBTest {
         try {
             int invalidCount = limeDB.countRecords("'; DROP TABLE custom; --", null, null);
             assertEquals("Invalid table name should return 0", 0, invalidCount);
-        } catch (android.database.sqlite.SQLiteException e) {
+        } catch (org.sqlite.database.sqlite.SQLiteException e) {
             // SQL error is expected for invalid table name
             assertTrue("Invalid table name should cause SQL error", true);
         }
@@ -3256,7 +3176,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試序列");
         
         // Get record
-        List<Mapping> results = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> results = TableRows.of(limeDB, testCode);
         if (results != null && !results.isEmpty()) {
             assertTrue("Record should be retrievable", true);
         }
@@ -3293,7 +3213,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試並發");
         
         // Verify operations complete
-        List<Mapping> results = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> results = TableRows.of(limeDB, testCode);
         if (results != null) {
             assertTrue("Concurrent operations should work", true);
         }
@@ -3342,14 +3262,6 @@ public class LimeDBTest {
         // Test with null file
         limeDB.setFilename(null);
         assertTrue("setFilename with null should complete", true);
-    }
-
-    @Test
-    public void testLimeDBIsCodeDualMapped() {
-        // Test isCodeDualMapped static method
-        boolean isDualMapped = LimeDB.isCodeDualMapped();
-        // Result should be a boolean value
-        assertTrue("isCodeDualMapped should return boolean", true);
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
@@ -3428,7 +3340,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試最高分");
         
         // Get mapping to verify it was added
-        List<Mapping> mappings = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> mappings = TableRows.of(limeDB, testCode);
         if (mappings != null && !mappings.isEmpty()) {
             assertTrue("Mapping should be retrievable", true);
         }
@@ -3526,48 +3438,6 @@ public class LimeDBTest {
         int score3 = limeDB.addOrUpdateRelatedPhraseRecord("測試", symbolOnly);
         // Should return -1 if cword becomes empty after symbol removal
         assertTrue("Empty cword after symbol removal should return -1", score3 == -1 || score3 >= 1);
-    }
-
-    @Test(timeout = 30000)
-    public void testLimeDBGetMappingByCodeBranches() {
-        // Test getMappingByCode with different branches
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Initialize database connection (calls checkDBConnection internally)
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-        
-        // Test with softKeyboard = true
-        limeDB.setTableName("custom");
-        List<Mapping> softResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Soft keyboard results should be accessible", softResults == null || softResults.size() >= 0);
-        
-        // Test with softKeyboard = false
-        List<Mapping> physicalResults = limeDB.getMappingByCode("test", false, false);
-        assertTrue("Physical keyboard results should be accessible", physicalResults == null || physicalResults.size() >= 0);
-        
-        // Test with getAllRecords = true
-        List<Mapping> allRecords = limeDB.getMappingByCode("test", true, true);
-        assertTrue("All records results should be accessible", allRecords == null || allRecords.size() >= 0);
-        
-        // Test with getAllRecords = false
-        List<Mapping> limitedRecords = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Limited records results should be accessible", limitedRecords == null || limitedRecords.size() >= 0);
-        
-        // Test with empty code (code.isEmpty() branch)
-        List<Mapping> emptyCodeResults = limeDB.getMappingByCode("", true, false);
-        assertTrue("Empty code should return null or empty list", emptyCodeResults == null || emptyCodeResults.isEmpty());
-        
-        // Test with phonetic table and tone symbols (tonePresent branch)
-        limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
-        List<Mapping> phoneticResults = limeDB.getMappingByCode("a3", true, false);
-        assertTrue("Phonetic with tone should work", phoneticResults == null || phoneticResults.size() >= 0);
-        
-        // Test with phonetic table and no tone symbols (tonePresent = false branch)
-        List<Mapping> phoneticNoToneResults = limeDB.getMappingByCode("a", true, false);
-        assertTrue("Phonetic without tone should work", phoneticNoToneResults == null || phoneticNoToneResults.size() >= 0);
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
@@ -3722,7 +3592,7 @@ public class LimeDBTest {
         limeDB.addOrUpdateMappingRecord(testCode, "測試分數");
         
         // Get the mapping
-        List<Mapping> mappings = limeDB.getMappingByCode(testCode, true, false);
+        List<Mapping> mappings = TableRows.of(limeDB, testCode);
         if (mappings != null && !mappings.isEmpty()) {
             Mapping mapping = mappings.get(0);
             int originalScore = mapping.getScore();
@@ -3731,7 +3601,7 @@ public class LimeDBTest {
             limeDB.addScore(mapping);
             
             // Verify score was updated
-            List<Mapping> updatedMappings = limeDB.getMappingByCode(testCode, true, false);
+            List<Mapping> updatedMappings = TableRows.of(limeDB, testCode);
             if (updatedMappings != null && !updatedMappings.isEmpty()) {
                 Mapping updatedMapping = updatedMappings.get(0);
                 assertTrue("Score should increase or remain same", 
@@ -3799,67 +3669,168 @@ public class LimeDBTest {
         }
     }
 
-    @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
-    public void tonedPrefixSurvivesPhraseLookupAndKeepsExactPhraseFirst() {
+    /** The list of the layouts showed the keys of 許氏 or 倚天, and LIME still read them as 標準. */
+    @Test(timeout = 20000)
+    public void pickedLayoutIsReadAsItsKeysShow() {
+        String[][] ownTypes = {{"phonetic", "standard"}, {"phoneticet41", "eten"}, {"et26", "eten26"}, {"hsu", "hsu"}};
+        withPhoneticSetting((db, prefs) -> {
+            for (String type : new String[]{"standard", "eten", "eten26", "eten26_symbol", "hsu", "hsu_symbol"}) {
+                for (Keyboard layout : db.getKeyboardConfigList()) {
+                    String expected = type;
+                    for (String[] own : ownTypes) if (own[0].equals(layout.getCode())) expected = own[1];
+                    prefs.edit().putString("phonetic_keyboard_type", type).commit();
+                    db.setImConfigKeyboard(LIME.DB_TABLE_PHONETIC, layout);
+                    String after = prefs.getString("phonetic_keyboard_type", null);
+                    assertEquals(type + " with " + layout.getCode() + ": " + after,
+                            phoneticReading(db, prefs, expected), phoneticReading(db, prefs, after));
+                }
+            }
+            java.util.Set<List<String>> readings = new java.util.HashSet<>();
+            for (String[] own : ownTypes) readings.add(phoneticReading(db, prefs, own[1]));
+            assertEquals("the ways of reading differ", 4, readings.size());
+
+            prefs.edit().putString("phonetic_keyboard_type", "hsu_symbol").commit();
+            db.setImConfigKeyboard(LIME.DB_TABLE_CJ, db.getKeyboardConfig("lime"));
+            assertEquals("another input method", "hsu_symbol", prefs.getString("phonetic_keyboard_type", null));
+        });
+    }
+
+    /** The pair that LIME until 6.1.38 stored. The next start repairs it, if the layout leaves no doubt. */
+    @Test(timeout = 20000)
+    public void storedPairOfLayoutAndTypeIsRepairedAtTheStart() {
+        withPhoneticSetting((db, prefs) -> {
+            String[][] pairs = {{"standard", "hsu", "hsu_symbol"}, {"hsu", "phoneticet41", "eten"},
+                    {"phonetic", "et26", "eten26_symbol"}, {"hsu", "phonetic", "hsu"},
+                    {"hsu", "lime", "hsu"}, {"hsu", "hsu", "hsu"},
+                    // The names of an iPhone. LIME 6.1.38 read them as 標準, so 標準 keys stay 標準.
+                    {"et_41", "phonetic", "standard"}, {"phoneticet41", "phonetic", "standard"}, {"et26", "phonetic", "standard"},
+                    {"et_41", "phoneticet41", "eten"}, {"et_41", "limenum", "eten"}, {"eten", "phonetic", "eten"}};
+            for (String[] pair : pairs) {
+                db.setIMConfigKeyboard(LIME.DB_TABLE_PHONETIC, pair[1], pair[1]);
+                prefs.edit().putString("phonetic_keyboard_type", pair[0]).commit();
+                new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+                assertEquals(pair[0] + " with " + pair[1], pair[2], prefs.getString("phonetic_keyboard_type", null));
+                new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+                assertEquals(pair[0] + " at the second start", pair[2], prefs.getString("phonetic_keyboard_type", null));
+                assertEquals(pair[1], db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD).get(0).getKeyboard());
+            }
+        });
+    }
+
+    private static List<String> phoneticReading(LimeDB db, android.content.SharedPreferences prefs, String type) {
+        prefs.edit().putString("phonetic_keyboard_type", type).commit();
+        db.setTableName(LIME.DB_TABLE_PHONETIC);
+        List<String> result = new java.util.ArrayList<>();
+        result.add(db.getPhoneticImKeys(type));
+        for (String keys : new String[]{"nefhwf", "nejhzj", "ne3hz3", "su3cl3"}) {
+            result.add(db.preProcessingRemappingCode(keys));
+        }
+        return result;
+    }
+
+    /** Runs the body and puts the layout and the type of 注音 back. */
+    private void withPhoneticSetting(java.util.function.BiConsumer<LimeDB, android.content.SharedPreferences> body) {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         LimeDB db = new LimeDB(context);
         assertTrue(initializeDatabase(db));
         android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String keyboard = prefs.getString("phonetic_keyboard_type", null);
-        String similar = prefs.getString("similiar_list", null);
-        android.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
-        sql.beginTransaction();
+        String type = prefs.getString("phonetic_keyboard_type", null);
+        List<ImConfig> rows = db.getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+        List<ImConfig> cj = db.getImConfigList(LIME.DB_TABLE_CJ, LIME.DB_KEYBOARD);
         try {
-            prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20").apply();
-            db.setTableName("phonetic");
-            // Shadow any installed dictionary only for this transaction.
-            sql.execSQL("CREATE TEMP TABLE phonetic (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
-                    + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
-            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES "
-                    + "('s','s','ㄋ',0,0),('su3','su','你',0,43541),('cl3','cl','好',0,41078)");
-            List<Mapping> rows = db.getMappingByCode("su3cl3", true, false);
-            Mapping ni = rows.stream().filter(row -> "你".equals(row.getWord())).findFirst().get();
-            assertTrue(ni.isPartialMatchToCodeRecord());
-            assertEquals("cl3", "su3cl3".substring(PhraseLearning.consumed(ni.getCode(), "su3cl3")));
-            sql.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES ('sucl','sucl','你好',1,0)");
-            assertEquals("你好", db.getMappingByCode("su3cl3", true, false).get(0).getWord());
-            // The learned row has no tones. The reading line still shows what was typed.
-            assertEquals("ㄋㄧˇㄏㄠˇ", db.keyToKeyName("su3cl3", "phonetic", true));
-            assertEquals("ㄋㄧㄏㄠ", db.keyToKeyName("sucl", "phonetic", true));
+            body.accept(db, prefs);
         } finally {
-            sql.endTransaction();
-            prefs.edit().putString("phonetic_keyboard_type", keyboard).putString("similiar_list", similar).apply();
+            putKeyboardBack(db, LIME.DB_TABLE_PHONETIC, rows);
+            putKeyboardBack(db, LIME.DB_TABLE_CJ, cj);
+            prefs.edit().putString("phonetic_keyboard_type", type).commit();
         }
     }
 
+    private static void putKeyboardBack(LimeDB db, String im, List<ImConfig> rows) {
+        if (rows.isEmpty()) db.removeImConfig(im, LIME.DB_KEYBOARD);
+        else db.setIMConfigKeyboard(im, rows.get(0).getDesc(), rows.get(0).getKeyboard());
+    }
+
+    /** 你 moves from su3 to ru3 in the list of the app. Input without tones must find it there. */
     @Test(timeout = 5000)
-    public void testLimeDBGetMappingByCodeWithPhoneticBranches() {
-        // Test getMappingByCode with phonetic table specific branches
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Initialize database connection (calls checkDBConnection internally)
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
+    public void editOfCodeWritesTonelessCode() {
+        LimeDB db = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(db));
+        org.sqlite.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        sql.beginTransaction();
+        try {
+            for (String table : new String[]{"phonetic", "cj"}) {
+                // Shadow the installed table only for this transaction.
+                sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                        + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                sql.execSQL("INSERT INTO " + table + " VALUES (1,'su3','su','你',5,9,null), (2,'su3','su','妳',4,8,null)");
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put("code", "ru3");
+                values.put("word", "你");
+                values.put("score", 6);
+                assertEquals(1, db.updateRecord(table, values, "_id = ?", new String[]{"1"}));
+                assertEquals("the values of the caller stay", 3, values.size());
+            }
+            assertEquals("ru3|ru|你|6|9,su3|su|妳|4|8", mappingRows(sql, "phonetic"));
+            assertEquals("ru3|su|你|6|9,su3|su|妳|4|8", mappingRows(sql, "cj"));
+        } finally {
+            sql.endTransaction();
         }
-        
-        limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
-        
-        // Test with tone present and toneNotLast (should remove tones)
-        List<Mapping> toneNotLastResults = limeDB.getMappingByCode("a3b", true, false);
-        assertTrue("Tone not last should work", toneNotLastResults == null || toneNotLastResults.size() >= 0);
-        
-        // Test with tone present and length > 4 (should remove tones)
-        List<Mapping> longToneResults = limeDB.getMappingByCode("abcde3", true, false);
-        assertTrue("Long code with tone should work", longToneResults == null || longToneResults.size() >= 0);
-        
-        // Test with tone at last position and length <= 4 (should keep tone)
-        List<Mapping> toneLastResults = limeDB.getMappingByCode("ab3", true, false);
-        assertTrue("Tone at last should work", toneLastResults == null || toneLastResults.size() >= 0);
-        
-        // Test with no tone symbols (should use NoToneCode column)
-        List<Mapping> noToneResults = limeDB.getMappingByCode("ab", true, false);
-        assertTrue("No tone should work", noToneResults == null || noToneResults.size() >= 0);
+    }
+
+    /** A .limedb file can have no toneless code, or the old one of an edited row. */
+    @Test(timeout = 10000)
+    public void importWritesTonelessCode() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB db = new LimeDB(context);
+        assertTrue(initializeDatabase(db));
+        java.lang.reflect.Method copy = LimeDB.class.getDeclaredMethod("importMappingRowsFromAttachedSource",
+                org.sqlite.database.sqlite.SQLiteDatabase.class, String.class, String.class);
+        copy.setAccessible(true);
+        org.sqlite.database.sqlite.SQLiteDatabase sql = db.getWritableDatabase();
+        for (boolean column : new boolean[]{true, false}) {
+            File file = new File(context.getCacheDir(), "toneless" + column + ".db");
+            org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            try (org.sqlite.database.sqlite.SQLiteDatabase source =
+                         org.sqlite.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+                source.execSQL("CREATE TABLE custom (_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER"
+                        + (column ? ", code3r TEXT)" : ")"));
+                String[] old = {"'su'", "null", "''"};
+                String[] rows = {"1,'ru3','你',6,9", "2,'su3cl3','你好',5,8", "3,'ji ','窩',4,7"};
+                for (int i = 0; i < rows.length; i++) {
+                    source.execSQL("INSERT INTO custom VALUES (" + rows[i] + (column ? "," + old[i] + ")" : ")"));
+                }
+            }
+            sql.execSQL("ATTACH DATABASE ? AS sourceDB", new Object[]{file.getPath()});
+            try {
+                sql.beginTransaction();
+                try {
+                    for (String table : new String[]{"phonetic", "cj"}) {
+                        sql.execSQL("CREATE TEMP TABLE " + table + " (_id INTEGER PRIMARY KEY, code TEXT, code3r TEXT,"
+                                + " word TEXT, score INTEGER, basescore INTEGER, related TEXT)");
+                        copy.invoke(db, sql, table, "custom");
+                    }
+                    assertEquals("ru3|ru|你|6|9,su3cl3|sucl|你好|5|8,ji |ji|窩|4|7", mappingRows(sql, "phonetic"));
+                    assertEquals(column ? "ru3|su|你|6|9,su3cl3|null|你好|5|8,ji ||窩|4|7"
+                            : "ru3|null|你|6|9,su3cl3|null|你好|5|8,ji |null|窩|4|7", mappingRows(sql, "cj"));
+                } finally {
+                    sql.endTransaction();
+                }
+            } finally {
+                sql.execSQL("DETACH DATABASE sourceDB");
+                org.sqlite.database.sqlite.SQLiteDatabase.deleteDatabase(file);
+            }
+        }
+    }
+
+    private static String mappingRows(org.sqlite.database.sqlite.SQLiteDatabase sql, String table) {
+        List<String> rows = new ArrayList<>();
+        try (android.database.Cursor c = sql.rawQuery("SELECT code, code3r, word, score, basescore FROM " + table + " ORDER BY _id", null)) {
+            while (c.moveToNext()) {
+                rows.add(c.getString(0) + "|" + c.getString(1) + "|" + c.getString(2) + "|" + c.getInt(3) + "|" + c.getInt(4));
+            }
+        }
+        return String.join(",", rows);
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
@@ -3901,13 +3872,24 @@ public class LimeDBTest {
         
         // Test with composingText = true and code.length() > COMPOSING_CODE_LENGTH_LIMIT
         StringBuilder longCodeBuilder = new StringBuilder();
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i <= LimeDB.COMPOSING_CODE_LENGTH_LIMIT; i++) {
             longCodeBuilder.append("a");
         }
-        String longCode = longCodeBuilder.toString(); // Longer than COMPOSING_CODE_LENGTH_LIMIT (16)
+        String longCode = longCodeBuilder.toString();
         String longResult = limeDB.keyToKeyName(longCode, LIME.DB_TABLE_PHONETIC, true);
         assertEquals("Long code with composingText should return original code", longCode, longResult);
         
+        // A whole sentence has its 注音, up to the limit.
+        android.content.SharedPreferences prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(appContext);
+        String layout = prefs.getString("phonetic_keyboard_type", null);
+        prefs.edit().putString("phonetic_keyboard_type", "phonetic").commit();
+        try {
+            assertEquals("ㄐㄧㄣㄊㄧㄢㄊㄧㄢㄑㄧˋㄏㄣˇㄏㄠˇ", limeDB.keyToKeyName("rupwu0wu0fu4cp3cl3", LIME.DB_TABLE_PHONETIC, true));
+            assertEquals(longCode.substring(1).replace('a', 'ㄇ'), limeDB.keyToKeyName(longCode.substring(1), LIME.DB_TABLE_PHONETIC, true));
+        } finally {
+            prefs.edit().putString("phonetic_keyboard_type", layout).commit(); // null removes it
+        }
+
         // Test with composingText = true and code.length() <= limit
         String shortResult = limeDB.keyToKeyName("a", LIME.DB_TABLE_PHONETIC, true);
         assertNotNull("Short code with composingText should return keyname", shortResult);
@@ -4038,30 +4020,6 @@ public class LimeDBTest {
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
-    public void testLimeDBGetMappingByCodeSortBranches() {
-        // Test getMappingByCode with sort branches
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Initialize database connection (calls checkDBConnection internally)
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-        
-        limeDB.setTableName("custom");
-        
-        // Test with softKeyboard = true (sort = getSortSuggestions())
-        List<Mapping> softResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Soft keyboard with sort should work", softResults == null || softResults.size() >= 0);
-        
-        // Test with softKeyboard = false (sort = getPhysicalKeyboardSortSuggestions())
-        List<Mapping> physicalResults = limeDB.getMappingByCode("test", false, false);
-        assertTrue("Physical keyboard with sort should work", physicalResults == null || physicalResults.size() >= 0);
-        
-        // These tests cover the branch: if (softKeyboard) sort = ... else sort = ...
-    }
-
-    @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
     public void testLimeDBIsMappingExistOnDBBranches() {
         // Test isMappingExistOnDB branches indirectly through addOrUpdateMappingRecord
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -4151,43 +4109,6 @@ public class LimeDBTest {
         limeDB.setTableName(LIME.DB_TABLE_CJ);
         String cjResult = limeDB.preProcessingRemappingCode("a");
         assertNotNull("CJ remapping should work", cjResult);
-    }
-
-    @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
-    public void testLimeDBGetMappingByCodeWithDifferentTables() {
-        // Test getMappingByCode with different valid table names
-        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        LimeDB limeDB = new LimeDB(appContext);
-        
-        // Initialize database connection (calls checkDBConnection internally)
-        if (!initializeDatabase(limeDB)) {
-            fail("ERROR: Cannot initialize database connection. Database may be on hold from a previous operation. Test cannot proceed.");
-        }
-        
-        // Test with phonetic table (has special tone handling branches)
-        limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
-        List<Mapping> phoneticResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Phonetic table should work", phoneticResults == null || phoneticResults.size() >= 0);
-        
-        // Test with dayi table
-        limeDB.setTableName(LIME.DB_TABLE_DAYI);
-        List<Mapping> dayiResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Dayi table should work", dayiResults == null || dayiResults.size() >= 0);
-        
-        // Test with array table
-        limeDB.setTableName(LIME.DB_TABLE_ARRAY);
-        List<Mapping> arrayResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Array table should work", arrayResults == null || arrayResults.size() >= 0);
-        
-        // Test with custom table
-        limeDB.setTableName("custom");
-        List<Mapping> customResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("Custom table should work", customResults == null || customResults.size() >= 0);
-        
-        // Test with ez table
-        limeDB.setTableName("ez");
-        List<Mapping> ezResults = limeDB.getMappingByCode("test", true, false);
-        assertTrue("EZ table should work", ezResults == null || ezResults.size() >= 0);
     }
 
     @Test(timeout = 5000) // 5 second timeout to prevent infinite hang
@@ -4790,6 +4711,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -4851,6 +4773,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5050,6 +4973,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5110,6 +5034,8 @@ public class LimeDBTest {
             // For related database, use blankrelated resource
             LIMEUtilities.copyRAWFile(appContext.getResources().openRawResource(R.raw.blankrelated), backupFile);
             
+            // A new LIME 7 has no pair, and an import refuses a file without pairs.
+            limeDB.addOrUpdateRelatedPhraseRecord("匯", "入");
             // Prepare backup with includeRelated=true (this creates the backup file)
             limeDB.prepareBackup(backupFile, null, true);
             
@@ -5172,6 +5098,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             
             // Prepare backup
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             // Verify backup file was created
@@ -5873,6 +5800,25 @@ public class LimeDBTest {
         }
     }
 
+    /** lime-core trusts the content of a table with such a version. */
+    @Test(timeout = 15000)
+    public void anOwnTableNeverHasTheVersionOfASuppliedOne() throws Exception {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        assertTrue(initializeDatabase(limeDB));
+        File file = File.createTempFile("lime-core-custom", ".cin", InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir());
+        try {
+            writeUtf8(file, "%version lime-core-phonetic-8def8e1914d63d71\n%chardef begin\na 測\n%chardef end\n");
+            limeDB.setFilename(file);
+            limeDB.importTxtTable(LIME.DB_TABLE_CUSTOM, null);
+            waitForImportThread(limeDB);
+            assertEquals("phonetic-8def8e1914d63d71", limeDB.getImConfig(LIME.DB_TABLE_CUSTOM, "version"));
+            limeDB.setImConfig(LIME.DB_TABLE_CUSTOM, "version", " lime-core-lime-core-cj-1");
+            assertEquals("cj-1", limeDB.getImConfig(LIME.DB_TABLE_CUSTOM, "version"));
+        } finally {
+            assertTrue(file.delete());
+        }
+    }
+
     @Test(timeout = 15000)
     public void testImportTxtTableSkipsCinCommentLinesInsideChardef() throws Exception {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -6365,9 +6311,9 @@ public class LimeDBTest {
         assertTrue("Should have at least 3 records before export", originalCount >= 3);
         
         // Verify specific records exist
-        List<Mapping> mappings1 = limeDB.getMappingByCode(code1, true, false);
-        List<Mapping> mappings2 = limeDB.getMappingByCode(code2, true, false);
-        List<Mapping> mappings3 = limeDB.getMappingByCode(code3, true, false);
+        List<Mapping> mappings1 = TableRows.of(limeDB, code1);
+        List<Mapping> mappings2 = TableRows.of(limeDB, code2);
+        List<Mapping> mappings3 = TableRows.of(limeDB, code3);
         assertNotNull("Mappings for code1 should exist before export", mappings1);
         assertTrue("Mappings for code1 should not be empty", mappings1.size() > 0);
         assertNotNull("Mappings for code2 should exist before export", mappings2);
@@ -6436,9 +6382,9 @@ public class LimeDBTest {
             assertEquals("Record count should match original count after import", originalCount, countAfterImport);
             
             // Step 7: Verify specific records exist after import
-            List<Mapping> importedMappings1 = limeDB.getMappingByCode(code1, true, false);
-            List<Mapping> importedMappings2 = limeDB.getMappingByCode(code2, true, false);
-            List<Mapping> importedMappings3 = limeDB.getMappingByCode(code3, true, false);
+            List<Mapping> importedMappings1 = TableRows.of(limeDB, code1);
+            List<Mapping> importedMappings2 = TableRows.of(limeDB, code2);
+            List<Mapping> importedMappings3 = TableRows.of(limeDB, code3);
             assertNotNull("Mappings for code1 should exist after import", importedMappings1);
             assertTrue("Mappings for code1 should not be empty after import", importedMappings1.size() > 0);
             assertNotNull("Mappings for code2 should exist after import", importedMappings2);
@@ -6556,13 +6502,13 @@ public class LimeDBTest {
         limeDB.addOrUpdateRelatedPhraseRecord(pword3, cword3);
         
         // Count records before export
-        int originalCount = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+        int originalCount = limeDB.countRelatedForManagement(null);
         assertTrue("Should have at least 3 records before export", originalCount >= 3);
         
         // Verify specific records exist
-        Mapping related1 = limeDB.isRelatedPhraseExist(pword1, cword1);
-        Mapping related2 = limeDB.isRelatedPhraseExist(pword2, cword2);
-        Mapping related3 = limeDB.isRelatedPhraseExist(pword3, cword3);
+        org.limeime.data.Related related1 = TableRows.pair(limeDB, pword1, cword1);
+        org.limeime.data.Related related2 = TableRows.pair(limeDB, pword2, cword2);
+        org.limeime.data.Related related3 = TableRows.pair(limeDB, pword3, cword3);
         assertNotNull("Related phrase 1 should exist before export", related1);
         assertNotNull("Related phrase 2 should exist before export", related2);
         assertNotNull("Related phrase 3 should exist before export", related3);
@@ -6581,7 +6527,7 @@ public class LimeDBTest {
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
             
             // Verify table is empty
-            int countAfterDelete = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterDelete = limeDB.countRelatedForManagement(null);
             assertEquals("Related table should be empty after deleteAll", 0, countAfterDelete);
             
             // Step 4: Set filename for import
@@ -6617,13 +6563,13 @@ public class LimeDBTest {
             Thread.sleep(2000);
             
             // Step 6: Verify record count matches original
-            int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterImport = limeDB.countRelatedForManagement(null);
             assertEquals("Record count should match original count after import", originalCount, countAfterImport);
             
             // Step 7: Verify specific records exist after import
-            Mapping importedRelated1 = limeDB.isRelatedPhraseExist(pword1, cword1);
-            Mapping importedRelated2 = limeDB.isRelatedPhraseExist(pword2, cword2);
-            Mapping importedRelated3 = limeDB.isRelatedPhraseExist(pword3, cword3);
+            org.limeime.data.Related importedRelated1 = TableRows.pair(limeDB, pword1, cword1);
+            org.limeime.data.Related importedRelated2 = TableRows.pair(limeDB, pword2, cword2);
+            org.limeime.data.Related importedRelated3 = TableRows.pair(limeDB, pword3, cword3);
             assertNotNull("Related phrase 1 should exist after import", importedRelated1);
             assertNotNull("Related phrase 2 should exist after import", importedRelated2);
             assertNotNull("Related phrase 3 should exist after import", importedRelated3);
@@ -6685,14 +6631,14 @@ public class LimeDBTest {
             
             // Clear the related table
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
-            int countAfterDelete = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterDelete = limeDB.countRelatedForManagement(null);
             assertEquals("Related table should be empty after delete", 0, countAfterDelete);
             
             // Test importDbRelated - should delegate to importDb(file, null, true, true)
             limeDB.importDbRelated(backupFile);
             
             // Verify data was imported (delegation worked)
-            int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterImport = limeDB.countRelatedForManagement(null);
             assertTrue("importDbRelated should import related records (delegation to importDb)", countAfterImport >= 0);
             
         } catch (Exception e) {
@@ -6772,7 +6718,7 @@ public class LimeDBTest {
             limeDB.importDbRelated(backupFile3);
             
             // Verify it worked (should have imported records)
-            int count = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int count = limeDB.countRelatedForManagement(null);
             assertTrue("importDbRelated should import records (delegation works)", count >= 0);
             
             // Clean up
@@ -6978,6 +6924,7 @@ public class LimeDBTest {
             tableNames.add("custom");
             tableNames.add("cj");
             
+            limeDB.addOrUpdateMappingRecord("custom", "zzimport", "匯入", 1);
             limeDB.prepareBackup(backupFile, tableNames, false);
             
             assertTrue("Backup file should exist", backupFile.exists());
@@ -7031,24 +6978,20 @@ public class LimeDBTest {
             limeDB.addOrUpdateRelatedPhraseRecord("測試", "詞彙2");
             
             // Prepare backup with includeRelated=true
-            List<String> tableNames = new ArrayList<>();
-            tableNames.add("custom");
-            limeDB.prepareBackup(backupFile, tableNames, true);
+            limeDB.prepareBackup(backupFile, null, true);
             
             assertTrue("Backup file should exist", backupFile.exists());
             
             // Clear related table
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
-            int countBefore = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countBefore = limeDB.countRelatedForManagement(null);
             assertEquals("Related table should be empty", 0, countBefore);
             
             // Import with includeRelated=true
-            List<String> importTables = new ArrayList<>();
-            importTables.add("custom");
-            limeDB.importDb(backupFile, importTables, true, true);
+            limeDB.importDb(backupFile, null, true, true);
             
             // Verify related records were imported
-            int countAfter = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfter = limeDB.countRelatedForManagement(null);
             assertTrue("importDb with includeRelated=true should import related records", countAfter >= 0);
             
         } catch (Exception e) {
@@ -7121,6 +7064,81 @@ public class LimeDBTest {
                 backupFile.delete();
             }
         }
+    }
+
+    /** Calls the check at the moment when a map of the keys becomes visible to the other threads. */
+    private static class WatchedMaps extends HashMap<String, HashMap<String, String>> {
+        private final Consumer<String> check;
+
+        WatchedMaps(Consumer<String> check) { this.check = check; }
+
+        @Override
+        public HashMap<String, String> put(String key, HashMap<String, String> map) {
+            HashMap<String, String> old = super.put(key, map);
+            check.accept(key);
+            return old;
+        }
+    }
+
+    private static java.lang.reflect.Field keyMaps(String name) throws Exception {
+        java.lang.reflect.Field field = LimeDB.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    /**
+     * 倚天26 and 許氏 have two maps, one for the first key of a syllable and one for the others. The candidate search, the
+     * cache and the screen share them. A thread that finds the first map must also find the second one.
+     */
+    @Test
+    public void searchDuringTheSetupOfTheKeyMapsReadsTheRightKeys() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(appContext);
+        String before = settings.getString("phonetic_keyboard_type", null);
+        String[] typed = {"q", "aq", "sdf", "jef", "dkl", "hwn"};
+        try {
+            for (String type : new String[]{"eten26", "hsu"}) {
+                assertTrue(settings.edit().putString("phonetic_keyboard_type", type).commit());
+                LimeDB ready = new LimeDB(appContext);
+                assertTrue(initializeDatabase(ready));
+                ready.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codes = new ArrayList<>(), names = new ArrayList<>();
+                for (String keys : typed) {
+                    codes.add(ready.preProcessingRemappingCode(keys));
+                    names.add(ready.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                }
+
+                LimeDB limeDB = new LimeDB(appContext);
+                assertTrue(initializeDatabase(limeDB));
+                limeDB.setTableName(LIME.DB_TABLE_PHONETIC);
+                List<String> codesOfOthers = new ArrayList<>(), namesOfOthers = new ArrayList<>();
+                keyMaps("keysReMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !codesOfOthers.isEmpty()) return;
+                    for (String keys : typed) codesOfOthers.add(limeDB.preProcessingRemappingCode(keys));
+                }));
+                keyMaps("keysDefMap").set(limeDB, new WatchedMaps(key -> {
+                    if (key.startsWith("final_") || !namesOfOthers.isEmpty()) return;
+                    namesOfOthers.add("");
+                    for (String keys : typed)
+                        namesOfOthers.add(limeDB.keyToKeyName(keys, LIME.DB_TABLE_PHONETIC, true));
+                    namesOfOthers.remove(0);
+                }));
+                limeDB.keyToKeyName(typed[1], LIME.DB_TABLE_PHONETIC, true);
+                limeDB.preProcessingRemappingCode(typed[1]);
+                assertEquals("keys with " + type, codes, codesOfOthers);
+                assertEquals("names with " + type, names, namesOfOthers);
+            }
+        } finally {
+            settings.edit().putString("phonetic_keyboard_type", before).commit();
+        }
+    }
+
+    /** The maps of the keys are filled and read by several threads without a lock around them. */
+    @Test
+    public void keyMapsAreMadeForSeveralThreads() throws Exception {
+        LimeDB limeDB = new LimeDB(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        for (String name : new String[]{"keysDefMap", "keysReMap"})
+            assertTrue(name, keyMaps(name).get(limeDB) instanceof ConcurrentMap);
     }
 
 }

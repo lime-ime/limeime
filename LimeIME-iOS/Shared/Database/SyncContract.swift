@@ -26,7 +26,13 @@ import Combine
 import Darwin
 
 enum SyncPaths {
+    /// The database of the app. The keyboard reads it through `AppDatabase`.
     static func coldDB(_ base: URL) -> URL {
+        base.appendingPathComponent(SyncDatabaseLocator.databaseName)
+    }
+
+    /// LIME 6 published a copy of the database here. It is there only until LIME 7 publishes for the first time.
+    static func oldSnapshot(_ base: URL) -> URL {
         base.appendingPathComponent("cold.limedb")
     }
 
@@ -207,12 +213,15 @@ enum IMTableLifecycleAction: String {
 }
 
 enum EditorMutation {
-    case addMapping(table: String, code: String, word: String, score: Int)
-    case updateMapping(table: String, id: String, code: String, word: String, score: Int)
-    case deleteMapping(table: String, id: String)
-    case addRelated(parentWord: String, childWord: String, score: Int)
-    case updateRelated(id: Int64, parentWord: String, childWord: String, score: Int)
-    case deleteRelated(id: Int64)
+    case addMapping(table: String, code: String, word: String)
+    /// `old` is the word as the page shows it. See `updateRelated`.
+    case updateMapping(table: String, id: String, old: LimeRecord? = nil, code: String, word: String)
+    case deleteMapping(table: String, id: String, old: LimeRecord? = nil)
+    case addRelated(parentWord: String, childWord: String)
+    /// `old` is the pair as the page shows it. A restore or the first start of LIME 7 can give its number to another pair
+    /// while the page is open, so the words decide.
+    case updateRelated(id: Int64, old: Related? = nil, parentWord: String, childWord: String)
+    case deleteRelated(id: Int64, old: Related? = nil)
     case clearTable(String)
 }
 
@@ -224,6 +233,7 @@ struct EditorMutationResult {
 enum TableLifecycleMutation {
     case replaceFromStaging(table: String,
                             stagingDatabaseURL: URL,
+                            sourceTable: String?,
                             preserveLearning: Bool,
                             publishImmediately: Bool)
     case delete(table: String,
@@ -232,7 +242,7 @@ enum TableLifecycleMutation {
 
     var publishImmediately: Bool {
         switch self {
-        case let .replaceFromStaging(_, _, _, publishImmediately),
+        case let .replaceFromStaging(_, _, _, _, publishImmediately),
              let .delete(_, _, publishImmediately):
             return publishImmediately
         }
@@ -240,18 +250,21 @@ enum TableLifecycleMutation {
 }
 
 enum SyncSignal: String {
-    case tablesUpdated = "org.limeime.tables.updated"
-    case outboxUpdated = "org.limeime.outbox.updated"
-    case faOn = "org.limeime.fa.on"
-    case faOff = "org.limeime.fa.off"
+    case tablesUpdated = "tables.updated"
+    case outboxUpdated = "outbox.updated"
+    case faOn = "fa.on"
+    case faOff = "fa.off"
     /// Keyboard → app: a cold→hot scan just finished (hot is synced). Name-only (Darwin
     /// carries no payload); the app uses it to dismiss the sync probe the instant the sync
     /// is done, instead of holding a fixed window.
-    case syncScanDone = "org.limeime.sync.scan.done"
+    case syncScanDone = "sync.scan.done"
+
+    /// All apps of the phone get these notifications, also another LIME.
+    var name: String { AppIdentity.id + "." + rawValue }
 }
 
 func postSyncSignal(_ signal: SyncSignal) {
-    let name = CFNotificationName(signal.rawValue as CFString)
+    let name = CFNotificationName(signal.name as CFString)
     CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
 }
@@ -601,6 +614,8 @@ struct ExportReceipt: Codable, Equatable {
     var requestUUID: String
     var epochUUID: String
     var at: TimeInterval
+    /// True if the keyboard could not make the backup. There is no snapshot then.
+    var failed: Bool?
 }
 
 struct KeyboardHeartbeat: Codable, Equatable {
@@ -659,7 +674,15 @@ enum ActiveKeyboardProbeMode: String {
 enum SetupDetection {
     static func keyboardEnabled(appleKeyboards: [String],
                                 forceEnabled: Bool = false) -> Bool {
-        appleKeyboards.contains { $0.hasPrefix("org.limeime") } || forceEnabled
+        appleKeyboards.contains { $0.hasPrefix(AppIdentity.id) } || forceEnabled
+    }
+
+    /// The system "AppleKeyboards" list reflects keyboards added in Settings.
+    static func isKeyboardInSystemList() -> Bool {
+        let appleKeyboards: [String] =
+            (UserDefaults.standard.array(forKey: "AppleKeyboards") as? [String] ?? [])
+            + (UserDefaults(suiteName: ".GlobalPreferences")?.array(forKey: "AppleKeyboards") as? [String] ?? [])
+        return keyboardEnabled(appleKeyboards: appleKeyboards, forceEnabled: forceKeyboardEnabled())
     }
 
     static func fullAccessBannerState(keyboardEnabled: Bool,
@@ -835,10 +858,10 @@ final class FAPingObserver {
         guard let observer else { return }
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterRemoveObserver(center, observer,
-                                           CFNotificationName(SyncSignal.faOn.rawValue as CFString),
+                                           CFNotificationName(SyncSignal.faOn.name as CFString),
                                            nil)
         CFNotificationCenterRemoveObserver(center, observer,
-                                           CFNotificationName(SyncSignal.faOff.rawValue as CFString),
+                                           CFNotificationName(SyncSignal.faOff.name as CFString),
                                            nil)
     }
 
@@ -855,9 +878,9 @@ final class FAPingObserver {
                     .fromOpaque(observer)
                     .takeUnretainedValue()
                 let hasFullAccess: Bool
-                if rawName == SyncSignal.faOn.rawValue {
+                if rawName == SyncSignal.faOn.name {
                     hasFullAccess = true
-                } else if rawName == SyncSignal.faOff.rawValue {
+                } else if rawName == SyncSignal.faOff.name {
                     hasFullAccess = false
                 } else {
                     return
@@ -866,7 +889,7 @@ final class FAPingObserver {
                     monitor.onPing(hasFullAccess)
                 }
             },
-            signal.rawValue as CFString,
+            signal.name as CFString,
             nil,
             .deliverImmediately)
     }
@@ -888,7 +911,7 @@ final class SyncSignalObserver {
         guard let observer else { return }
         CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                            observer,
-                                           CFNotificationName(signal.rawValue as CFString),
+                                           CFNotificationName(signal.name as CFString),
                                            nil)
     }
 
@@ -906,7 +929,7 @@ final class SyncSignalObserver {
                     monitor.onSignal()
                 }
             },
-            signal.rawValue as CFString,
+            signal.name as CFString,
             nil,
             .deliverImmediately)
     }
@@ -1023,6 +1046,9 @@ enum ImJsonPublisher {
                               im: rows.map(ImRowDTO.init),
                               configs: configs)
         guard let data = try? JSONEncoder().encode(file) else { return }
+#if DEBUG
+        try? ColdPublisher.testHook?(.listIsReady)
+#endif
         try? atomicWrite(data, to: url)
     }
 }

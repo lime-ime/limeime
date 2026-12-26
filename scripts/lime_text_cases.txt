@@ -1,0 +1,120 @@
+# The expected results of 繁簡 and of the emoji search in LIME 7, the same for Android (LimeTextTest.java) and iOS (LimeTextTest.swift).
+# The emoji are the results of LIME 6 for Android with emoji.db, and not of lime-core. native/lime-core/txt/emoji_flag_cases.txt has the
+# results for flags, where LIME 7 differs from LIME 6. The rows of 繁簡 are the results of LIME 6 too, except where lime-core knows the word:
+# 著名 (着名), 計畫 (计画), 沈默 (沈默), 头发 (頭發), 面包 (面包), 干部 (乾部), 公里 (公裡), 皇后 (皇後), 复习 (復習), 钟表 (鐘表), 联系 (聯系) and
+# 关系 (關系), with LIME 6 in brackets. native/lime-core/txt/han_words_examples.txt has more words.
+# Fields with a tab between them:
+#   han        the direction (0 off, 1 繁 to 簡, 2 簡 to 繁), the text, the result
+#   candidate  the text, the emoji that the user picked with the last use first or "-", the first eight emoji or "-"
+#   panel      the same
+#   group      the number of the group, the number of its emoji, its first emoji, its last emoji
+han	1	頭髮	头发
+han	1	發現	发现
+han	1	著名	著名
+han	1	檔案	档案
+han	1	皇后	皇后
+han	1	後面	后面
+han	1	乾淨	干净
+han	1	幹部	干部
+han	1	裡面	里面
+han	1	這裏	这里
+han	1	聯繫	联系
+han	1	關係	关系
+han	1	麵包	面包
+han	1	表面	表面
+han	1	鐘錶	钟表
+han	1	計畫	计划
+han	1	俱樂部	俱乐部
+han	1	瞭望	瞭望
+han	1	憂鬱	忧郁
+han	1	體驗	体验
+han	1	臺灣	台湾
+han	1	台灣	台湾
+han	1	沈默	沉默
+han	1	𠮷野家	𠮷野家
+han	2	头发	頭髮
+han	2	发现	發現
+han	2	个别	個別
+han	2	干净	乾淨
+han	2	里面	裡面
+han	2	台湾	台灣
+han	2	台北	台北
+han	2	出面	出面
+han	2	只有	只有
+han	2	面包	麵包
+han	2	干部	幹部
+han	2	公里	公里
+han	2	皇后	皇后
+han	2	后面	後面
+han	2	图书馆	圖書館
+han	2	忧郁	憂鬱
+han	2	体验	體驗
+han	2	复习	複習
+han	2	钟表	鐘錶
+han	2	联系	聯繫
+han	2	关系	關係
+han	2	志工	志工
+han	2	岩石	岩石
+han	0	abc 123，😀👨‍👩‍👧𠮷	abc 123，😀👨‍👩‍👧𠮷
+han	1	abc 123，😀👨‍👩‍👧𠮷	abc 123，😀👨‍👩‍👧𠮷
+han	2	abc 123，😀👨‍👩‍👧𠮷	abc 123，😀👨‍👩‍👧𠮷
+han	0	頭髮头发	頭髮头发
+han	2	岳父	岳父
+han	2	占卜	占卜
+han	2	吉凶	吉凶
+han	2	虱目鱼	虱目魚
+han	2	伙食	伙食
+han	2	哗啦	嘩啦
+han	2	凄凉	淒涼
+han	1	復甦	复苏
+han	1	糢糊	模糊
+han	1	車伕	车夫
+candidate	飛機	-	🧑‍✈️ ✈️ 🛫 🛬 😘 👨‍✈️ 👩‍✈️ 🕊️
+candidate	太陽	-	😎 ☀️ 🌞 🕶️ 😳 👵 🧑‍🚀 👨‍🚀
+candidate	愛心	-	💓 ❤️ 🤎 🩶 🤍 🫰 🫶 🥰
+candidate	笑	-	😀 😃 😄 😁 😆 😅 🤣 😂
+candidate	國中	-	🫅 🐉 🥘 🏞️
+candidate	國	-	🫅 🐉 🥘 🏞️
+candidate	日	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
+candidate	貓	-	😻 😼 😽 😾 🐱 🐈 🐈‍⬛ 🐼
+candidate	大家	-	😃 😆 😂 🫠 🤪 🥴 🥺 😭
+candidate	工作	-	👔 🧑‍🔧 👨‍🔧 👩‍🔧 🧑‍🏭 👨‍🏭 👩‍🏭 🧑‍🔬
+candidate	天氣	-	🌁 ☁️ ⛅ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️
+candidate	生日	-	🥳 🎂 🎈 🎁 😷 🤒 🥹 😤
+candidate	蛋糕	-	🎂 🍰 🫏 🪺 🥚 🍳 🧁
+candidate	airplane	-	✈️ 🛩️ 🛫 🛬
+candidate	AIRPLANE	-	✈️ 🛩️ 🛫 🛬
+candidate	cat	-	😺 😸 😹 😻 😼 😽 🙀 😿
+candidate	he	-	🤣 😂 🙃 🫠 😉 🥰 😍 😘
+candidate	a	-	-
+candidate	☃	-	-
+candidate	臺北	-	🧋 🕎 🇹🇼
+candidate	台北	-	🧋 🕎 🇹🇼
+candidate	旗子	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+candidate	沒有這個字嗎	-	👌 💅 🪾 🫙 ⛄ 💸 📭 🆗
+candidate	café	-	☕
+candidate	飛機！	-	🧑‍✈️ ✈️ 🛫 🛬 😘 👨‍✈️ 👩‍✈️ 🕊️
+candidate	cat dog	-	😺 😸 😹 😻 😼 😽 🙀 😿
+candidate	飛機	🛬 😘	🛬 🧑‍✈️ ✈️ 🛫 😘 👨‍✈️ 👩‍✈️ 🕊️
+candidate	heart	❤️	❤️ 😉 🥰 😍 😘 😻 💌 💘
+candidate	貓	🐯	😻 😼 😽 😾 🐱 🐈 🐈‍⬛ 🐼
+panel	飛機	-	🧑‍✈️ ✈️ 🛫 🛬
+panel	a	-	😃 😇 🥰 😘 😛 🫢 🫡 😐
+panel	c	-	😀 😆 😅 🤣 😂 🥰 😚 😙
+panel	貓	-	😻 😼 😽 😾 🐱 🐈 🐈‍⬛ 🐼
+panel	臉	-	😀 😃 😄 😁 😆 😅 🤣 😂
+panel	heart	-	😉 🥰 😍 😘 😻 💌 💘 💝
+panel	臺灣	-	🧋 🇹🇼
+panel	韓國	-	🇰🇷
+panel	cat face	-	😺 😸 😹 😻 😼 😽 🙀 😿
+panel	貓 臉	-	😻 😼 😽 😾
+panel	cat	🐯 😿	🐯 😿 😺 😸 😹 😻 😼 😽
+group	0	171	😀	💤
+group	1	388	👋	🫆
+group	2	160	🐵	🪾
+group	3	131	🍇	🏺
+group	4	219	🌍	🌊
+group	5	85	🎃	🪢
+group	6	266	👓	🪪
+group	7	224	🏧	🔲
+group	8	270	🏁	🏴󠁧󠁢󠁷󠁬󠁳󠁿

@@ -61,8 +61,7 @@ final class ManageRelatedController: BaseController {
         }.value
     }
 
-    func addRelated(parentWord: String, childWord: String,
-                    score: Int = 0) async -> Result<Void, Error> {
+    func addRelated(parentWord: String, childWord: String) async -> Result<Void, Error> {
         guard !parentWord.isEmpty, !childWord.isEmpty else {
             return .failure(ControllerError.validation("詞彙和關聯字不能為空"))
         }
@@ -70,8 +69,7 @@ final class ManageRelatedController: BaseController {
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
                 _ = try server.performEditorMutation(.addRelated(parentWord: parentWord,
-                                                                  childWord: childWord,
-                                                                  score: score))
+                                                                  childWord: childWord))
                 ManageImController.markKeyboardCacheDirty()   // #161: flush keyboard relatedCache
                 return .success(())
             } catch {
@@ -81,18 +79,17 @@ final class ManageRelatedController: BaseController {
         return result
     }
 
-    func updateRelated(id: Int64, parentWord: String,
-                       childWord: String, score: Int = 0) async -> Result<Void, Error> {
+    func updateRelated(id: Int64, old: Related? = nil, parentWord: String,
+                       childWord: String) async -> Result<Void, Error> {
         guard !parentWord.isEmpty, !childWord.isEmpty else {
             return .failure(ControllerError.validation("詞彙和關聯字不能為空"))
         }
         let server = self.dbServer
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let result = try server.performEditorMutation(.updateRelated(id: id,
+                let result = try server.performEditorMutation(.updateRelated(id: id, old: old,
                                                                              parentWord: parentWord,
-                                                                             childWord: childWord,
-                                                                             score: score))
+                                                                             childWord: childWord))
                 guard result.affectedRows > 0 else {
                     return .failure(ControllerError.operation("更新失敗"))
                 }
@@ -122,11 +119,11 @@ final class ManageRelatedController: BaseController {
         return result
     }
 
-    func deleteRelated(id: Int64) async -> Result<Void, Error> {
+    func deleteRelated(id: Int64, old: Related? = nil) async -> Result<Void, Error> {
         let server = self.dbServer
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let result = try server.performEditorMutation(.deleteRelated(id: id))
+                let result = try server.performEditorMutation(.deleteRelated(id: id, old: old))
                 guard result.affectedRows > 0 else {
                     return .failure(ControllerError.operation("刪除失敗"))
                 }
@@ -151,7 +148,7 @@ final class ManageRelatedController: BaseController {
         }
     }
 
-    func addRelated(parentWord: String, childWord: String, score: Int = 0,
+    func addRelated(parentWord: String, childWord: String,
                     view: (any ManageRelatedView)?) {
         guard !parentWord.isEmpty, !childWord.isEmpty else {
             view?.onError("詞彙和關聯字不能為空"); return
@@ -161,8 +158,7 @@ final class ManageRelatedController: BaseController {
             let result: Result<Void, Error>
             do {
                 _ = try server.performEditorMutation(.addRelated(parentWord: parentWord,
-                                                                 childWord: childWord,
-                                                                 score: score))
+                                                                 childWord: childWord))
                 ManageImController.markKeyboardCacheDirty()   // #161: flush keyboard relatedCache
                 result = .success(())
             } catch {
@@ -179,8 +175,7 @@ final class ManageRelatedController: BaseController {
         }
     }
 
-    func updateRelated(id: Int64, parentWord: String, childWord: String,
-                       score: Int = 0, view: (any ManageRelatedView)?) {
+    func updateRelated(id: Int64, old: Related? = nil, parentWord: String, childWord: String, view: (any ManageRelatedView)?) {
         guard !parentWord.isEmpty, !childWord.isEmpty else {
             view?.onError("詞彙和關聯字不能為空"); return
         }
@@ -188,10 +183,9 @@ final class ManageRelatedController: BaseController {
         Task.detached(priority: .userInitiated) {
             let result: Result<Void, Error>
             do {
-                let mutation = try server.performEditorMutation(.updateRelated(id: id,
+                let mutation = try server.performEditorMutation(.updateRelated(id: id, old: old,
                                                                                parentWord: parentWord,
-                                                                               childWord: childWord,
-                                                                               score: score))
+                                                                               childWord: childWord))
                 if mutation.affectedRows > 0 {
                     ManageImController.markKeyboardCacheDirty()   // #161: flush keyboard relatedCache
                     result = .success(())
@@ -212,12 +206,12 @@ final class ManageRelatedController: BaseController {
         }
     }
 
-    func deleteRelated(id: Int64, view: (any ManageRelatedView)?) {
+    func deleteRelated(id: Int64, old: Related? = nil, view: (any ManageRelatedView)?) {
         let server = self.dbServer
         Task.detached(priority: .userInitiated) {
             let result: Result<Void, Error>
             do {
-                let mutation = try server.performEditorMutation(.deleteRelated(id: id))
+                let mutation = try server.performEditorMutation(.deleteRelated(id: id, old: old))
                 if mutation.affectedRows > 0 {
                     ManageImController.markKeyboardCacheDirty()   // #161: flush keyboard relatedCache
                     result = .success(())

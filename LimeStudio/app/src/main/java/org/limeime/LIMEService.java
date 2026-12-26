@@ -42,12 +42,14 @@ import android.os.SystemClock;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import androidx.annotation.VisibleForTesting;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.core.view.inputmethod.EditorInfoCompat;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -74,6 +76,7 @@ import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.PopupWindow;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
@@ -83,6 +86,8 @@ import android.widget.TextView;
 
 import org.limeime.candidate.CandidateInInputViewContainer;
 import org.limeime.candidate.CandidateView;
+import org.limeime.candidate.PhraseEditorView;
+import org.limeime.core.LimePhrases;
 import org.limeime.data.ChineseSymbol;
 import org.limeime.data.ImConfig;
 import org.limeime.data.Keyboard;
@@ -97,6 +102,8 @@ import org.limeime.keyboard.LIMEKeyboardBaseView;
 import org.limeime.keyboard.LIMEKeyboardView;
 import org.limeime.keyboard.LIMEMetaKeyKeyListener;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.NextWords;
+import org.limeime.ui.controller.FirstStartTask;
 import org.limeime.ui.LIMEPreference;
 import org.limeime.voice.AndroidSpeechRecognizerAdapter;
 import org.limeime.voice.DictationResultListener;
@@ -120,6 +127,9 @@ import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.os.ConfigurationCompat;
 import androidx.core.content.ContextCompat;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 
 public class LIMEService extends InputMethodService
@@ -204,6 +214,7 @@ public class LIMEService extends InputMethodService
     private CompletionInfo[] mCompletions;
 
     private StringBuilder mComposing = new StringBuilder();
+    private EditorInfo mLastEditor;
 
     private boolean mPredictionOn;
     private boolean mCompletionOn;
@@ -263,6 +274,44 @@ public class LIMEService extends InputMethodService
 
     private Mapping selectedCandidate; //Jeremy '12,5,7 renamed from firstMacthed
     //private int selectedIndex; //Jeremy '12,5,7 the index in resultList of selectedCandidate
+    /** The last commits in this field, the newest one last. Only in the main thread. */
+    private final ArrayList<NextWords.Commit> mCommits = new ArrayList<>();
+    /** What the application got from lists since the last pick that waits for its pair, with this pick */
+    private final StringBuilder sinceLastPick = new StringBuilder();
+    private Pick newestPick;
+
+    /** A pick, and the text that must be before the cursor if it follows the pick before it directly */
+    private static final class Pick {
+        final Mapping mapping;
+        final String since, shown;
+
+        Pick(Mapping mapping, String since, String shown) {
+            this.mapping = mapping;
+            this.since = since;
+            this.shown = shown;
+        }
+
+        void check(CharSequence before, SearchServer server) {
+            if (server != null && NextWords.endsChain(before, since, shown)) server.endChainBefore(mapping);
+        }
+    }
+
+    /** After the pick went to {@link SearchServer}. */
+    private Pick nextPick(String shown) {
+        Pick pick = new Pick(SearchSrv.lastPick(), sinceLastPick.toString(), shown);
+        sinceLastPick.setLength(0);
+        sinceLastPick.append(shown);
+        return pick;
+    }
+
+    /** An emoji or a sign from the list: the second text of a pair, and no next words follow it. */
+    private void commitMark(Mapping picked, String shown) {
+        if (SearchSrv == null) return;
+        SearchSrv.learnMark(picked);
+        Pick pick = nextPick(shown);
+        SearchServer server = SearchSrv;
+        new Thread(() -> pick.check(textOfField(), server)).start();
+    }
     private Mapping committedCandidate; //Jeremy '12,5,7 renamed from tempMatched
 
     private StringBuffer tempEnglishWord;
@@ -391,9 +440,6 @@ public class LIMEService extends InputMethodService
     private boolean hasChineseSymbolCandidatesShown = false;
     private boolean hasCandidatesShown = false;
 
-    // Track last known good bottom padding for older APIs (21-25) where window insets
-    // might incorrectly include keyboard height when keyboard is restored
-    private final int mLastKnownBottomPadding = -1;
     private int mLastUiNightMode = -1;
     private long mAppliedStartupConfigVersion = -1L;
     private boolean mStartupConfigSnapshotReady = false;
@@ -425,6 +471,13 @@ public class LIMEService extends InputMethodService
         super.onCreate();
 
         SearchSrv = new SearchServer(this);
+        try {
+            // Android can end a keyboard service without the end of its input. Its picks are no part of the next input.
+            SearchSrv.postFinishInput();
+        } catch (RemoteException e) {
+            Log.e(TAG, "Error in postFinishInput", e);
+        }
+        FirstStartTask.start(this);
         mEnglishOnly = false;
         mEnglishFlagShift = false;
 
@@ -576,28 +629,6 @@ public class LIMEService extends InputMethodService
             Log.i(TAG, "Fixed candidateView in on, return nInputViewContainer ");
         inputView = mCandidateInInputView;
 
-        // For API 35+, apply window insets to prevent overlap with system gesture navigation bar
-        // Apply padding to the entire container to ensure both candidate view and keyboard view
-        // have proper spacing from the navigation bar
-        if (inputView != null && shouldForceImeEdgeToEdge(android.os.Build.VERSION.SDK_INT)) {
-            ViewCompat.setOnApplyWindowInsetsListener(mCandidateInInputView, (v, insets) -> {
-                int systemBarsType = WindowInsetsCompat.Type.systemBars();
-                int bottomInset = insets.getInsets(systemBarsType).bottom;
-                v.setPadding(v.getPaddingLeft(), 0,
-                        v.getPaddingRight(), bottomInset);
-
-                if (DEBUG) {
-                    Log.i(TAG, "Applied window insets to InputView container - bottom: " + bottomInset
-                            + ", API: " + android.os.Build.VERSION.SDK_INT
-                            + ", keyboard visible: " + (mInputView != null && mInputView.getVisibility() == View.VISIBLE)
-                            + ", saved: " + mLastKnownBottomPadding);
-                }
-
-                // Return insets to allow proper layout measurement
-                return insets;
-            });
-        }
-
         // Touch listeners will be set up in onStartInputView() after views are fully initialized
 
         // Issue #46: Tint nav bar to match active keyboard theme
@@ -691,11 +722,11 @@ public class LIMEService extends InputMethodService
 
     /** An input that ends without its last pick closes the open phrase. Mirrors iOS. */
     private void endInterruptedLD() {
+        if (SearchSrv != null) SearchSrv.endLdInput();
         if (LDComposingBuffer.isEmpty()) return;
         LDComposingBuffer = "";
         if (SearchSrv == null) return;
         SearchSrv.addLDPhrase(null, true);
-        SearchSrv.clearRunTimeSuggestion(false);
     }
 
     /**
@@ -804,7 +835,15 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInput()");
         super.onStartInputView(attribute, restarting);
-        initOnStartInput(attribute);
+        if (!restarting) {
+            mCommits.clear();
+            lastTyped.clear();
+            sinceLastPick.setLength(0);
+        }
+        endPhraseEditing();
+        if (SearchSrv != null) SearchSrv.setPrivateField(isPrivateField(attribute));
+        if (keepsComposing(attribute, restarting)) return;
+        initOnStartInput(attribute, restarting);
 
         // Don't restore keyboard view here - only restore when user explicitly touches
         // the soft keyboard area (candidate view or InputView container)
@@ -815,6 +854,8 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onStartInputView()");
         super.onStartInputView(attribute, restarting);
+        if (SearchSrv != null) SearchSrv.setPrivateField(isPrivateField(attribute));
+        if (keepsComposing(attribute, restarting)) return;
         resetEmojiKeyboardState();
 
         // Ensure InputView container is visible
@@ -827,7 +868,7 @@ public class LIMEService extends InputMethodService
         // Save hasPhysicalKeyPressed state before initOnStartInput()
         boolean savedHasPhysicalKeyPressed = hasPhysicalKeyPressed;
 
-        initOnStartInput(attribute);
+        initOnStartInput(attribute, restarting);
 
         // Restore composing text if it was set by a physical key press before InputView was shown
         if (savedComposing != null && savedHasPhysicalKeyPressed) {
@@ -870,7 +911,7 @@ public class LIMEService extends InputMethodService
             if (ic != null) {
                 String textToCommit = prepareVoiceTextForCommit(voiceText);
                 ic.commitText(textToCommit, 1);
-                Log.i(TAG, "onStartInputView(): Committed voice text: '" + textToCommit + "'");
+                Log.i(TAG, "onStartInputView(): Committed voice text, length " + textToCommit.length());
             } else {
                 Log.w(TAG, "onStartInputView(): IC still null, storing voice text for retry");
                 mPendingVoiceText = voiceText;
@@ -880,6 +921,34 @@ public class LIMEService extends InputMethodService
 
         // Issue #46: Tint nav bar to match active keyboard theme (re-apply in case theme changed)
         applyNavigationBarTheme();
+    }
+
+    /** Some fields start the input again when their text changes, and that must not take the 中文標點 away (#253). */
+    private void initOnStartInput(EditorInfo attribute, boolean restarting) {
+        boolean symbolsShown = restarting && !mEnglishOnly && hasChineseSymbolCandidatesShown;
+        initOnStartInput(attribute);
+        if (symbolsShown && !mEnglishOnly && mLIMEPref.getAutoChineseSymbol()) updateChineseSymbol();
+    }
+
+    /**
+     * Some fields start the input again after every key, and their text is still the same. The keys that are being
+     * composed then go on, else each key is a single letter without candidates (#252). A field that cleared or changed
+     * its text, or another field, starts from the beginning.
+     */
+    private boolean keepsComposing(EditorInfo attribute, boolean restarting) {
+        EditorInfo last = mLastEditor;
+        mLastEditor = attribute;
+        int length = mComposing == null ? 0 : mComposing.length();
+        if (!restarting || length == 0 || last == null || attribute == null || !mPredictionOn
+                || last.fieldId != attribute.fieldId || last.inputType != attribute.inputType
+                || !Objects.equals(last.packageName, attribute.packageName)) return false;
+        int end = attribute.initialSelEnd;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || end < length || attribute.initialSelStart != end) return false;
+        CharSequence before = ic.getTextBeforeCursor(length, 0);
+        if (before == null || !mComposing.toString().contentEquals(before)) return false;
+        // The new connection does not know which text is still being composed.
+        return ic.setComposingRegion(end - length, end);
     }
 
     /**
@@ -1239,7 +1308,7 @@ public class LIMEService extends InputMethodService
                 if (mComposing != null && mComposing.length() > 0) {
 
                     mComposing.setLength(0);
-
+                    if (SearchSrv != null) SearchSrv.endLdInput();
 
                     if (ic != null)
                         ic.finishComposingText();
@@ -1314,46 +1383,13 @@ public class LIMEService extends InputMethodService
 
         //Jeremy '12,5,28 after honeycomb use the metastate sent form KeyEvent to process the shift/cap_lock etc...
 
-        int metaState;
-        if (mLIMEPref.getPhysicalKeyboardType().equals(LIME.IM_PHONETIC))
-            metaState = event.getMetaState();
-        else
-            metaState = LIMEMetaKeyKeyListener.getMetaState(mMetaState);
+        int metaState = LIMEMetaKeyKeyListener.getMetaState(mMetaState);
 
 
         int c = event.getUnicodeChar(metaState);
 
 
         InputConnection ic = getCurrentInputConnection();
-
-        /// Jeremy '12,4,1 XPERIA Pro force translating special keys
-        if (mLIMEPref.getPhysicalKeyboardType().equals("xperiapro")) {
-            boolean isShift = LIMEMetaKeyKeyListener.getMetaState(mMetaState,
-                    LIMEMetaKeyKeyListener.META_SHIFT_ON) > 0;
-            switch (keyCode) {
-                case KeyEvent.KEYCODE_AT:
-                    if (isShift) c = '/';
-                    else c = '!';
-                    break;
-                case KeyEvent.KEYCODE_APOSTROPHE:
-                    if (isShift) c = '"';
-                    else c = '\'';
-                    break;
-                case KeyEvent.KEYCODE_GRAVE:
-                    if (isShift) c = '~';
-                    else c = '`';
-                    break;
-                case KeyEvent.KEYCODE_COMMA:
-                    if (isShift) c = '?';
-                    else c = '.';
-                    break;
-                case KeyEvent.KEYCODE_PERIOD:
-                    if (isShift) c = '>';
-                    else c = '@';
-                    break;
-
-            }
-        }
 
         if (c == 0 || ic == null) {
             return false;
@@ -1426,6 +1462,7 @@ public class LIMEService extends InputMethodService
         //     requestShowSelf(0);
         // }
 
+        endPhraseEditing();
         mKeydownEvent = new KeyEvent(event);
         // Record key pressed time and set key processed flags(key down, for physical keys)
         //Jeremy '11,8,22 using getRepeatCount from event to set processed flags
@@ -1617,11 +1654,8 @@ public class LIMEService extends InputMethodService
                     hasKeyProcessed = true;
                 }
                 return true;
-            case KeyEvent.KEYCODE_TAB: // Jeremy '12.6,22 Force bypassing tab processing to super if not on milestone 2 with alt on (alt+tab = ~ on milestone2)
-                if (!(LIMEMetaKeyKeyListener.getMetaState(mMetaState,
-                        LIMEMetaKeyKeyListener.META_ALT_ON) > 0
-                        && mLIMEPref.getPhysicalKeyboardType().equals("milestone2")))
-                    break;
+            case KeyEvent.KEYCODE_TAB: // Jeremy '12.6,22 Force bypassing tab processing to super
+                break;
             default:
                 if (!(hasCtrlPress || event.isCtrlPressed() || hasMenuPress)) {
                     if (translateKeyDown(keyCode, event)) {
@@ -1814,8 +1848,7 @@ public class LIMEService extends InputMethodService
                     //switchChiEng(); // Jeremy '11,8,15 moved to onKeyDown()
                     return true;
                 } else if (LIMEMetaKeyKeyListener.getMetaState(mMetaState,
-                        LIMEMetaKeyKeyListener.META_SHIFT_ON) > 0 && !mEnglishOnly //Jeremy '12,4,29 use mEnglishOnly instead of onIM
-                        && !mLIMEPref.getPhysicalKeyboardType().equals("xperiapro")) {  // '12,4,1 Jeremy XPERIA Pro does not use this key as @
+                        LIMEMetaKeyKeyListener.META_SHIFT_ON) > 0 && !mEnglishOnly) { //Jeremy '12,4,29 use mEnglishOnly instead of onIM
                     // alt-@ is conflict with symbol input thus altered to shift-@ Jeremy '11,8,15
                     // alt-@ switch to next active keyboard.
                     //nextActiveKeyboard(true);
@@ -1869,6 +1902,13 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "commitTyped()");
         if (selectedCandidate == null) return;
+        // Fast typing can pick from the list of an older input. The typed keys are then the whole present input.
+        if (!mEnglishOnly && selectedCandidate.isComposingCodeRecord() && mComposing.length() > 0
+                && !mComposing.toString().equals(selectedCandidate.getWord())) {
+            selectedCandidate = new Mapping(selectedCandidate);
+            selectedCandidate.setCode(mComposing.toString());
+            selectedCandidate.setWord(mComposing.toString());
+        }
         try {
             if ((mComposing.length() > 0   //denotes composing just finished
                     || !selectedCandidate.isComposingCodeRecord()) // commit selected candidate if it is not the composing text. '15,6,4 Jeremy  (like related phrase or English suggestions)
@@ -1910,22 +1950,28 @@ public class LIMEService extends InputMethodService
 
                         // Do hanConvert before commit
                         // '10, 4, 17 Jeremy
-                        if (mLIMEPref.getHanCovertOption() == 0) {
-                            if (ic != null) ic.commitText(wordToCommit, firstMatchedLength);
-                        } else {
-                            if (ic != null)
-                                ic.commitText(SearchSrv.hanConvert(wordToCommit), firstMatchedLength);
+                        final String shown = mLIMEPref.getHanCovertOption() == 0 ? wordToCommit : SearchSrv.hanConvert(wordToCommit);
+                        Runnable commitText = () -> {
+                            if (ic != null) ic.commitText(shown, firstMatchedLength);
+                        };
+                        if (SearchSrv == null) commitText.run();
+                        else SearchSrv.commit(selectedCandidate, mComposing.length() > 0, isFirstResult(selectedCandidate), commitText);
+                        if (LimeDB.givesNextWords()) {
+                            if (mCommits.size() == 8) mCommits.remove(0);
+                            mCommits.add(new NextWords.Commit(wordToCommit, shown));
+                            noteTyped(selectedCandidate, shown);
                         }
+                        sinceLastPick.append(shown);
                         if (selectedCandidate.isEmojiRecord() && SearchSrv != null) {
                             SearchSrv.recordEmojiUsage(wordToCommit);
                             mEmojiCategoryPages = null;
                         }
 
-                        // Art '30,Sep,2011 when show related then clear composing
-                        if (currentSoftKeyboard.contains("wb") || selectedCandidate.isEmojiRecord() || selectedCandidate.isChinesePunctuationSymbolRecord()) {
+                        if (selectedCandidate.isEmojiRecord() || selectedCandidate.isChinesePunctuationSymbolRecord()) {
+                            commitMark(selectedCandidate, shown);
                             clearComposing(true);
+                            return;
                         }
-
 
                         // Jeremy '11,7,28 for continuous typing (LD)
                         // Jeremy '12,6,2 get real committed code length from searchserver
@@ -1989,17 +2035,18 @@ public class LIMEService extends InputMethodService
                         if (shouldUpdateCandidates) {
                             updateCandidates();
                         } else {
-                            committedCandidate = new Mapping(selectedCandidate);
+                            // The search for related words clears the field from its own thread if it finds none.
+                            final Mapping committed = new Mapping(selectedCandidate);
+                            committedCandidate = committed;
                             selectedCandidate = null;
                             clearComposing(false);
+                            // Before updateRelatedPhrase, because the next words come from what is learned.
+                            if (committed.getWord() != null) SearchSrv.learnRelatedPhraseAndUpdateScore(committed);
+                            newestPick = nextPick(shown);
                             updateRelatedPhrase(false);
 
-                            if (committedCandidate != null && committedCandidate.getWord() != null) {
-                                SearchSrv.learnRelatedPhraseAndUpdateScore(committedCandidate);
-
-                                //do reverse lookup and display notification if required.
-                                SearchSrv.getCodeListStringFromWord(committedCandidate.getWord());
-                            }
+                            //do reverse lookup and display notification if required.
+                            if (committed.getWord() != null) SearchSrv.getCodeListStringFromWord(committed.getWord());
                         }
 
                     } else {
@@ -2019,6 +2066,8 @@ public class LIMEService extends InputMethodService
             } else if (LIMEUtilities.isUnicodeSurrogate(selectedCandidate.getWord())
                     && selectedCandidate.isEmojiRecord()) { //Jeremy '15,7,16; narrowed to emoji-only so CJK Ext-B uses main flow (#62)
                 ic.commitText(selectedCandidate.getWord(), 1);
+                sinceLastPick.append(selectedCandidate.getWord());
+                commitMark(selectedCandidate, selectedCandidate.getWord());
                 clearComposing(false);
             }
         } catch (Exception e) {
@@ -2227,6 +2276,7 @@ public class LIMEService extends InputMethodService
             Log.i(TAG, "OnKey(): primaryCode:" + primaryCode
                     + " hasShiftPress:" + hasShiftPress);
 
+        endPhraseEditing();
         hideLimeToast();
         if (mCandidateView != null) {
             mCandidateView.clearDictationErrorIfShowing();
@@ -2545,8 +2595,9 @@ public class LIMEService extends InputMethodService
     private boolean hasCurrentEndkeySelectedCandidate() {
         return selectedCandidate != null
                 && !selectedCandidate.isComposingCodeRecord()
-                && selectedCandidate.getCode() != null
-                && mComposing.toString().equals(selectedCandidate.getCode());
+                // The code is the one of the table. With 倚天 keys, the typed keys are others.
+                && (mComposing.toString().equals(selectedCandidate.getCode())
+                || mComposing.toString().equals(selectedCandidate.getCodeorig()));
     }
 
     static Mapping endkeyCommitCandidateForSuggestions(List<Mapping> suggestions) {
@@ -2560,6 +2611,14 @@ public class LIMEService extends InputMethodService
     private static int endkeyCommitCandidateIndex(List<Mapping> suggestions) {
         if (suggestions == null || suggestions.isEmpty()) {
             return -1;
+        }
+        // The end key writes what Space writes.
+        Mapping first = suggestions.get(0);
+        if (first != null && first.isComposingCodeRecord()) {
+            int highlighted = defaultHighlightedCandidateIndex(suggestions, false);
+            if (highlighted == 1 || first.isDefaultChoice()) {
+                return highlighted;
+            }
         }
         for (int i = 0; i < suggestions.size(); i++) {
             if (isEndkeyCommitCandidate(suggestions.get(i))) {
@@ -2592,6 +2651,9 @@ public class LIMEService extends InputMethodService
             return -1;
         }
         Mapping first = suggestions.get(0);
+        if (first.isDefaultChoice()) {
+            return 0;   // The search server chose the typed keys (issue 235).
+        }
         if (suggestions.size() > 1
                 && (suggestions.get(1).isExactMatchToCodeRecord()
                 || suggestions.get(1).isPartialMatchToCodeRecord()
@@ -2627,7 +2689,7 @@ public class LIMEService extends InputMethodService
         if (suggestions == null || suggestions.isEmpty()) {
             return null;
         }
-        if (suggestions.size() > 1
+        if (suggestions.size() > 1 && !suggestions.get(0).isDefaultChoice()
                 && (!physicalKeyPressed
                 || suggestions.get(1).isExactMatchToCodeRecord()
                 || suggestions.get(1).isPartialMatchToCodeRecord())) {
@@ -3279,7 +3341,7 @@ public class LIMEService extends InputMethodService
         for (String[] category : FALLBACK_EMOJI_CATEGORIES) {
             for (String emoji : category) {
                 if (emoji.contains(query) || emojiKeywordMatches(emoji, query)) {
-                    if (!matches.contains(emoji)) {
+                    if (!matches.contains(emoji) && LimeDB.canShowEmoji(emoji)) {
                         matches.add(emoji);
                     }
                 }
@@ -3331,13 +3393,12 @@ public class LIMEService extends InputMethodService
         }
 
         for (int i = 0; i < getEmojiCategoryCount(); i++) {
-            List<String> fallback = emojiArrayToList(FALLBACK_EMOJI_CATEGORIES[i]);
             if (i >= categories.size()) {
-                categories.add(fallback);
+                categories.add(emojiArrayToList(FALLBACK_EMOJI_CATEGORIES[i]));
             } else if (i == 0) {
-                categories.set(i, mergeEmojiRecentSeedQueue(categories.get(i), fallback, EMOJI_PAGE_CAPACITY));
+                categories.set(i, mergeEmojiRecentSeedQueue(categories.get(i), emojiArrayToList(FALLBACK_EMOJI_CATEGORIES[i]), EMOJI_PAGE_CAPACITY));
             } else if (categories.get(i) == null || categories.get(i).isEmpty()) {
-                categories.set(i, fallback);
+                categories.set(i, emojiArrayToList(FALLBACK_EMOJI_CATEGORIES[i]));
             }
         }
         while (categories.size() > getEmojiCategoryCount()) {
@@ -3402,7 +3463,7 @@ public class LIMEService extends InputMethodService
             return values;
         }
         for (String value : source) {
-            if (value != null && !value.isEmpty() && !values.contains(value)) {
+            if (value != null && !value.isEmpty() && !values.contains(value) && LimeDB.canShowEmoji(value)) {
                 values.add(value);
             }
         }
@@ -4418,6 +4479,13 @@ public class LIMEService extends InputMethodService
         return position;
     }
 
+    /** An emoji that the table of the user has is already in the list and does not come a second time, as on iOS. */
+    static void insertNewEmoji(List<Mapping> list, List<Mapping> emojis, int requestedPosition) {
+        List<Mapping> added = new ArrayList<>(emojis);
+        for (Mapping shown : list) added.removeIf(emoji -> emoji.getWord().equals(shown.getWord()));
+        list.addAll(adjustedEmojiInsertionPosition(list, requestedPosition), added);
+    }
+
     static boolean isEmojiSearchDoneKey(int primaryCode) {
         return primaryCode == LIMEBaseKeyboard.KEYCODE_DONE || primaryCode == MY_KEYCODE_ENTER;
     }
@@ -4522,6 +4590,7 @@ public class LIMEService extends InputMethodService
 
             final String finalKeyString = keyString;
             final boolean finalHasPhysicalKeyPressed = hasPhysicalKeyPressed;
+            final int turn = SearchSrv == null ? 0 : SearchSrv.newLdSearch(finalKeyString);
             if (queryThread != null && queryThread.isAlive()) queryThread.interrupt();
             queryThread = new Thread() {
 
@@ -4529,7 +4598,9 @@ public class LIMEService extends InputMethodService
 
                     try {
                         if (SearchSrv != null) {
-                            list.addAll(SearchSrv.getMappingByCode(finalKeyString, !finalHasPhysicalKeyPressed, getAllRecords));
+                            List<Mapping> found = SearchSrv.getMappingByCode(finalKeyString, !finalHasPhysicalKeyPressed, getAllRecords, turn);
+                            if (found == null) return; // The list belongs to a newer key, or to nobody.
+                            list.addAll(found);
                         } else {
                             Log.w(TAG, "SearchSrv is null, skipping getMappingByCode");
                         }
@@ -4634,10 +4705,7 @@ public class LIMEService extends InputMethodService
                                     }
                                 }
 
-                                if (!emojiList.isEmpty()) {
-                                    insertPosition = adjustedEmojiInsertionPosition(list, insertPosition);
-                                    list.addAll(insertPosition, emojiList);
-                                }
+                                insertNewEmoji(list, emojiList, insertPosition);
                             }
                         }
 
@@ -4790,10 +4858,7 @@ public class LIMEService extends InputMethodService
                                                 }
                                             }
 
-                                            if (!emojiList.isEmpty()) {
-                                                insertPosition = adjustedEmojiInsertionPosition(list, insertPosition);
-                                                list.addAll(insertPosition, emojiList);
-                                            }
+                                            insertNewEmoji(list, emojiList, insertPosition);
                                         }
                                     }
 
@@ -4841,9 +4906,15 @@ public class LIMEService extends InputMethodService
                 && !relatedCandidate.getWord().isEmpty()) {
 
             final boolean finalHasPhysicalKeyPressed = hasPhysicalKeyPressed;
+            final List<NextWords.Commit> commits = new ArrayList<>(mCommits);
+            final Pick pick = newestPick;
+            newestPick = null;
             if (queryThread != null && queryThread.isAlive()) queryThread.interrupt();
             queryThread = new Thread() {
                 public void run() {
+                    // Before the interrupt() below, because an interrupted thread gets no text of the field.
+                    final CharSequence before = textOfField();
+                    if (pick != null) pick.check(before, SearchSrv);
 
                     LinkedList<Mapping> list = new LinkedList<>();
                     //Jeremy '11,8,9 Insert completion suggestions from application
@@ -4857,7 +4928,7 @@ public class LIMEService extends InputMethodService
                         if (queryThread != null && queryThread.isAlive()) queryThread.interrupt();
                         try {
                             if (!relatedCandidate.isEmojiRecord() && !relatedCandidate.isChinesePunctuationSymbolRecord()) {
-                                list.addAll(SearchSrv.getRelatedByWord(relatedCandidate.getWord(), getAllRecords));
+                                list.addAll(wordsAfter(relatedCandidate.getWord(), before, commits, getAllRecords));
                             }
                         } catch (RemoteException e) {
                             Log.e(TAG, "Error in suggestion processing", e);
@@ -4884,6 +4955,33 @@ public class LIMEService extends InputMethodService
             queryThread.start();
         }
 
+    }
+
+    /** Only for the words of lime-core. Not in the main thread, because a slow application can take long to give its text. */
+    private CharSequence textOfField() {
+        InputConnection ic = getCurrentInputConnection();
+        return ic == null || !LimeDB.givesNextWords() || isPasswordField(getCurrentInputEditorInfo()) ? null : ic.getTextBeforeCursor(NextWords.FIELD_LENGTH, 0);
+    }
+
+    private List<Mapping> wordsAfter(String word, CharSequence before, List<NextWords.Commit> commits, boolean getAllRecords) throws RemoteException {
+        if (!LimeDB.givesNextWords()) return SearchSrv.getRelatedByWord(word, getAllRecords);
+        if (isPasswordField(getCurrentInputEditorInfo())) return new LinkedList<>();
+        if (commits.isEmpty()) commits.add(new NextWords.Commit(word, word));
+        return SearchSrv.getRelatedByWord(word, NextWords.textBefore(before, commits, mLIMEPref.getHanCovertOption() != 0), getAllRecords);
+    }
+
+    @VisibleForTesting
+    static boolean isPasswordField(EditorInfo field) {
+        int inputType = field == null ? 0 : field.inputType, variation = inputType & EditorInfo.TYPE_MASK_VARIATION;
+        if ((inputType & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_NUMBER) return variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD;
+        return (inputType & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT && (variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+                || variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD || variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+    }
+
+    /** LIME stores and learns nothing there: passwords, and fields of an application that forbids it, as in a private window. */
+    @VisibleForTesting
+    static boolean isPrivateField(EditorInfo field) {
+        return isPasswordField(field) || field != null && (field.imeOptions & EditorInfoCompat.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
     }
 
     private List<Mapping> buildCompletionList() {
@@ -4989,6 +5087,7 @@ public class LIMEService extends InputMethodService
     private void showEmptyCandidateToolbar() {
         if (DEBUG) Log.i(TAG, "showEmptyCandidateToolbar()");
 
+        if (SearchSrv != null) SearchSrv.endLdInput();
         if (mComposing != null && mComposing.length() > 0)
             mComposing.setLength(0);
 
@@ -5010,6 +5109,7 @@ public class LIMEService extends InputMethodService
     private void forceHideCandidateView() {
         if (DEBUG) Log.i(TAG, "forceHideCandidateView()");
 
+        if (SearchSrv != null) SearchSrv.endLdInput();
         if (mComposing != null && mComposing.length() > 0)
             mComposing.setLength(0);
 
@@ -5414,16 +5514,16 @@ public class LIMEService extends InputMethodService
             mEnglishOnly = true;
             mKeyboardSwitcher.toggleSymbols();
             // mFixedCandidateViewOn is always true
-            forceHideCandidateView();
+            showEmptyCandidateToolbar(); // Without the bar the keyboard gets lower (#250).
         } else if (primaryCode == LIMEKeyboardView.KEYCODE_PHONE_SIMPLE_LONGPRESS) {
             mEnglishOnly = true;
             mKeyboardSwitcher.switchToPhoneSimple();
-            forceHideCandidateView();
+            showEmptyCandidateToolbar();
         } else if (primaryCode == KEYCODE_SWITCH_SYMBOL_KEYBOARD) { //Symbol keyboard
             mEnglishOnly = true;
             mKeyboardSwitcher.switchSymbols();
             // mFixedCandidateViewOn is always true
-            forceHideCandidateView();
+            showEmptyCandidateToolbar();
         } else if (primaryCode == KEYCODE_SWITCH_TO_ENGLISH_MODE) { //Chi/phone_simple --> Eng
             mEnglishOnly = true;
             mLIMEPref.setLanguageMode(true);
@@ -5505,6 +5605,7 @@ public class LIMEService extends InputMethodService
 
             mCandidateInInputView = (CandidateInInputViewContainer) LayoutInflater.from(mThemeContext).inflate(
                     R.layout.inputcandidate, null);
+            keepAboveNavigationBar(mCandidateInInputView);
             mInputView = mCandidateInInputView.findViewById(R.id.keyboard);
             mInputView.setOnKeyboardActionListener(this);
             hasDistinctMultitouch = mInputView.hasDistinctMultitouch();
@@ -5535,6 +5636,35 @@ public class LIMEService extends InputMethodService
             applyStartupConfigSnapshotToKeyboardSwitcher();
         }
 
+    }
+
+    /**
+     * From API 35 the window of the keyboard reaches under the navigation bar, so the container of the candidates and
+     * the keys keeps the height of that bar free below it.
+     * This height must be right in the first layout. A window that grows while Android starts to show it is sometimes
+     * drawn too low. Android also measures the bar too small for a moment, when the window is not in its place yet.
+     * So only a larger number counts, as long as the bar is visible. A new configuration makes a new container.
+     */
+    private void keepAboveNavigationBar(View container) {
+        if (!shouldForceImeEdgeToEdge(android.os.Build.VERSION.SDK_INT)) return;
+        container.setPadding(container.getPaddingLeft(), 0, container.getPaddingRight(), navigationBarHeight());
+        int[] largest = {0};
+        ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
+            int bottomInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            if (insets.isVisible(WindowInsetsCompat.Type.navigationBars())) {
+                largest[0] = Math.max(largest[0], bottomInset);
+                bottomInset = largest[0] > 0 ? largest[0] : v.getPaddingBottom();
+            }
+            v.setPadding(v.getPaddingLeft(), 0, v.getPaddingRight(), bottomInset);
+            return insets;
+        });
+    }
+
+    /** The height of the navigation bar at the bottom of the display, before the window of the keyboard has insets. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private int navigationBarHeight() {
+        return getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getWindowInsets()
+                .getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
     }
 
     /**
@@ -5627,8 +5757,6 @@ public class LIMEService extends InputMethodService
                         LIMEKeyboardSwitcher.MODE_TEXT, mImeOptions, true, false, false);
                 break;
         }
-        //Jeremy '11,9,3 for phone numeric key direct input on chacha
-        if (mLIMEPref.getPhysicalKeyboardType().equals("chacha")) hasNumberMapping = false;
         String tablename = activeIM;
         if (tablename.equals("custom") || tablename.equals("phone")) {
             tablename = "custom";
@@ -5655,11 +5783,8 @@ public class LIMEService extends InputMethodService
     private boolean handleSelkey(int primaryCode) {
         if (DEBUG)
             Log.i(TAG, "handleSelKey()");
-        // Jeremy '12,4,1 only do selkey on starndard keyboard
-
         // Check if disable physical key option is open
-        if ((disable_physical_selection && hasPhysicalKeyPressed)
-                || !mLIMEPref.getPhysicalKeyboardType().equals("normal_keyboard")) {
+        if (disable_physical_selection && hasPhysicalKeyPressed) {
             return false;
         }
 
@@ -5979,6 +6104,216 @@ public class LIMEService extends InputMethodService
         return mCandidateView != null && mCandidateView.takeSelectedSuggestion();
     }
 
+    // ---------------------------------------------------------------- × and 記住新詞. KeyboardViewController.swift has the same for iOS.
+
+    /** A character that the user typed: with the typed keys, and with what the application got */
+    private static final class Typed {
+        final LimePhrases.Unit unit;
+        final String shown;
+
+        Typed(LimePhrases.Unit unit, String shown) {
+            this.unit = unit;
+            this.shown = shown;
+        }
+    }
+
+    /** The last characters that the user typed directly after each other. No phrase is longer than 8. In the main thread. */
+    private final ArrayList<Typed> lastTyped = new ArrayList<>();
+    /** The user held this candidate to start the editing mode. */
+    private Mapping heldCandidate;
+    private PopupWindow phraseEditor;
+    private final Handler mMain = new Handler(Looper.getMainLooper());
+    /** One thread, so that the decisions stay in their order. */
+    private final ExecutorService mDecisions = Executors.newSingleThreadExecutor();
+
+    /** The first word of the list, without the typed keys. */
+    private boolean isFirstResult(Mapping candidate) {
+        if (mCandidateList != null) for (Mapping one : mCandidateList) {
+            if (!one.isComposingCodeRecord()) return candidate.getWord().equals(one.getWord());
+        }
+        return false;
+    }
+
+    /** A name can come in parts, for example 陳, 曉 and 明. */
+    private void noteTyped(Mapping candidate, String shown) {
+        List<LimePhrases.Unit> units = LimeDB.typedUnits(candidate);
+        List<String> texts = LimePhrases.characters(shown);
+        if (!LimePhrases.hasChinese(candidate.getWord()) || candidate.isComposingCodeRecord() || candidate.isEnglishSuggestionRecord()
+                || texts.size() != units.size() || isPrivateField(getCurrentInputEditorInfo())) {
+            lastTyped.clear();
+            return;
+        }
+        for (int i = 0; i < units.size(); i++) lastTyped.add(new Typed(units.get(i), texts.get(i)));
+        while (lastTyped.size() > PhraseEditorView.MAX_LENGTH) lastTyped.remove(0);
+    }
+
+    /** True if all of {@code typed} is still directly before the typed keys. A moved cursor or another text ends it. Not in the main thread. */
+    private boolean isBeforeCursor(List<Typed> typed, String composing) {
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence field = ic == null || typed.isEmpty() ? null : ic.getTextBeforeCursor(40 + composing.length(), 0);
+        if (field == null) return false;
+        String before = field.toString();
+        if (!composing.isEmpty() && before.endsWith(composing)) before = before.substring(0, before.length() - composing.length());
+        return before.endsWith(shown(typed));
+    }
+
+    private static String shown(List<Typed> typed) {
+        StringBuilder text = new StringBuilder();
+        for (Typed one : typed) text.append(one.shown);
+        return text.toString();
+    }
+
+    /** @param held the candidate that the user holds, or null. False: no such mode here. */
+    public boolean startEditing(Mapping held) {
+        if (mEmojiSearchMode || mEnglishOnly || SearchSrv == null || !LimeDB.givesNextWords() || isPrivateField(getCurrentInputEditorInfo())) return false;
+        heldCandidate = held;
+        mCandidateView.setEditing(true, mLIMEPref.getLearnPhrase(), held);
+        updateCandidateViewWidthConstraint();
+        return true;
+    }
+
+    /** Ends the mode and the editor. The list keeps its candidates. */
+    public void endPhraseEditing() {
+        heldCandidate = null;
+        if (phraseEditor != null) phraseEditor.dismiss();
+        phraseEditor = null;
+        if (mCandidateView == null || !mCandidateView.isEditing()) return;
+        mCandidateView.setEditing(false, false, null);
+        updateCandidateViewWidthConstraint();
+        // The first choice can be a removed phrase, so a new search gives the list.
+        if (selectedCandidate == null || mCandidateList == null || mCandidateList.contains(selectedCandidate)) return;
+        mCandidateView.hideCandidatePopup();
+        searchAgain();
+    }
+
+    /** The new list, after a decision of the user */
+    private void searchAgain() {
+        if (mComposing.length() == 0) updateRelatedPhrase(false);
+        else updateCandidates();
+    }
+
+    public void removeLearned(Mapping candidate) {
+        if (SearchSrv == null) return;
+        String input = mComposing.toString();
+        mDecisions.execute(() -> {
+            boolean done = SearchSrv.removeLearned(candidate);
+            mMain.post(() -> {
+                showLimeToast((done ? "✓ 已移除「" : "目前無法移除「") + candidate.getWord() + "」");
+                if (!done || !input.contentEquals(mComposing)) return;
+                // The mode stays, so the user can remove several words. The expanded list keeps its place.
+                if (!mCandidateView.isCandidateExpanded()) {
+                    searchAgain();
+                    return;
+                }
+                if (mCandidateList != null) mCandidateList.removeIf(other -> candidate.getWord().equals(other.getWord()));
+                mCandidateView.removeWord(candidate.getWord());
+            });
+        });
+    }
+
+    private static boolean canRemember(Mapping candidate) {
+        if (candidate == null || candidate.getFound() == null || !LimePhrases.hasChinese(candidate.getWord())) return false;
+        int length = candidate.getWord().codePointCount(0, candidate.getWord().length());
+        return length >= PhraseEditorView.MIN_LENGTH && length <= PhraseEditorView.MAX_LENGTH;
+    }
+
+    /** While the user types: the held phrase, or the first one of the list. Else the word that is already in the application. */
+    public void openPhraseEditor() {
+        if (SearchSrv == null || !mLIMEPref.getLearnPhrase()) return;
+        String input = mComposing.toString();
+        Mapping phrase = null;
+        if (!input.isEmpty()) {
+            if (canRemember(heldCandidate)) phrase = heldCandidate;
+            else if (mCandidateList != null) for (Mapping one : mCandidateList) {
+                if (!canRemember(one)) continue;
+                phrase = one;
+                break;
+            }
+        }
+        List<Typed> typed = new ArrayList<>(lastTyped);
+        List<LimePhrases.Unit> units = new ArrayList<>();
+        if (phrase != null) units.addAll(LimeDB.typedUnits(phrase));
+        else for (Typed one : typed) units.add(one.unit);
+        boolean isCommitted = phrase == null;
+        mDecisions.execute(() -> {
+            boolean isThere = units.size() >= PhraseEditorView.MIN_LENGTH && (!isCommitted || isBeforeCursor(typed, input));
+            List<LimePhrases.Unit> complete = isThere ? SearchSrv.completeUnits(units) : null;
+            mMain.post(() -> {
+                if (!isThere) showLimeToast("沒有剛才輸入的詞");
+                else if (mCandidateView.isEditing() && input.contentEquals(mComposing)) {
+                    showPhraseEditor(complete, isCommitted ? Math.min(complete.size(), 4) : complete.size(), isCommitted);
+                }
+            });
+        });
+    }
+
+    private void showPhraseEditor(List<LimePhrases.Unit> units, int count, boolean isCommitted) {
+        if (phraseEditor != null) phraseEditor.dismiss();
+        phraseEditor = mCandidateView.showPhraseEditor(units, count, isCommitted, isKeyboardViewHidden(), new PhraseEditorView.Listener() {
+            @Override
+            public void charactersLike(LimePhrases.Unit unit, Consumer<List<LimePhrases.Unit>> done) {
+                mDecisions.execute(() -> {
+                    List<LimePhrases.Unit> list = SearchSrv.charactersLike(unit);
+                    mMain.post(() -> done.accept(list));
+                });
+            }
+
+            @Override
+            public void onSave(List<LimePhrases.Unit> units, String old) {
+                mCandidateView.hideCandidatePopup();
+                endPhraseEditing();
+                remember(units, old, isCommitted);
+            }
+
+            @Override
+            public void onCancel() {
+                endPhraseEditing();
+            }
+        });
+    }
+
+    private void remember(List<LimePhrases.Unit> units, String old, boolean isCommitted) {
+        StringBuilder text = new StringBuilder();
+        for (LimePhrases.Unit unit : units) text.append(unit.character);
+        String word = text.toString();
+        List<Typed> typed = new ArrayList<>(lastTyped);
+        mDecisions.execute(() -> {
+            boolean done = SearchSrv.remember(units);
+            List<Typed> corrected = new ArrayList<>();
+            // 改成並記住: only if the text before the cursor is still exactly the old word
+            if (done && isCommitted && !word.equals(old) && typed.size() >= units.size() && isBeforeCursor(typed, "")) {
+                for (LimePhrases.Unit unit : units) {
+                    corrected.add(new Typed(unit, mLIMEPref.getHanCovertOption() == 0 ? unit.character : SearchSrv.hanConvert(unit.character)));
+                }
+            }
+            mMain.post(() -> {
+                if (!corrected.isEmpty() && mComposing.length() == 0 && lastTyped.equals(typed)) replaceTyped(typed, corrected);
+                showLimeToast((done ? "✓ 已記住「" : "目前無法記住「") + word + "」");
+                if (done) searchAgain();
+            });
+        });
+    }
+
+    private void replaceTyped(List<Typed> typed, List<Typed> corrected) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        int kept = typed.size() - corrected.size();
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(shown(typed.subList(kept, typed.size())).length(), 0);
+        ic.commitText(shown(corrected), 1);
+        ic.endBatchEdit();
+        lastTyped.subList(kept, lastTyped.size()).clear();
+        lastTyped.addAll(corrected);
+        // The next words follow the corrected text.
+        StringBuilder word = new StringBuilder();
+        for (Typed one : lastTyped) word.append(one.unit.character);
+        mCommits.clear();
+        mCommits.add(new NextWords.Commit(word.toString(), shown(lastTyped)));
+        committedCandidate = new Mapping();
+        committedCandidate.setWord(word.toString());
+        committedCandidate.setCode("");
+    }
+
     public void requestFullRecords(boolean isRelatedPhrase) {
         if (DEBUG)
             Log.i(TAG, "requestFullRecords()");
@@ -6068,7 +6403,7 @@ public class LIMEService extends InputMethodService
 
         }
 
-        if (currentSoftKeyboard.contains("wb")) {
+        if (currentSoftKeyboard.contains("wb") && mComposing.length() == 0) { // Else the rest of the keys is still there.
             if (ic != null && mPredictionOn) ic.setComposingText("", 0);
         }
 
@@ -6302,6 +6637,8 @@ public class LIMEService extends InputMethodService
 
         //jeremy 12,4,21 need to check again---
         //clearComposing(true); see no need to do this '12,4,21
+        endPhraseEditing();
+        mDecisions.shutdown();
         super.onDestroy();
 
     }
@@ -6347,8 +6684,10 @@ public class LIMEService extends InputMethodService
         if (DEBUG)
             Log.i(TAG, "onFinishInputView()");
         super.onFinishInputView(finishingInput);
+        endPhraseEditing();
         cancelInlineDictation();
         resetEmojiKeyboardState();
+        if (SearchSrv != null) SearchSrv.endLdInput();
         hideCandidateView(); //Jeremy '12,5,7 hideCandiate when inputview is closed but not yet leave the original field (onfinishinput() will not called).
     }
 
@@ -6789,7 +7128,7 @@ public class LIMEService extends InputMethodService
                 Log.i(TAG, "commitVoiceTextWithRetry(): Committed voice text on attempt " + attempt);
             } catch (Exception e) {
                 Log.e(TAG, "commitVoiceTextWithRetry(): Failed to commit: " + e.getMessage());
-                mPendingVoiceText = textToCommit;
+                mPendingVoiceText = text;   // onStartInputView() converts it
             }
         } else if (attempt < 3) {
             Log.w(TAG, "commitVoiceTextWithRetry(): IC null, retry " + (attempt + 1) + " in 200ms");
@@ -6798,7 +7137,7 @@ public class LIMEService extends InputMethodService
             return; // Don't clear mIsVoiceInputActive yet
         } else {
             Log.w(TAG, "commitVoiceTextWithRetry(): IC still null after 3 retries, storing as pending");
-            mPendingVoiceText = textToCommit;
+            mPendingVoiceText = text;   // onStartInputView() converts it
         }
         mIsVoiceInputActive = false;
     }
@@ -6918,7 +7257,7 @@ public class LIMEService extends InputMethodService
                     if (recognizedText != null && !recognizedText.isEmpty()) {
                         // Clear static field since we received it via broadcast
                         VoiceInputActivity.consumePendingVoiceText();
-                        Log.i(TAG, "registerVoiceInputReceiver().onReceive(): Processing recognized text: " + recognizedText);
+                        Log.i(TAG, "registerVoiceInputReceiver().onReceive(): Processing recognized text, length " + recognizedText.length());
 
                         // Try to commit with retry logic
                         commitVoiceTextWithRetry(recognizedText, 0);

@@ -64,7 +64,8 @@ struct IMListView: View {
     // does NOT clear the iPad detail column, so a deleted IM's detail pane
     // would stay on screen. NavigationSplitView handles this correctly.
     private enum DetailSelection: Hashable {
-        case im(Int64)
+        /// The table, because an import gives the input method a new row number, and its page must stay.
+        case im(String)
         case related
         case install
     }
@@ -107,6 +108,9 @@ struct IMListView: View {
             .onReceive(NotificationCenter.default.publisher(for: .limeColdDatabaseAccessResumed)) { _ in
                 loadIMs()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if errorMessage != nil { loadIMs() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .limeExternalImport)) { _ in
                 showInstallScreenForExternalImport()
             }
@@ -121,7 +125,8 @@ struct IMListView: View {
             if isLoading {
                 ProgressView("載入中…")
             } else if let err = errorMessage {
-                Text(err).foregroundColor(.secondary)
+                Text(err).foregroundColor(.secondary).padding()
+                Spacer()
             } else {
                 List {
                     Section(header: Text("已安裝的輸入法")) {
@@ -151,7 +156,7 @@ struct IMListView: View {
                                         toggleIM(imName: row.imName, enabled: newVal)
                                     }
                                 )
-                                NavigationLink(value: DetailSelection.im(rowId)) {
+                                NavigationLink(value: DetailSelection.im(row.tableNick)) {
                                     HStack(spacing: SettingsMetrics.imRowSpacing) {
                                         IMBadge(character: representativeCharacter(for: row))
                                             .opacity(row.enabled ? 1.0 : 0.5)
@@ -199,8 +204,8 @@ struct IMListView: View {
     @ViewBuilder
     private func destination(for sel: DetailSelection) -> some View {
         switch sel {
-        case .im(let id):
-            if let row = imList.first(where: { $0.id == id }) {
+        case .im(let table):
+            if let row = imList.first(where: { $0.tableNick == table }) {
                 IMDetailView(im: row, onRefresh: loadIMs, onDeleted: popToRoot)
             } else {
                 placeholder
@@ -252,8 +257,9 @@ struct IMListView: View {
                       keyboardId: c.keyboardId)
             }
             imList = rows
+            // Not an empty list if the words are only out of reach.
+            errorMessage = configs.isEmpty ? await manageImController.openProblem() : nil
             isLoading = false
-            errorMessage = nil
         }
     }
 

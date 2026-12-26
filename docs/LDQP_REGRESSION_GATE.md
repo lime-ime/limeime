@@ -6,8 +6,63 @@ character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that
 - Run: `python3 scripts/ldqp_gate.py ios` (creates and deletes its own simulator, or `--device UDID`)
   and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
 - Required tests: `scripts/ldqp_required_tests.txt`. A missing, skipped, failed or empty result fails the gate.
+- Since LIME 7 the search is in lime-core, so the tests of the old search are gone (`LDQPDictionaryTest`, `testDictionary...`, the caches). `LdModelTest` runs the same examples.
+  It needs a build with the language model (LIME7.md). The table of the faults below still names the old tests, as a record of LIME 6.
+- The list also has tests of the display and of the text export (#282 to #286).
+- `suite Class/* N` in that list requires every test in the source file of the class, and at least N of them.
+- `LIMEServiceTest/restartKeepsChinesePunctuation` (Android) protects a fault similar to #253: the 中文標點 must stay when a field starts the input again.
+- `LIMEServiceTest/restartKeepsTypedKeys` (Android) protects #252: the typed keys must stay when a field starts the input again.
+- `LIMEServiceTest/symbolPagesKeepHeight` (Android) protects #250: the symbol pages and the number pad keep the height of the keyboard.
+- `LimeDB105IntegrationTest` (Android) and `LimeDBTest` (iOS) protect the emoji: all 1,914 are there, also ❤️ and the others with U+FE0F, an update and a
+  restore keep the used ones, and the licenses are in the app. In the candidate bar the emoji of the whole word come before those of its first character.
+  More names of a flag (韓國) count only as the complete word, and 臺 and 祕 find the same emoji as 台 and 秘.
+- `KeyboardViewControllerTest/testEzWritesTheSameWithEveryPhoneticKeyboard` and `LimeDBTest/testOnlyPhoneticUsesThePhoneticKeyboardSetting`
+  (iOS): 輕鬆 and the other tables must not use the setting of the 注音 keyboard.
+- `python3 scripts/check_tests.py` refuses the usual forms of tests that cannot fail: no assertion, an assertion that is always
+  true, all assertions in a `try` block with a `catch` that checks nothing, or a `return` before the first assertion. It does not
+  find all of them, for example a wrong expected value or a loop over an empty list. The old ones are in `scripts/known_weak_tests.txt`. That list can only
+  become shorter: after a correction run `check_tests.py --shorten`. A pull request that adds a line fails.
+- The list has all tests of `DataSafetyTest` on both platforms: a restore, import, export, backup or edit must not lose data of the user.
+- Before the iOS keyboard tests the gate starts the test host app and LIME one time (three tries of two minutes). Then `testWarmUp`, which
+  does not count, switches the keyboard on, types one key, ends the test app and starts it again. It must pass twice in a row, with at most
+  6 rounds and no new round after 25 minutes. If the start or the warm-up never works, the gate fails with "This is a problem of the machine".
+  If LIME itself fails or crashes in the warm-up, the gate is red and the warm-up is not repeated.
+- An iOS keyboard test runs once more only if XCUITest itself failed: a timeout at the launch, no process ID, the test app cannot be
+  ended, or a lost connection (`XCUITEST_FAILURE` in `ldqp_gate.py`). The second result counts, and the summary names the test (`GATE NOTE`).
+  A failed check of LIME and a crash of LIME are never repeated. Nothing is repeated if LIME left a crash report or if more than 3 tests
+  failed this way. All other suites run once.
+- Before the Android tests on the emulator the gate closes dialogs of the system such as "Launcher isn't responding", and Android opens no
+  new ones until the end (`hide_error_dialogs`). Such a dialog keeps the focus, and one failed `openSheet_savesTheEntryAfterATurnOfThePhone`.
+  The log names a closed dialog (`LDQP note`). If it stays open, the gate fails with "This is a problem of the machine".
 - Pull requests: `.github/workflows/ldqp-gate.yml`. The check to require is **LDQP gate**.
+- The gate also runs the tests of issue #235 (default choice): `DefaultChoiceTest`, two tests of `LIMEServiceTest`, Host
+  `everyKeyWritesTheSameGuess`, and 13 tests of `KeyboardViewControllerTest`. Their pre-fix code is `2ba90a45`.
 - Pre-fix code is `1ec43469`. "Fails" means that the test ran there and failed with the wrong value of the bug.
+
+## The complete Android set
+
+The gate runs a selection. The workflow **Complete Android tests** (`.github/workflows/android-full-tests.yml`) runs every Android test:
+the unit tests and all classes in `androidTest`, divided over several emulators. It is not for each pull request. It starts by itself only
+if a pull request changes the workflow or `scripts/android_full_tests.*`.
+
+- Start it by hand: GitHub, Actions, Complete Android tests, Run workflow. `ref` is a branch, a tag or a complete commit hash, and `jobs`
+  the number of emulators. This button exists only after the workflow is on `master`. Keep 4 emulators: a run then takes about nine
+  minutes. With 6 it takes about seven and a half, and the gates need machines too.
+- The totals are a table on the page of the run. The logs of the tests and of the emulators are files at the end of that page.
+- The app is built one time, and every emulator gets the same two files.
+- Some tests import the published tables 注音, 大易 and 拼音. They get them from `Database/` of the tested commit, not from the network.
+- The list of tests comes from the source, so a new class needs no line anywhere. The run fails if a test failed, if a test has no
+  result, if a test ran two times, if a run ended early or if an emulator is missing. No test is repeated.
+- `scripts/android_full_tests.txt` has the tests that are known not to run, each with its reason, and the least number of tests. A known
+  test that passes fails the run too, so that the list stays true. Lower the number only if tests were removed on purpose.
+- The same file has the measured times that divide the work. An old time only makes one emulator slower. The end of the last log prints new ones.
+- `python3 scripts/android_full_tests.py plan --jobs 4` shows what each emulator runs.
+- The classes of one emulator run in one process, in the order of their names, as in a complete run on one device. `LDQPHostTest` needs two
+  thirds of the time, so it is divided by its tests. Each of its tests writes its own words and starts the keyboard again. It replaces the
+  running keyboard service, so it runs in a process of its own after the other classes.
+- If a class needs another one, add a line `together FIRST SECOND`. They then run on the same emulator. No class needs it now: on
+  24 December 2026 each class of that day also passed alone, in a process of its own with cleared data.
+- A commit from before this workflow can be tested too. It has no list, so its least number of tests is not checked, and the log says so.
 
 `Host` tests touch visible keys and candidates in another app, then read the saved rows. iOS: `LDQPHostUITest`.
 Android: `LDQPHostTest`. Other tests are iOS `SearchServerTest` and `LimeDBTest`, Android `LDQPRegressionTest`,
@@ -25,9 +80,9 @@ Android: `LDQPHostTest`. Other tests are iOS `SearchServerTest` and `LimeDBTest`
 | 9 | Toned rows were saved and not found again. See also R1: in the same process they stayed hidden | Host `testRuntimePhraseIsFoundByBothSpellings`, `testLDRuntimeToneVariantsWriteOnce` | Fails: `su3cl`, `su3cl3`; `ㄋ` with smart input off | Host `runtimePhraseIsFoundByBothSpellings`. Fails: `su3cl`, `su3cl3` |
 | 10 | The old front stayed in the list | Host `testFrontPickDropsRuntimeHistory`, `testLDHistoryAndOrder` | Fails: `你好` is first | Host `frontPickDropsRuntimeHistory`, `testLDFrontPickClearsHistory`. Fails: `你好` is first |
 | 11 | Backspace to empty left the phrase open | Host `testBackspaceToEmptyClosesPhrase` | Fails: `你天` is saved | Host `backspaceToEmptyClosesPhrase`. Fails: `你天` is saved |
-| 12 | The next word joined the open phrase | Host `testEndInputDiscardsOpenPhrase`, `testLDTableSwitchAndInterruptedSequence` | Control for the host test | Host `hsuReadsTonesAndHasNoLD`, `endInputDiscardsOpenPhrase`. The Hsu test fails: `你你好` is saved. The other is a control |
+| 12 | The next word joined the open phrase | Host `testEndInputDiscardsOpenPhrase`, `testLDTableSwitchAndInterruptedSequence` | Control for the host test | Host `hsuReadsTonesAndHasLD`, `endInputDiscardsOpenPhrase`. The Hsu test fails: `你你好` is saved. The other is a control |
 | 13 | A cached list skipped the history | Host `testRepeatedInputStillLearns` | Fails: nothing is saved | Host `repeatedInputStillLearns`. Control, iOS only (fails for C) |
-| 14 | Hsu and ETEN26 tones were consonants | Host `testHsuReadsTonesAndHasNoLD`, `testEten26ReadsTonesAndHasNoLD`, `testLDLayouts` | Fails: `suzclz`, `subclb` | Host `hsuReadsTonesAndHasNoLD`, `eten26ReadsTonesAndHasNoLD`. Control, iOS only (fails for 8, 9, 12) |
+| 14 | Hsu and ETEN26 tones were consonants | Host `testHsuReadsTonesAndHasLD`, `testEten26ReadsTonesAndHasLD`, `testLDLayouts` | Fails: `suzclz`, `subclb` | Host `hsuReadsTonesAndHasLD`, `eten26ReadsTonesAndHasLD`. Control, iOS only (fails for 8, 9, 12) |
 | 15 | Equal LD and QP codes were written twice | Host `testEqualCodesAreSavedOnce`, `testLDIdenticalShortcut` | Fails: score 2 | Host `equalCodesAreSavedOnce`. Bug 1 hides it before. Fails with only this fix reverted: score 2 |
 | 16 | The `cj` code length stayed active | `testLDMaxCodeLengthFollowsTable` | Fails: `甲乙` is offered | `bug16_maxCodeLengthFollowsTable`. Fails: `甲乙` is offered |
 | 17 | A null code stopped the worker | `testLDFinishWorkerSkipsEmptyCodeAndLearnsNext` | Control, iOS codes are never null | `bug17_finishWorkerSkipsNullCodeAndLearnsNext`. Fails: exception in the worker |
@@ -79,6 +134,16 @@ the other tests cannot show what thousands of rows push out of a list. The U1 te
 | U3 | The phrases of the old input method could survive a change of the method | Not affected | `tableSwitchDropsRuntimePhrases` |
 | T2 | A key that is no root left the keys after the last pick in the text: `明金d1` | `testKeyThatIsNoRootEndsPhrase` | Not affected |
 | T3 | iOS kept the old candidates after a pick of the first character, if a word was committed before: `smc9` after 你好, pick 女, and 孩 never appeared | `testFrontPickAfterCommitSearchesTheRest`, Host `testDictionaryMainScenarios` | Not affected, Host `dictionaryMainScenarios` covers it |
+| T4 | iOS did not cancel a running search when the input ended. Its late list appeared with no keys, and Space or Enter would insert the first word | `testSlowSearchShowsNothingAfterTheInputEnds` | Not checked |
+| T5 | iOS: the copy of an imported table into the keyboard ended with "database is locked" when another part of the keyboard wrote at the same time, and the new table was missing until the keyboard opened again. The released code `1ec43469` has the fault too | `testScanAndApplyWaitsForAnotherWriterOfHot`, every host test that imports a table | Not checked |
+| T6 | iOS 26 and later drew the candidates blurred: the system puts an effect on the edges of every scroll view | `testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects`, checks nothing before iOS 26 | Not affected |
+| V1 | A tone that was typed over took away every tone: `cl6` and then `3` gave 蒿, and 好 stood at about place 20. `cl33` gave 蒿 too. The released code has the fault, with 好 at place 5 for `cl63` | Host `testLastToneCounts`, `testDictionaryLastToneCounts` | Host `lastToneCounts`, dictionary `lastToneCounts`, `pickTakesReplacedTones` |
+| T7 | An edited 注音 row was still found under its old keys if the input had no tones, and not under the new ones. A `.limedb` file took such rows along, or rows without a toneless code. iOS also lost the toneless code of learned words that came back with a new table | `testEditOfCodeWritesTonelessCode`, `testImportWritesTonelessCode`, `testLearnedPhoneticRowsComeBackWithTonelessCode` | `editOfCodeWritesTonelessCode`, `importWritesTonelessCode` |
+| E1 | If only the query for the phrases or for the characters of the first syllable failed, for example because the database was busy, the incomplete list stayed in the cache. Now the search counts as failed: no candidates for this key, and the next search reads the table again | `testFailedExtraLookupIsNotCached` | `failedExtraLookupIsNotCached` |
+| E2 | The shipped tables `cj5`, `ecj` and `wb` have no index on the code, so every search read all rows. On iOS a table that the keyboard makes from the published one had none either. The index is created after the import is saved, so an import stays when the storage has no room for the index | `testCodeIndexIsCreatedByImportAndByTheApp`, `testScanAndApplyCreatesMissingCodeIndexes`, `testImportStaysWithoutRoomForTheIndex`, `testScanAndApplyKeepsTheTableWithoutItsIndex`, `testRestoreOfAnOldBackupCreatesTheMissingCodeIndexes` | `missingCodeIndexesAreCreatedByTheApp`, `importCreatesMissingCodeIndex`, `importStaysWithoutRoomForTheIndex`, `restoreOfAnOldBackupCreatesTheMissingCodeIndexes` |
+| P1 | Android: words picked in the present field were not learned as related words if LIME or the settings of the keyboard opened, or a table changed, before the field ended. The new SearchServer or the reset of the caches emptied the list of picks. The released code `1ec43469` has the fault too | Not affected: the app is a process of its own, and nothing in the keyboard calls the reset that empties the list | `picksStayUntilTheInputEnds`, Host `openingLimeKeepsThePair`, `openingTheSettingsOfTheKeyboardKeepsThePair`, `newKeyboardServiceLearnsThePicksThatAreLeft`, controls `endInputLearnsThePair`, `picksOfTwoFieldsAreNoPair` |
+| P2 | Android: a picked word without related words was sometimes not learned, neither its score nor its pair. The search for related words, which finds none, cleared the pick on its own thread before the learning got it. The released code `1ec43469` has the fault too | Not affected: the pick itself goes to the learning | `pickWithoutRelatedWordsIsLearned` |
+| P3 | Android: a reset of the caches from another thread, while LIME built a phrase, could end the search with an error that nothing catches (#373). The released code `1ec43469` has the fault too | Not affected: the reset takes the lock of the search, and only tests call it | `resetDuringTheSearchOfAPhraseIsNoError`, control `changedTableDropsTheBuiltPhrase` |
 | R10 | A clear could change the lists of a running search | `testLDClearWaitsForRunningSearch`, a guard only: it passes on the old code too | Not affected: the methods are synchronized |
 
 Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 give 那個人. That table also gives 那 the readings
@@ -86,7 +151,8 @@ Known exceptions of O5: with `Database/phonetic.zip` 哪個人 and 有個人 giv
 With the same table and every tone typed, 台灣大學 gives 臺灣大學 and 台中港 gives 臺中港.
 
 Among the phrases that LIME builds, input without tones follows the same order: a phrase that the related table knows as
-a whole comes before one with only a known tail. LIME does not build every phrase: `ej/d9n9` gives 公開思.
+a whole comes before one with only a known tail. LIME does not build every phrase: with
+`Database/phonetic.zip` `ej/d9n9` gives 公開思, not 公開賽.
 
 ## Order of the candidates
 
@@ -110,6 +176,18 @@ first tone:
   first tone is enough, because the table can have no phrases. `wk4fm` and a space builds 特區.
 - Between two syllables that would join without it, it always stays: `5 ul4` is 只要, `5ul4` is one syllable.
 
+Of several tones in a row the last one counts, if the syllable has a character with it. `cl63` is searched as `cl3`, `su3cl63`
+as `su3cl3` and `2k37` as `2k7`. The space is the first tone here, so `cl 3` is `cl3`. The typed keys stay in the field:
+
+- If the table has no such character, all typed tones stay and the list is the one of the released order: `su37` and `su372k`
+  keep 你, because ㄋㄧ˙ has no character. This is also the case for somebody who types the dot of ㄉㄜ˙ before its syllable.
+- The search, the phrase that LIME builds and the pick ask the same method, `LimeDB.lastTones`. A pick of 好 takes all of
+  `cl63`. A built phrase is saved without tones. Backspace gives the list of `cl6` again.
+- It looks into the table only after two tones in a row: two short lookups in the index of the codes for such a key. All other
+  input has the same number of lookups as before.
+- Standard keys and ETEN 41: the rule applies. ETEN 41 has its own tone keys 1 2 3 4, so `hz23` is searched as `hz3`.
+- Hsu and ETEN26: nothing changes. The key after a tone is a consonant there.
+
 **Control** means that the bug does not exist on that platform or that the old code passes. The test protects the correct behavior.
 
 ## Exceptions
@@ -118,8 +196,31 @@ first tone:
 - LD and this order need a suggestion count (建議字顯示數量 in the settings) that is not 0. With 0 only exact rows are searched, so `56j4` offers neither 植物 nor 植.
 - A first tone that is typed without its key can join two syllables into one. `5ul4` does not offer 只要. With a space for the first tone it does. This limit is older than the fixes here.
 - The space rule makes `sucl w` equal to `suclw`. For input without tones that is longer than a phrase, the phrase is further down the list, as before.
+- If the syllable has no character with the last tone, all typed tones stay, also in the learned code of a single character: a pick of
+  the phrase that LIME builds for `su37cl3` can save 你 with `su37`. The released code does this for every double tone.
+- If the lookup of the last tone fails with a database error, the pick treats it like a syllable without a character: 好 out of
+  `cl63wu0` then takes `cl6` and leaves `3wu0`. It needs two tones in a row and an error in that moment. No wrong list is kept.
+- The last tone also counts if it was the slip: `cl36` gives 號, and 好 comes back with Backspace.
+- With smart input the parts of an input are searched on their own. If the last syllable has no character with its last tone, but
+  its last keys have one, the phrase that LIME builds can use that one: `-4yj036` gives 二資完, before it was 二資灣.
 - The space rule does not apply to Hsu and ETEN26, which keep their own order.
 - Hsu and ETEN26 have no LD. A pick consumes the full buffer on both platforms.
+- A key that is no root, such as `?`, commits the word, and on iOS its related words do not appear after that key. The
+  fix of T4 cancels their search, because they would not fit after the `?`. Android does not cancel it, so they can still appear there.
+- iOS 27.2 draws a keyboard of its own while LIME starts. If LIME needs more than about five seconds, that keyboard can stay
+  visible under the keys of LIME. The released code `1ec43469` shows it too. The iOS keyboard tests open the keyboard again before they
+  type, and the log of the gate says so each time (`LDQP note`).
+- On iOS 27.2 XCUITest sometimes sees no keys of LIME although the keyboard is completely drawn. The test then opens the keyboard again and
+  says so in the log (`LDQP note`). When a field is opened again, it does that only if the same keyboard process still runs and the keys are
+  on the screen. A keyboard process that ended by itself fails the test. The cause is not known, and VoiceOver was not tested in this state.
+- Limit of T5: the copy waits up to five seconds for the other write. If it still fails, the keyboard keeps its old table without a
+  message, and the start clears the saved error. The next time the keyboard opens, it copies again.
+- How a user can get T5: only if the related words of the keyboard are empty when it starts and a new table waits. Clearing them in the
+  app and importing a table did not cause it on an iOS 27.2 simulator, because the keyboard fills them again within a second. iOS would have to
+  end the keyboard in that second. The host tests empty them directly, so they meet the fault.
+- Who gets the index of E2: on Android every search uses it after the LIME app was opened once, or after an import. On iOS the keyboard
+  has its own tables. It gets the index with the next change that it takes over from the app, for example an import. Only updating LIME
+  changes nothing until then: the searches work as before, only slower. The keyboard never creates an index because it opens.
 - Path 3 (picking a runtime phrase) saves no QP row yet. The tests expect only `sucl`.
 - Hsu and ETEN26 keep their own candidate order. For a fully toned input iOS also offers the first character, Android does not.
 - Android host tests share the LIME process. They restart the keyboard service and clear its caches, not the process.

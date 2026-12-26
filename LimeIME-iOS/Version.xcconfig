@@ -5,3 +5,12 @@
 // $(CURRENT_PROJECT_VERSION). Do not hardcode versions anywhere else.
 MARKETING_VERSION = 6.1.38
 CURRENT_PROJECT_VERSION = 0
+
+// The identity of the app. LIME7Test.xcconfig has another one, so that a test version can live beside the released app.
+// The Info.plist files, the entitlements and the code (AppIdentity.swift) read these values and have no copy of them.
+LIME_APP_ID = org.limeime
+LIME_APP_GROUP = group.org.limeime
+LIME_DISPLAY_NAME = 萊姆輸入法
+LIME_URL_SCHEME = limeime
+// The branch of github.com/lime-ime/limeime with the tables that the app downloads
+LIME_TABLE_BRANCH = master

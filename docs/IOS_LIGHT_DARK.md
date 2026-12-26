@@ -126,6 +126,10 @@ The composing popup, expanded collapse chevron, and expanded separator used to h
 
 [CandidateBarView.swift:325-349](../LimeIME-iOS/LimeKeyboard/CandidateBarView.swift#L325) previously hardcoded the selected-candidate pill to `UIColor.white` for both theme 0 and 1. That's now relaxed: only theme == 1 (Dark) overrides to an elevated gray pill; every other theme (including 0) uses `palette.candiHighlight`. The equivalent override for the expanded panel in [KeyboardViewController.swift:1327](../LimeIME-iOS/LimeKeyboard/KeyboardViewController.swift#L1327) mirrors this.
 
+Today themes 0 and 1 both follow the system appearance, because the bar shows the system backdrop: white pill in light mode, system gray (`#8E8E93`) in dark mode. Over a white page the dark backdrop is `#383838` on iOS 27.2 and `#696969` on iOS 18.1, and the pill must be visible on both. It was `#3B3B3B` before, so the choice could not be seen on iOS 27.2. System gray 2 (`#636366`) would disappear on iOS 18.1.
+
+The text on the pill of the coloured themes is always black. Their pills stay light in dark mode, where the text of the bar is white: white on them has a contrast of 1.8 to 2.9, black has at least 7.3. The themes Light and Dark keep white text on the grey pill in dark mode. That is 3.3, and WCAG asks for 3.0 for large text such as the candidates.
+
 ---
 
 ## 9. Out of scope / known gaps

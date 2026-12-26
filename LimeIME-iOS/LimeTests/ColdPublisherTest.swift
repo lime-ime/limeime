@@ -58,7 +58,7 @@ final class ColdPublisherTest: XCTestCase {
         try meta.setValue(epoch, forKey: SyncMetaStore.epochUUIDKey)
     }
 
-    func testPublishBumpsGenerationAndPublishesSnapshotWithSyncMeta() throws {
+    func testPublishBumpsGenerationAndNotesWhatIsPublished() throws {
         let appGroup = try tempDir()
         defer { try? FileManager.default.removeItem(at: appGroup) }
         let liveCold = appGroup.appendingPathComponent("lime.db")
@@ -68,28 +68,33 @@ final class ColdPublisherTest: XCTestCase {
                           appGroupBaseURL: appGroup).publish()
 
         let liveMeta = try SyncMetaStore(databaseURL: liveCold)
-        let snapshotURL = SyncPaths.coldDB(appGroup)
-        let snapshotMeta = try SyncMetaStore(databaseURL: snapshotURL)
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
         XCTAssertEqual(try liveMeta.generation(), 1)
-        XCTAssertEqual(try snapshotMeta.generation(), 1)
-        XCTAssertEqual(try snapshotMeta.epochUUID(), "epoch-a")
+        XCTAssertEqual(try liveMeta.epochUUID(), "epoch-a")
+        XCTAssertTrue(try isPublished(liveCold))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: appGroup.path).filter { !$0.hasPrefix("lime.db") }, [],
+                       "one lime.db, no second copy of the data")
+
+        _ = try liveMeta.bumpRevision(forTable: "custom")
+        XCTAssertFalse(try isPublished(liveCold), "a change waits")
+        try ColdPublisher(liveColdDatabaseURL: liveCold, appGroupBaseURL: appGroup).publish()
+        XCTAssertTrue(try isPublished(liveCold))
+        _ = try liveMeta.replaceEpochUUID()
+        XCTAssertFalse(try isPublished(liveCold), "after a restore")
     }
 
-    func testPublishReplacesExistingSnapshotFile() throws {
+    func testPublishRemovesTheSnapshotOfLime6() throws {
         let appGroup = try tempDir()
         defer { try? FileManager.default.removeItem(at: appGroup) }
         let liveCold = appGroup.appendingPathComponent("lime.db")
-        let snapshotURL = SyncPaths.coldDB(appGroup)
+        let snapshotURL = SyncPaths.oldSnapshot(appGroup)
         try makeDatabase(at: snapshotURL, epoch: "old-snapshot")
         try makeDatabase(at: liveCold, epoch: "new-live")
 
         try ColdPublisher(liveColdDatabaseURL: liveCold,
                           appGroupBaseURL: appGroup).publish()
 
-        let snapshotMeta = try SyncMetaStore(databaseURL: snapshotURL)
-        XCTAssertEqual(try snapshotMeta.generation(), 1)
-        XCTAssertEqual(try snapshotMeta.epochUUID(), "new-live")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+        XCTAssertEqual(try SyncMetaStore(databaseURL: liveCold).generation(), 1)
+        XCTAssertEqual(try SyncMetaStore(databaseURL: liveCold).epochUUID(), "new-live")
     }
 }

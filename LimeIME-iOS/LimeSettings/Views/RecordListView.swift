@@ -116,9 +116,6 @@ struct RecordListView: View {
                             .font(.system(.body, design: .monospaced))
                         Text(record.word)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(canEdit ? record.score.description : "—")
-                            .frame(width: 48, alignment: .trailing)
-                            .foregroundColor(.secondary)
                     }
                     .font(.body)
                     .contentShape(Rectangle())
@@ -181,6 +178,7 @@ struct RecordListView: View {
                 loadRecords()
             }
         }
+        .onChange(of: manageImController.refreshToken) { _ in resetAndLoad() }
         .onChange(of: scenePhase) { _ in
             if scenePhase == .background {
                 publishEditorCloseIfNeeded()
@@ -238,8 +236,11 @@ struct RecordListView: View {
 
     private func deleteRecord(_ record: LimeRecord) {
         guard canEdit else { return }
+        statusMessage = ""
         Task {
-            _ = await manageImController.deleteRecord(table: tableName, id: record.id)
+            if case .failure(let error) = await manageImController.deleteRecord(table: tableName, id: record.id, old: record) {
+                statusMessage = error.localizedDescription
+            }
             loadRecords()   // count changed — full reload
         }
     }
@@ -249,7 +250,7 @@ struct RecordListView: View {
     private var unlockHint: String {
         relayActiveState.isSyncPending
             ? "鍵盤資料同步中，完成後即可編輯…"
-            : "開啟完整取用並將鍵盤切換至萊姆輸入法以編輯字根資料（顯示實際分數）"
+            : "開啟完整取用並將鍵盤切換至萊姆輸入法以編輯字根資料"
     }
 
     private var capabilityMessage: String {

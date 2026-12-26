@@ -37,6 +37,11 @@ protocol CandidateBarViewDelegate: AnyObject {
     /// docs/IPHONE_LEGACY_KB.md). Distinct from `…RequestDismiss` which
     /// only hides expanded candidates + cancels composing.
     func candidateBarViewDidRequestKeyboardDismiss(_ view: CandidateBarView)
+    /// The user holds a candidate, or the empty part of the bar.
+    func candidateBarView(_ view: CandidateBarView, didHold mapping: Mapping?)
+    func candidateBarView(_ view: CandidateBarView, didRemove mapping: Mapping)
+    func candidateBarViewDidRequestPhrase(_ view: CandidateBarView)
+    func candidateBarViewDidEndEditing(_ view: CandidateBarView)
 }
 
 final class CandidateBarView: UIView {
@@ -245,6 +250,7 @@ final class CandidateBarView: UIView {
     var activeComposingStripHeight: CGFloat { composingStripReserved ? composingStripHeight : 0 }
     private var glyphBias: CGFloat { composingStripReserved ? composingStripHeight / 2 : 0 }
     private var glyphHeightConstant: CGFloat { composingStripReserved ? -composingStripHeight : 0 }
+    private var scrollEndConstraint: NSLayoutConstraint?
     private var dismissCenterYConstraint: NSLayoutConstraint?
     private var dismissHeightConstraint: NSLayoutConstraint?
     private var emojiCenterYConstraint: NSLayoutConstraint?
@@ -293,6 +299,7 @@ final class CandidateBarView: UIView {
             pointSize: LayoutMetrics.CandidateBar.Chevron.iconSize(isPad: isPad), weight: .regular)
         moreButton.setImage(UIImage(systemName: "chevron.down", withConfiguration: chevronConfig), for: .normal)
         moreButton.tintColor = effectiveCandiText
+        moreButton.accessibilityIdentifier = "lime_candidates_more"
         // KVC sets the same backing storage as `contentEdgeInsets` without
         // tripping the iOS 15 deprecation warning. The non-Configuration
         // button path is intentional — see makeCandidateButton for the
@@ -391,6 +398,7 @@ final class CandidateBarView: UIView {
         composingLabel.font = composingStripFont
         composingLabel.textColor = effectiveCandiText.withAlphaComponent(LayoutMetrics.ComposingPopup.textAlpha)
         composingLabel.textAlignment = .left
+        composingLabel.lineBreakMode = .byTruncatingHead // The user sees the newest keys of a long input.
         composingLabel.backgroundColor = .clear
         composingLabel.translatesAutoresizingMaskIntoConstraints = false
         composingLabel.isUserInteractionEnabled = false
@@ -430,6 +438,8 @@ final class CandidateBarView: UIView {
         let emojiCenterY = emojiButton.centerYAnchor.constraint(equalTo: centerYAnchor, constant: glyphBias)
         let emojiHeight = emojiButton.heightAnchor.constraint(equalTo: heightAnchor, constant: glyphHeightConstant)
         let moreSepCenterY = moreSep.centerYAnchor.constraint(equalTo: centerYAnchor, constant: glyphBias)
+        let scrollEnd = scrollView.trailingAnchor.constraint(equalTo: moreSep.leadingAnchor)
+        scrollEndConstraint = scrollEnd
         dismissCenterYConstraint = dismissCenterY
         dismissHeightConstraint = dismissHeight
         emojiCenterYConstraint = emojiCenterY
@@ -502,7 +512,7 @@ final class CandidateBarView: UIView {
             // scroll view fills the bar between dismiss button and moreSep
             // (composing label overlays its top region)
             scrollView.leadingAnchor.constraint(equalTo: dismissButton.trailingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: moreSep.leadingAnchor),
+            scrollEnd,
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
@@ -513,6 +523,8 @@ final class CandidateBarView: UIView {
             stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
         ])
 
+        setUpEditing()
+
         // The scroll view is added after the emoji button and spans the same
         // leading/trailing regions when the candidate list is empty. Keep
         // the launchers above it so their full-height touch traps receive taps.
@@ -522,6 +534,81 @@ final class CandidateBarView: UIView {
         // Seed the optionsButton role from the current legacyGlobeMode flag.
         // No-op when not in legacy mode (default state matches the constructor).
         applyLegacyOptionsBinding()
+    }
+
+    // MARK: - Editing mode: × and 記住新詞
+
+    /// Which candidates have a ×. Nil: not in the editing mode.
+    private var removable: ((Mapping) -> Bool)?
+    var isEditing: Bool { removable != nil }
+    /// The candidate that the user held to start the mode
+    private var heldIndex: Int?
+    private let editTools = UIStackView()
+    private let rememberButton = UIButton(type: .system)
+
+    private func setUpEditing() {
+        let done = UIButton(type: .system)
+        for (button, title) in [(rememberButton, "＋ 記住新詞"), (done, "完成")] {
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 17)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            editTools.addArrangedSubview(button)
+        }
+        rememberButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.candidateBarViewDidRequestPhrase(self)
+        }, for: .touchUpInside)
+        done.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.candidateBarViewDidEndEditing(self)
+        }, for: .touchUpInside)
+        editTools.spacing = 14
+        editTools.isHidden = true
+        editTools.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(editTools)
+        NSLayoutConstraint.activate([
+            editTools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            editTools.topAnchor.constraint(equalTo: topAnchor, constant: glyphBias), editTools.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        scrollView.addGestureRecognizer(hold) // It cancels the touch of the button, so nothing is picked.
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isEditing else { return }
+        let place = gesture.location(in: stackView)
+        let button = candidateButtons.first { $0.frame.contains(place) }
+        heldIndex = button?.tag
+        delegate?.candidateBarView(self, didHold: button.flatMap { $0.tag < candidates.count ? candidates[$0.tag] : nil })
+    }
+
+    /// - Parameters:
+    ///   - removable: nil ends the mode.
+    ///   - canRemember: else 記住新詞 is not there, because 自動學習新詞 is off.
+    func setEditing(_ removable: ((Mapping) -> Bool)?, canRemember: Bool = true) {
+        self.removable = removable
+        editTools.isHidden = !isEditing
+        rememberButton.isHidden = !canRemember
+        rememberButton.setTitleColor(effectiveCandiText, for: .normal)
+        layoutIfNeeded()
+        editTools.layoutIfNeeded()
+        // The candidates can scroll out from under the two buttons.
+        let covered = isEditing ? editTools.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + 20 : 0
+        scrollEndConstraint?.constant = -covered
+        rebuildButtons()
+        if isEditing {
+            bringSubviewToFront(editTools)
+            showHeldCandidate()
+        }
+        heldIndex = nil
+    }
+
+    /// The two buttons leave little room, so the held candidate and its × go to the left side.
+    private func showHeldCandidate() {
+        guard let heldIndex, heldIndex < candidateButtons.count else { return }
+        layoutIfNeeded()
+        let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
+        scrollView.setContentOffset(CGPoint(x: min(candidateButtons[heldIndex].frame.minX, end), y: 0), animated: false)
     }
 
     // MARK: - Public API
@@ -774,6 +861,9 @@ final class CandidateBarView: UIView {
             hasCandidates: hasCandidates,
             showIdleTools: showIdleTools,
             allowOptions: allowOptions)
+        if isEditing {
+            for view in [moreButton, moreSep, dismissButton, emojiButton, optionsButton] as [UIView] { view.isHidden = true }
+        }
     }
 
     static func shouldShowIdleTools(
@@ -906,7 +996,10 @@ final class CandidateBarView: UIView {
         let isComposingCode = mapping.isComposingCodeRecord
         let cellFont = isComposingCode ? composingCodeFont : candidateFont
         btn.titleLabel?.font = cellFont
-        btn.setTitle(mapping.word, for: .normal)
+        btn.isHidden = isEditing && isComposingCode // The line above shows these keys, and the room is for the phrases with a ×.
+        let hasBadge = removable?(mapping) == true
+        btn.setTitle(hasBadge ? mapping.word + " ⓧ" : mapping.word, for: .normal)
+        btn.accessibilityLabel = hasBadge ? "移除\(mapping.word)" : nil
         btn.setTitleColor(
             isComposingCode
                 ? effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
@@ -916,7 +1009,17 @@ final class CandidateBarView: UIView {
         btn.minWidthConstraint?.constant = CandidateBarView.minCandidateCellWidth(
             fontPointSize: cellFont.pointSize,
             hPad: candidateHPad)
+        btn.titleLabel?.lineBreakMode = isComposingCode ? .byTruncatingHead : .byTruncatingMiddle
         applyHighlightStyle(button: btn, index: index, mapping: mapping)
+    }
+
+    /// Long typed keys take at most a third of the visible bar and show their end, so that the first candidate can be read. As the selected cell, or
+    /// without a candidate, they are what the user wants to see.
+    private func limitTypedKeys(_ button: CandidateButton, _ isLimited: Bool) {
+        if isLimited, button.maxWidthConstraint == nil, button.superview != nil {
+            button.maxWidthConstraint = button.widthAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.widthAnchor, multiplier: 1.0 / 3)
+        }
+        button.maxWidthConstraint?.isActive = isLimited
     }
 
     /// Paint selection-dependent background and text color on a single candidate button.
@@ -924,8 +1027,9 @@ final class CandidateBarView: UIView {
     private func applyHighlightStyle(button: CandidateButton, index: Int, mapping: Mapping) {
         let isSelected = (index == selectedIndex && selectedIndex >= 0)
         let isComposingCode = mapping.isComposingCodeRecord
-        // Theme 1 (Dark) overrides to an elevated gray pill for Android parity;
-        // all other themes (including Light) use the palette's own highlight colour.
+        limitTypedKeys(button, isComposingCode && !isSelected && candidates.count > 1)
+        // Themes 0 and 1 follow the system appearance, like the backdrop of the bar;
+        // the coloured themes use the palette's own highlight colour.
         let highlightColor: UIColor
         if theme == 0 || theme == 1 {
             highlightColor = systemUserInterfaceStyle == .dark
@@ -940,12 +1044,14 @@ final class CandidateBarView: UIView {
         // frame now spans the full bar height for a comfortable tap target.
         button.pillView.backgroundColor = isSelected ? highlightColor : .clear
 
-        if isComposingCode {
-            // Selected composing-code gets full opacity (mirrors mColorComposingCodeHighlight).
-            let color = isSelected
-                ? effectiveCandiText
-                : effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
-            button.setTitleColor(color, for: .normal)
+        if isSelected {
+            // Full opacity also for the composing code (mirrors mColorComposingCodeHighlight).
+            button.setTitleColor(LayoutMetrics.CandidateBar.pillText(theme: theme, barText: effectiveCandiText),
+                                 for: .normal)
+        } else if isComposingCode {
+            button.setTitleColor(
+                effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha),
+                for: .normal)
         } else {
             button.setTitleColor(effectiveCandiText, for: .normal)
         }
@@ -967,6 +1073,13 @@ final class CandidateBarView: UIView {
     @objc private func candidateTapped(_ sender: UIButton) {
         let index = sender.tag
         guard index < candidates.count else { return }
+        // In the editing mode, no tap writes a word.
+        if let removable {
+            guard removable(candidates[index]) else { return }
+            fireHaptic()
+            delegate?.candidateBarView(self, didRemove: candidates[index])
+            return
+        }
         // The `…` (hasMoreMark) cell is a UI control, not a real candidate
         // (see docs/#77_ISSUE.md). Re-route taps to the "more" delegate so the
         // expanded panel opens instead of committing literal `…`.
@@ -1081,6 +1194,7 @@ final class CandidateBarView: UIView {
 final class CandidateButton: UIButton {
     let pillView = UIView()
     var minWidthConstraint: NSLayoutConstraint?
+    var maxWidthConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1119,6 +1233,27 @@ final class CandidateButton: UIButton {
 /// prevent the candidate list from scrolling once the candidate buttons
 /// stretch to the full bar height (UIStackView `alignment = .fill`).
 final class CandidateScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        hideScrollEdgeEffects()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        hideScrollEdgeEffects()
+    }
+
+    private func hideScrollEdgeEffects() {
+        // System edge effects can cover this short row with blur. Candidate
+        // glyphs must stay sharp; the keyboard supplies its own backdrop.
+        if #available(iOS 26.0, *) {
+            topEdgeEffect.isHidden = true
+            bottomEdgeEffect.isHidden = true
+            leftEdgeEffect.isHidden = true
+            rightEdgeEffect.isHidden = true
+        }
+    }
+
     override func touchesShouldCancel(in view: UIView) -> Bool {
         return true
     }

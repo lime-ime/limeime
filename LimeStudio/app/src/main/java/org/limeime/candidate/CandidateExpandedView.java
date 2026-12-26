@@ -28,14 +28,17 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.widget.ScrollView;
 
 import org.limeime.R;
 import org.limeime.data.Mapping;
 
+import java.util.Arrays;
 import java.util.List;
 
 
@@ -44,7 +47,8 @@ public class CandidateExpandedView extends CandidateView {
     private final static boolean DEBUG = false;
     private final static String TAG = "CandidateExpandedView";
 
-    private static final int MAX_SUGGESTIONS = 200;
+    /** The arrays grow with the list: lime-core can give more than 1,000 results. */
+    private static final int FIRST_ROWS = 64;
 
     private CandidateView mCandidateView;
     private List<Mapping> mSuggestions;
@@ -54,10 +58,10 @@ public class CandidateExpandedView extends CandidateView {
     private int mSelRow; //Jeremy '11,8,28
     private int mSelCol; //Jeremy '11,8,28
     //private int mScrollY;
-    private final int[][] mWordX = new int[MAX_SUGGESTIONS][MAX_SUGGESTIONS];
-    private final int[][] mWordWidth = new int[MAX_SUGGESTIONS][MAX_SUGGESTIONS];
-    private final int[] mRowSize = new int[MAX_SUGGESTIONS];
-    private final int[] mRowStartingIndex = new int[MAX_SUGGESTIONS];
+    private int[][] mWordX = new int[FIRST_ROWS][16];
+    private int[][] mWordWidth = new int[FIRST_ROWS][16];
+    private int[] mRowSize = new int[FIRST_ROWS];
+    private int[] mRowStartingIndex = new int[FIRST_ROWS];
     private int mRows = 0;
     private int mHeight; // Row height (configHeight + mVerticalPadding), updated in updateFontSize()
     private int mTotalHeight;
@@ -183,7 +187,11 @@ public class CandidateExpandedView extends CandidateView {
                             continue;
                         }
                         Mapping mapping = mSuggestions.get(index);
-                        String suggestion = displaySuggestion(index, mSuggestions);
+                        String suggestion = label(index, mSuggestions);
+                        if (suggestion == null) {
+                            index++;
+                            continue;
+                        }
 
                         switch (mapping.getRecordType()) {
                             case Mapping.RECORD_EXACT_MATCH_TO_CODE:
@@ -267,13 +275,14 @@ public class CandidateExpandedView extends CandidateView {
             //if(DEBUG)
             //	Log.i(TAG, "prepareLayout():updating:" + i +", indexInRox=" + indexInRow );
 
-            String suggestion = displaySuggestion(i, mSuggestions);
-            final int wordWidth = wordWidth(paint, suggestion, X_GAP);
+            String suggestion = label(i, mSuggestions);
+            final int wordWidth = suggestion == null && isEditing() ? 0 : wordWidth(paint, suggestion, X_GAP);
 
             // SPLIT_ONE_HAND_KB: wrap rows to the anchored popup width, not the screen.
             if (x + wordWidth > rowEndX(row, mContentWidth > 0 ? mContentWidth : mScreenWidth, expandWidth)) {
                 mRowSize[row] = indexInRow;
                 row++;
+                makeRoom(row, 0);
                 mRowStartingIndex[row] = i;
                 indexInRow = 0;
                 x = rowStartX(row, dismissWidth);
@@ -284,6 +293,7 @@ public class CandidateExpandedView extends CandidateView {
             }
 
 
+            makeRoom(row, indexInRow);
             mWordX[row][indexInRow] = x;
             mWordWidth[row][indexInRow] = wordWidth;
             x += wordWidth;
@@ -308,6 +318,30 @@ public class CandidateExpandedView extends CandidateView {
         mTotalHeight = rowHeight(mHeight, mVerticalPadding) * mRows;
         if (DEBUG)
             Log.i(TAG, "prepareLayout(): mRows=" + mRows + ", mTotalHeight=" + mTotalHeight);
+    }
+
+    @VisibleForTesting
+    int shownWords() {
+        int count = 0;
+        for (int i = 0; i < mRows; i++) count += mRowSize[i];
+        return count;
+    }
+
+    private void makeRoom(int row, int column) {
+        if (row == mRowSize.length) {
+            mWordX = Arrays.copyOf(mWordX, 2 * row);
+            mWordWidth = Arrays.copyOf(mWordWidth, 2 * row);
+            mRowSize = Arrays.copyOf(mRowSize, 2 * row);
+            mRowStartingIndex = Arrays.copyOf(mRowStartingIndex, 2 * row);
+            for (int i = row; i < 2 * row; i++) {
+                mWordX[i] = new int[16];
+                mWordWidth[i] = new int[16];
+            }
+        }
+        if (column == mWordX[row].length) {
+            mWordX[row] = Arrays.copyOf(mWordX[row], 2 * column);
+            mWordWidth[row] = Arrays.copyOf(mWordWidth[row], 2 * column);
+        }
     }
 
     static int rowHeight(int contentHeight, int verticalPadding) {
@@ -380,12 +414,29 @@ public class CandidateExpandedView extends CandidateView {
     }
 
     boolean mDownTouch = false;
+    private final GestureDetector mHoldDetector = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+        @Override
+        public void onLongPress(@NonNull MotionEvent e) {
+            if (!isEditing()) mHeld = mCandidateView.startEditing(indexAt((int) e.getX(), (int) e.getY()));
+        }
+    });
+
+    private int indexAt(int x, int y) {
+        int row = y / rowHeight(mHeight, mVerticalPadding);
+        for (int i = 0; row >= 0 && row < mRows && i < mRowSize[row]; i++) {
+            if (x >= mWordX[row][i] && x < mWordX[row][i] + mWordWidth[row][i]) return mRowStartingIndex[row] + i;
+        }
+        return -1;
+    }
 
     @Override
     public boolean onTouchEvent(@NonNull MotionEvent me) {
         if (DEBUG)
             Log.i(TAG, "onTouchEvent(): x =" + me.getX() + ", y=" + me.getY()
                     + ", ScroolY=" + mParentScrollView.getScrollY());
+        if (me.getActionMasked() == MotionEvent.ACTION_DOWN) mHeld = false;
+        mHoldDetector.onTouchEvent(me);
+        if (mHeld) return true;
         int action = me.getActionMasked();
         int x = (int) me.getX();
         int y = (int) me.getY();
@@ -409,6 +460,8 @@ public class CandidateExpandedView extends CandidateView {
                     performClick();
                 }
                 //invalidate();
+                // In the editing mode, a touch beside the words is nothing. The last touched word can be removed already.
+                if (isEditing()) mSelectedIndex = indexAt(x, y);
                 mCandidateView.takeSelectedSuggestion(true);//takeSuggstionAtIndex(mSelectedIndex);
 
                 break;

@@ -258,3 +258,6 @@ LimeStudio/gradle/gradle-daemon-jvm.properties
 /LimeStudio/.omc
 /LimeIME-iOS/.claude
 /LimeIME-iOS/.Codex
+
+# lime.db of LIME 7, from scripts/phone_database.py
+/LimeIME-iOS/Model/

@@ -95,11 +95,7 @@ public class IntegrationTestBackupRestore {
                 tableName + "_cloud_" + System.currentTimeMillis() + ".limedb");
         try {
             // Directly download the cloud zipped DB
-            java.net.URL u = new java.net.URL(url);
-            java.net.URLConnection conn = u.openConnection();
-            conn.setConnectTimeout(30000);
-            conn.setReadTimeout(30000);
-            try (java.io.InputStream in = conn.getInputStream();
+            try (java.io.InputStream in = CloudTables.open(url);
                  java.io.FileOutputStream out = new java.io.FileOutputStream(tmpFile)) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -309,6 +305,9 @@ public class IntegrationTestBackupRestore {
      */
     @Test
     public void test_5_6_6_ZippedDbBackupRestoreWorkflow() {
+        // An import also brings back words that an earlier test saved.
+        assertTrue(new org.limeime.limedb.LimeDB(context).dropBackupTable(testTableName));
+        addLearnedRecord(testTableName, "workflow", "流程", 1); // An export without a word is refused.
         int originalCount = manageController.countRecords(testTableName);
         android.util.Log.w("Integrated Test", "Test table record counts: " + originalCount);
         java.io.File exportFile = new java.io.File(context.getFilesDir(), "test_workflow_" + System.currentTimeMillis() + ".limedb");
@@ -396,6 +395,10 @@ public class IntegrationTestBackupRestore {
                 }
                 try { Thread.sleep(500); } catch (InterruptedException ignored) {}
             }
+            // The words are there a moment before the import has ended.
+            while (org.limeime.ui.controller.DataTask.isRunning() && System.currentTimeMillis() - start < timeoutMs) {
+                try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+            }
             Log.i("Integrated Test", "Restored from txtTable: " + restoredCount + " / expected: " + exportedLineCount);
             java.util.List<org.limeime.data.Record> restoredRecords = queryRecords(testTableName, null, true);
             java.util.Map<String, java.util.Set<String>> restoredMap = new java.util.HashMap<>();
@@ -475,6 +478,7 @@ public class IntegrationTestBackupRestore {
 
         // Baseline export (does NOT contain the learned records we add below)
         File baselineExport = new File(context.getFilesDir(), "test_backup_pair_" + System.currentTimeMillis() + ".zip");
+        addLearnedRecord(testTableName, "baseline", "基準", 1); // An export without a word is refused.
         try {
             File exportResult = setupController.exportZippedDb(testTableName, baselineExport, null);
             assertNotNull("Baseline export should succeed", exportResult);

@@ -39,7 +39,6 @@ struct EditRelatedView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var parentWord: String
     @State private var childWord: String
-    @State private var score: Int
     @State private var errorMessage: String = ""
     @State private var showDeleteConfirm = false
 
@@ -47,7 +46,6 @@ struct EditRelatedView: View {
         self.phrase = phrase
         _parentWord = State(initialValue: phrase.parentWord)
         _childWord = State(initialValue: phrase.childWord)
-        _score = State(initialValue: phrase.score)
     }
 
     var body: some View {
@@ -58,7 +56,6 @@ struct EditRelatedView: View {
                         .disableAutocorrection(true)
                     TextField("關聯字", text: $childWord)
                         .disableAutocorrection(true)
-                    ScoreInputRow(score: $score)
                 }
 
                 if !errorMessage.isEmpty {
@@ -102,7 +99,7 @@ struct EditRelatedView: View {
     private func savePhrase() {
         Task {
             let result = await manageRelatedController.updateRelated(
-                id: phrase.id, parentWord: parentWord, childWord: childWord, score: score)
+                id: phrase.id, old: phrase, parentWord: parentWord, childWord: childWord)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()
@@ -114,8 +111,12 @@ struct EditRelatedView: View {
 
     private func deletePhrase() {
         Task {
-            _ = await manageRelatedController.deleteRelated(id: phrase.id)
-            presentationMode.wrappedValue.dismiss()
+            switch await manageRelatedController.deleteRelated(id: phrase.id, old: phrase) {
+            case .success:
+                presentationMode.wrappedValue.dismiss()
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

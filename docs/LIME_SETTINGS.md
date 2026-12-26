@@ -224,7 +224,7 @@ Inspired by Gboard's setup screen: a single scrollable screen with the LimeIME l
 
 **Rating prompt (§4.4)**: the `RateCard` tonal card (喜歡萊姆輸入法嗎？ + five-star row + App Store deep link) sits between the installed-IM status section and the About footer. Shown **only** when the keyboard is enabled (Banner 1 orange/green — Full Access optional), LIME is the current keyboard (Banner 2 green), **and** an IM is installed and enabled (Banner 3 green); see §4.4.
 
-**About footer**: a full-bleed `Divider`, then three equal-width `LinkChip`s — **使用手冊** (`manualURL`, in-app), **版權說明** (`licenseURL` = `https://lime-ime.github.io/limeime/pages/license.html`, in-app), **原始碼** (`githubURL`, external) — above a one-line copyright banner `© LIME 萊姆輸入法 \(copyrightLine())` (`CFBundleShortVersionString - <year>`). Detailed in the layout tree below.
+**About footer**: a full-bleed `Divider`, then three equal-width `LinkChip`s — **使用手冊** (`manualURL`, in-app), **版權說明** (`licenseURL` = `https://lime-ime.github.io/limeime/pages/license.html`, in-app), **原始碼** (`githubURL`, external), then the link **相關字詞的資料來源與授權** (`RelatedLicenseLink`, the text is in the app, a sheet without internet) — above a one-line copyright banner `© LIME 萊姆輸入法 \(copyrightLine())` (`CFBundleShortVersionString - <year>`). Detailed in the layout tree below.
 
 Full layout structure:
 
@@ -412,7 +412,7 @@ to `RecognizerIntent`. This is **not** part of the iOS setup tab.
 
 **Rating prompt (§4.4)**: the `RateCard` tonal card (喜歡萊姆輸入法嗎？ + five-star row) sits below the optional voice-permission section and above the About footer; tapping it opens the Google Play listing (`https://play.google.com/store/apps/details?id=org.limeime`, `market://` preferred with an `https` fallback). Shown **only** when the LIME keyboard is enabled (Android has no Full Access, so the status card's enabled state is enough) **and** an IM is installed and enabled (Banner 3 green); see §4.4.
 
-**About footer** (`fragment_setup.xml` + `SetupFragment.java`): a full-bleed separator, then three equal-width tonal link chips (使用手冊 / 版權說明 / 原始碼 — icon over label) above a one-line copyright banner `© LIME 萊姆輸入法 <version> - <year>`. Chip labels use `?attr/colorPrimary` (Material You). **使用手冊** (`https://lime-ime.github.io/limeime/pages/index.html`) and **版權說明** (`https://lime-ime.github.io/limeime/pages/license.html`) open **in-place** via Chrome Custom Tabs (`openInAppTab()` — `CustomTabsIntent.Builder().setShowTitle(true)`, with an `ACTION_VIEW` fallback). **原始碼** (`txtGithubUrl`) opens **externally** via `ACTION_VIEW`.
+**About footer** (`fragment_setup.xml` + `SetupFragment.java`): a full-bleed separator, then three equal-width tonal link chips (使用手冊 / 版權說明 / 原始碼 — icon over label) above a one-line copyright banner `© LIME 萊姆輸入法 <version> - <year>`. Chip labels use `?attr/colorPrimary` (Material You). **使用手冊** (`https://lime-ime.github.io/limeime/pages/index.html`) and **版權說明** (`https://lime-ime.github.io/limeime/pages/license.html`) open **in-place** via Chrome Custom Tabs (`openInAppTab()` — `CustomTabsIntent.Builder().setShowTitle(true)`, with an `ACTION_VIEW` fallback). **原始碼** (`txtGithubUrl`) opens **externally** via `ACTION_VIEW`. Under the chips, the link **相關字詞的資料來源與授權** (`txtRelatedLicense`) shows `res/raw/related_words_license.txt` in a dialog, without internet.
 
 ### 4.2 Status Sections
 
@@ -760,6 +760,7 @@ NavigationStack (continued)
 - `.lime（文字）` export path: `SetupImController.exportIMAsText` → `DBServer.exportTxtTable`.
 - `.limedb（資料庫）` export path: `exportIMAsLimedb` / `exportRelatedAsLimedb` → `DBServer.exportZippedDb` / `DBServer.exportZippedDbRelated`.
 - A progress overlay shows during export; cancelling the picker performs no export.
+- An export that fails, or that has no rows, leaves no file and shows an alert (Android: a toast).
 
 > `keyboard_list` (last-used IM) is **not** cleared after remove — mirrors Android behaviour.
 > The keyboard extension will naturally find no candidates if the cleared IM is still active.
@@ -787,7 +788,10 @@ NavigationStack (continued)
 ```
 
 - Selection is persisted via `db.setIMKeyboard(table:description:code:)`.
-- For the **注音** IM specifically, changing the layout here must also update the `phonetic_keyboard_type` preference so the keyboard extension picks up the correct layout.
+- For **注音**, `phonetic_keyboard_type` says how LIME reads the keys. A layout must never change that, except the four
+  layouts that stand for a type: `phonetic` (標準), `phoneticet41` (倚天 41 鍵), `et26` (倚天 26 鍵, 符號) and `hsu` (許氏, 符號).
+  With any other layout the type stays. Only 倚天 26 鍵 (符號) and 許氏 (符號) become their type (英文), because the types (符號)
+  always show their own layout. 倚天 41 鍵 also always shows its own layout. See `ManageImController.phoneticType`.
 
 #### 5.2.2 注音鍵盤類型 (Phonetic Keyboard Type)
 
@@ -808,19 +812,18 @@ Shown only when `im.tableNick == "phonetic"`. A single `Picker` bound to the `ph
 | `hsu` | 許氏 (英文) |
 | `hsu_symbol` | 許氏 (符號) |
 
-**Live update**: when this picker value changes, call `DBServer.setImConfigKeyboard("phonetic", kb)` to update the `im` table immediately (mirrors Android's `onSharedPreferenceChanged` in `LIMEPreference`). Use SwiftUI's `.onChange(of: phoneticKeyboardType)`:
-
-```swift
-.onChange(of: phoneticKeyboardType) { newType in
-    updatePhoneticKeyboard(type: newType)   // writes im table
-}
-```
+**Live update**: when the user picks a type here, call `DBServer.setImConfigKeyboard("phonetic", kb)` to update the `im`
+table immediately (mirrors Android's `onSharedPreferenceChanged` in `LIMEPreference`). Do this in the setter of the
+picker, not in `.onChange(of: phoneticKeyboardType)`: the page of the layouts can change the stored type too, and then
+the layout that the user has just picked would be replaced.
 
 The keyboard extension re-reads both the pref and the DB row at the top of `initOnStartInput()` via `refreshPhoneticKeyboardPrefs()`, so the visible layout and the DB-level remap update on the next keyboard show — no extension restart required.
 
 ### 5.3 IM Install Screen — Download & Import
 
 Entry point reachable from the "下載 / 匯入輸入法" NavigationLink in §5.1. Each IM is a top-level `DisclosureGroup`; cloud download options appear only for built-in IMs.
+
+After an install, a download or an import of a 注音 table, the layout fits the stored `phonetic_keyboard_type` (the routing of §5.2.2; 標準 for a new user). Every released table names the layout of 標準, so this name does not count. A table that names another layout keeps it. If that layout shows the symbols of 倚天 or 許氏, the type follows it. Android has the same rule.
 
 > **No manual refresh action.** The install screen has **no refresh button** in the
 > top bar (the former upper-right ↻ was removed on both platforms). Installed state is
@@ -841,7 +844,7 @@ Entry point reachable from the "下載 / 匯入輸入法" NavigationLink in §5.
 
 The screen is **data-driven** from `IMCatalog.families` (not a hand-written per-IM list): one
 generic `FamilyInstallGroup` `DisclosureGroup` is rendered per family, and cloud rows come from
-each family's `variants`. The per-variant display labels (e.g. ☁ OpenVanilla 注音字根, ☁ 倉頡香港字字根,
+each family's `variants`. The per-variant display labels (e.g. ☁ 注音字根, ☁ 倉頡字根,
 ☁ Unicode 3+4 碼詞庫版) live in `IMCatalog`.
 
 ```
@@ -861,8 +864,12 @@ NavigationStack (continued)
         │       ├── Button "匯入 .limedb"     → beginImport(for: family.id, requestedType: .db)
         │       └── Button "匯入 .cin / .lime"  → beginImport(for: family.id, requestedType: .txt)
         │       // 自建 (custom): no cloud variants; after a successful import → seedCustomIM()
+        │       // installed, and IMOlderTable.isOlder: 「有新版字根」 [更新] in place of 「已安裝」, also on the page of the
+        │       //     input method. One tap loads the new table, and all of the user stays (LIME7.md).
         ├── DisclosureGroup "關聯字庫"  systemImage: "text.bubble"
-        │   └── Button "匯入 .limedb" → beginImport(for: "related", .relatedDb)
+        │   │   // never locked and never "已安裝": LIME always has related words
+        │   └── Button "匯入 .limedb" → alert (supplied words are replaced, those of the user stay)
+        │         → "繼續" → beginImport(for: "related", .relatedDb)
         │         → DBServer.importDbRelated → manageRelatedController.invalidate()
         └── [if statusMessage non-empty] Section "狀態" → Text(statusMessage).font(.footnote).secondary
     // Import flow: beginImport → .fileImporter → handleSelectedImportURL →
@@ -902,17 +909,16 @@ Reached via NavigationLink from §5.2 ("瀏覽 / 編輯資料表").
 The editor status line is state-specific. Since the cold/hot re-architecture
 ([IOS_DB_COLD_HOT_REARCH2.md](IOS_DB_COLD_HOT_REARCH2.md) Amendments A1/A2), the editor
 opens and lists immediately in every state; the line reports the **mutation capability**
-(`RelayActiveState.editingCapability`): editing and real learned-score display unlock only
+(`RelayActiveState.editingCapability`): editing unlocks only
 when Full Access is confirmed on, LIME is the active keyboard, **and** the keyboard's
-learning outbox is relay-proven drained (`pend=0`). While locked, scores render as `—` and
-row tap / swipe-delete / add are disabled; the moment the capability flips to live the list
+learning outbox is relay-proven drained (`pend=0`). While locked, row tap / swipe-delete / add are disabled; the moment the capability flips to live the list
 reloads so the editable display is post-flush data.
 
 | State | Icon | Status / unlock hint |
 | --- | --- | --- |
 | Live (FA on + LIME active + outbox drained) | `checkmark.circle` | `"即時資料可編輯；鍵盤會在離開後套用變更。"` |
 | FA on + LIME active, outbox still draining (A2) | `arrow.triangle.2.circlepath` | `"鍵盤資料同步中，完成後即可編輯…"` (the app re-probes the relay boundedly until `pend=0`) |
-| Any other state (FA off / not active / unknown) | `lock` | §6.1: `"開啟完整取用並將鍵盤切換至萊姆輸入法以編輯字根資料（顯示實際分數）"`; §6.2: same with `編輯關聯字庫` |
+| Any other state (FA off / not active / unknown) | `lock` | §6.1: `"開啟完整取用並將鍵盤切換至萊姆輸入法以編輯字根資料"`; §6.2: same with `編輯關聯字庫` |
 
 | iOS | Android |
 |---|---|
@@ -930,10 +936,9 @@ NavigationStack (continued)
     ├── inline search bar: HStack { magnifyingglass; TextField("搜尋", text: $query); clear ✕ }   // NOT .searchable()
     ├── List
     │   └── ForEach records (page of 100)
-    │       ├── HStack   // three columns, no Spacer
+    │       ├── HStack   // two columns and no number, no Spacer
     │       │   ├── Text(record.code).monospaced   .frame(maxWidth: .infinity, .leading)
-    │       │   ├── Text(record.word)              .frame(maxWidth: .infinity, .leading)
-    │       │   └── Text("\(record.score)").secondary   .frame(width: 48, .trailing)
+    │       │   └── Text(record.word)              .frame(maxWidth: .infinity, .leading)
     │       ├── .onTapGesture → sheet: EditRecordView          // row tap edits
     │       └── .swipeActions(edge: .trailing) {              // single delete action
     │           Button("刪除", role: .destructive) → confirmAlert → deleteRecord(table:id:)
@@ -965,20 +970,15 @@ NavigationStack (continued)
 Form
 ├── Section "新增資料列"
 │   ├── TextField "字根 (code)"
-│   ├── TextField "文字 (word)"
-│   └── ScoreInputRow "分數"
-│       ├── Button(systemImage: "minus.circle") → score = max(0, score - 1)
-│       ├── TextField(value: score, keyboard: numberPad, width: 64)
-│       └── Button(systemImage: "plus.circle")  → score = min(9999, score + 1)
+│   └── TextField "文字 (word)"
 └── Section
     └── Button "確認新增" → guard !code.isEmpty && !word.isEmpty
-                          → manageImController.addRecord(table:code:word:score:)
+                          → manageImController.addRecord(table:code:word:)
                           → dismiss
 ```
 
 Android `ManageImAddSheet` must expose the same row-editor content:
-`取消` framed button, title/subtitle `新增資料列`, fields `字根` and `文字`,
-score row with `-`, directly editable numeric score, and `+`, then a framed
+`取消` framed button, title/subtitle `新增資料列`, fields `字根` and `文字`, then a framed
 rectangular `確認新增` action. The bottom sheet remains scrollable and IME-aware
 per issue #65.
 
@@ -988,18 +988,21 @@ per issue #65.
 Form
 ├── Section "編輯資料列"
 │   ├── TextField "字根"  binding: code
-│   ├── TextField "文字"  binding: word
-│   └── ScoreInputRow "分數"       // same editable score control as AddRecordView
+│   └── TextField "文字"  binding: word
 ├── Section
-│   └── Button("儲存") → updateRecord(table:id:code:word:score:) → dismiss   // no confirm on save
+│   └── Button("儲存") → updateRecord(table:id:code:word:) → dismiss   // no confirm on save
 └── Section
     └── Button("刪除", role: .destructive) → confirmAlert → deleteRecord(table:id:) → dismiss
 ```
 
 Validation on Save: code and word must not be empty.
 
+An edit or a delete finds its row by the words that the page shows, not by the row number: a restore can give the
+number to another row while the page is open. If the words are gone, nothing changes and the user sees a message.
+The same is true for related words (§6.2), and both lists load again after a restore or a reset.
+
 Android `ManageImEditSheet` mirrors the same content with title/subtitle
-`編輯資料列`, prefilled `字根`/`文字`, directly editable numeric score, framed
+`編輯資料列`, prefilled `字根`/`文字`, framed
 rectangular `刪除`, and framed rectangular `儲存`.
 
 ### 6.2 Related Phrase List — RelatedListView (embedded in §5.2)
@@ -1021,10 +1024,9 @@ NavigationStack (continued from §5.2)
     ├── inline search bar: HStack { magnifyingglass; TextField("搜尋詞彙", text: $query); clear ✕ }   // NOT .searchable()
     ├── List
     │   └── ForEach relatedList (page of 100)
-    │       ├── HStack   // three columns, no bold / no Spacer
+    │       ├── HStack   // two columns and no number, no bold / no Spacer
     │       │   ├── Text(r.parentWord)   .frame(maxWidth: .infinity, .leading)
-    │       │   ├── Text(r.childWord)    .frame(maxWidth: .infinity, .leading)
-    │       │   └── Text("\(r.score)").secondary   .frame(width: 48, .trailing)
+    │       │   └── Text(r.childWord)    .frame(maxWidth: .infinity, .leading)
     │       ├── .onTapGesture → sheet: EditRelatedView          // row tap edits
     │       └── .swipeActions(edge: .trailing) {              // single delete action
     │           Button("刪除", role: .destructive) → confirmAlert → deleteRelated(id:)
@@ -1048,20 +1050,12 @@ NavigationStack (continued from §5.2)
 Form
 ├── Section "新增資料列"
 │   ├── TextField "詞彙 (word)"
-│   ├── TextField "關聯字 (related)"
-│   └── ScoreInputRow "分數"
-│       ├── Button(systemImage: "minus.circle") → score = max(0, score - 1)
-│       ├── TextField(value: score, keyboard: numberPad, width: 64)
-│       └── Button(systemImage: "plus.circle")  → score = min(9999, score + 1)
+│   └── TextField "關聯字 (related)"
 └── Section
     └── Button("確認新增") → guard both non-empty
-                         → manageRelatedController.addRelated(parentWord:childWord:score:)
+                         → manageRelatedController.addRelated(parentWord:childWord:)
                          → dismiss
 ```
-
-The score is persisted to the `related.score` value on add. Default score is
-`0`; both platforms must accept direct numeric entry and clamp values to
-`0...9999`.
 
 #### 6.2.2 EditRelatedView (sheet) — Equivalent to `ManageRelatedEditDialog`
 
@@ -1069,17 +1063,13 @@ The score is persisted to the `related.score` value on add. Default score is
 Form
 ├── Section "編輯資料列"
 │   ├── TextField "詞彙"    binding: word
-│   ├── TextField "關聯字"  binding: related
-│   └── ScoreInputRow "分數"       // initialized from existing related score
+│   └── TextField "關聯字"  binding: related
 ├── Section
-│   └── Button("儲存")                    → updateRelated(id:parentWord:childWord:score:)
+│   └── Button("儲存")                    → updateRelated(id:parentWord:childWord:)
 │                                        → dismiss   // no confirm on save
 └── Section
     └── Button("刪除", role: .destructive) → confirmAlert → deleteRelated(id:) → dismiss
 ```
-
-The score field must update the persisted related-row score and the list score
-shown in `RelatedListView` / `ManageRelatedFragment`.
 
 ### 6.3 Cross-platform Add/Edit Row Editor Contract
 
@@ -1100,24 +1090,22 @@ RowEditorSheet
 ├── Field group
 │   ├── IM:      "字根"/"文字"
 │   └── Related: "詞彙"/"關聯字"
-├── Score row
-│   ├── Label "分數"
-│   ├── decrement button "-"
-│   ├── directly editable numeric field
-│   └── increment button "+"
 └── Actions
     ├── Add:  framed "確認新增"
     └── Edit: framed "儲存" and destructive framed "刪除"
 ```
 
+The lists and the sheets of LIME 7 show no number and nothing in its place. lime-core counts the picks of the user in
+`ngram`; the lists only use this number for their order. A new row starts without picks. A row keeps its picks when the
+user changes its code or word, and saving an unchanged row writes no number. Export and import files keep their columns.
+A changed pair of related words keeps its uses in the same way.
+
 Platform styling requirements:
 
-- iOS uses `Form` sheet styling and SF Symbol score buttons.
+- iOS uses `Form` sheet styling.
 - Android uses the #65 full-height, scrollable, IME-aware bottom sheet.
 - Android action buttons must keep the existing rectangular Material outline
   vocabulary; do not use pill-shaped save/cancel buttons.
-- Score `-` / `+` controls may remain circular/icon-like on both platforms.
-- Score is editable by direct typing as well as by the `-` / `+` controls.
 
 Visual verification evidence:
 
@@ -1532,8 +1520,8 @@ guard let db = openDB() else {
 - [x] Paginated record list (100/page) with pagination bar
 - [x] Search by code (prefix)
 - [x] Search by word (contains)
-- [x] Add record (code + word + score stepper)
-- [x] Edit record (code, word, +/- score)
+- [x] Add record (code + word)
+- [x] Edit record (code, word), which keeps the picks
 - [x] Delete record (swipe action + confirmation)
 
 ### IM Table Editor — Related Phrases (§6.2)

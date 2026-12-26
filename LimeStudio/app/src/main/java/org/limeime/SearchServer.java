@@ -26,6 +26,7 @@ package org.limeime;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Looper;
 import android.os.RemoteException;
 import android.util.Log;
 import android.util.Pair;
@@ -33,6 +34,8 @@ import android.widget.Toast;
 
 import org.limeime.data.ImConfig;
 import org.limeime.data.Keyboard;
+import org.limeime.core.LimeLd;
+import org.limeime.core.LimePhrases;
 import org.limeime.data.Mapping;
 import org.limeime.data.Record;
 import org.limeime.data.Related;
@@ -42,16 +45,24 @@ import org.limeime.global.LIMEUtilities;
 import org.limeime.limedb.LimeDB;
 import org.limeime.ui.LIMESettings;
 
+import androidx.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Stack;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * SearchServer is the central engine for handling input method queries and candidate suggestions.
@@ -71,54 +82,12 @@ public class SearchServer {
     private static final String TAG = "SearchServer";
     private static LimeDB dbadapter = null;
     
-    // Score Thresholds
-    private static final int MIN_SCORE_THRESHOLD = 120; // Minimum score threshold for search results
-    private static final int MAX_SCORE_THRESHOLD = 200; // Maximum score threshold for search results
-    private static final int SCORE_ADJUSTMENT_INCREMENT = 50; // Score adjustment increment
-    private static final int CODE_LENGTH_BONUS_MULTIPLIER = 30; // Multiplier for code length bonus calculation
-
-    private static int codePointLength(String text) {
-        return text == null ? 0 : text.codePointCount(0, text.length());
-    }
-
-    private static String codePointSubstring(String text, int beginCodePoint, int endCodePoint) {
-        int begin = text.offsetByCodePoints(0, beginCodePoint);
-        int end = text.offsetByCodePoints(0, endCodePoint);
-        return text.substring(begin, end);
-    }
-
-    private static String[] splitLeadingCodePoint(String text) {
-        if (text == null || text.isEmpty()) {
-            return new String[]{text, ""};
-        }
-        int end = text.offsetByCodePoints(0, 1);
-        return new String[]{text.substring(0, end), text.substring(end)};
-    }
-
-    private static String[] splitRelatedPhraseTail(String phrase, int cwordCodePointCount) {
-        int phraseCodePointLength = codePointLength(phrase);
-        int pwordStart = phraseCodePointLength - cwordCodePointCount - 1;
-        int cwordStart = phraseCodePointLength - cwordCodePointCount;
-        return new String[]{
-                codePointSubstring(phrase, pwordStart, cwordStart),
-                codePointSubstring(phrase, cwordStart, phraseCodePointLength)
-        };
-    }
 
     //Jeremy '12,5,1 shared single LIMEDB object
     //Jeremy '12,4,6 Combine updatedb and quierydb into db,
     //Jeremy '12,4,7 move db open/close back to LimeDB
 
-    //Jeremy '12,6,9 make run-time suggestion phrase
-    private static final boolean doRunTimeSuggestion = true;
-
     private static List<Mapping> scorelist = Collections.synchronizedList(new ArrayList<>());
-
-    //Jeremy '15,6,2 preserve the exact match mapping with the code user typed.
-    protected static List<List<Pair<Mapping, String>>> suggestionLoL;
-    protected static Stack<Pair<Mapping, String>> bestSuggestionStack;
-    protected static String lastCode; // preserved the last code queried from LIMEService
-    private static String lastTyped; // The same input with every typed space.
 
     //Jeremy '15,6,21
     private static int maxCodeLength = 4;
@@ -131,6 +100,8 @@ public class SearchServer {
     private static String tablename = "";
 
     private LIMEPreferenceManager mLIMEPref;
+    /** The present field is private, see {@link #setPrivateField}. */
+    private volatile boolean privateField;
 
     private static boolean isPhysicalKeyboardPressed; // Sync to LIMEService and LIMEDB
     //Jeremy '11,6,10
@@ -138,20 +109,15 @@ public class SearchServer {
     private static boolean hasSymbolMapping;
 
     //Jeremy '11,6,6
-    private final HashMap<String, String> selKeyMap = new HashMap<>();
+    private final Map<String, String> selKeyMap = new ConcurrentHashMap<>();
 
-    private static ConcurrentHashMap<String, List<Mapping>> cache = null;
     private static ConcurrentHashMap<String, List<Mapping>> engcache = null;
     private static ConcurrentHashMap<String, List<Mapping>> emojicache = null;
     // Related-phrase cache (closes the 2015 TODO), keyed "I|word" / "F|word" per
     // two-stage fetch; invalidated on related learning — mirrors iOS relatedCache.
     private static ConcurrentHashMap<String, List<Mapping>> relatedcache = null;
-    private static List<List<String>> emojiCategoryPagesCache = null;
+    private static volatile List<List<String>> emojiCategoryPagesCache = null;
     private static ConcurrentHashMap<String, String> keynamecache = null;
-    /**
-     * Store the mapping of typing code and mapped code from getMappingByCode on db  Jeremy '12,6,5
-     */
-    private static ConcurrentHashMap<String, List<String>> coderemapcache = null;
 
     private final Context mContext;
 
@@ -224,7 +190,7 @@ public class SearchServer {
     /**
      * Sets the current active database table (IME method).
      * <p>
-     * This updates the database adapter and optionally triggers a cache prefetch for better performance.
+     * This updates the database adapter.
      *
      * @param table         The name of the table to switch to (e.g., Phonetic, CJ).
      * @param numberMapping Whether the table supports number mapping.
@@ -240,27 +206,10 @@ public class SearchServer {
         }
         boolean changed = !table.equals(tablename);
         if (changed) endPhrasesOfTable(tablename);
-        // A query that sees the new database table under the old name must not keep its result.
-        synchronized (CACHE_LOCK) {
-            tableSwitches++;
-        }
-        try {
-            dbadapter.setTableName(table);
-            tablename = table;
-        } finally {
-            synchronized (CACHE_LOCK) {
-                tableSwitches--;
-                cacheGeneration++;
-            }
-        }
-        if (changed && suggestionLoL != null) clearRunTimeSuggestion(false);
+        dbadapter.setTableName(table);
+        tablename = table;
         hasNumberMapping = numberMapping;
         hasSymbolMapping = symbolMapping;
-
-        //run prefetch on first keys thread to feed the data into cache first for better response on large table.  Jeremy '15, 6,7
-        if (cache.get(cacheKey("a")) == null) {  // no cache records present. do prefetch now.  '15,6,7
-            prefetchCache(numberMapping, symbolMapping);
-        }
 
         //Jeremy '15,6,21 set max code length
         maxCodeLength = tablename.startsWith(LIME.DB_TABLE_CJ) ? 5 : 4;
@@ -270,50 +219,7 @@ public class SearchServer {
         hasSymbolMapping = symbolMapping;
     }
 
-    private static Thread prefetchThread;
     private static Thread emojiPreloadThread;
-
-    /**
-     * Prefetches common mappings into the cache to improve initial response time.
-     * <p>
-     * Runs in a background thread.
-     *
-     * @param numberMapping Whether to prefetch number mappings.
-     * @param symbolMapping Whether to prefetch symbol mappings.
-     */
-    private void prefetchCache(boolean numberMapping, boolean symbolMapping) {
-        if(DEBUG)
-            Log.i(TAG, "prefetchCache() on table :" + tablename);
-
-        StringBuilder keysBuilder = new StringBuilder("abcdefghijklmnopqrstuvwxyz");
-        if (numberMapping)
-            keysBuilder.append("01234567890");
-        if (symbolMapping)
-            keysBuilder.append(",./;");
-        final String finalKeys = keysBuilder.toString();
-
-        if (prefetchThread != null && prefetchThread.isAlive()) return;
-
-        prefetchThread = new Thread() {
-            public void run() {
-                long startime = System.currentTimeMillis();
-                for (int i = 0; i < finalKeys.length(); i++) {
-                    String key = finalKeys.substring(i, i + 1);
-                    try {
-                        //bypass run-time suggestion for prefetch queries
-                        getMappingByCode(key, true, false, true);
-                    } catch (RemoteException e) {
-                        Log.e(TAG, "Error in search operation", e);
-                    }
-                }
-                Log.i(TAG, "prefetchCache() on table :" + tablename + " finished.  Elapsed time = "
-                        + (System.currentTimeMillis() - startime) + " ms.");
-            }
-        };
-        prefetchThread.start();
-
-    }
-
 
     /**
      * Gets related phrase suggestions for a parent word.
@@ -343,6 +249,17 @@ public class SearchServer {
         return result;
     }
 
+    /**
+     * The same with the text before the cursor. In a build with the language model, the words come from it.
+     *
+     * @param before the original text before the cursor. It ends with {@code word}.
+     */
+    public List<Mapping> getRelatedByWord(String word, String before, boolean getAllRecords) throws RemoteException {
+        // No cache: the text before the word is always another one, and one call is short.
+        List<Mapping> next = dbadapter.nextWords(before, word, getAllRecords);
+        return next == null ? getRelatedByWord(word, getAllRecords) : next;
+    }
+
     //Add by jeremy '10, 4,1
     /**
      * Retrieves the list of input codes for a given word and displays it.
@@ -355,7 +272,8 @@ public class SearchServer {
 
         String result = dbadapter.getCodeListStringByWord(word);
         if (isReverseLookupResult(result)) {
-            LIMEUtilities.showNotification(
+            // Android can keep a history of the notifications.
+            if (!privateField) LIMEUtilities.showNotification(
                     mContext, true, mContext.getText(R.string.ime_setting), result, new Intent(mContext, LIMESettings.class));
 
             if (mContext instanceof LIMEService) {
@@ -372,512 +290,14 @@ public class SearchServer {
     }
 
     /**
-     * Generates a unique cache key for a given code.
-     * <p>
-     * The key depends on the keyboard type (physical/virtual) and table name to avoid collisions.
+     * The key of the cache of key names for these typed keys, with the table and the layout of 注音.
      *
      * @param code The input code.
      * @return A unique string key for the cache.
      */
     private String cacheKey(String code) {
-        return cacheKey(code, tablename);
-    }
-
-    private String cacheKey(String code, String table) {
-        // Snapshot non-volatile fields — teardown/reinit on other threads can null
-        // them between the check below and later reads, causing NPE in orphan
-        // prefetch threads during test process shutdown.
-        LIMEPreferenceManager pref = mLIMEPref;
-        LimeDB db = dbadapter;
-        if (pref == null || db == null) {
-            Log.e(TAG, "cacheKey() mLIMEPref or dbadapter is null");
-            return "";
-        }
-        //Jeremy '11,6,17 Separate physical keyboard cache with keyboardtype
-        // table|physical keyboard|phonetic layout|typed code, so that evictLearned can read the parts.
-        return table + "|" + (isPhysicalKeyboardPressed ? pref.getPhysicalKeyboardType() : "") + "|"
-                + (table.equals(LIME.DB_TABLE_PHONETIC) ? pref.getPhoneticKeyboardType() : "") + "|" + code;
-    }
-
-    /** Guards the check and the write of a query result against an eviction or a table switch in between. */
-    private static final Object CACHE_LOCK = new Object();
-    private static int cacheGeneration;
-    private static int tableSwitches;
-
-    private static int cacheGeneration() {
-        synchronized (CACHE_LOCK) {
-            return cacheGeneration;
-        }
-    }
-
-    /** Keeps a result only if nothing was learned and no table was switched since its query started. */
-    private static void cacheIfCurrent(String key, List<Mapping> rows, int generation) {
-        synchronized (CACHE_LOCK) {
-            if (generation == cacheGeneration && tableSwitches == 0) cache.put(key, rows);
-        }
-    }
-
-    /**
-     * A new row can belong to the list of any spelling: 你好 with sucl is found with su3cl3, sucl3 or nehz3.
-     * So every list of its table goes, except single keys that start other codes.
-     */
-    private void evictLearned(String code, String table) {
-        evictLearned(Collections.singletonList(code), table);
-    }
-
-    private void evictLearned(List<String> codes, String table) {
-        LimeDB db = dbadapter;
-        LIMEPreferenceManager pref = mLIMEPref;
-        if (db == null || pref == null) return;
-        boolean canRemap = table.equals(tablename) && !LimeDB.isCodeDualMapped();
-        String layout = table.equals(LIME.DB_TABLE_PHONETIC) ? pref.getPhoneticKeyboardType() : "";
-        synchronized (CACHE_LOCK) {
-            cacheGeneration++;
-            for (String key : cache.keySet()) {
-                String[] parts = key.split("\\|", 4);
-                if (parts.length < 4 || !parts[0].equals(table)) continue;
-                if (parts[3].length() == 1 && canRemap && parts[2].equals(layout)) {
-                    String typed = db.preProcessingRemappingCode(parts[3]).toLowerCase(Locale.US);
-                    boolean affected = false;
-                    for (String code : codes) affected |= code.startsWith(typed);
-                    if (!affected) continue;
-                }
-                cache.remove(key);
-            }
-        }
-    }
-
-
-    /**
-     * Clears the runtime suggestion history.
-     *
-     * @param abandonSuggestion true if the suggestion process should be abandoned.
-     */
-    /** A later chain wins a tie with earlier chains, but not with a phrase of its own. */
-    private static boolean isBetter(int score, int highest, boolean tieWins) {
-        return score > highest || (tieWins && score == highest);
-    }
-
-    // synchronized: mutates suggestionLoL/bestSuggestionStack, which makeRunTimeSuggestion
-    // iterates under the same instance monitor from an overlapping query thread — an
-    // unlocked clear here raced it into ConcurrentModificationException (Vitals, v6.1.30).
-    protected synchronized void clearRunTimeSuggestion(boolean abandonSuggestion)
-    {
-        for (List<Pair<Mapping, String>> suggestList : suggestionLoL) {
-            suggestList.clear();
-        }
-        suggestionLoL.clear();
-        if (bestSuggestionStack != null) bestSuggestionStack.clear();
-        String lastConfirmedBestSuggestion = null;
-        abandonPhraseSuggestion =abandonSuggestion;
-    }
-
-    /** A search for the input before a pick can end after the pick. Its chains do not belong to the rest. */
-    private static void dropOtherChains(String code) {
-        if (suggestionLoL == null || bestSuggestionStack == null) return;
-        for (List<Pair<Mapping, String>> chain : suggestionLoL) chain.removeIf(p -> !code.startsWith(p.second));
-        suggestionLoL.removeIf(List::isEmpty);
-        bestSuggestionStack.removeIf(p -> !code.startsWith(p.second));
-    }
-
-    private static final boolean dumpRunTimeSuggestion = false;
-
-    /**
-     * Generates runtime phrase suggestions based on the current input code.
-     * <p>
-     * This method analyzes the input code and the list of exact matches to dynamically construct
-     * phrase suggestions. It handles incremental updates, maintaining a history of suggestions
-     * in {@code suggestionLoL} to support efficient updates when new characters are added or removed
-     * (backspace).
-     * <p>
-     * It attempts to combine previous best suggestions with new exact matches for the remaining
-     * code segment to form longer phrases, validating them against the related words table and
-     * calculating scores to prioritize the most likely candidates.
-     *
-     * @param code                   The current full input code sequence.
-     * @param completeCodeResultList A list of mappings that exactly match the current code (or parts of it).
-     */
-    protected synchronized void makeRunTimeSuggestion(String code, List<Mapping> completeCodeResultList) {
-        makeRunTimeSuggestion(code, dbadapter == null ? code : dbadapter.searchKeys(code), completeCodeResultList);
-    }
-
-    /** The chains use {@code code}, the keys without the spaces that are no first tone. A phrase carries the typed keys. */
-    private synchronized void makeRunTimeSuggestion(String typed, String code, List<Mapping> completeCodeResultList) {
-        // Fast typing can skip the search for a first tone. Only its chain can go on, so it is built now.
-        int end = code.replaceAll(" +$", "").lastIndexOf(' ') + 1;
-        if (end > 0 && suggestionLoL != null
-                && suggestionLoL.stream().allMatch(chain -> chain.stream().allMatch(p -> p.second.length() < end || !code.startsWith(p.second)))) {
-            String start = code.substring(0, end);
-            if (dbadapter.searchKeys(start).endsWith(" ")) {
-                int typedEnd = 0;
-                for (int i = 0; i < end; typedEnd++) if (typed.charAt(typedEnd) == start.charAt(i)) i++;
-                makeRunTimeSuggestion(typed.substring(0, typedEnd), start, getMappingByCodeFromCacheOrDB(start, false));
-            }
-        }
-        // Only such a space came or went, so the phrases stay.
-        boolean sameKeys = code.equals(lastCode) && !typed.equals(lastTyped) && suggestionLoL != null && !suggestionLoL.isEmpty();
-        lastTyped = typed;
-        if (sameKeys) return;
-        final String phraseCode = code.endsWith(" ") ? typed : typed.replaceAll(" +$", "");
-
-        // Front characters can stand between the exact rows.
-        if (completeCodeResultList != null && !completeCodeResultList.isEmpty()
-                && completeCodeResultList.get(0).isExactMatchToCodeRecord()) {
-            List<Mapping> exact = new ArrayList<>();
-            for (Mapping mapping : completeCodeResultList) if (mapping.isExactMatchToCodeRecord()) exact.add(mapping);
-            completeCodeResultList = exact;
-        }
-
-        long startTime=0;
-        if (DEBUG || dumpRunTimeSuggestion) {
-            Log.i(TAG, "makeRunTimeSuggestion() code = " + code);
-            startTime = System.currentTimeMillis();
-        }
-        //check if the composing is start over or user pressed backspace
-        if (suggestionLoL != null && !suggestionLoL.isEmpty()) {
-            // code is start over, clear the stack.  The composition is start over.   Jeremy'15,6,4.
-            if (code.length() == 1) {
-                clearRunTimeSuggestion(false);
-
-            } else if (code.length() == lastCode.length() - 1) {  //user press backspace.
-                for (List<Pair<Mapping, String>> suggestList : suggestionLoL) {
-                    //check the last element in each list
-                    if (!suggestList.isEmpty() && suggestList.get(suggestList.size() - 1).second.equals(lastCode)) {
-                        suggestList.remove(suggestList.size() - 1);
-                    }
-                }
-                //remove best suggestion stack last element if last element is with lastCode
-                if (bestSuggestionStack != null && !bestSuggestionStack.isEmpty() && bestSuggestionStack.lastElement().second.equals(lastCode)) {
-                    bestSuggestionStack.pop();
-                }
-                // If nothing remains at the current depth, clear runtime state to avoid stale suggestions
-                if (suggestionLoL.stream().allMatch(List::isEmpty) && bestSuggestionStack != null) {
-                    bestSuggestionStack.clear();
-                }
-            }
-
-        }
-        lastCode = code;
-        dropOtherChains(code);
-
-
-        if (DEBUG || dumpRunTimeSuggestion)
-            Log.i(TAG, "makeRunTimeSuggestion(): Finish checking for the composing is start over or user pressed backspace. Time elapsed  = " + (System.currentTimeMillis() - startTime) );
-
-
-            //15,6,8  Jeremy. Check exact match records first.
-        if (completeCodeResultList != null && !completeCodeResultList.isEmpty() && completeCodeResultList.get(0).isExactMatchToCodeRecord()) {
-            Mapping exactMatchMapping;
-            int k = 0, highestScore = 0, initialSize = suggestionLoL.size(), highestScoreIndex = initialSize;
-            List<List<Pair<Mapping, String>>> suggestLoLSnapshot = null;
-            do {
-                exactMatchMapping = new Mapping(completeCodeResultList.get(k));
-                int score = exactMatchMapping.getBasescore();
-                if (score < MIN_SCORE_THRESHOLD) {
-                    score = MIN_SCORE_THRESHOLD;
-                } else if (score > MAX_SCORE_THRESHOLD) {
-                    score = MAX_SCORE_THRESHOLD;
-                }
-                int codeLenBonus = exactMatchMapping.getCode().length() / exactMatchMapping.getWord().length() * CODE_LENGTH_BONUS_MULTIPLIER;
-                int newScore = score + codeLenBonus;
-
-                exactMatchMapping.setBasescore(newScore * exactMatchMapping.getWord().length());
-
-                if (DEBUG || dumpRunTimeSuggestion)
-                    Log.i(TAG, "makeRunTimeSuggestion() complete code = " + code +
-                            ", got exact match  = " + exactMatchMapping.getWord()
-                            + " score =" + exactMatchMapping.getScore() + ", bases core=" + exactMatchMapping.getBasescore()
-                            +", time elapsed  =" +(System.currentTimeMillis() - startTime));
-
-
-                //push the exact match mapping with current code into exact match stack. '15,6,2 Jeremy
-                if (exactMatchMapping.getBasescore() > 0) {
-                    if (k == 0 && exactMatchMapping.getWord().length() > 1) { //clear all previous traces if exact match phrase found
-                        suggestLoLSnapshot = new LinkedList<>();
-                        for (List<Pair<Mapping, String>> lpm : suggestionLoL) {
-                            suggestLoLSnapshot.add(new LinkedList<>(lpm));
-                            lpm.clear();
-                        }
-                        suggestionLoL.clear();
-                        initialSize = 0;
-
-                    }
-
-                    if (newScore > highestScore) {
-                        highestScore = newScore;
-                        highestScoreIndex = k + initialSize;
-                    }
-                    List<Pair<Mapping, String>> suggestionList = new LinkedList<>();
-
-                    //trace back to mappings in snapshot if the exact matching word is start with it.
-                    if (suggestLoLSnapshot != null) {
-                        for (int i = 0; i < suggestLoLSnapshot.size(); i++) {
-                            if (suggestLoLSnapshot.get(i) != null && !suggestLoLSnapshot.get(i).isEmpty()
-                                    && exactMatchMapping.getWord().startsWith(suggestLoLSnapshot.get(i).get(0).first.getWord())) {
-                                suggestionList.add(suggestLoLSnapshot.get(i).get(0));
-                                if (suggestLoLSnapshot.get(i).size() > 1) {
-                                    for (int j = 1; j < suggestLoLSnapshot.get(i).size(); j++) {
-                                        if (exactMatchMapping.getWord().startsWith(suggestLoLSnapshot.get(i).get(j).first.getWord()))
-                                            suggestionList.add(suggestLoLSnapshot.get(i).get(j));
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    suggestionList.add(new Pair<>(exactMatchMapping, code));
-                    suggestionLoL.add(suggestionList);
-                }
-                k++;
-                if (DEBUG || dumpRunTimeSuggestion)
-                    Log.i(TAG, "makeRunTimeSuggestion(): Check  "+ k +"th exact match records. Time elapsed  = " + (System.currentTimeMillis() - startTime) );
-
-            }while (completeCodeResultList.size() > k && completeCodeResultList.get(k).isExactMatchToCodeRecord() && k < 5); //process at most 5 exact match items.
-
-
-            // clear suggestLoLSnapshot if it's not empty
-            if (suggestLoLSnapshot != null) {
-                for (List<Pair<Mapping, String>> lpm : suggestLoLSnapshot) {
-                    lpm.clear();
-                }
-                suggestLoLSnapshot.clear();
-            }
-            if (!suggestionLoL.isEmpty() && highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
-                List<Pair<Mapping, String>> bestSuggestionList = suggestionLoL.remove(highestScoreIndex);
-                suggestionLoL.add(bestSuggestionList);
-
-            }
-
-        } else {
-            assert suggestionLoL != null;
-            if (!suggestionLoL.isEmpty()) {  // no exact match recoreds found. search remaining code
-
-                if (DEBUG || dumpRunTimeSuggestion)
-                    Log.i(TAG, "makeRunTimeSuggestion() no exact match on complete code = " + code + ", time elapsed = " + (System.currentTimeMillis() - startTime));
-
-                // The best chain is the last one. It stays there if nothing matches, and it wins a tie.
-                // Otherwise the order depends on how many searches fast typing skipped.
-                int highestScore = 0, i = 0, highestScoreIndex = -1;
-                // What the related table knows of a phrase: 2 all of it, 1 only its tail, 0 nothing.
-                int bestKnown = 0;
-                int[] highestRelatedScores = new int[3];
-                //iterate all previous exact match mapping and check for exact match on remaining code.
-                List<List<Pair<Mapping, String>>> suggestionLoLSnapShot = new LinkedList<>(suggestionLoL);
-                for (List<Pair<Mapping, String>> suggestionList : suggestionLoLSnapShot) {
-                    List<Pair<Mapping, String>> seedSuggestionList = suggestionLoL.remove(0);
-                    if (highestScoreIndex > 0) highestScoreIndex--;
-                    int lolSize = suggestionLoL.size();
-                    boolean tieWins = true;
-
-                    for (Pair<Mapping, String> p : suggestionList) {
-                        String pCode = p.second;
-                        if (pCode.length() < code.length() && code.startsWith(pCode)) {
-                            String remainingCode = code.substring(pCode.length());
-                            // A first tone here belongs to the word before, so only the chain that has it goes on.
-                            if (remainingCode.startsWith(" ") && dbadapter.searchKeys(pCode + " ").endsWith(" ")) continue;
-                            // A space is not one of the keys of a syllable.
-                            remainingCode = remainingCode.replaceAll("^ +", "");
-                            int remainingLength = remainingCode.trim().length();
-                            if (remainingLength == 0 || remainingLength > maxCodeLength) continue;
-                            if (DEBUG || dumpRunTimeSuggestion)
-                                Log.i(TAG, "makeRunTimeSuggestion() working on previous exact match item = " + p.first.getWord() +
-                                        " with base score = " + p.first.getBasescore() + ", average score = " + p.first.getBasescore() / p.first.getWord().length() +
-                                        ", remainingCode =" + remainingCode + " , highestScoreIndex = " + highestScoreIndex + ", time elapsed =" + (System.currentTimeMillis() - startTime));
-
-
-                            List<Mapping> resultList =  //do remaining code query
-                                    getMappingByCodeFromCacheOrDB(remainingCode, false);
-                            if (resultList == null) continue;
-
-                            if (DEBUG || dumpRunTimeSuggestion)
-                                Log.i(TAG, "makeRunTimeSuggestion() finish query on previous exact match item = " + p.first.getWord() +
-                                        " , time elapsed =" + (System.currentTimeMillis() - startTime));
-
-                            if (!resultList.isEmpty()
-                                    && resultList.get(0).isExactMatchToCodeRecord()) {  //remaining code search got exact match
-                                Mapping remainingCodeExactMatchMapping = resultList.get(0);
-                                Mapping previousMapping = p.first;
-                                String phrase = previousMapping.getWord() + remainingCodeExactMatchMapping.getWord();
-                                int phraseLen = codePointLength(phrase);
-                                if (phraseLen < 2 || remainingCodeExactMatchMapping.getBasescore() < 2)
-                                    continue;
-                                int remainingScore = remainingCodeExactMatchMapping.getBasescore();
-                                int codeLenBonus = remainingCodeExactMatchMapping.getCode().length() /
-                                        remainingCodeExactMatchMapping.getWord().length() * CODE_LENGTH_BONUS_MULTIPLIER;
-                                if (remainingScore > MIN_SCORE_THRESHOLD) remainingScore = MIN_SCORE_THRESHOLD;
-                                remainingScore = remainingScore / remainingCodeExactMatchMapping.getWord().length() + codeLenBonus;
-
-                                int previousScore = previousMapping.getBasescore() / previousMapping.getWord().length();
-                                int averageScore = (previousScore + remainingScore) / 2;
-
-                                if (DEBUG || dumpRunTimeSuggestion)
-                                    Log.i(TAG, "makeRunTimeSuggestion() remaining code = " + remainingCode +
-                                            ", got exact match  = " + remainingCodeExactMatchMapping.getWord() + " with base score = "
-                                            + remainingScore + " average score =" + averageScore + " , highestScoreIndex = " + highestScoreIndex + ", time elapsed =" + (System.currentTimeMillis() - startTime));
-
-                                //verify if the new phrase is in related table.
-                                // check up to four characters phrase 1-3, 1-2 , 1-1
-                                Mapping relatedMapping = null;
-                                int known = 0;
-                                for (int k = ((phraseLen < 4) ? phraseLen - 1 : 3); k > 0; k--) {
-                                    String[] relatedWords = splitRelatedPhraseTail(phrase, k);
-                                    String pword = relatedWords[0];
-                                    String cword = relatedWords[1];
-                                    relatedMapping = dbadapter.isRelatedPhraseExist(pword, cword);
-                                    if (relatedMapping != null) {
-                                        known = k == phraseLen - 1 ? 2 : 1;
-                                        break;
-                                    }
-                                }
-                                // A phrase that the table knows comes before one with a known tail: 公開賽, not 工開賽.
-                                if (known == 1 && bestKnown == 2) continue;
-                                if (relatedMapping != null
-                                        && (known == 2 && bestKnown == 1
-                                        || relatedMapping.getBasescore() >= highestRelatedScores[known]
-                                        && isBetter(averageScore + SCORE_ADJUSTMENT_INCREMENT, highestScore, tieWins))) {
-                                    Mapping suggestMapping = new Mapping();
-                                    suggestMapping.setRuntimeBuiltPhraseRecord();
-                                    suggestMapping.setCode(phraseCode);
-                                    suggestMapping.setWord(phrase);
-                                    bestKnown = known;
-                                    highestRelatedScores[known] = relatedMapping.getBasescore();
-                                    suggestMapping.setScore(relatedMapping.getBasescore());
-                                    highestScore = (averageScore + SCORE_ADJUSTMENT_INCREMENT);
-                                    suggestMapping.setBasescore(highestScore * phraseLen);
-                                    List<Pair<Mapping, String>> newSuggestionList = new LinkedList<>(seedSuggestionList);
-                                    newSuggestionList.add(new Pair<>(suggestMapping, code));
-                                    suggestionLoL.add(newSuggestionList);
-                                    highestScoreIndex = suggestionLoL.size() - 1;
-                                    tieWins = false;
-                                    if (DEBUG || dumpRunTimeSuggestion)
-                                        Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase verified from related table ="
-                                                + phrase + ", basescore from related table = " + relatedMapping.getBasescore() + " " +
-                                                ", new average score = " + highestScore + " , highestScoreIndex = " + highestScoreIndex+ ", time elapsed =" + (System.currentTimeMillis() - startTime));
-                                } else if (isBetter(averageScore, highestScore, tieWins)) {
-                                    bestKnown = known;
-                                    Mapping suggestMapping = new Mapping();
-                                    suggestMapping.setRuntimeBuiltPhraseRecord();
-                                    suggestMapping.setCode(phraseCode);
-                                    suggestMapping.setWord(phrase);
-                                    highestScore = averageScore;
-                                    suggestMapping.setBasescore(highestScore * phraseLen);
-
-                                    List<Pair<Mapping, String>> newSuggestionList = new LinkedList<>(seedSuggestionList);
-                                    newSuggestionList.add(new Pair<>(suggestMapping, code));
-                                    suggestionLoL.add(newSuggestionList);
-                                    highestScoreIndex = suggestionLoL.size() - 1;
-                                    tieWins = false;
-
-                                    if (DEBUG || dumpRunTimeSuggestion)
-                                        Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase =" + phrase
-                                                + ", new average score = " + highestScore + " , highestScoreIndex = " + highestScoreIndex+ ", time elapsed =" + (System.currentTimeMillis() - startTime));
-                                }
-                            }
-                        }
-                    }
-                    if (lolSize == suggestionLoL.size()) {
-                        suggestionLoL.add(seedSuggestionList);
-                        if (DEBUG || dumpRunTimeSuggestion)
-                            Log.i(TAG, "makeRunTimeSuggestion()  no new suggestion list. add back the seed suggestion list to location 0 because of last run.");
-                    }
-                    i++;
-                    if (DEBUG || dumpRunTimeSuggestion)
-                        Log.i(TAG, "makeRunTimeSuggestion() : remaing cod search +" + i +"th run.  time elapsed = " + (System.currentTimeMillis()-startTime));
-                }
-                if (highestScoreIndex >= 0 && highestScoreIndex != suggestionLoL.size() - 1) {//move bestSuggestionList to the last element
-                    List<Pair<Mapping, String>> bestSuggestionList = suggestionLoL.remove(highestScoreIndex);
-                    suggestionLoL.add(bestSuggestionList);
-                }
-
-            }
-        }
-
-        //push best suggestion to stack
-        List<Pair<Mapping, String>> bestSuggestionList;
-        if (!suggestionLoL.isEmpty()) {
-            bestSuggestionList = suggestionLoL.get(suggestionLoL.size() - 1);
-            if (bestSuggestionList != null && !bestSuggestionList.isEmpty()) {
-                bestSuggestionStack.push(bestSuggestionList.get(bestSuggestionList.size() - 1));
-            }
-        }
-        /*
-        //find confirmed best suggestion with longest common string
-        if (bestSuggestionStack != null && !bestSuggestionStack.isEmpty() && bestSuggestionStack.size() > 1) {
-            for (int i = bestSuggestionStack.size() - 1; i > 0; i--) {
-                if (code.length() - bestSuggestionStack.get(i).first.getCode().length() > maxCodeLength) {
-                    String lastBestSuggestion = bestSuggestionStack.get(i - 1).first.getWord(), bestSuggestion = bestSuggestionStack.get(i).first.getWord();
-                    if (lastBestSuggestion != null &&
-                            lastBestSuggestion.length() > 1 && bestSuggestion.length() >= lastBestSuggestion.length()) {
-                        String tempBestSuggestion = lcs(lastBestSuggestion, bestSuggestion);
-                        if (confirmedBestSuggestion == null) {
-                            confirmedBestSuggestion = tempBestSuggestion;
-                        } else if (lastConfirmedBestSuggestion == null
-                                || tempBestSuggestion.length() > lastConfirmedBestSuggestion.length()) {
-                            lastConfirmedBestSuggestion = confirmedBestSuggestion;
-                            confirmedBestSuggestion = tempBestSuggestion;
-                        }
-                    }
-                    break;
-                }
-            }
-            if ((DEBUG || dumpRunTimeSuggestion)) {
-                if (lastConfirmedBestSuggestion != null)
-                    Log.i(TAG, "makeRunTimeSuggestion() last confirmed best suggestion = " + lastConfirmedBestSuggestion);
-                if (confirmedBestSuggestion != null)
-                    Log.i(TAG, "makeRunTimeSuggestion() confirmed best suggestion = " + confirmedBestSuggestion);
-                if (!bestSuggestionStack.isEmpty()) {
-                    int i = 0;
-                    for (Pair<Mapping, String> it : bestSuggestionStack) {
-                        Log.i(TAG, "makeRunTimeSuggestion() best suggestion stack (" + (i) + ")= " + bestSuggestionStack.get(i).first.getWord());
-                        i++;
-                    }
-                }
-            }
-        }
-        */
-
-        // dump suggestion list of list
-        //if ((DEBUG || dumpRunTimeSuggestion) &&
-            //    suggestionLoL != null && !suggestionLoL.isEmpty()) {
-            //for (int i = 0; i < suggestionLoL.size(); i++) {
-                //if (suggestionLoL.get(i) != null && !suggestionLoL.get(i).isEmpty()) {
-                    //for (int j = 0; j < suggestionLoL.get(i).size(); j++) {
-                        //Log.i(TAG, "makeRunTimeSuggestion() suggestionLoL(" + i + ")(" + j + "): word="
-                        //        + suggestionLoL.get(i).get(j).first.getWord() + ", code=" + suggestionLoL.get(i).get(j).second
-                        //        + ", base score=" + suggestionLoL.get(i).get(j).first.getBasescore()
-                        //        + ", average base score=" + suggestionLoL.get(i).get(j).first.getBasescore() / suggestionLoL.get(i).get(j).first.getWord().length()
-                        //        + ", score=" + suggestionLoL.get(i).get(j).first.getScore());
-                    //}
-                //}
-           // }
-
-            //Log.i(TAG,"makeRunTimeSuggestion() time elapsed = " +  (System.currentTimeMillis()- startTime ) );
-        //}
-    }
-
-    /*
-    *   return longest common substring with recursive method.
-     */
-    /**
-     * Computes the Longest Common Substring (LCS) of two strings.
-     *
-     * @param a First string.
-     * @param b Second string.
-     * @return The longest common substring.
-     */
-    protected String lcs(String a, String b) {
-        int aLen = a.length();
-        int bLen = b.length();
-        if (aLen == 0 || bLen == 0) {
-            return "";
-        } else if (a.charAt(aLen - 1) == b.charAt(bLen - 1)) {
-            return lcs(a.substring(0, aLen - 1), b.substring(0, bLen - 1))
-                    + a.charAt(aLen - 1);
-        } else {
-            String x = lcs(a, b.substring(0, bLen - 1));
-            String y = lcs(a.substring(0, aLen - 1), b);
-            return (x.length() > y.length()) ? x : y;
-        }
+        String layout = mLIMEPref != null && LIME.DB_TABLE_PHONETIC.equals(tablename) ? mLIMEPref.getPhoneticKeyboardType() : "";
+        return tablename + "|" + layout + "|" + code;
     }
 
     /*
@@ -886,19 +306,114 @@ public class SearchServer {
     /**
      * Retrieves a list of candidate mappings for a given input code.
      * <p>
-     * This is an overload for {@link #getMappingByCode(String, boolean, boolean, boolean)}.
+     * The list has the typed keys and then the results of lime-core. It has only the typed keys if the database is not ready.
      *
      * @param code          The input code to search for.
      * @param softkeyboard  True if input is from software keyboard, false for hardware.
-     * @param getAllRecords True to retrieve all matching records, false for a limited set.
+     * @param getAllRecords has no effect on the list, which is always complete
      * @return A list of matching {@link Mapping} objects.
      * @throws RemoteException If a database error occurs.
      */
-    public synchronized List<Mapping> getMappingByCode(String code, boolean softkeyboard, boolean getAllRecords) throws RemoteException {
-        return getMappingByCode(code, softkeyboard, getAllRecords, false);
+    public List<Mapping> getMappingByCode(String code, boolean softkeyboard, boolean getAllRecords) throws RemoteException {
+        int turn = newLdSearch(code);
+        List<Mapping> result;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // lime-core never searches in the main thread. The end key waits for the list, but only half a second.
+            FutureTask<List<Mapping>> search = new FutureTask<>(() -> getMappingByCode(code, softkeyboard, getAllRecords, turn));
+            new Thread(search, "LIME search").start();
+            try {
+                result = search.get(500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                result = null;
+            } catch (ExecutionException | TimeoutException e) {
+                Log.w(TAG, "getMappingByCode(): no list for the main thread", e);
+                result = null;
+            }
+        } else {
+            result = getMappingByCode(code, softkeyboard, getAllRecords, turn);
+        }
+        return result == null ? new LinkedList<>() : result;
     }
 
-    private static boolean  abandonPhraseSuggestion = false;
+    /**
+     * For a search in another thread.
+     *
+     * @param turn from {@link #newLdSearch}
+     * @return null if a newer key is there, or if the input ended. Then show nothing.
+     */
+    @Nullable
+    public synchronized List<Mapping> getMappingByCode(String code, boolean softkeyboard, boolean getAllRecords, int turn) throws RemoteException {
+        if (DEBUG) Log.i(TAG, "getMappingByCode(): code=" + code);
+
+        // Handle null or empty code gracefully
+        if (code == null || code.isEmpty()) {
+            if (DEBUG)
+                Log.w(TAG, "getMappingByCode(): code is null or empty, returning empty list");
+            return new LinkedList<>();
+        }
+
+        // Handle null dbadapter gracefully (e.g., when SearchServer created with null context)
+        if (mLIMEPref==null || dbadapter == null) {
+            if (DEBUG)
+                Log.w(TAG, "getMappingByCode(): mLIMEPref or dbadapter is null, returning empty list");
+            return new LinkedList<>();
+        }
+
+        // Check if system need to reset cache
+
+        //check reset cache with local variable instead of reading from shared preference for better performance
+        if (mResetCache) {
+            initialCache();
+            mResetCache = false;
+        }
+
+        // Jeremy '11,9, 3 remove cached keyname when request full records
+        if (getAllRecords) keynamecache.remove(cacheKey(code));
+
+        isPhysicalKeyboardPressed = !softkeyboard;
+        List<Mapping> found = dbadapter.searchLd(code, softkeyboard, mLIMEPref.getSmartChineseInput(), getAllRecords, turn);
+        // A newer key is there, so nobody needs this list.
+        if (found != null && found.isEmpty()) return null;
+        List<Mapping> result = new LinkedList<>();
+        Mapping self = new Mapping();
+        self.setWord(code);
+        self.setCode(code);
+        self.setComposingCodeRecord();
+        result.add(self);
+        if (found != null) result.addAll(found);
+        guessEnglish(result);
+        return result;
+    }
+
+    /**
+     * For each new key, in the thread that gets the keys. It stops the searches for older keys, and never waits.
+     *
+     * @param keys all keys that the user typed and did not pick yet
+     */
+    public int newLdSearch(String keys) {
+        LimeDB db = dbadapter;
+        return db == null || keys == null ? 0 : db.newLdSearch(keys);
+    }
+
+    /**
+     * Puts a candidate into the application and tells it to the learning of lime-core. It waits only for {@code commitText}.
+     *
+     * @param hasKeys the user typed keys for it. A related word has none.
+     * @param isFirst the first result of the list. As in lime-core, it teaches no word, because the user only confirmed the order.
+     */
+    public void commit(Mapping picked, boolean hasKeys, boolean isFirst, Runnable commitText) {
+        LimeDB db = dbadapter;
+        // The session must not even know a pick of a private field. Its phrases would wait for the end of a later input.
+        if (db == null || privateField || !hasKeys || picked.isRelatedPhraseRecord() || picked.isEmojiRecord() || picked.isChinesePunctuationSymbolRecord()
+                || picked.isEnglishSuggestionRecord() || picked.isCompletionSuggestionRecord()
+                || picked.isComposingCodeRecord()) { // The typed keys themselves are no pick.
+            commitText.run();
+            if (db != null && !privateField && picked.isEnding() && !isFirst) {
+                db.learnLdPhrases(Collections.singletonList(picked.getPword() + picked.getWord()), true);
+            }
+        } else db.commitLd(picked, isFirst, commitText);
+    }
 
     /**
      * Converts a code to its corresponding Emoji mappings.
@@ -971,8 +486,10 @@ public class SearchServer {
     }
 
     public synchronized List<List<String>> loadEmojiCategoryPages() {
-        if (emojiCategoryPagesCache != null) {
-            return copyEmojiCategoryPages(emojiCategoryPagesCache);
+        // A reset on another thread can take the pages away, so read them once.
+        List<List<String>> cached = emojiCategoryPagesCache;
+        if (cached != null) {
+            return copyEmojiCategoryPages(cached);
         }
 
         List<List<String>> pages = new ArrayList<>();
@@ -1032,11 +549,27 @@ public class SearchServer {
         return copy;
     }
 
-    public void recordEmojiUsage(String value) {
-        dbadapter.recordEmojiUsage(value, System.currentTimeMillis() / 1000L);
-        if (emojicache != null) {
-            emojicache.clear();
+    /**
+     * In a private field, for example for a password or in a window without a history, nothing of the input is stored, and nothing waits
+     * to be stored later. Call it at the start of each field. What the user typed in the field before it can still be stored.
+     */
+    public void setPrivateField(boolean isPrivate) {
+        if (privateField == isPrivate) return;
+        privateField = isPrivate;
+        synchronized (LD_LOCK) {
+            LDPhraseList = null; // An open phrase does not go on in another field.
         }
+    }
+
+    public void recordEmojiUsage(String value) {
+        if (privateField) return;
+        // On the main thread the write comes later. Before it, a search would only fill the caches with the old order again.
+        dbadapter.recordEmojiUsage(value, System.currentTimeMillis() / 1000L, SearchServer::forgetEmoji);
+    }
+
+    private static void forgetEmoji() {
+        ConcurrentHashMap<String, List<Mapping>> cache = emojicache;
+        if (cache != null) cache.clear();
         emojiCategoryPagesCache = null;
     }
 
@@ -1045,381 +578,65 @@ public class SearchServer {
      * Delegates to LimeDB (UPDATE-only, +1). See docs/ENG_AUTO_COMPLETION.md "Learning".
      */
     public void recordEnglishUsage(String word) {
-        if (dbadapter != null) {
+        if (dbadapter != null && !privateField) {
             dbadapter.recordEnglishUsage(word);
         }
     }
 
     /**
-     * Core method to retrieve mappings for a code from cache or database.
-     * <p>
-     * Handles complex logic including:
-     * <ul>
-     *     <li>Cache lookup and management.</li>
-     *     <li>Runtime phrase suggestion generation.</li>
-     *     <li>English word suggestion fallback.</li>
-     *     <li>Result sorting and filtering.</li>
-     * </ul>
-     *
-     * @param code           The input code.
-     * @param softkeyboard   True if soft keyboard.
-     * @param getAllRecords  True to fetch all records.
-     * @param prefetchCache  True if this request is a background prefetch.
-     * @return List of mappings.
-     * @throws RemoteException If database fails.
+     * The guess of issue 235 for a list of lime-core: an English word stays as typed, unless a phrase that lime-core knows takes
+     * every key. All other keys write the first result. In a table without tones, they stay as typed if the first result leaves
+     * keys that begin no code, or if it is a joined phrase whose words do not fit together, for example for a number.
      */
-    public List<Mapping> getMappingByCode(String code, boolean softkeyboard, boolean getAllRecords, boolean prefetchCache)
-            throws RemoteException {
-        if (DEBUG||dumpRunTimeSuggestion)
-            Log.i(TAG, "getMappingByCode(): code=" + code);
-
-        // Handle null or empty code gracefully
-        if (code == null || code.isEmpty()) {
-            if (DEBUG)
-                Log.w(TAG, "getMappingByCode(): code is null or empty, returning empty list");
-            return new LinkedList<>();
-        }
-
-        // Handle null dbadapter gracefully (e.g., when SearchServer created with null context)
-        if (mLIMEPref==null || dbadapter == null) {
-            if (DEBUG)
-                Log.w(TAG, "getMappingByCode(): mLIMEPref or dbadapter is null, returning empty list");
-            return new LinkedList<>();
-        }
-
-        // Check if system need to reset cache
-
-        //check reset cache with local variable instead of reading from shared preference for better performance
-        if (mResetCache) {
-            initialCache();
-            mResetCache = false;
-        }
-
-        //codeLengthMap.clear();//Jeremy '12,6,2 reset the codeLengthMap
-
-        List<Mapping> result = new LinkedList<>();
-        // clear mappingidx when user switching between softkeyboard and hard keyboard. Jeremy '11,6,11
-        if (isPhysicalKeyboardPressed == softkeyboard)
-            isPhysicalKeyboardPressed = !softkeyboard;
-
-        // Jeremy '11,9, 3 remove cached keyname when request full records
-        if (getAllRecords && keynamecache.get(cacheKey(code)) != null)
-            keynamecache.remove(cacheKey(code));
-
-        int size = code.length();
-
-        //boolean hasMore = false;
-
-
-        // 12,6,4 Jeremy. Ascending a ab abc... looking up db if the cache is not exist
-        //'15,6,4 Jeremy. Do exact search only in between search mode (1 time only).
-        List<Mapping> resultList
-                = getMappingByCodeFromCacheOrDB(code, getAllRecords);
-
-
-        //Jeremy '15,7,16 reset abandonPhraseSuggestion if code length ==1
-        // Skip for prefetch queries — they are background cache warming, not real user input,
-        // and must not disturb the phrase suggestion state.
-        if (!prefetchCache && mLIMEPref.getSmartChineseInput() && abandonPhraseSuggestion && code.length()==1){
-            clearRunTimeSuggestion(false);
-        }
-        // A prefetch runs beside a change of the database, and it does not need the keys.
-        String keys = prefetchCache ? code : dbadapter.searchKeys(code);
-        // make run-time suggestion '15, 6, 9 Jeremy.
-        if (!abandonPhraseSuggestion && !prefetchCache && mLIMEPref.getSmartChineseInput()) {
-            makeRunTimeSuggestion(code, keys, resultList);
-        }
-
-        // 12,6,4 Jeremy. Descending  abc ab a... Build the result candidate list.
-        //'15,6,4 Jeremy. Do exact search only in between search mode.
-        //for (int i = 0; i < ((LimeDB.getBetweenSearch()) ? 1 : size); i++) {
-        String cacheKey = cacheKey(code);
-        List<Mapping> cacheTemp = cache.get(cacheKey);
-        if (cacheTemp == null) cacheTemp = resultList;
-
-
-        if (cacheTemp != null) {
-            List<Mapping> resultlist = cacheTemp;
-
-            //if getAllRecords is true and result list or related list has has more mark in the end
-            // recall LimeDB.GetMappingByCode with getAllRecords true.
-            if (getAllRecords &&
-                    resultlist.size() > 1 && resultlist.get(resultlist.size() - 1).isHasMoreRecordsMarkRecord()) {
-                try {
-                    int generation = cacheGeneration();
-                    cacheKey = cacheKey(code);
-                    cacheTemp = dbadapter.getMappingByCode(code, !isPhysicalKeyboardPressed, true);
-                    cacheIfCurrent(cacheKey, cacheTemp, generation);
-                } catch (Exception e) {
-                    Log.e(TAG, "Error in search operation", e);
-                }
-
-            }
-        }
-
-        if (cacheTemp != null) {
-            List<Mapping> resultlist = cacheTemp;
-            //List<Mapping> relatedtlist = cacheTemp.second;
-
-            if (DEBUG || dumpRunTimeSuggestion)
-                Log.i(TAG, "getMappingByCode() code=" + code + " resultlist.size()=" + resultlist.size() + ", abandonPhraseSuggestion:" + abandonPhraseSuggestion);
-
-
-            //if (i == 0) {
-            if (resultlist.isEmpty() && code.length() > 1) {
-                //If the result list is empty we need to go back to last result list with nonzero result list
-                String wayBackCode = code;
-                do {
-                    wayBackCode = wayBackCode.substring(0, wayBackCode.length() - 1);
-                    cacheTemp = cache.get(cacheKey(wayBackCode));
-                    if (cacheTemp != null)
-                        resultlist = cacheTemp;
-                } while (resultlist.isEmpty() && wayBackCode.length() > 1);
-            }
-
-
-            Mapping self = new Mapping();
-            self.setWord(code);
-            self.setCode(code);
-            self.setComposingCodeRecord();
-            // put run-time built suggestion if it's present
-                    /*List<Pair<Mapping, String>> bestSuggestionList = null;
-                    Mapping bestSuggestion = null;
-                    if (!suggestionLoL.isEmpty()) {
-                        bestSuggestionList = suggestionLoL.get(suggestionLoL.size() - 1);
-                    }
-                    if (bestSuggestionList != null && !bestSuggestionList.isEmpty()) {
-                        bestSuggestion = bestSuggestionList.get(bestSuggestionList.size() - 1).first;
-                    }*/
-
-            //Jeremy '15,7,16 check english suggestion if code length > maxCodeLength
-            Mapping englishSuggestion = null;
-            if(keys.length() > maxCodeLength) {
-                List<Mapping> englishSuggestions = getEnglishSuggestions(keys);
-                if(englishSuggestions!=null && !englishSuggestions.isEmpty()) {
-                    englishSuggestion = englishSuggestions.get(0);
-                    englishSuggestion.setRuntimeBuiltPhraseRecord();
-                    englishSuggestion.setCode(code);
-                }
-            }
-
-
-            Mapping bestSuggestion = null;
-            if (bestSuggestionStack != null && !bestSuggestionStack.isEmpty()) {
-                bestSuggestion = bestSuggestionStack.lastElement().first;
-            }
-            int averageScore = 0;
-            int bestSuggestionLength = 0;
-            if (bestSuggestion != null) {
-                String bestSuggestionWord = bestSuggestion.getWord();
-                bestSuggestionLength = (bestSuggestionWord == null) ? 0 : bestSuggestionWord.length();
-                if (bestSuggestionLength > 0) {
-                    averageScore = bestSuggestion.getBasescore() / bestSuggestionLength;
-                }
-            }
-            boolean bestSuggestionDuplicatesResultList =
-                    bestSuggestion != null && mappingListContainsWord(resultlist, bestSuggestion.getWord());
-
-            if (bestSuggestion != null    // the last element is run-time built suggestion from remaining code query
-                    && !abandonPhraseSuggestion
-                    && !bestSuggestion.isExactMatchToCodeRecord() //will be the first item of result list, dont' add duplicated item
-                    && !bestSuggestionDuplicatesResultList
-                    && bestSuggestionLength > 1
-                    && ( (englishSuggestion==null && averageScore  > MIN_SCORE_THRESHOLD) || (englishSuggestion!=null && averageScore > MAX_SCORE_THRESHOLD ))  ) {
-                result.add(self);
-                String phraseCode = bestSuggestion.getCode();
-                if (phraseCode != null && code.startsWith(phraseCode) && code.substring(phraseCode.length()).trim().isEmpty()) {
-                    // The listed phrase takes every typed space, so it is highlighted and the next space picks it.
-                    bestSuggestion = new Mapping(bestSuggestion);
-                    bestSuggestion.setCode(code);
-                }
-                result.add(bestSuggestion);
-
-            } else if( !prefetchCache && englishSuggestion!=null && averageScore <= MAX_SCORE_THRESHOLD){
-                // Prefetch queries are background cache warming, not real user input:
-                // they must not clear the runtime phrase suggestion state (mirrors the
-                // !prefetchCache guards above at the reset / makeRunTimeSuggestion paths).
-                clearRunTimeSuggestion(true);
-                result.add(self);
-                result.add(englishSuggestion);
-            } else {
-                // put self into the first mapping for mixed input.
-                result.add(self);
-            }
-            // }
-
-            if (!resultlist.isEmpty()) {
-                result.addAll(resultlist);
-                /*
-                int rsize = result.size();
-                if (result.get(rsize - 1).isHasMoreRecordsMarkRecord()) {
-                    //do not need to touch the has more record in between search mode. Jeremy '15,6,4
-                    result.remove(rsize - 1);
-                    hasMore = true;
-
-                    }
-                    */
-                if (DEBUG)
-                    Log.i(TAG, "getMappingByCode() code=" + code + "  result list added resultlist.size()="
-                            + resultlist.size());
-
-            }
-
-        }
-        //codeLengthMap is deprecated and replace by exact match stack scheme '15,6,3 jeremy
-        //codeLengthMap.add(new Pair<>(code.length(), result.size()));  //Jeremy 12,6,2 preserve the code length in each loop.
-        //if (DEBUG) 	Log.i(TAG, "getMappingByCode() codeLengthMap  code length = " + code.length() + ", result size = " + result.size());
-
-        code = code.substring(0, code.length() - 1);
-        if (DEBUG)
-            Log.i(TAG, "getMappingByCode() code=" + code + " result.size()=" + result.size());
-
-        return result;
-
+    private void guessEnglish(List<Mapping> list) throws RemoteException {
+        Mapping self = list.get(0), first = list.size() > 1 ? list.get(1) : null;
+        String letters = self.getCode().trim(); // The first space can be a tone of 注音.
+        if (first != null && first.isChinesePunctuationSymbolRecord()) return;
+        if (first != null && first.isExactMatchToCodeRecord() && (first.getFound().sources & LimeLd.BUILT) == 0) return;
+        boolean phonetic = tablename.equals(LIME.DB_TABLE_PHONETIC);
+        int taken = first == null ? 0 : first.getFound().keys;
+        boolean noCode = first != null && !phonetic && taken < letters.length() && !dbadapter.beginsCode(withoutEndMark(letters.substring(taken)));
+        boolean loose = first != null && (first.getFound().sources & LimeLd.BUILT) != 0 && (first.getFound().flags & LimeLd.LOOSE) != 0;
+        List<Mapping> longer = letters.length() > maxCodeLength ? getEnglishSuggestions(letters) : Collections.emptyList();
+        self.setDefaultChoice(noCode || loose || !longer.isEmpty()
+                || letters.length() > maxCodeLength && isEnglishWord(phonetic ? letters : withoutEndMark(letters)));
+        if (longer.isEmpty()) return;
+        Mapping suggestion = longer.get(0);
+        suggestion.setRuntimeBuiltPhraseRecord();
+        suggestion.setCode(self.getCode());
+        list.add(1, suggestion);
     }
 
-    private static boolean mappingListContainsWord(List<Mapping> mappings, String word) {
-        if (mappings == null || word == null) return false;
-        for (Mapping mapping : mappings) {
-            if (mapping != null && word.equals(mapping.getWord())) {
-                return true;
-            }
+    /** Asks for the word itself. The English suggestions are only longer words. */
+    private boolean isEnglishWord(String keys) {
+        for (int i = 0; i < keys.length(); i++) {
+            char key = keys.charAt(i);
+            if (!(key >= 'a' && key <= 'z' || key >= 'A' && key <= 'Z')) return false;
         }
-        return false;
+        return dbadapter.isEnglishWord(keys.toLowerCase(Locale.US));
     }
 
-
-
-
-    /**
-     * Retrieves the mapping list from cache, or queries the database if not found.
-     * <p>
-     * Separated from {@code getMappingByCode} to modularize cache/DB logic.
-     *
-     * @param queryCode     The code to look up.
-     * @param getAllRecords Whether to retrieve all matching records.
-     * @return List of mappings.
-	 */
-    private List<Mapping> getMappingByCodeFromCacheOrDB(String queryCode, Boolean getAllRecords) {
-        LimeDB db = dbadapter;
-        if (db == null) {
-            return new LinkedList<>();
-        }
-
-        int generation = cacheGeneration();
-        String cachedKey = cacheKey(queryCode);
-        assert cachedKey != null;
-        if (cachedKey.isEmpty()) {
-            return new LinkedList<>();
-        }
-        List<Mapping> cacheTemp = cache.get(cachedKey);
-
-        if (DEBUG)
-            Log.i(TAG, " getMappingByCode() check if cached exist on code = '" + queryCode + "'");
-
-        if (cacheTemp == null) {
-            // 25/Jul/2011 by Art
-            // Just ignore error when something wrong with the result set
-            try {
-                cacheTemp = db.getMappingByCode(queryCode, !isPhysicalKeyboardPressed, getAllRecords);
-                if (cacheTemp != null) cacheIfCurrent(cachedKey, cacheTemp, generation);
-                //Jeremy '12,6,5 check if need to update code remap cache
-                if (cacheTemp != null
-                        && !cacheTemp.isEmpty() && cacheTemp.get(0) != null
-                        && cacheTemp.get(0).isExactMatchToCodeRecord()) {
-                    String remappedCode = cacheTemp.get(0).getCode();
-                    if (!queryCode.equals(remappedCode)) {
-                        String key = cacheKey(remappedCode);
-                        coderemapcache.compute(key, (ignored, previous) -> {
-                            List<String> aliases = previous == null
-                                    ? new ArrayList<>(Collections.singletonList(remappedCode))
-                                    : new ArrayList<>(previous);
-                            if (!aliases.contains(queryCode)) aliases.add(queryCode);
-                            return aliases;
-                        });
-                    }
-
-                }
-
-            } catch (Exception e) {
-                Log.e(TAG, "Error in search operation", e);
-            }
-        }
-        return cacheTemp;
-
-
-}
+    /** A comma or a full stop after the keys belongs to the sentence. A longer code with it begins with the other keys. */
+    private static String withoutEndMark(String keys) {
+        return keys.length() > 1 && (keys.endsWith(",") || keys.endsWith(".")) ? keys.substring(0, keys.length() - 1) : keys;
+    }
 
     /**
      * Determines the actual length of the code matched by a selected mapping.
      * <p>
      * Useful for separating the matched portion of the input from the remaining buffer.
-     * Also triggers learning of runtime-built phrases.
      *
      * @param selectedMapping The user-selected mapping.
      * @param currentCode     The current input buffer.
      * @return The length of the code corresponding to the selection.
      */
-    // synchronized: the snapshot and reset of runtime history runs on
-    // the main thread at candidate pick and must not interleave with makeRunTimeSuggestion.
-    protected synchronized int getRealCodeLength(final Mapping selectedMapping, String currentCode) {
+    protected int getRealCodeLength(final Mapping selectedMapping, String currentCode) {
         if (DEBUG)
             Log.i(TAG, "getRealCodeLength()");
 
-        String code = selectedMapping.getCode();
-        int realCodeLen = code == null || code.isEmpty() ? currentCode.length() : code.length();
-        // EZ has one alias key, not two readings per key, so its codes keep their length.
-        boolean dualMapped = LimeDB.isCodeDualMapped()
-                && !(tablename.equals(LIME.IM_EZ) && !isPhysicalKeyboardPressed);
-        if (dualMapped) { //abandon LD support for dual mapped codes. Jeremy '15,6,5
-            realCodeLen = currentCode.length();
-        } else {
-            if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                String selectedPhoneticKeyboardType =
-                        mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
-                String lcode = currentCode;
-                if (selectedPhoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                    lcode = dbadapter.preProcessingRemappingCode(currentCode);
-                }
-                // A runtime phrase carries the typed keys, other rows carry standard keys.
-                if (selectedMapping.isRuntimeBuiltPhraseRecord() && code != null && currentCode.startsWith(code)) {
-                    code = lcode.substring(0, code.length());
-                }
-                realCodeLen = PhraseLearning.consumed(code, lcode);
-            }
-        }
-
-        // learn ld phrase if the select mapping is run-time suggestion
-        if (mLIMEPref != null && mLIMEPref.getLearnPhrase()
-                && selectedMapping.isRuntimeBuiltPhraseRecord()
-                && suggestionLoL != null && !suggestionLoL.isEmpty()) {
-
-            List<Pair<Mapping, String>> entries = new ArrayList<>();
-            HashSet<List<String>> seen = new HashSet<>();
-            for (Pair<Mapping, String> pair : suggestionLoL.get(suggestionLoL.size() - 1)) {
-                if (!selectedMapping.getWord().startsWith(pair.first.getWord())) continue;
-                if (pair.first.getWord().length() > 8) break;
-                String learned = pair.second;
-                if (tablename.equals(LIME.DB_TABLE_PHONETIC)) {
-                    learned = dbadapter.preProcessingRemappingCode(learned).trim(); // The table has no space for the first tone.
-                    if (codePointLength(pair.first.getWord()) > 1) learned = PhraseLearning.withoutTones(learned);
-                }
-                if (!learned.isEmpty() && seen.add(Arrays.asList(learned, pair.first.getWord()))) {
-                    entries.add(new Pair<>(pair.first, learned));
-                }
-            }
-            final String table = tablename;
-            new Thread(() -> {
-                for (Pair<Mapping, String> entry : entries) {
-                    dbadapter.addOrUpdateMappingRecord(table, entry.second, entry.first.getWord(), -1);
-                    evictLearned(entry.second, table);
-                }
-            }).start();
-        }
-
-        // Every chain starts at the old front, even if shorter than the suffix.
-        if (realCodeLen < currentCode.length() && suggestionLoL != null) clearRunTimeSuggestion(false);
-        return realCodeLen;
+        // lime-core knows the keys of its result. Every other candidate, for example an English word, takes all keys.
+        LimeLd.Found found = selectedMapping.getFound();
+        return found == null ? currentCode.length() : Math.min(found.keys, currentCode.length());
     }
 
 
@@ -1434,91 +651,17 @@ public class SearchServer {
         } catch (RemoteException e) {
             Log.e(TAG, "Error in search operation", e);
         }
-        synchronized (CACHE_LOCK) {
-            // A query that started before the reset must not store its old rows in the new cache.
-            cacheGeneration++;
-            cache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
-        }
         engcache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
         emojicache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
         relatedcache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
         emojiCategoryPagesCache = null;
         keynamecache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
-        coderemapcache = new ConcurrentHashMap<>(LIME.SEARCHSRV_RESET_CACHE_SIZE);
-
-        //  initial exact match stack here
-        suggestionLoL = new LinkedList<>();
-        bestSuggestionStack = new Stack<>();
-
     }
 
 
-    /**
-     * Updates the score of a cached mapping and evicts then re-warms affected
-     * cache entries from the database.
-     * <p>
-     * Mirrors the iOS evict-and-re-warm pattern: instead of mutating the in-memory
-     * {@code ArrayList} on a background thread (which caused a race and produced an
-     * approximated sort order), this evicts the exact-match entry and its prefixes,
-     * then re-queries the DB so the rewarmed cache reflects the true {@code ORDER BY}.
-     *
-     * @param cachedMapping The mapping with the updated score.
-     */
-    private void updateScoreCache(Mapping cachedMapping) {
-        updateScoreCache(cachedMapping, tablename);
-    }
-
-    /** The score belongs to every row of the word, and any typed spelling can show one of them. */
-    private void evictPicked(Mapping picked, String table) {
-        List<String> codes = new ArrayList<>();
-        codes.add(picked.getCode().toLowerCase(Locale.US));
-        List<Mapping> rows = dbadapter.getMappingByWord(picked.getWord(), table);
-        if (rows != null) {
-            for (Mapping row : rows) if (row != null && row.getCode() != null) codes.add(row.getCode().toLowerCase(Locale.US));
-        }
-        evictLearned(codes, table);
-    }
-
-    private void updateScoreCache(Mapping cachedMapping, String table) {
-        if (DEBUG) Log.i(TAG, "updateScoreCache(): code=" + cachedMapping.getCode());
-
+    private void learnPick(Mapping picked, String table) {
         // Learning scores a runtime phrase itself. Its candidate has no row, so its score means nothing here.
-        if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
-        dbadapter.addScore(cachedMapping, table);
-        if (!table.equals(tablename)) {
-            if (!cachedMapping.isRelatedPhraseRecord()) evictPicked(cachedMapping, table);
-            return;
-        }
-        // Jeremy '11,7,29 update cached here
-        if (!cachedMapping.isRelatedPhraseRecord()) {
-            String code = cachedMapping.getCode().toLowerCase(Locale.US);
-            String cachekey = cacheKey(code);
-
-            // Always evict the full-code cache entry (harmless if not cached) and the
-            // remapped-code mappings for this code. DB score just changed, so any
-            // in-memory copy under this key is stale.
-            if (cache.remove(cachekey) == null) {
-                removeRemappedCodeCachedMappings(code);
-            }
-
-            // Always evict every prefix cache entry and re-warm each from the DB.
-            // This is required even when the full-code cache has no entry — which
-            // is the common partial-match case: user typed "g", picked 也
-            // (code="gds"). The stale score lives in cache["g"], not cache["gds"].
-            // Without this, the next lookup of "g" returns the stale Mapping and
-            // addScore() writes back the same stale score + 1, so the DB appears
-            // "stuck" at the first bump. Issue #49 follow-up.
-            List<String> evictedPrefixes = updateSimilarCodeCache(code);
-            evictPicked(cachedMapping, table);
-            try {
-                getMappingByCode(code, !isPhysicalKeyboardPressed, false, true);
-                for (String prefix : evictedPrefixes) {
-                    getMappingByCode(prefix, !isPhysicalKeyboardPressed, false, true);
-                }
-            } catch (RemoteException e) {
-                Log.e(TAG, "updateScoreCache(): re-warm failed", e);
-            }
-        }
+        if (!picked.isRuntimeBuiltPhraseRecord()) dbadapter.addScore(picked, table);
     }
 
     private static final Object LD_LOCK = new Object();
@@ -1549,6 +692,37 @@ public class SearchServer {
             phrases.addAll(learnRelatedPhrase(scores));
             learnLDPhrase(phrases, table);
         }).start();
+        endLdInput();
+    }
+
+    /** × in the keyboard. False: nothing changed. Not in the main thread. */
+    public boolean removeLearned(Mapping candidate) {
+        LimeDB db = dbadapter;
+        return db != null && !privateField && db.removeLearned(candidate);
+    }
+
+    /** 記住新詞. False: nothing changed. Not in the main thread. */
+    public boolean remember(List<LimePhrases.Unit> units) {
+        LimeDB db = dbadapter;
+        return db != null && !privateField && db.remember(units);
+    }
+
+    /** See {@link LimeDB#completeUnits}. */
+    public List<LimePhrases.Unit> completeUnits(List<LimePhrases.Unit> units) {
+        LimeDB db = dbadapter;
+        return db == null ? units : db.completeUnits(units);
+    }
+
+    /** See {@link LimeDB#charactersLike}. */
+    public List<LimePhrases.Unit> charactersLike(LimePhrases.Unit unit) {
+        LimeDB db = dbadapter;
+        return db == null ? Collections.singletonList(unit) : db.charactersLike(unit);
+    }
+
+    /** Call it after each commit and each cancel. It never waits. */
+    public void endLdInput() {
+        LimeDB db = dbadapter;
+        if (db != null) db.endLdInput();
     }
 
     private static ArrayList<List<Mapping>> takeFinishedPhrases() {
@@ -1578,6 +752,7 @@ public class SearchServer {
      */
     private List<List<Mapping>> learnRelatedPhrase(List<Mapping> localScorelist) {
         List<List<Mapping>> pairs = new ArrayList<>();
+        List<String> phrases = new ArrayList<>();
         if (localScorelist != null) {
             if (DEBUG)
                 Log.i(TAG, "learnRelatedPhrase(), localScorelist.size=" + localScorelist.size());
@@ -1601,7 +776,7 @@ public class SearchServer {
                                 || unit.isRelatedPhraseRecord()) // use record type to identify records. Jeremy '15,6,4
 
                                 &&
-                                PhraseLearning.validSecond(unit2)
+                                PhraseLearning.validSecond(unit2) && !unit2.isEnding() // It counted as the complete word already.
 
                                 //allow unit2 to be chinese punctuation symbols.
                                 //&& !unit.getCode().equals(unit.getWord())//Jeremy '12,6,13 avoid learning mixed mode english
@@ -1621,7 +796,9 @@ public class SearchServer {
                             if (DEBUG)
                                 Log.i(TAG, "learnRelatedPhrase(), the return score = " + score);
                             //Jeremy '12,6,7 learn LD phrase if the score of userdic is > 20
-                            if (score > 20 && mLIMEPref.getLearnPhrase()) {
+                            // lime-core needs no code for a phrase, and it knows some phrases also if LIME learns no new ones.
+                            if (score > 20) phrases.add(unit.getWord() + unit2.getWord());
+                            if (score > 20 && mLIMEPref.getLearnPhrase() && !unit2.isChinesePunctuationSymbolRecord()) {
                                 pairs.add(Arrays.asList(unit, unit2));
                             }
                         }
@@ -1629,6 +806,7 @@ public class SearchServer {
                 }
             }
         }
+        if (dbadapter != null) dbadapter.learnLdPhrases(phrases, false);
         return pairs;
     }
 
@@ -1641,81 +819,9 @@ public class SearchServer {
         for (List<Mapping> phrase : phrases) {
             PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(table),
                     word -> dbadapter.getMappingByWord(word, table),
-                    (code, word) -> {
-                        dbadapter.addOrUpdateMappingRecord(table, code, word, -1);
-                        evictLearned(code, table);
-                    });
+                    (code, word) -> dbadapter.addOrUpdateMappingRecord(table, code, word, -1));
         }
     }
-
-    /**
-     * Removes cached mappings for codes that have been remapped.
-     *
-     * @param code The original code.
-     */
-    private void removeRemappedCodeCachedMappings(String code) {
-        removeRemappedCodeCachedMappings(code, tablename);
-    }
-
-    private void removeRemappedCodeCachedMappings(String code, String table) {
-        if (DEBUG)
-            Log.i(TAG, "removeRemappedCodeCachedMappings() on code ='" + code + "' coderemapcache.size=" + coderemapcache.size());
-        List<String> codelist = coderemapcache.get(cacheKey(code, table));
-        if (codelist != null) {
-            for (String entry : codelist) {
-                if (DEBUG)
-                    Log.i(TAG, "removeRemappedCodeCachedMappings() remove code= '" + entry + "' from cache.");
-                cache.remove(cacheKey(entry, table));
-            }
-        } else
-            cache.remove(cacheKey(code, table)); //Jeremy '12,6,6 no remap. remove the code mapping from cache.
-    }
-
-    /**
-     * Updates the cache for codes similar to the modified code (e.g., prefix matches).
-     *
-     * @param code The modified code.
-     * @return The list of prefix codes that were actually evicted from the cache so
-     *         callers can re-warm them from the DB on the current thread.
-     */
-    private List<String> updateSimilarCodeCache(String code) {
-        return updateSimilarCodeCache(code, tablename);
-    }
-
-    private List<String> updateSimilarCodeCache(String code, String table) {
-        if (DEBUG)
-            Log.i(TAG, "updateSimilarCodeCache(): code = '" + code + "'");
-        List<String> evictedPrefixes = new LinkedList<>();
-        String cachekey;
-        List<Mapping> cachedList;// = cache.get(cachekey);
-        int len = code.length();
-        if (len > 5) len = 5; //Jeremy '12,6,7 change max backward level to 5.
-        for (int k = 1; k < len; k++) {
-            String key = code.substring(0, code.length() - k);
-            cachekey = cacheKey(key, table);
-            cachedList = cache.get(cachekey);
-            if (DEBUG)
-                Log.i(TAG, "updateSimilarCodeCache(): cachekey = '" + cachekey + "' cachedList == null :" + (cachedList == null));
-            if (cachedList != null) {
-                cache.remove(cachekey);
-                evictedPrefixes.add(key);
-            } else {
-                if (DEBUG)
-                    Log.i(TAG, "updateSimilarCodeCache(): code not in cache. update to db only on code = '" + key + "'");
-                removeRemappedCodeCachedMappings(key, table);
-            }
-        }
-        // Prefetch if code length == 1 (moved outside loop since loop doesn't execute when code.length() == 1)
-        if (code.length() == 1) {
-            try {
-                getMappingByCode(code, !isPhysicalKeyboardPressed, false, true);
-            } catch (RemoteException e) {
-                Log.e(TAG, "Error in search operation", e);
-            }
-        }
-        return evictedPrefixes;
-    }
-
 
     /**
      * Converts an internal key code/string to its display name.
@@ -1739,7 +845,8 @@ public class SearchServer {
         if (result == null) {
             //loadDBAdapter(); openLimeDatabase();
             result = dbadapter.keyToKeyName(code, tablename, true, imKeys, imKeynames);
-            keynamecache.put(cacheKey, result);
+            // With two meanings of a key, the reading is there only after the search.
+            if (!LimeDB.hasTwoMeanings(tablename, mLIMEPref)) keynamecache.put(cacheKey, result);
         }
         return result;
     }
@@ -1763,7 +870,7 @@ public class SearchServer {
         if (DEBUG) Log.i(TAG, "learnRelatedPhraseAndUpdateScore() ");
 
         // Temp final Mapping Object For updateMapping thread.
-        if (updateMapping != null) {
+        if (updateMapping != null && !privateField) {
             final Mapping updateMappingTemp = new Mapping(updateMapping);
             synchronized (scorelist) {
                 scorelist.add(updateMappingTemp);
@@ -1771,10 +878,36 @@ public class SearchServer {
             final String table = tablename;
             Thread UpdatingThread = new Thread() {
                 public void run() {
-                    updateScoreCache(updateMappingTemp, table);
+                    learnPick(updateMappingTemp, table);
                 }
             };
             UpdatingThread.start();
+        }
+    }
+
+    /** A picked emoji or sign. It can be the second text of a pair, and it has no row in the table. */
+    public void learnMark(Mapping picked) {
+        if (picked == null || privateField) return;
+        synchronized (scorelist) {
+            scorelist.add(new Mapping(picked));
+        }
+    }
+
+    /** The newest pick that waits for its pair, for {@link #endChainBefore}. */
+    public Mapping lastPick() {
+        synchronized (scorelist) {
+            return scorelist.isEmpty() ? null : scorelist.get(scorelist.size() - 1);
+        }
+    }
+
+    /** Another text came into the field before this pick, so it makes no pair with the pick before it. */
+    public void endChainBefore(Mapping pick) {
+        synchronized (scorelist) {
+            for (int i = scorelist.size() - 1; i > 0; i--) {
+                if (scorelist.get(i) != pick) continue;
+                scorelist.add(i, null); // learnRelatedPhrase makes no pair with it.
+                return;
+            }
         }
     }
 
@@ -1786,7 +919,7 @@ public class SearchServer {
      */
     public void addLDPhrase(Mapping mapping,//String id, String code, String word, int score,
                             boolean ending) {
-        if (mLIMEPref != null && !mLIMEPref.getLearnPhrase()) {
+        if (privateField || mLIMEPref != null && !mLIMEPref.getLearnPhrase()) {
             return;
         }
 
@@ -1824,17 +957,15 @@ public class SearchServer {
 
 
     /**
-     * Clears all runtime caches (score list, mappings, english, emoji, key names).
+     * Clears all runtime caches (mappings, english, emoji, key names).
+     * <p>
+     * The picks of the present input are no cache: they exist only in {@link #scorelist} until {@link #postFinishInput}
+     * learns them. LIME and its settings make a SearchServer of their own in the process of the keyboard, also while the
+     * user is still in a field.
      *
      * @throws RemoteException If a database error occurs.
      */
     public void clear() throws RemoteException {
-        if (scorelist != null) {
-            scorelist.clear();
-        }
-        if (cache != null) {
-            cache.clear();
-        }
         if (engcache != null) {
             engcache.clear();
         }
@@ -1843,10 +974,6 @@ public class SearchServer {
         }
         if (keynamecache != null) {
             keynamecache.clear();
-        }
-
-        if (coderemapcache != null) {
-            coderemapcache.clear();
         }
     }
 
@@ -1863,7 +990,7 @@ public class SearchServer {
     public synchronized List<Mapping> getEnglishSuggestions(String word) throws RemoteException {
 
         long startTime=0;
-        if(DEBUG||dumpRunTimeSuggestion){
+        if(DEBUG){
             startTime = System.currentTimeMillis();
             Log.i(TAG,"getEnglishSuggestions()");
         }
@@ -1879,6 +1006,7 @@ public class SearchServer {
                 result.addAll(cacheTemp);
             } else {
                 List<String> tempResult = dbadapter.getEnglishSuggestions(word);
+                if (tempResult == null) return result; // The database is not available now.
                 for (String u : tempResult) {
                     Mapping temp = new Mapping();
                     temp.setWord(u);
@@ -1894,7 +1022,7 @@ public class SearchServer {
             lastEnglishWord = word;
         }
 
-        if(DEBUG||dumpRunTimeSuggestion){
+        if(DEBUG){
             Log.i(TAG,"getEnglishSuggestions() time elapsed =" + (System.currentTimeMillis() - startTime));
         }
 
@@ -1971,152 +1099,6 @@ public class SearchServer {
         }
         return configuredSelkey;
     }
-
-/*
-    private class runTimeSuggestion {
-
-        private List<List<Pair<Mapping, String>>> suggestionLoL;
-        private int level;
-
-        public runTimeSuggestion() {
-            suggestionLoL = new LinkedList<>();
-        }
-
-        public void addExactMatch(String code, List<Mapping> completeCodeResultList) {
-            Mapping exactMatchMapping;
-            level++;
-
-            int i = 0;
-            do {
-                exactMatchMapping = new Mapping(completeCodeResultList.get(i));
-                int score = exactMatchMapping.getBasescore();
-                if (score < MIN_SCORE_THRESHOLD) {
-                    score = MIN_SCORE_THRESHOLD;
-                } else if (score > MAX_SCORE_THRESHOLD) {
-                    score = MAX_SCORE_THRESHOLD;
-                }
-                int codeLenBonus = exactMatchMapping.getCode().length() / exactMatchMapping.getWord().length() * CODE_LENGTH_BONUS_MULTIPLIER;
-                exactMatchMapping.setBasescore((score + codeLenBonus) * exactMatchMapping.getWord().length());
-
-                if (DEBUG || dumpRunTimeSuggestion)
-                    Log.i(TAG, "addExactMatch() complete code = " + code + "" +
-                            ", got exact match  = " + exactMatchMapping.getWord()
-                            + " score =" + exactMatchMapping.getScore() + ", basescore=" + exactMatchMapping.getBasescore());
-                
-
-                //push the exact match mapping with current code into exact match stack. '15,6,2 Jeremy
-                if (exactMatchMapping.getBasescore() > 0) {
-                    List<Pair<Mapping, String>> suggestionList = new LinkedList<>();
-                    suggestionList.add(new Pair<>(exactMatchMapping, code));
-                    suggestionLoL.add(suggestionList);
-                }
-                i++;
-            }
-            while (completeCodeResultList.size() > i
-                    && completeCodeResultList.get(i).isExactMatchToCodeRecord() && i < 5); //process at most 5 exact match items.
-
-        }
-
-        public void checkRemainingCode(String code) {
-
-            int highestScore = 0, highestRelatedScore = 0;
-            //iterate all previous exact match mapping and check for exact match on remaining code.
-            for (List<Pair<Mapping, String>> suggestionList : suggestionLoL) {
-                for (Pair<Mapping, String> p : suggestionList) {
-                    String pCode = p.second;
-                    if (pCode.length() < code.length() && code.startsWith(pCode) && code.length() - pCode.length() <= 5) {
-                        String remainingCode = code.substring(pCode.length(), code.length());
-                        Log.i(TAG, "makeRunTimeSuggestion() working on previous exact match item = " + p.first.getWord() +
-                                " with base score = " + p.first.getBasescore() + ", average score = " + p.first.getBasescore() / p.first.getWord().length() +
-                                ", remainingCode =" + remainingCode);
-
-
-                        Pair<List<Mapping>, List<Mapping>> resultPair =  //do remaining code query
-                                getMappingByCodeFromCacheOrDB(remainingCode, false);
-                        if (resultPair == null) continue;
-
-                        List<Mapping> resultList = resultPair.first;
-                        if (resultList.size() > 0
-                                && resultList.get(0).isExactMatchToCodeRecord()) {  //remaining code search got exact match
-                            Mapping remainingCodeExactMatchMapping = resultList.get(0);
-                            Mapping previousMapping = p.first;
-                            String phrase = previousMapping.getWord() + remainingCodeExactMatchMapping.getWord();
-                            int phraseLen = codePointLength(phrase);
-                            if (phraseLen < 2 || remainingCodeExactMatchMapping.getBasescore() < 2)
-                                continue;
-                            int remainingScore = remainingCodeExactMatchMapping.getBasescore();
-                            int codeLenBonus = remainingCodeExactMatchMapping.getCode().length() / remainingCodeExactMatchMapping.getWord().length() * 30;
-                            if (remainingScore > 120) remainingScore = 120;
-                            remainingScore = remainingScore / remainingCodeExactMatchMapping.getWord().length() + codeLenBonus;
-
-                            int previousScore = previousMapping.getBasescore() / previousMapping.getWord().length();
-                            int averageScore = (previousScore + remainingScore) / 2;
-
-                            if (DEBUG || dumpRunTimeSuggestion)
-                                Log.i(TAG, "makeRunTimeSuggestion() remaining code = " + remainingCode + "" +
-                                        ", got exact match  = " + remainingCodeExactMatchMapping.getWord() + " with base score = "
-                                        + remainingScore + " average score =" + averageScore);
-
-                            //verify if the new phrase is in related table.
-                            // check up to four characters phrase 1-3, 1-2 , 1-1
-                            Mapping relatedMapping = null;
-                            for (int i = ((phraseLen < 4) ? phraseLen - 1 : 3); i > 0; i--) {
-                                String[] relatedWords = splitRelatedPhraseTail(phrase, i);
-                                String pword = relatedWords[0];
-                                String cword = relatedWords[1];
-                                relatedMapping = dbadapter.isRelatedPhraseExist(pword, cword);
-                                if (relatedMapping != null) break;
-                            }
-                            if (relatedMapping != null
-                                    && relatedMapping.getScore() >= highestRelatedScore
-                                //&& averageScore > highestScore
-                                    ) {
-                                Mapping suggestMapping = new Mapping();
-                                suggestMapping.setRuntimeBuiltPhraseRecord();
-                                suggestMapping.setCode(code);
-                                suggestMapping.setWord(phrase);
-                                highestRelatedScore = relatedMapping.getBasescore();
-                                suggestMapping.setScore(highestRelatedScore);
-
-                                suggestMapping.setBasescore((averageScore + SCORE_ADJUSTMENT_INCREMENT) * phraseLen);
-                                suggestionList.add(new Pair<>(suggestMapping, code));
-                                if (DEBUG || dumpRunTimeSuggestion)
-                                    Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase verified from related table ="
-                                            + phrase + "score from related table = " + highestRelatedScore + " , new base score = " + suggestMapping.getBasescore());
-                            } else if (highestRelatedScore == 0// no mapping is verified from related table
-                                    && averageScore > highestScore) {
-                                Mapping suggestMapping = new Mapping();
-                                suggestMapping.setRuntimeBuiltPhraseRecord();
-                                suggestMapping.setCode(code);
-                                suggestMapping.setWord(phrase);
-                                highestScore = averageScore;
-                                suggestMapping.setBasescore(highestScore * phraseLen);
-                                suggestionList.add(new Pair<>(suggestMapping, code));
-                                if (DEBUG || dumpRunTimeSuggestion)
-                                    Log.i(TAG, "makeRunTimeSuggestion()  run-time suggest phrase =" + phrase
-                                            + ", new base score = " + highestScore);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        public void clear() {
-            level = 0;
-            for (List<Pair<Mapping, String>> item : suggestionLoL) {
-                if (item != null) item.clear();
-            }
-            suggestionLoL.clear();
-
-        }
-
-        public Mapping getBestSuggestion() {
-            return null;
-        }
-
-    }
-    */
 
     // ============================================================================
     // UI-Compatible Methods - Delegates to LimeDB for database operations
@@ -2440,6 +1422,7 @@ public class SearchServer {
             return 0;
         }
         
+        if (LIME.DB_TABLE_RELATED.equals(table) && dbadapter.keepsPairsInCore()) return dbadapter.countRelatedForManagement(null);
         // Apply table-specific filters to match getRecords behavior
         String whereClause = null;
         if (LIME.DB_TABLE_RELATED.equals(table)) {
@@ -2451,6 +1434,21 @@ public class SearchServer {
         }
         
         return dbadapter.countRecords(table, whereClause, null);
+    }
+
+    /** See {@link LimeDB#updateOf}. */
+    public int updateOf(String table) {
+        return dbadapter == null ? 0 : dbadapter.updateOf(table);
+    }
+
+    /** See {@link LimeDB#clearWithoutLearned}. */
+    public void clearWithoutLearned(String table) {
+        if (dbadapter != null) dbadapter.clearWithoutLearned(table);
+    }
+
+    /** See {@link LimeDB#movePicks}. */
+    public boolean movePicks(String table, String oldCode, String oldWord, String code, String word) {
+        return dbadapter != null && dbadapter.movePicks(table, oldCode, oldWord, code, word);
     }
 
     /**
@@ -2681,15 +1679,16 @@ public class SearchServer {
             Log.e(TAG, "countRecords(): dbadapter is null");
             return 0;
         }
+        if (dbadapter.keepsPairsInCore()) return dbadapter.countRelatedForManagement(pword);
         // Build WHERE clause for related table
         StringBuilder whereBuilder = new StringBuilder();
         List<String> whereArgsList = new ArrayList<>();
         
         String cword = "";
-        if (pword != null && !pword.isEmpty() && codePointLength(pword) > 1) {
-            String[] relatedWords = splitLeadingCodePoint(pword);
-            pword = relatedWords[0];
-            cword = relatedWords[1];
+        if (pword != null && !pword.isEmpty() && pword.codePointCount(0, pword.length()) > 1) {
+            int end = pword.offsetByCodePoints(0, 1);
+            cword = pword.substring(end);
+            pword = pword.substring(0, end);
         }
         
         if (pword != null && !pword.isEmpty()) {
@@ -2707,6 +1706,12 @@ public class SearchServer {
         return dbadapter.countRecords(LIME.DB_TABLE_RELATED, whereBuilder.toString(), whereArgs);
     }
 
+    /** @return true if the table has this word with this code */
+    public boolean hasRecord(String table, String code, String word) {
+        return dbadapter != null && dbadapter.countRecords(table, LIME.DB_COLUMN_CODE + " = ? AND " + LIME.DB_COLUMN_WORD + " = ?",
+                new String[]{code, word}) > 0;
+    }
+
     /**
      * Checks if a related phrase exists.
      * 
@@ -2720,6 +1725,10 @@ public class SearchServer {
     public boolean hasRelated(String pword, String cword) {
         if (dbadapter == null) {
             Log.e(TAG, "hasRelated(): dbadapter is null");
+            return false;
+        }
+        if (dbadapter.keepsPairsInCore()) {
+            for (Related one : dbadapter.getRelated(pword + cword, 0, 0)) if (pword.equals(one.getPword()) && cword.equals(one.getCword())) return true;
             return false;
         }
         // Build WHERE clause for related table
@@ -2794,6 +1803,30 @@ public class SearchServer {
     public List<Related> searchRelatedForManagement(String query, int maximum, int offset) {
         if (dbadapter == null) return new ArrayList<>();
         return dbadapter.searchRelatedForManagement(query, maximum, offset);
+    }
+
+    /** The pairs of the user are in lime-core, and not in the table {@code related}. Then use {@link #addPair} and {@link #removePair}. */
+    public boolean keepsPairsInCore() {
+        return dbadapter != null && dbadapter.keepsPairsInCore();
+    }
+
+    public boolean addPair(String first, String second) {
+        boolean done = dbadapter != null && dbadapter.addPair(first, second);
+        invalidateRelatedCacheForTable(LIME.DB_TABLE_RELATED);
+        return done;
+    }
+
+    public boolean removePair(String first, String second) {
+        boolean done = dbadapter != null && dbadapter.removePair(first, second);
+        invalidateRelatedCacheForTable(LIME.DB_TABLE_RELATED);
+        return done;
+    }
+
+    /** See {@link LimeDB#movePair}. */
+    public boolean movePair(String oldFirst, String oldSecond, String first, String second) {
+        boolean done = dbadapter != null && dbadapter.movePair(oldFirst, oldSecond, first, second);
+        invalidateRelatedCacheForTable(LIME.DB_TABLE_RELATED);
+        return done;
     }
 
     public int countRelatedForManagement(String query) {

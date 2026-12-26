@@ -53,6 +53,7 @@ import org.limeime.ui.LIMESettings;
 import org.limeime.R;
 import org.limeime.data.ImConfig;
 import org.limeime.data.Keyboard;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.dialog.ManageImAddSheet;
 import org.limeime.ui.dialog.ManageImEditSheet;
@@ -279,6 +280,11 @@ public class ManageImFragment extends Fragment implements ManageImView {
                 android.widget.Toast.makeText(activity, R.string.manage_im_error_no_controller, Toast.LENGTH_LONG).show();
             }
         } else {
+            // Each of these tasks can change the words of this page: an import, a restore, a reset.
+            DataTask.onFinish(getViewLifecycleOwner(), () -> {
+                page = 0;
+                searchword();
+            });
             searchword(null);
         }
 
@@ -373,29 +379,29 @@ public class ManageImFragment extends Fragment implements ManageImView {
 
     }
 
-    public void removeRecord(int id){
+    public void removeRecord(Record old){
         if (manageImController != null) {
-            manageImController.deleteRecord(this.table, id);
+            manageImController.deleteRecord(this.table, old);
         }
     }
 
-    public void addRecord(String code, int score, String word) {
+    public void addRecord(String code, String word) {
         if(word != null){
             word = word.trim();
         }
         
         if (manageImController != null) {
-            manageImController.addRecord(this.table, code, word, score);
+            manageImController.addRecord(this.table, code, word, 0);
         }
     }
 
-    public void updateRecord(int id, String code, int score, String word) {
+    public void updateRecord(Record old, String code, String word) {
         if(word != null){
             word = word.trim();
         }
 
         if (manageImController != null) {
-            manageImController.updateRecord(this.table, id, code, word, score);
+            manageImController.updateRecord(this.table, old, code, word);
         }
     }
 
@@ -481,11 +487,15 @@ public class ManageImFragment extends Fragment implements ManageImView {
 
     @Override
     public void showDeleteConfirmDialog(long id) {
+        Record word = null;
+        for (Record record : wordlist) if (record.getIdAsInt() == id) word = record;
+        if (word == null) return;
+        Record old = word;
         // Show confirmation dialog before deleting
         new android.app.AlertDialog.Builder(activity)
             .setTitle(getResources().getString(R.string.dialog_delete_title))
             .setMessage(getResources().getString(R.string.dialog_delete_message))
-            .setPositiveButton(getResources().getString(R.string.dialog_confirm), (dialog, which) -> removeRecord((int) id))
+            .setPositiveButton(getResources().getString(R.string.dialog_confirm), (dialog, which) -> removeRecord(old))
             .setNegativeButton(getResources().getString(R.string.dialog_cancel), null)
             .show();
     }
@@ -494,7 +504,12 @@ public class ManageImFragment extends Fragment implements ManageImView {
     public void refreshRecordList() {
         searchword();
     }
-    
+
+    @Override
+    public void onUnchanged() {
+        if (activity != null) Toast.makeText(activity, R.string.error_record_unchanged, Toast.LENGTH_LONG).show();
+    }
+
     @Override
     public void onError(String message) {
         Log.e(TAG, message);

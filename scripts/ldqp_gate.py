@@ -5,10 +5,12 @@
   ldqp_gate.py android [--out DIR]                 needs one connected emulator (ANDROID_SERIAL)
   ldqp_gate.py check SUITE REPORT...               checks reports only
 
-Every test in ldqp_required_tests.txt must run and pass. A missing, skipped, failed or
-repeated-with-failure test, an empty report and a failed command all fail the gate.
+Every test in ldqp_required_tests.txt must run and pass. A line with Class/* means every
+test in that file. A missing, skipped, failed or repeated-with-failure test, an empty report and a failed command all fail the gate.
+One exception: an iOS keyboard test that failed only because XCUITest itself failed runs once more, and the end of the log says so.
 """
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -21,36 +23,92 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
+
+from check_tests import FOLDERS, test_names
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = Path(__file__).with_name("ldqp_required_tests.txt")
 SUITES = ("android-unit", "android-search", "android-host", "ios-unit", "ios-host")
 CLIENT = "org.limeime.ldqphost"
 KEYBOARD = "org.limeime.keyboard"
-XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[")
+START_TRIES, START_SECONDS = 3, 120
+WARM_UP = "LDQPHostUITest/testWarmUp"
+WARM_UP_ROUNDS, WARM_UP_SECONDS, ROUND_SECONDS = 6, 25 * 60, 10 * 60
+MOST_REPEATS = 3
+CRASH_REPORTS = Path.home() / "Library/Logs/DiagnosticReports"
+CRASH_REPORT_SECONDS = 60
+# The complete message of a failure when XCUITest itself failed. Every other message is about LIME and must stay red, also
+# "org.limeime crashed" and an end of LIME: only the test app and Settings may be lost here.
+OTHER_APP = r"(?:org\.limeime\.ldqphost|com\.apple\.Preferences)"
+XCUITEST_FAILURE = re.compile("|".join((
+    r"Failed to launch .+: Timed out (?:while launching application via Xcode|attempting to launch app)\.",
+    rf"Application '{OTHER_APP}' does not have a process ID",
+    rf"Failed to terminate {OTHER_APP}:\d+: Failed to terminate {OTHER_APP}:\d+",
+    r"Failed to get matching snapshots?: Lost connection to the application \(pid \d+\)\..*",
+)))
+notes = []
+DIALOG_TRIES = 10
+XCODE_RESULT = re.compile(r"Test Case '.*' (passed|failed|skipped)|.*: error: -\[|.*LDQP note: ")
 
 
 class GateError(Exception):
     pass
 
 
-def required(suite, path=REQUIRED):
-    """Lines are `suite Class/test`; blank lines and # comments are ignored."""
-    tests = []
+def required(suite, path=REQUIRED, root=ROOT):
+    """Lines are `suite Class/test` or `suite Class/* LEAST`; blank lines and # comments are ignored.
+    The second form requires every test in the source file of the class. If it has fewer than LEAST tests,
+    some were removed, and the gate fails."""
+    tests, classes = [], {}
     for number, line in enumerate(path.read_text().splitlines(), 1):
         fields = line.split("#")[0].split()
         if not fields:
             continue
-        if len(fields) != 2 or fields[0] not in SUITES or fields[1].count("/") != 1:
+        whole = len(fields) == 3 and fields[1].endswith("/*") and fields[2].isdigit()
+        if not (whole or len(fields) == 2 and "*" not in fields[1]) or fields[0] not in SUITES or fields[1].count("/") != 1:
             raise GateError(f"{path.name}:{number}: bad line")
-        if fields[0] == suite:
+        if fields[0] != suite:
+            continue
+        name = fields[1].split("/")[0]
+        if whole and name in classes:
+            raise GateError(f"{suite}: {name} is listed twice")
+        if whole:
+            classes[name] = int(fields[2])
+        else:
             tests.append(fields[1])
-    if not tests:
-        raise GateError(f"{suite}: no required tests are listed")
     if len(tests) != len(set(tests)):
         raise GateError(f"{suite}: a required test is listed twice")
+    for name, least in classes.items():
+        folder = root / FOLDERS[{"android-unit": "android-unit", "ios-unit": "ios-unit", "ios-host": "ios-ui"}.get(suite, "android")]
+        files = [file for file in folder.rglob(f"{name}.*") if file.suffix in (".java", ".swift")]
+        found = [test for file in files for test in test_names(file) if test.startswith(f"{name}/")]
+        if len(files) != 1 or len(found) < least:
+            raise GateError(f"{suite}: {name} has {len(found)} tests in {len(files)} files, the list says at least {least}")
+        tests = [test for test in tests if test not in found] + found
+    if not tests:
+        raise GateError(f"{suite}: no required tests are listed")
     return tests
+
+
+def whole_classes(suite, path=REQUIRED):
+    """The classes that run completely."""
+    lines = [line.split("#")[0].split() for line in path.read_text().splitlines()]
+    return [fields[1][:-2] for fields in lines if len(fields) == 3 and fields[0] == suite]
+
+
+def selection(suite, path=REQUIRED, root=ROOT):
+    """What the test command must run, as Class or Class/test. A whole class needs no list of its tests."""
+    classes = whole_classes(suite, path)
+    return classes + [test for test in required(suite, path, root) if test.split("/")[0] not in classes]
+
+
+def java_class(folder, test):
+    """The complete name for Gradle: not every test class is in org.limeime itself."""
+    name = test.split("/")[0]
+    source = next((ROOT / FOLDERS[folder]).rglob(f"{name}.java")).read_text()
+    return re.search(r"^package (.+);", source, re.MULTILINE).group(1) + "." + test
 
 
 def junit_results(path):
@@ -66,14 +124,22 @@ def junit_results(path):
             yield f"{case.get('classname').rsplit('.', 1)[-1]}/{case.get('name')}", status
 
 
-def xcresult_results(path):
+def note(text):
+    """For the log now, and for the summary at the end."""
+    print(f"GATE NOTE: {text}", flush=True)
+    notes.append(text)
+
+
+def xcresult_tests(path):
+    """Name, result and failure messages of each test"""
     text = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(path)],
                           check=True, stdout=subprocess.PIPE).stdout
 
     def visit(node):
         if node.get("nodeType") == "Test Case":
             # Only a clean pass counts: an expected failure is not one.
-            yield node["nodeIdentifier"].removesuffix("()"), node.get("result", "Unknown")
+            yield (node["nodeIdentifier"].removesuffix("()"), node.get("result", "Unknown"),
+                   [part["name"] for part in node.get("children", []) if part.get("nodeType") == "Failure Message"])
         for child in node.get("children", []):
             yield from visit(child)
 
@@ -81,7 +147,12 @@ def xcresult_results(path):
         yield from visit(node)
 
 
-def check(suite, reports, path=REQUIRED):
+def xcresult_results(path):
+    return ((name, status) for name, status, _ in xcresult_tests(path))
+
+
+def check(suite, reports, path=REQUIRED, repeated=None):
+    """`repeated` has the second result of the tests that XCUITest itself had failed."""
     wanted = required(suite, path)
     found = {}
     for report in map(Path, reports):
@@ -90,8 +161,12 @@ def check(suite, reports, path=REQUIRED):
         parse = xcresult_results if report.suffix == ".xcresult" else junit_results
         for name, status in parse(report):
             found.setdefault(name, []).append(status)
+    found.update(repeated or {})
     if not found:
         raise GateError(f"{suite}: the reports contain no tests")
+    # A test of a whole class that only the report knows, for example an inherited one, must pass too.
+    whole = whole_classes(suite, path)
+    wanted += [name for name in found if name.split("/")[0] in whole and name not in wanted]
     problems = [f"{name}: {', '.join(found.get(name, ['not run']))}" for name in wanted
                 if set(found.get(name, [])) != {"Passed"}]
     counts = {}
@@ -110,8 +185,9 @@ def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, **options)
 
 
-def run_xcode_tests(*command, log):
+def run_xcode_tests(*command, log, seconds=None):
     """The complete output goes to the log file. The result of each test is also printed when it ends."""
+    last = time.monotonic() + seconds if seconds else None
     print("+", " ".join(map(str, command)), flush=True)
     # Not a pipe: a helper process that outlives xcodebuild would keep it open.
     with log.open("w") as file, log.open(encoding="utf-8", errors="replace") as reader, \
@@ -124,6 +200,8 @@ def run_xcode_tests(*command, log):
                 for line in filter(XCODE_RESULT.match, lines):
                     print(line, flush=True)
                 if not ended:
+                    if last and time.monotonic() > last:
+                        raise subprocess.TimeoutExpired(command, seconds)
                     time.sleep(0.5)
         except BaseException:
             process.kill()  # Like subprocess.run, so that a stop request does not wait for the tests.
@@ -193,6 +271,157 @@ def prepare_simulator(device, apps, created):
         run("xcrun", "simctl", "install", device, app)
 
 
+def start_app(device, app):
+    """Starts an app one time before the tests. A slow machine can need minutes for the first start on a new simulator,
+    and then XCUITest gives up. Only a start that did not happen is repeated. An app that started and ended again
+    can be a fault of the app, so that is reported at once."""
+    def simctl(*command):
+        result = subprocess.run(["xcrun", "simctl", *command], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=START_SECONDS)
+        return result.stdout.strip() or f"status {result.returncode}"
+
+    for number in range(1, START_TRIES + 1):
+        print(f"first start of {app}, try {number} of {START_TRIES}", flush=True)
+        try:
+            answer = simctl("launch", "--terminate-running-process", device, app)
+            started = re.search(rf"^{re.escape(app)}: (\d+)$", answer, re.M)
+            if started:
+                time.sleep(5)
+                services = simctl("spawn", device, "launchctl", "list")
+                if not re.search(rf"^{started[1]}\s.*UIKitApplication:{re.escape(app)}\[", services, re.M):
+                    raise GateError(f"{app} started and ended again before the first test. No keyboard test ran.")
+            # The next try, or the first test, begins with a new start.
+            simctl("terminate", device, app)
+            if started:
+                print(f"{app} runs", flush=True)
+                return
+        except subprocess.TimeoutExpired as error:
+            answer = f"no answer to {error.cmd[2]} in {START_SECONDS} seconds"
+        print(f"it did not start: {answer}", flush=True)
+    raise GateError(f"the simulator did not start {app} in {START_TRIES} tries. This is a problem of the machine, not a "
+                    f"failed test. No keyboard test ran. Last answer: {answer}")
+
+
+def crash_of_lime(device, since):
+    """The name of a new crash report of LIME or its keyboard on this simulator. macOS writes it up to a minute later."""
+    end = time.monotonic() + CRASH_REPORT_SECONDS
+    while True:
+        for report in sorted(CRASH_REPORTS.glob("Lime[IK]*.ips")):
+            if report.stat().st_mtime >= since and device in report.read_text(errors="replace"):
+                return report.name
+        if time.monotonic() > end:
+            return None
+        time.sleep(5)
+
+
+def failed_by_xcuitest(messages):
+    return bool(messages) and all(XCUITEST_FAILURE.fullmatch(message.strip()) for message in messages)
+
+
+def run_one_test(name, result, command):
+    """Status and failure messages. Without a clean end of the command the test has not passed."""
+    failed = False
+    try:
+        run_xcode_tests(*command(result, [name]), log=result.with_suffix(".log"), seconds=ROUND_SECONDS)
+    except subprocess.CalledProcessError:
+        failed = True  # The report tells why.
+    except subprocess.TimeoutExpired:
+        return f"no end in {ROUND_SECONDS // 60} minutes", []
+    try:
+        ran = [(status, messages) for test, status, messages in xcresult_tests(result) if test == name]
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return "no report", []
+    status, messages = ran[0] if len(ran) == 1 else ("not run", [])
+    return ("the test command failed", []) if failed and status == "Passed" else (status, messages)
+
+
+def first_line(text):
+    return text.strip().splitlines()[0][:300]
+
+
+def warm_up(device, out, command):
+    """The first keyboard test on a new simulator did all slow work: Settings, the import of the table, the first keyboard. There
+    XCUITest often failed. Now a test that does not count does this work, until it has passed twice in a row.
+    Returns the problem if LIME itself fails. That is not repeated, and the counted tests still run."""
+    begin, passed, answer = time.monotonic(), 0, ""
+    for number in range(1, WARM_UP_ROUNDS + 1):
+        if time.monotonic() - begin > WARM_UP_SECONDS:
+            break
+        print(f"warm-up {number}", flush=True)
+        since = time.time()
+        status, messages = run_one_test(WARM_UP, out / f"ios-warm-up-{number}.xcresult", command)
+        if status == "Passed":
+            passed += 1
+            if passed == 2:
+                minutes = (time.monotonic() - begin) / 60
+                print(f"the simulator is ready after {number} warm-ups and {minutes:.1f} minutes", flush=True)
+                return None
+            continue
+        passed, answer = 0, first_line(messages[0] if messages else status)
+        if status in ("Failed", "Skipped") and not failed_by_xcuitest(messages):
+            return f"LIME failed in warm-up {number}, before the counted tests: {answer}"
+        crash = crash_of_lime(device, since)
+        if crash:
+            return f"LIME crashed in warm-up {number}, before the counted tests ({crash}): {answer}"
+        note(f"warm-up {number} failed because of XCUITest or the machine: {answer}")
+    raise GateError(f"the simulator did not pass two warm-ups in a row. This is a problem of the machine, not a failed test. "
+                    f"No counted keyboard test ran. Last answer: {answer or 'passed only once'}")
+
+
+def run_host_tests(device, out, command):
+    """Runs the keyboard tests. Only a test that XCUITest itself failed runs once more."""
+    suite, since, failure, repeated = "ios-host", time.time(), None, {}
+    result = out / f"{suite}.xcresult"
+    try:
+        run_xcode_tests(*command(result, selection(suite)), log=out / f"{suite}.log")
+    except subprocess.CalledProcessError as error:
+        failure = f"{suite}: the test command failed with status {error.returncode}"
+    try:
+        tests = list(xcresult_tests(result))
+        names = [name for name, _, _ in tests]
+        failed = {name: messages for name, status, messages in tests if status != "Passed"}
+        lost = [name for name, messages in failed.items() if names.count(name) == 1 and failed_by_xcuitest(messages)]
+        crash = crash_of_lime(device, since) if lost else None
+        if crash:
+            note(f"XCUITest failed in {len(lost)} tests, but LIME crashed too ({crash}). No test runs again.")
+        elif len(lost) > MOST_REPEATS:
+            note(f"XCUITest failed in {len(lost)} tests. That is a problem of the machine, and too many to run them again.")
+        else:
+            for number, name in enumerate(lost, 1):
+                print(f"once more: {name}", flush=True)
+                since = time.time()
+                status, messages = run_one_test(name, out / f"{suite}-again-{number}.xcresult", command)
+                crash = crash_of_lime(device, since) if status != "Passed" else None
+                repeated[name] = [status]
+                note(f"{name} ran twice, because XCUITest failed: {first_line(failed[name][0])} Second run: {status}"
+                     + "".join(f", {first_line(message)}" for message in messages) + (f", LIME crashed: {crash}" if crash else ""))
+            if failed and failed.keys() == repeated.keys() and failure and failure.endswith(" 65"):
+                failure = None  # Status 65 says only that tests failed. Now their second result decides.
+        check(suite, [result], repeated=repeated)
+    except (GateError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        return "\n".join(filter(None, [failure, str(error)]))
+    return failure
+
+
+@contextlib.contextmanager
+def system_log(device, path):
+    """Writes down what LIME and iOS say about LIME during the tests. Afterwards the simulator has already forgotten it."""
+    messages = ('process BEGINSWITH "Lime" AND (sender BEGINSWITH "Lime" OR sender == "libsqlite3.dylib" '
+                'OR messageType == error OR messageType == fault) '
+                f'OR process == "runningboardd" AND eventMessage CONTAINS "{KEYBOARD}"')
+    with path.open("w") as file:
+        process = subprocess.Popen(["xcrun", "simctl", "spawn", str(device), "log", "stream", "--style", "compact",
+                                    "--predicate", messages], stdout=file, stderr=subprocess.STDOUT)
+        try:
+            yield
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
 def ios(args):
     out = args.out / "ios"
     shutil.rmtree(out, ignore_errors=True)
@@ -219,13 +448,32 @@ def ios(args):
                     # Install LIME too: on a new device only the unit suite would have done it.
                     lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
                     prepare_simulator(device, [lime, build_client(Path(folder))], not args.device)
-            only = [f"-only-testing:{target}/{name}" for name in required(suite)]
-            if suite == "ios-unit" and args.full:
-                only = [f"-only-testing:{target}"]
+                try:
+                    for app in (CLIENT, "org.limeime"):
+                        start_app(device, app)
+                except GateError as error:
+                    problems.append(f"{suite}: {error}")  # Keep the result of the unit tests.
+                    break
+
+            def tests(result, names):
+                only = [f"-only-testing:{target}/{name}" for name in names]
+                return xcodebuild("test-without-building", scheme, "-resultBundlePath", result, *only)
+
+            if suite == "ios-host":
+                with system_log(device, out / f"{suite}-system.log"):
+                    try:
+                        problems.append(warm_up(device, out, tests))
+                    except GateError as error:
+                        problems.append(f"{suite}: {error}")
+                        break
+                    problems.append(run_host_tests(device, out, tests))
+                continue
             result = out / f"{suite}.xcresult"
-            problems.append(run_and_check(suite, [result],
-                                          xcodebuild("test-without-building", scheme, "-resultBundlePath", result, *only),
-                                          log=out / f"{suite}.log"))
+            command = tests(result, selection(suite))
+            if args.full:
+                command = xcodebuild("test-without-building", scheme, "-resultBundlePath", result, f"-only-testing:{target}")
+            with system_log(device, out / f"{suite}-system.log"):
+                problems.append(run_and_check(suite, [result], command, log=out / f"{suite}.log"))
     finally:
         # Only the device that this run created, also after a failure or a signal.
         if device and not args.device:
@@ -237,6 +485,36 @@ def ios(args):
 
 
 # Android
+
+ERROR_DIALOG = re.compile(r"(?:Application Not Responding|Application Error): [\w.:]+")
+
+
+@contextmanager
+def no_error_dialogs(adb):
+    """An app of a slow new emulator, such as its launcher, can stop answering. The dialog about it then stays open and keeps
+    the focus, so a test that needs the focus fails. Android ends such an app without a question while the setting is on.
+    This does not hide a fault of LIME: the tests run in its process, so they end with it and the gate fails."""
+    def shell(*command):
+        return subprocess.run([str(adb), "shell", *command], check=True, text=True, stdout=subprocess.PIPE, timeout=60).stdout
+
+    before = shell("settings", "get", "global", "hide_error_dialogs").strip()
+    try:
+        shell("settings", "put", "global", "hide_error_dialogs", "1")
+        # The setting does not close a dialog that is open already. The home key does.
+        for _ in range(DIALOG_TRIES):
+            dialogs = sorted(set(ERROR_DIALOG.findall(shell("dumpsys", "window", "windows"))))
+            if not dialogs:
+                break
+            print("LDQP note: closing a dialog of the system:", ", ".join(dialogs), flush=True)
+            shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+        else:
+            raise GateError(f"a dialog of the system stays open: {', '.join(dialogs)}. This is a problem of the machine")
+        yield
+    finally:
+        shell("settings", *(["delete", "global", "hide_error_dialogs"] if before == "null"
+                            else ["put", "global", "hide_error_dialogs", before]))
+
 
 def android(args):
     out = args.out / "android"
@@ -257,19 +535,24 @@ def android(args):
             shutil.copytree(results, out / name)
         problems.append(problem)
 
-    unit = [] if args.full else [f"--tests=org.limeime.{name.replace('/', '.')}" for name in required("android-unit")]
+    unit = [] if args.full else [f"--tests={java_class('android-unit', name).replace('/', '.')}" for name in selection("android-unit")]
     suite("android-unit", build / "test-results/testDebugUnitTest",
           gradle + [":app:testDebugUnitTest", "--rerun", *unit])
-    # Separate processes, because the host suite replaces the running keyboard service.
-    for name in ("android-search", "android-host"):
-        classes = ",".join(f"org.limeime.{test.replace('/', '#')}" for test in required(name))
-        suite(name, build / "outputs/androidTest-results/connected",
-              gradle + [":app:connectedDebugAndroidTest",
-                        f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
-    # Pictures of the keyboard are evidence only, so their absence is no failure.
+    if args.only == "android-unit":
+        return problems
     adb = shutil.which("adb") or Path(os.environ.get("ANDROID_HOME", "")) / "platform-tools/adb"
-    if Path(adb).exists():
-        subprocess.run([adb, "pull", "/data/local/tmp/ldqp-captures", out], check=False)
+    try:
+        with no_error_dialogs(adb):
+            # Separate processes, because the host suite replaces the running keyboard service.
+            for name in ("android-search", "android-host"):
+                classes = ",".join(java_class("android", test).replace("/", "#") for test in selection(name))
+                suite(name, build / "outputs/androidTest-results/connected",
+                      gradle + [":app:connectedDebugAndroidTest",
+                                f"-Pandroid.testInstrumentationRunnerArguments.class={classes}"])
+            # Pictures of the keyboard are evidence only, so their absence is no failure.
+            subprocess.run([adb, "pull", "/data/local/tmp/ldqp-captures", out], check=False)
+    except (GateError, OSError, subprocess.SubprocessError) as error:
+        problems.append(f"android emulator: {error}")
     return problems
 
 
@@ -303,6 +586,12 @@ def main():
         problems = [str(error)]
     for problem in problems:
         print(f"GATE FAILED: {problem}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    for text in notes:
+        print(f"GATE NOTE: {text}")
+    if notes and summary:
+        with open(summary, "a", encoding="utf-8") as file:
+            file.writelines(f"- LDQP gate: {text}\n" for text in notes)
     if not problems:
         print(f"{args.only} passed, other suites not run" if getattr(args, "only", None) else "GATE PASSED")
     return 1 if problems else 0

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test version stands beside LIME 6 in the lists of the system. -->
+<resources>
+    <string name="app_name">LIME 7 測試</string>
+    <string name="ime_name">LIME 7 測試</string>
+</resources>

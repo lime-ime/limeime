@@ -54,14 +54,14 @@ import org.limeime.R;
 import org.limeime.global.LIME;
 import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.SetupImController;
 
 import com.google.android.material.appbar.MaterialToolbar;
 
+import org.limeime.limedb.SharedTables;
+
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -105,16 +105,9 @@ public class ImInstallFragment extends Fragment {
                             Activity act = activity;
                             SetupImController ctrl = setupImController;
                             String tbl = pendingTableName;
-                            boolean rel = pendingIsRelated;
-                            boolean restore = getRestorePref(tbl);
-                            new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
-                                    if (rel) ctrl.importZippedDbRelated(file);
-                                    else ctrl.importZippedDb(file, tbl, restore);
-                                    if (act != null) act.runOnUiThread(() -> onInstallComplete(tbl));
-                                }
-                            }).start();
+                            if (ctrl != null) ctrl.startImport(uri, () -> getFileName(uri, act),
+                                    pendingIsRelated ? LIME.DB_TABLE_RELATED : tbl, getRestorePref(tbl), false,
+                                    () -> onInstallComplete(tbl));
                         }
                     }
                 });
@@ -128,14 +121,8 @@ public class ImInstallFragment extends Fragment {
                             Activity act = activity;
                             SetupImController ctrl = setupImController;
                             String tbl = pendingTableName;
-                            boolean restore = getRestorePref(tbl);
-                            new Thread(() -> {
-                                File file = saveUriToFile(uri, act);
-                                if (file != null && ctrl != null) {
-                                    ctrl.importTxtTable(file, tbl, restore,
-                                            () -> onInstallComplete(tbl));
-                                }
-                            }).start();
+                            if (ctrl != null) ctrl.startImport(uri, () -> getFileName(uri, act),
+                                    tbl, getRestorePref(tbl), true, () -> onInstallComplete(tbl));
                         }
                     }
                 });
@@ -171,6 +158,8 @@ public class ImInstallFragment extends Fragment {
         recyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         ScrollableTabHelper.applyToRecyclerView(activity, recyclerView);
 
+        // This page can open while an import runs, for example because the user turned the phone.
+        if (DataTask.isRunning()) DataTask.onFinish(getViewLifecycleOwner(), this::loadFamilyListAsync);
         // Load installed state async, then set adapter
         loadFamilyListAsync();
 
@@ -212,6 +201,7 @@ public class ImInstallFragment extends Fragment {
                         }
                     }
                     family.isInstalled = inConfig;
+                    if (inConfig && ctrl.getSearchServer() != null) family.update = ctrl.getSearchServer().updateOf(family.tableName);
                 }
             }
             if (act == null || rv == null) return;
@@ -241,7 +231,12 @@ public class ImInstallFragment extends Fragment {
 
     // -------- File picker launchers --------
 
+    private boolean isBusy() {
+        return setupImController != null && setupImController.refuseIfBusy();
+    }
+
     private void launchLimedbPicker(String tableName, boolean isRelated) {
+        if (isBusy()) return;
         pendingTableName = tableName;
         pendingIsRelated = isRelated;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -251,6 +246,7 @@ public class ImInstallFragment extends Fragment {
     }
 
     private void launchTxtPicker(String tableName) {
+        if (isBusy()) return;
         pendingTableName = tableName;
         pendingIsRelated = false;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -260,26 +256,6 @@ public class ImInstallFragment extends Fragment {
     }
 
     // -------- URI → File helper --------
-
-    private File saveUriToFile(Uri uri, Activity act) {
-        if (act == null) return null;
-        try (InputStream inputStream = act.getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) return null;
-            String fileName = getFileName(uri, act);
-            File file = new File(act.getCacheDir(), fileName);
-            try (OutputStream outputStream = new FileOutputStream(file)) {
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_1KB];
-                int length;
-                while ((length = inputStream.read(buffer)) > 0) {
-                    outputStream.write(buffer, 0, length);
-                }
-            }
-            return file;
-        } catch (Exception e) {
-            Log.e(TAG, "Error saving file from URI", e);
-            return null;
-        }
-    }
 
     private String getFileName(Uri uri, Activity act) {
         if (act == null) return "tmpfile";
@@ -292,6 +268,8 @@ public class ImInstallFragment extends Fragment {
                         result = cursor.getString(nameIndex);
                     }
                 }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "The other app gives no name", e);
             }
         }
         if (result == null) {
@@ -308,7 +286,7 @@ public class ImInstallFragment extends Fragment {
 
     // -------- Data model --------
 
-    private static class CloudVariant {
+    static final class CloudVariant {
         final String label;
         final String count;
         final String fileSize;
@@ -322,7 +300,7 @@ public class ImInstallFragment extends Fragment {
         }
     }
 
-    private static class ImFamily {
+    static final class ImFamily {
         final String tableName;
         final String displayTitle;
         final List<CloudVariant> cloudVariants;
@@ -331,6 +309,8 @@ public class ImInstallFragment extends Fragment {
         final boolean isCustom;
         final int iconResId;
         boolean isInstalled = false; // populated async before adapter is set
+        /** The installed table is an older one of LIME: a number of {@link SharedTables}. */
+        int update = SharedTables.NONE;
 
         ImFamily(String tableName, String displayTitle, List<CloudVariant> cloudVariants,
                  boolean hasRestoreSwitch, boolean isRelated, boolean isCustom, int iconResId) {
@@ -344,30 +324,28 @@ public class ImInstallFragment extends Fragment {
         }
     }
 
-    private List<ImFamily> buildFamilyList() {
+    /** The first file of the list for this table, or null */
+    static String urlOf(String table) {
+        for (ImFamily family : buildFamilyList()) {
+            if (family.tableName.equals(table) && !family.cloudVariants.isEmpty()) return family.cloudVariants.get(0).url;
+        }
+        return null;
+    }
+
+    static List<ImFamily> buildFamilyList() {
         List<ImFamily> list = new ArrayList<>();
 
         // 注音
         List<CloudVariant> phonetic = new ArrayList<>();
-        phonetic.add(new CloudVariant("OpenVanilla 注音字根", "34,838", "589 KB",
+        phonetic.add(new CloudVariant("注音字根", "97,925", "1.8 MB",
                 LIME.DATABASE_CLOUD_IM_PHONETIC));
-        phonetic.add(new CloudVariant("OpenVanilla 注音字根 (BIG5字集)", "15,945", "465 KB",
-                LIME.DATABASE_CLOUD_IM_PHONETIC_BIG5));
-        phonetic.add(new CloudVariant("注音連打字根", "95,029", "2.8 MB",
-                LIME.DATABASE_CLOUD_IM_PHONETICCOMPLETE));
-        phonetic.add(new CloudVariant("注音連打字根 (BIG5字集)", "76,122", "2.3 MB",
-                LIME.DATABASE_CLOUD_IM_PHONETICCOMPLETE_BIG5));
         list.add(new ImFamily(LIME.DB_TABLE_PHONETIC, "注音", phonetic, true, false, false,
                 R.drawable.ic_keyboard_outline));
 
         // 倉頡
         List<CloudVariant> cj = new ArrayList<>();
-        cj.add(new CloudVariant("倉頡字根", "28,596", "830 KB",
+        cj.add(new CloudVariant("倉頡字根", "119,087", "1.9 MB",
                 LIME.DATABASE_CLOUD_IM_CJ));
-        cj.add(new CloudVariant("倉頡字根 (BIG5字集)", "13,859", "506 KB",
-                LIME.DATABASE_CLOUD_IM_CJ_BIG5));
-        cj.add(new CloudVariant("倉頡香港字字根", "30,278", "884 KB",
-                LIME.DATABASE_CLOUD_IM_CJHK));
         list.add(new ImFamily(LIME.DB_TABLE_CJ, "倉頡", cj, true, false, false,
                 R.drawable.ic_grid_on_24));
 
@@ -380,7 +358,7 @@ public class ImInstallFragment extends Fragment {
 
         // 倉頡五代
         List<CloudVariant> cj5 = new ArrayList<>();
-        cj5.add(new CloudVariant("倉頡五代字根", "24,004", "491 KB",
+        cj5.add(new CloudVariant("倉頡五代字根", "35,871", "592 KB",
                 LIME.DATABASE_CLOUD_IM_CJ5));
         list.add(new ImFamily(LIME.DB_TABLE_CJ5, "倉頡五代", cj5, true, false, false,
                 R.drawable.ic_grid_on_24));
@@ -414,7 +392,7 @@ public class ImInstallFragment extends Fragment {
 
         // 三碼
         List<CloudVariant> tricode = new ArrayList<>();
-        tricode.add(new CloudVariant("三碼字元", "23,359", "355 KB",
+        tricode.add(new CloudVariant("三碼字元", "23,614", "372 KB",
                 LIME.DATABASE_CLOUD_IM_TRICODE));
         list.add(new ImFamily(LIME.DB_TABLE_TRICODE, "三碼", tricode, true, false, false,
                 R.drawable.ic_textformat_alt));
@@ -428,7 +406,7 @@ public class ImInstallFragment extends Fragment {
 
         // 行列
         List<CloudVariant> array = new ArrayList<>();
-        array.add(new CloudVariant("老刀行列字根", "32,386", "524 KB",
+        array.add(new CloudVariant("老刀行列字根", "32,851", "539 KB",
                 LIME.DATABASE_CLOUD_IM_ARRAY));
         list.add(new ImFamily(LIME.DB_TABLE_ARRAY, "行列", array, true, false, false,
                 R.drawable.ic_grid_on_24));
@@ -553,6 +531,8 @@ public class ImInstallFragment extends Fragment {
         final android.widget.ImageView ivFamilyBadge;
         final TextView tvTitle;
         final TextView tvInstalledBadge;
+        final TextView tvUpdateNote;
+        final MaterialButton btnUpdate;
         final android.widget.ImageView ivChevron;
         final LinearLayout bodyContainer;
         final SwitchMaterial switchRestoreLearning;
@@ -568,6 +548,8 @@ public class ImInstallFragment extends Fragment {
             ivFamilyBadge = itemView.findViewById(R.id.iv_family_badge);
             tvTitle = itemView.findViewById(R.id.tv_im_title);
             tvInstalledBadge = itemView.findViewById(R.id.tv_installed_badge);
+            tvUpdateNote = itemView.findViewById(R.id.tv_update_note);
+            btnUpdate = itemView.findViewById(R.id.btn_update);
             ivChevron = itemView.findViewById(R.id.iv_chevron);
             bodyContainer = itemView.findViewById(R.id.body_container);
             switchRestoreLearning = itemView.findViewById(R.id.switch_restore_learning);
@@ -608,6 +590,16 @@ public class ImInstallFragment extends Fragment {
                     toggleExpand.run();
                 });
             }
+
+            // An older table of LIME: the user can update it here. Without a tap, nothing changes.
+            boolean hasUpdate = family.isInstalled && family.update != SharedTables.NONE;
+            tvInstalledBadge.setText(hasUpdate ? R.string.im_update_available : R.string.im_installed_badge);
+            tvUpdateNote.setVisibility(hasUpdate && family.update == SharedTables.OLDER_WITH_PHRASES ? View.VISIBLE : View.GONE);
+            btnUpdate.setVisibility(hasUpdate ? View.VISIBLE : View.GONE);
+            btnUpdate.setOnClickListener(!hasUpdate ? null : v -> {
+                if (setupImController != null) setupImController.updateTable(family.tableName, family.cloudVariants.get(0).url,
+                        () -> onInstallComplete(family.tableName));
+            });
 
             // Expand/collapse
             bodyContainer.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
@@ -690,6 +682,7 @@ public class ImInstallFragment extends Fragment {
         for (int i = 0; i < currentFamilies.size(); i++) {
             if (tableName.equals(currentFamilies.get(i).tableName)) {
                 currentFamilies.get(i).isInstalled = true;
+                currentFamilies.get(i).update = SharedTables.NONE;
                 adapter.expanded[i] = false;
                 adapter.notifyItemChanged(i);
                 break;
@@ -698,14 +691,11 @@ public class ImInstallFragment extends Fragment {
     }
 
     private void showDefaultRelatedConfirmDialog(Runnable onSuccess) {
-        if (activity == null) return;
+        if (activity == null || isBusy()) return;
         new AlertDialog.Builder(activity)
                 .setMessage(R.string.setup_im_import_related_default_confirm)
                 .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
-                    if (setupImController != null) {
-                        setupImController.importDbDefaultRelated();
-                        if (onSuccess != null) onSuccess.run();
-                    }
+                    if (setupImController != null) setupImController.startDefaultRelatedImport(onSuccess);
                 })
                 .setNegativeButton(R.string.dialog_cancel, (dialog, which) -> dialog.dismiss())
                 .show();

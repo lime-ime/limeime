@@ -1,0 +1,430 @@
+THE TABLE related OF LIME
+
+All rows of related.limedb come from the language model below. They have the license of
+the model.
+
+Changes to the model: the pairs were selected, the probabilities were converted to
+integers, some numbers were made lower, and the format is another table.
+
+------------------------------------------------------------------------
+DIME 智慧選字詞庫
+
+lime.db 由 DIME 專案製作，依 CC BY 4.0 授權。https://creativecommons.org/licenses/by/4.0/
+使用或散布 lime.db 時，請標示「DIME 智慧選字詞庫」、上述授權，以及是否修改。
+下列資料仍適用各自的授權。散布 lime.db 時，請一併保留本文件的來源與授權聲明。
+DIME 依下列資料篩選漢字詞、斷詞、找出新詞、統計相鄰詞次數，並換算單詞及雙詞分數。
+各提供者未認可或推薦 DIME，也不為本詞庫擔保。
+
+國家教育研究院「通用詞頻表」（定稿 1141208），CC BY 4.0
+https://coct.naer.edu.tw/page.jsp?ID=41
+https://creativecommons.org/licenses/by/4.0/
+
+MozTW 及貢獻者，繁體中文例句，CC0 1.0
+https://github.com/moztw/cc0-sentences/tree/b473f2a3ee52/zh-TW
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Tatoeba 及貢獻者，華語例句，CC BY 2.0 FR
+https://tatoeba.org/zh-tw/downloads
+https://creativecommons.org/licenses/by/2.0/fr/
+例句作者名單：https://github.com/jrywu/DIME/blob/master/docs/TATOEBA_CONTRIBUTORS.txt
+DIME 只取用繁體例句的一部分，斷詞後統計相鄰詞次數。詞庫不含完整例句。
+
+下列數位發展部資料，CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+數位發展部，2026，數位發展部新聞發布
+https://data.gov.tw/dataset/163760
+數位發展部，2026，數位發展部常見問題澄清
+https://data.gov.tw/dataset/163762
+數位發展部，2026，數位發展部資通安全署新聞稿
+https://data.gov.tw/dataset/175337
+
+下列政府開放資料，提供機關、年份及資料名稱如下：
+衛生福利部食品藥物管理署，2026，本署新聞公告資料集
+https://data.gov.tw/dataset/11060
+衛生福利部食品藥物管理署，2026，食藥闢謠專區資料集
+https://data.gov.tw/dataset/17148
+環境部，2026，環保新聞
+https://data.gov.tw/dataset/6298
+內政部警政署，2026，各警察機關新聞發布
+https://data.gov.tw/dataset/7505
+內政部警政署，2026，165反詐騙諮詢專線－詐騙闢謠專區
+https://data.gov.tw/dataset/38262
+國家發展委員會，2026，國家發展委員會新聞稿
+https://data.gov.tw/dataset/22927
+國家科學及技術委員會，2026，科技大觀園新知專欄
+https://data.gov.tw/dataset/41257
+客家委員會，2026，客家委員會新聞稿(語料庫)
+https://data.gov.tw/dataset/178226
+勞動部勞動力發展署，2026，勞動力發展署─新聞稿
+https://data.gov.tw/dataset/11205
+國立科學工藝博物館，2026，國立科學工藝博物館即時新聞
+https://data.gov.tw/dataset/173797
+經濟部智慧財產局，2026，專利問答集
+https://data.gov.tw/dataset/16414
+新竹科學園區管理局，2026，新竹科學園區管理局常見問答
+https://data.gov.tw/dataset/41245
+金融監督管理委員會，2026，金管會民意信箱FAQ
+https://data.gov.tw/dataset/11024
+此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。
+政府資料開放授權條款：https://data.gov.tw/license
+
+McBopomofo 的 BPMFMappings.txt（讀音）及 phrase.occ（詞頻），MIT 授權。著作權聲明及授權全文見下方。
+https://github.com/openvanilla/McBopomofo/tree/154a5537b6e2/Source/Data
+
+智慧選字程式改寫自 Yahoo! KeyKey 的 Manjusri，未使用其詞庫。
+https://github.com/YahooArchive/KeyKey/tree/81e05f070c070af65cac21e8da28ca4ff2d58905
+
+Copyright (c) 2012, Yahoo! Inc.  All rights reserved.
+
+Redistribution and use of this software in source and binary forms,
+with or without modification, are permitted provided that the following
+conditions are met:
+
+* Redistributions of source code must retain the above
+  copyright notice, this list of conditions and the
+  following disclaimer.
+
+* Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the
+  following disclaimer in the documentation and/or other
+  materials provided with the distribution.
+
+* Neither the name of Yahoo! Inc. nor the names of its
+  contributors may be used to endorse or promote products
+  derived from this software without specific prior
+  written permission of Yahoo! Inc.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+McBopomofo 注音對照表與標點符號表（將注音符號轉成大千鍵碼，合併重複的標點及符號）
+https://github.com/openvanilla/McBopomofo/blob/154a5537b6e2/Source/Data/BPMFPunctuations.txt
+https://github.com/openvanilla/McBopomofo/blob/154a5537b6e2/Source/Data/BPMFMappings.txt
+MIT License
+
+Copyright (c) 2011-2026 Mengjuei Hsieh et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+DIMESettings.exe 的備份與還原功能使用下列 Rust 套件。DIME 依 MIT 授權使用這些套件。
+
+adler2 2.0.1
+https://github.com/oyvindln/adler2
+
+block-buffer 0.12.3
+https://github.com/RustCrypto/utils
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+cfg-if 1.0.5
+https://github.com/rust-lang/cfg-if
+Copyright (c) 2014 Alex Crichton
+
+cpufeatures 0.3.2
+https://github.com/RustCrypto/utils
+Copyright (c) 2020-2026 The RustCrypto Project Developers
+
+crc32fast 1.5.6
+https://github.com/srijs/rust-crc32fast
+Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
+
+crypto-common 0.2.2
+https://github.com/RustCrypto/traits
+Copyright (c) 2021-2026 RustCrypto Developers
+
+digest 0.11.3
+https://github.com/RustCrypto/traits
+Copyright (c) 2017-2025 RustCrypto Developers; Copyright (c) 2017 Artyom Pavlov
+
+flate2 1.1.11
+https://github.com/rust-lang/flate2-rs
+Copyright (c) 2014-2026 Alex Crichton
+
+hybrid-array 0.4.16
+https://github.com/RustCrypto/hybrid-array
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+itoa 1.0.19
+https://github.com/dtolnay/itoa
+
+memchr 2.8.4
+https://github.com/BurntSushi/memchr
+Copyright (c) 2015 Andrew Gallant
+
+miniz_oxide 0.9.1
+https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
+Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln
+
+serde_core 1.0.230
+https://github.com/serde-rs/serde
+
+serde_json 1.0.157
+https://github.com/serde-rs/json
+
+sha2 0.11.3
+https://github.com/RustCrypto/hashes
+Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare
+
+simd-adler32 0.3.10
+https://github.com/mcountryman/simd-adler32
+Copyright (c) [2021] [Marvin Countryman]
+
+typenum 1.20.1
+https://github.com/paholg/typenum
+Copyright (c) 2014 Paho Lurie-Gregg
+
+zmij 1.0.23
+https://github.com/dtolnay/zmij
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+Tatoeba 例句作者名單
+
+lime.db 使用 Tatoeba 的華語例句統計相鄰詞。下列使用者是這些例句目前的作者或管理者，依例句數排列。
+資料：https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_detailed.tsv.bz2（2026-12-19 匯出）
+授權：CC BY 2.0 FR，https://creativecommons.org/licenses/by/2.0/fr/
+沒有列出帳號的例句在 Tatoeba 沒有作者。每一句的資料見 https://tatoeba.org/zh-tw/sentences/show/例句編號
+
+Martha
+LeviHighway
+nickyeow
+xjjAstrus
+DaoSeng
+verdastelo9604
+egg0073
+mimosawang
+cienias
+tsayng
+atitarev
+fengli
+cherylting
+corina
+offdare
+treskro3
+Tajfun
+Adelpa
+FishlandicFishy
+Leolaaziano
+LeeSooHa
+fucongcong
+umidake
+kanaorange
+rayshih715
+shou
+jjbraam
+EDOBEAR
+Rebeca
+uhasan
+zvzuibqx
+Zifre
+kaenif
+wangchou
+cc_neko
+eltacodemex
+jenny5752
+GlossaMatik
+hkfreddy
+michu
+moonoops
+qazz0003
+penelope0707
+Glossika
+Verna0072001
+sadhen
+valhentai
+janTuki
+pftest2382785
+pocket_lab
+S01
+eastasiastudent
+tigro1973
+jacquiceung
+wolfwind
+SofiaLee
+Pengaterch
+frankou
+funghsu
+soueihin
+zhouj1955
+zzztat
+andymakespasta
+hanchingame
+holger_reinherzen
+npes89033
+robbieheslop
+slo_oth
+tim1452
+YueBei
+enzubii
+RickShaw
+Sethlang
+Vortarulo
+Yashanti
+bekindtoall
+michaelkyb
+Atomo
+JSakuragi
+Raccoonwao
+magicalrpetz47
+Balamax
+shanghainese
+shangkuanlc
+sysko
+Imp
+elenachang
+enebi
+hanksudo
+ken123ben123
+newtonlkh
+rokito
+timmerix
+trieuho
+Arraroak
+U2FS
+User106598
+boanw
+elizabethchan
+iiujik
+ninefi
+pllim
+Laoan
+frpzzd
+jan_OkulaJu
+limmy
+mml
+remo
+tskat
+witchrin
+HAGNi
+Ivanovb
+KevinWang
+Lily_at_School
+dispy
+flysun
+hoishing
+jeanne1102
+kefesh09305d1L
+krrk
+lochiwei
+marupiter
+menyo
+migl
+minshirui
+mochico
+mrtaistoi
+purple_pulp
+rcdroid
+rsd0324
+theachaean
+thepaperwings
+wzhd
+yuiyu
+21violins
+Aharlekyn
+Amberwei
+CynthiaGAN
+DeSha
+Dusun_Les
+Enzo
+FXB
+Hans07
+Iye_Tete
+JimiYoru
+Josephlingo
+Malape
+NigerianSmiths
+Rovo
+Theocracy
+Tximist
+User55521
+Vintotal
+Vivian
+Wezel
+Wu
+Yetiowin
+ZPVIP
+Zoe
+acamacho
+argentum
+aye1995
+cntrational
+cutebunny
+di7
+elena_chang
+everylanguage
+fenfang557
+fercheung
+freeair
+gumblex
+iainmb93
+jamesforsyth
+jkao
+kaistanb
+kchen52
+koenfoo
+lihsun
+liseteja
+liting
+liyongtao
+myblessing
+neximus
+oooo3
+rramphal
+s0m30n3
+schur
+serenaliu
+shekitten
+sodajuice
+soredewa
+sorpaas
+tatomeimei
+terrylin328
+tzutinghsu
+u4u40
+untruth0423
+vanda_t
+victor831009
+xtofu80
+yapefan
+youngprocreate

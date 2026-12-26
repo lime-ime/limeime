@@ -64,8 +64,6 @@ public class ManageImAddDialogTest {
         assertEquals("新增資料列", context.getString(R.string.manage_word_dialog_add));
         assertNotEquals("Add sheet should expose a cancel button",
                 0, R.id.btn_cancel);
-        assertNotEquals("Add sheet should expose an editable score field",
-                0, R.id.edt_score);
     }
 
     private String getRootTagName(Context context, int layoutId) {

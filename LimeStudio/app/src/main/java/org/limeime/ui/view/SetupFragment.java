@@ -55,6 +55,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import org.limeime.BuildConfig;
 import org.limeime.R;
 import org.limeime.data.ImConfig;
 import org.limeime.global.LIMEUtilities;
@@ -62,6 +63,13 @@ import org.limeime.ui.LIMESettings;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.voice.VoicePermissionHelper;
 import org.limeime.voice.VoicePermissionState;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Activation-guide and About card fragment for the 設定 (Setup) tab.
@@ -211,6 +219,20 @@ public class SetupFragment extends Fragment {
         if (txtLicense != null) {
             txtLicense.setOnClickListener(v ->
                     openInAppTab(getString(R.string.url_license_limeime)));
+        }
+
+        View txtModelLicense = rootView.findViewById(R.id.txtModelLicense);
+        if (txtModelLicense != null && BuildConfig.LIME7) {
+            txtModelLicense.setVisibility(View.VISIBLE);
+            txtModelLicense.setOnClickListener(v -> showModelLicense());
+        }
+        View txtRelatedLicense = rootView.findViewById(R.id.txtRelatedLicense);
+        if (txtRelatedLicense != null) {
+            txtRelatedLicense.setOnClickListener(v -> showLicense(R.string.about_related_license, R.raw.related_words_license));
+        }
+        View txtCoreLicense = rootView.findViewById(R.id.txtCoreLicense);
+        if (txtCoreLicense != null) {
+            txtCoreLicense.setOnClickListener(v -> showLicense(R.string.about_core_license, R.raw.lime_core_license, R.raw.sqlite_bindings_license));
         }
 
         View txtGithub = rootView.findViewById(R.id.txtGithubUrl);
@@ -428,6 +450,48 @@ public class SetupFragment extends Fragment {
     private boolean isDebugBuild() {
         return activity != null
                 && (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /** The sources of a part of LIME, from the app, because it must be readable without internet. */
+    private void showLicense(int title, int... files) {
+        if (activity == null) return;
+        StringBuilder text = new StringBuilder();
+        try {
+            for (int file : files) addText(text.append(text.length() == 0 ? "" : "\n\n"), getResources().openRawResource(file));
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot read a license", e);
+        }
+        showLicense(title, text);
+    }
+
+    /** The license and the sources of the language model. scripts/phone_database.py makes both files. */
+    private void showModelLicense() {
+        if (activity == null) return;
+        StringBuilder text = new StringBuilder();
+        try {
+            addText(text, getResources().getAssets().open("licenses/ld_model.txt"));
+            // Only a build for tests has no list.
+            if (Arrays.asList(getResources().getAssets().list("licenses")).contains("ld_model_contributors.txt")) {
+                addText(text.append('\n'), getResources().getAssets().open("licenses/ld_model_contributors.txt"));
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot read the license of the language model", e);
+        }
+        showLicense(R.string.about_model_license, text);
+    }
+
+    private static void addText(StringBuilder text, InputStream input) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            for (String line; (line = reader.readLine()) != null; ) text.append(line).append('\n');
+        }
+    }
+
+    private void showLicense(int title, CharSequence text) {
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle(title)
+                .setMessage(text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     private void showRatingDismissDialog() {

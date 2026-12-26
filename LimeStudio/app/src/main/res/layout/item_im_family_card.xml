@@ -71,6 +71,14 @@
                 android:layout_marginEnd="4dp"
                 android:visibility="gone" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_update"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/im_update"
+                android:visibility="gone" />
+
             <ImageView
                 android:id="@+id/iv_chevron"
                 android:layout_width="24dp"
@@ -80,6 +88,17 @@
                 app:tint="?attr/colorControlNormal" />
 
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/tv_update_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="72dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp"
+            android:text="@string/im_update_without_phrases"
+            android:textAppearance="@style/LIME.Caption"
+            android:visibility="gone" />
 
         <!-- Expandable body -->
         <LinearLayout

@@ -168,7 +168,10 @@ final class IntegrationTestBackupRestore: XCTestCase {
     }
 
     private func markProtocolReadyAndPublish(server: LimeIME.DBServer) throws {
-        let queue = try DatabaseQueue(path: tempURL.path)
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(10) // The first start of the app works in the same file.
+        configuration.defaultTransactionKind = .immediate // SQLite does not wait if a transaction reads first.
+        let queue = try DatabaseQueue(path: tempURL.path, configuration: configuration)
         defer { try? queue.close() }
         try queue.write { db in
             try db.execute(sql: """

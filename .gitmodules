@@ -1,0 +1,3 @@
+[submodule "native/lime-core"]
+	path = native/lime-core
+	url = https://github.com/jrywu/lime-core.git

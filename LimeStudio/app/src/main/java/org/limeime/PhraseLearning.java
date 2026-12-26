@@ -26,44 +26,15 @@ package org.limeime;
 
 import org.limeime.data.Mapping;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /** Stateless LD/QP rules shared by the commit and learning paths. */
-final class PhraseLearning {
+public final class PhraseLearning {
     private PhraseLearning() {}
-
-    /** The number of typed keys that belong to a picked code, with their tones. */
-    static int consumed(String code, String input) {
-        int end = matched(code, input);
-        // A tone belongs to the character before it, so it never stays alone.
-        boolean tone = end > 0 && end < input.length() && "3467".indexOf(input.charAt(end)) >= 0
-                && "3467 ".indexOf(input.charAt(end - 1)) < 0;
-        return tone ? end + 1 : end;
-    }
-
-    private static int matched(String code, String input) {
-        if (code == null || code.isEmpty()) return input.length();
-        String plain = withoutTones(code);
-        if (code.equals(plain)) {
-            // Learned rows omit tones. Count the corresponding physical keys.
-            int matched = 0;
-            for (int i = 0; i < input.length(); i++) {
-                char key = input.charAt(i);
-                if (key == ' ' && matched == code.length()) return i; // Host trims the separator.
-                if ("3467 ".indexOf(key) >= 0) continue;
-                if (matched == code.length()) return i;
-                if (key != code.charAt(matched)) return code.length();
-                matched++;
-            }
-            // Every typed key belongs to the phrase, even if it has more characters than were typed.
-            return input.length();
-        }
-        if (input.startsWith(code)) return code.length();
-        return !plain.isEmpty() && input.startsWith(plain) ? plain.length() : input.length();
-    }
 
     static boolean hasRemainder(CharSequence input, int consumed) {
         return consumed < input.length()
@@ -72,6 +43,28 @@ final class PhraseLearning {
 
     static String withoutTones(String code) {
         return code.replaceAll("[3467 ]", "");
+    }
+
+    /**
+     * The keys of each character of a result of lime-core.
+     *
+     * @param code the keys that a pick takes, as keys of the table
+     * @param cuts the number of keys of each character, or empty
+     * @param phonetic the tones are no part of the code of a phrase
+     * @param unfinished the user did not type all keys of the last character
+     */
+    public static String[] readings(String word, String code, int[] cuts, boolean phonetic, boolean unfinished) {
+        String[] readings = new String[word.codePointCount(0, word.length())];
+        Arrays.fill(readings, "");
+        if (readings.length == 1) {
+            if (!unfinished) readings[0] = phonetic ? withoutTones(code) : code;
+        } else if (cuts.length == readings.length) {
+            for (int i = 0, start = 0; i < cuts.length && start + cuts[i] <= code.length(); start += cuts[i++]) {
+                String part = code.substring(start, start + cuts[i]);
+                if (i < cuts.length - 1 || !unfinished) readings[i] = phonetic ? withoutTones(part) : part;
+            }
+        }
+        return readings;
     }
 
     static boolean validSecond(Mapping second) {
@@ -98,12 +91,15 @@ final class PhraseLearning {
             length += count;
             if (length > 4) return;
             word.append(part);
-            for (int i = 0; i < part.length();) {
+            String[] readings = unit.getReadings();
+            for (int i = 0, n = 0; i < part.length(); n++) {
                 int end = part.offsetByCodePoints(i, 1);
-                String code = unit.getCode();
+                // A character can have several readings. The right one is the one that the user typed.
+                boolean typed = readings != null && n < readings.length && !readings[n].isEmpty();
+                String code = typed ? readings[n] : unit.getCode();
                 // Partial matches carry the selected database row's full reading.
-                if (count > 1 || unit.getId() == null || unit.isRelatedPhraseRecord()
-                        || code == null || code.isEmpty()) {
+                if (!typed && (count > 1 || unit.getId() == null || unit.isRelatedPhraseRecord()
+                        || code == null || code.isEmpty())) {
                     List<Mapping> rows = lookup.apply(part.substring(i, end));
                     if (rows == null || rows.isEmpty() || rows.get(0) == null) return;
                     code = rows.get(0).getCode();

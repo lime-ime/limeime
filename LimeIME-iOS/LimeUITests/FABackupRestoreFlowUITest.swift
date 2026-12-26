@@ -46,7 +46,7 @@ final class FABackupRestoreFlowUITest: LimeUITestSupport {
             }
             if needsPhonetic {
                 try installVariant(id: "phonetic", search: "Phonetic",
-                                   name: "OpenVanilla 注音字根", in: app)
+                                   name: "注音字根", in: app)
             }
             returnToIMList(in: app)
         }

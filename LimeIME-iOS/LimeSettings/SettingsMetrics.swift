@@ -60,7 +60,6 @@ enum SettingsMetrics {
     static let dbActionBottomSpacing: CGFloat = 18
     static let progressBarWidth: CGFloat = 180
 
-    static let scoreFieldWidth: CGFloat = 64
     static let detailToolbarButtonSize: CGFloat = 44
     static let listCountColumnWidth: CGFloat = 48
 

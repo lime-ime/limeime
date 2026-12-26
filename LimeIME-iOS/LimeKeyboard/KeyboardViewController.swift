@@ -57,6 +57,22 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Candidate State (spec §3)
     private var selectedCandidate:  Mapping? = nil
     private var committedCandidate: Mapping? = nil
+    /// The last commits, the newest one last. Only for the words of lime-core.
+    private var commits: [NextWords.Commit] = []
+    /// The last characters that the user typed directly after each other, for 記住新詞: with the typed keys, and with what the application got
+    private var lastTyped: [(unit: LimePhrases.Unit, shown: String)] = []
+    private var phraseEditor: PhraseEditorView?
+    /// The user held this candidate to start the editing mode.
+    private var heldCandidate: Mapping?
+    /// Gives the long list for the present keys when the user opens the grid, not on the main thread.
+    private var allCandidates: ((_ most: Int) -> [Mapping])?
+    /// The grid has so many results, and there are more. 0: it is complete. It asks for more while the user scrolls.
+    private var expandedMost = 0
+    private var isExpandedLoading = false
+    /// Where the next candidate of the grid goes
+    private var expandedEnd: (row: Int, x: CGFloat, y: CGFloat)?
+    /// Gives the words after the last commit, not on the main thread. The parameter is `getAllRecords`.
+    private var relatedWords: ((Bool) -> [Mapping])?
     private var mCandidateList:     [Mapping] = []
     private var hasCandidatesShown: Bool = false
     /// True when the candidate bar is currently showing related phrases (for "More" expansion).
@@ -428,24 +444,19 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 // own generation/epoch check bails fast when nothing changed; the full
                 // rebuild happens only when a sync applies, via setupDatabase() below.
                 try DBServer.shared.ensureDatabaseFileReady()
-                let applied = try TableSyncEngine(locator: locator).scanAndApply(hasFullAccess: fa)
-                if applied {
-                    // The sync changed hot's IM data (e.g. a newly-installed IM). Reload
-                    // activatedIMs + re-apply keyboard_list so the IM shows on THIS
-                    // appearance — otherwise activatedIMs (loaded once) stays stale and the
-                    // installed IM never appears. setupDatabase re-prepares + reloads
+                try TableSyncEngine(locator: locator).scanAndApply(hasFullAccess: fa)
+                // Another keyboard process (the Settings sync-probe, or the keyboard in a different
+                // host app) may have run the full replace. scanAndApply used fresh connections, so it
+                // saw the new file and had nothing to apply, but the long-lived datasource of THIS
+                // warm process is still bound to the old, now-unlinked inode → zero rows → empty IM
+                // picker (#86, the "restore then switch to Safari shows 同步中 + no active IM" bug).
+                DBServer.shared.reopenIfReplaced()
+                if self.needsSetup(for: DBServer.shared.contentNumber) {
+                    // The sync changed hot's IM data (e.g. a newly-installed IM), here or in another
+                    // controller of this process. Reload activatedIMs + re-apply keyboard_list so the
+                    // IM shows on THIS appearance — otherwise activatedIMs (loaded once) stays stale
+                    // and the installed IM never appears. setupDatabase re-prepares + reloads
                     // (and resolves the sync toast at the end of its main-thread block).
-                    self.setupDatabase()
-                } else if DBServer.shared.hotFileReplacedSinceOpen() {
-                    // Converged, but ANOTHER keyboard process (the Settings sync-probe, or the
-                    // keyboard in a different host app) ran the full-replace that landed this
-                    // restore/install — moving hot lime.db to a new inode. scanAndApply used
-                    // fresh connections so it saw the new file (→ converged, applied=false), but
-                    // THIS warm process's long-lived datasource is still bound to the old,
-                    // now-unlinked inode → zero rows → empty IM picker (#86, cross-process; the
-                    // "restore then switch to Safari shows 同步中 + no active IM" bug). Rebind to
-                    // the swapped-in file, then reload activatedIMs so the picker fills.
-                    DBServer.shared.reopenDatabaseFromDisk()
                     self.setupDatabase()
                 } else {
                     DispatchQueue.main.async { [weak self] in
@@ -466,6 +477,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // dismisses now — no fixed hold, and the sync is guaranteed complete first. Darwin
             // is name-only; the seq for GC rides the relay, not this.
             postSyncSignal(.syncScanDone)
+            // After the scan, because a restore in the app replaces the whole database.
+            let connection = DBServer.shared.connectionID
+            var isNew = false
+            do {
+                isNew = try !DBServer.shared.isFirstStartPaused && DBServer.shared.runFirstStart()
+            } catch {
+                NSLog("KeyboardViewController: the first start is not possible now: \(error)")
+            }
+            if isNew || DBServer.shared.connectionID != connection { self.setupDatabase() }
         }
     }
 
@@ -562,17 +582,39 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // internally. The dismiss flush is only a best-effort fast path, queued after that
         // completion so every learning write submitted by this session is visible first.
         let currentHasFullAccess = hasFullAccess
+        // iOS may pause or end the keyboard as soon as it is closed. This asks for the time to save. The request ends
+        // when all is saved or has failed, when iOS says so, and always after 30 seconds.
+        let saved = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "save learned words") { expired in
+            if expired {
+                NSLog("KeyboardViewController: iOS gives no more time to save learned words")
+                saved.signal()
+            } else {
+                _ = saved.wait(timeout: .now() + 30)
+            }
+        }
         guard let searchServer else {
-            flushPendingLearningOnDismiss(hasFullAccess: currentHasFullAccess)
+            Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
             return
         }
-        searchServer.postFinishInput { [weak self] in
-            self?.flushPendingLearningOnDismiss(hasFullAccess: currentHasFullAccess)
+        searchServer.postFinishInput { [syncQueue] in
+            Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
         }
     }
 
-    private func flushPendingLearningOnDismiss(hasFullAccess currentHasFullAccess: Bool) {
-        syncQueue.async {
+    /// A sync can replace the search server while the user types. The old one still has words to learn.
+    func useSearchServer(_ new: SearchServer) {
+        if let old = searchServer, old !== new {
+            old.addLDPhrase(nil, ending: true)
+            old.postFinishInput()
+        }
+        searchServer = new
+    }
+
+    private static func flushPendingLearning(on queue: DispatchQueue, hasFullAccess currentHasFullAccess: Bool,
+                                             completion: @escaping () -> Void) {
+        queue.async {
+            defer { completion() }
             do {
                 _ = try TableSyncEngine(locator: .production())
                     .flushPendingLearning(hasFullAccess: currentHasFullAccess)
@@ -808,7 +850,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // the app never unlocks editing on an unproven drain). The appearance scan
         // flushes the outbox concurrently; if this answers pend>0 mid-flush, the app
         // re-probes after the scan and gets the drained count.
-        let pendingSync = (try? TableSyncEngine(locator: .production()).pendingLearningCount()) ?? -1
+        var pendingSync = -1
+        DBServer.shared.whileFileStays { pendingSync = (try? TableSyncEngine(locator: .production()).pendingLearningCount()) ?? -1 }
         textDocumentProxy.insertText(encodeRelayPayload(faOn: hasFullAccess,
                                                         ts: Date().timeIntervalSince1970,
                                                         prefs: prefs,
@@ -819,6 +862,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Initialization (spec §2 initOnStartInput)
 
     private func initOnStartInput() {
+        commits.removeAll()
+        lastTyped.removeAll()
+        endPhraseEditing()
         // If the container app modified IM records (score/code/word), clear the stale cache
         // so the first keystroke re-queries from the updated DB.
         if sharedDefaults?.bool(forKey: "needsKeyboardCacheReset") == true {
@@ -1046,6 +1092,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private let setupTokenLock = NSLock()
     private var setupTokenCounter = 0
     private var lastAppliedSetupToken = 0
+    /// The content of the database that this controller has loaded. See `SharedDatabase.contentNumber`.
+    private var loadedContent = SharedDatabase.shared.contentNumber
     /// True once the first setupDatabase has loaded activatedIMs on this process. Until then a
     /// no-op (converged) scan must NOT resolve the sync toast — its read of the still-empty
     /// activatedIMs would clobber the "同步中" with "no active IM" before setupDatabase lands
@@ -1059,6 +1107,18 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return setupTokenCounter
     }
 
+    private func needsSetup(for content: Int) -> Bool {
+        setupTokenLock.lock()
+        defer { setupTokenLock.unlock() }
+        return content != loadedContent
+    }
+
+    private func didLoad(content: Int) {
+        setupTokenLock.lock()
+        defer { setupTokenLock.unlock() }
+        loadedContent = max(loadedContent, content)
+    }
+
     private func setupDatabase() {
         // setupDatabase runs from BOTH viewDidLoad (databaseQueue) and a sync apply
         // (syncQueue) — two serial queues that run concurrently. After a restore, the
@@ -1070,6 +1130,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // read that STARTED later saw a fresher hot (sync only moves hot forward), so only
         // the newest read may apply — a stale earlier read is dropped.
         let setupToken = nextSetupToken()
+        let content = SharedDatabase.shared.contentNumber
         let context: DBServer.KeyboardRuntimeContext
         do {
             context = try prepareKeyboardRuntimeDatabaseWithRetry()
@@ -1078,6 +1139,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return
         }
         clearDatabaseSetupFailure()
+        didLoad(content: content)
         let ss = context.searchServer
         let resolved = context.activatedIMs
         let resolvedIM = context.initialIM
@@ -1087,7 +1149,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let self else { return }
             guard setupToken > self.lastAppliedSetupToken else { return }
             self.lastAppliedSetupToken = setupToken
-            self.searchServer = ss
+            self.useSearchServer(ss)
             self.activatedIMs  = resolved
 
             // Wire the Chinese-IM-overflow English fallback to UITextChecker (the same
@@ -1095,12 +1157,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // `dictionary` table which no longer exists once the scored-dictionary seed
             // ships. Keeps SearchServer UIKit-free via a plain (String) -> [String] closure.
             // See docs/ENG_AUTO_COMPLETION.md "iOS impact of the seed change".
-            ss.englishCompletionProvider = { [weak self] word in
-                guard let self, !word.isEmpty else { return [] }
-                let range = NSRange(location: 0, length: (word as NSString).length)
-                return self.textChecker.completions(
-                    forPartialWordRange: range, in: word, language: "en_US") ?? []
-            }
+            Self.useAppleWords(self.textChecker, in: ss)
 
             // Reconcile the active IM after a (re)prepare (§1.7 Rule 2). First setup has
             // no trustworthy live IM yet (a fresh process may open in English mode), so
@@ -1248,7 +1305,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
-    // KeyboardPickerView stores keyboard.code, while the IM detail picker stores
+    // KeyboardPickerView stored keyboard.code until 6.1.38, while the IM detail picker stores
     // the remap type. Normalize existing preferences before both search and layout.
     static func phoneticPreferenceType(_ stored: String) -> String {
         stored == "phoneticet41" ? "et_41" : stored
@@ -1442,6 +1499,24 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         return true
     }
 
+    /// Apple's completions and its spelling check answer for English words. Without an English dictionary the check
+    /// finds no fault in anything, so then no input counts as a word.
+    static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer,
+                              languages: [String] = UITextChecker.availableLanguages) {
+        let knowsEnglish = languages.contains { $0.hasPrefix("en") }
+        searchServer.englishCompletionProvider = { word in
+            guard !word.isEmpty else { return [] }
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.completions(forPartialWordRange: range, in: word, language: "en_US") ?? []
+        }
+        searchServer.englishWordProvider = { word in
+            guard knowsEnglish else { return false }
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            return checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false,
+                                                 language: "en_US").location == NSNotFound
+        }
+    }
+
     /// §1.8: the active IM (`active_im`) is keyboard-owned in the hot store. Read from there,
     /// seeding once from the legacy cold `keyboard_list` on first run (a read — FA-off OK).
     /// Empty → §1.7's reconcile falls to the first enabled IM. Cold is never read again.
@@ -1472,7 +1547,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         hanConvertOption        = seededHotInt("han_convert_option", cold: d)   // §1.8 hot store
         autoChineseSymbol       = d?.bool(forKey: "auto_chinese_symbol")                        ?? false
         sortSuggestions         = (d?.object(forKey: "learning_switch")          as? Bool)      ?? true
-        smartChineseInput       = d?.bool(forKey: "smart_chinese_input")                        ?? false
+        smartChineseInput       = (d?.object(forKey: "smart_chinese_input")       as? Bool)     ?? true
         learnPhrase             = (d?.object(forKey: "learn_phrase")              as? Bool)     ?? true
         candidateSuggestion     = (d?.object(forKey: "candidate_suggestion")      as? Bool)     ?? true
         englishPredictionOn     = (d?.object(forKey: "english_dictionary_enable") as? Bool)     ?? true
@@ -1773,6 +1848,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             firstRowH,
         ])
         expandedFirstRowContainer = firstRowContainer
+        // Holding a candidate starts the editing mode here too.
+        panel.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(expandedCandidatesHeld(_:))))
         expandedFirstRowHeightConstraint = firstRowH
 
         // Collapse button (chevron.up) pinned to top-right, same width as candi bar chevron.
@@ -1784,6 +1861,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         collapseBtn.setImage(UIImage(systemName: "chevron.up", withConfiguration: collapseChevronConfig),
                              for: .normal)
         collapseBtn.tintColor = adaptedCandiText
+        collapseBtn.accessibilityIdentifier = "lime_candidates_less"
         // Match candidate-row glyph bias so the chevron stays vertically
         // aligned with the row 1 candidates and the bar's chevron.
         // Using KVC `contentEdgeInsets` (not `UIButton.Configuration`) because
@@ -1872,6 +1950,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         stripLabel.font = candidateBar.composingStripFont
         stripLabel.textColor = adaptedCandiText.withAlphaComponent(LayoutMetrics.ComposingPopup.textAlpha)
         stripLabel.textAlignment = .left
+        stripLabel.lineBreakMode = .byTruncatingHead
         stripLabel.backgroundColor = .clear
         stripLabel.isUserInteractionEnabled = false
         // Mirror CandidateBarView.composingLabel exactly so the expanded
@@ -2100,6 +2179,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let picked = pickHighlightedCandidate()
             if !picked && mComposing.isEmpty {
                 clearSuggestions()
+                searchServer?.endPairs()
                 textDocumentProxy.insertText(isEnter ? "\n" : " ")
             }
             // Enter in English mode: candidate was picked (or nothing picked); either way,
@@ -2113,6 +2193,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             if !isEnter, !mEnglishOnly, isPhonetic, !mComposing.isEmpty {
                 handleCharacter(LimeKeyCode.space.rawValue)  // space as tone mark
             } else {
+                searchServer?.endPairs()
                 if !isEnter,
                    mEnglishOnly,
                    LIMEPreferenceManager.shared.autoCap,
@@ -2229,6 +2310,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // Not accepted: commit current candidate, then send char directly (spec §5)
             let picked = pickHighlightedCandidate()
             let insertChar = isShiftOn ? charStr.uppercased() : charStr
+            searchServer?.endPairs()
             isSelfUpdate = true
             // The key replaces the keys that the pick left, as commitText does on Android.
             if picked { for _ in 0..<composingLength { textDocumentProxy.deleteBackward() } }
@@ -2336,7 +2418,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
               let ss = searchServer else { return nil }
 
         currentSearchID &+= 1
-        let candidates = ss.getMappingByCode(mComposing, isSoftKeyboard: true)
+        let candidates = ss.getMappingByCode(mComposing, most: SearchServer.shortList)
         guard !candidates.isEmpty else { return nil }
 
         let idx = LimeEndkeyPolicy.commitCandidateIndex(candidates)
@@ -2353,7 +2435,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         guard let candidate = selectedCandidate else { return false }
         return !candidate.isComposingCodeRecord
             && !candidate.code.isEmpty
-            && mComposing == candidate.code
+            && (mComposing == candidate.code || mComposing == candidate.codeorig)
     }
 
     // MARK: - English Character Handling (spec §5 English Mode)
@@ -2366,6 +2448,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // path clears it; only the punctuation-swap branch below acts on it.
         let wasPickedAutoSpace = pickedAutoSpace
         pickedAutoSpace = false
+        searchServer?.endPairs()
 
         if char.isLetter {
             tempEnglishWord += insertChar
@@ -2426,6 +2509,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Backspace Handling (spec §5 handleBackspace — 6 cases)
 
     private func handleBackspace() {
+        if mComposing.isEmpty { searchServer?.endPairs() }
         if mComposing.count > 1 {
             // Case 1: composing > 1 → remove last char from composing, then delete from document
             // (update mComposing BEFORE deleteBackward so textDidChange check passes)
@@ -2614,15 +2698,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - iOS Composing Simulation (spec §12)
 
     private func endInterruptedLD() {
+        searchServer?.endLdInput()
         guard !LDComposingBuffer.isEmpty else { return }
         LDComposingBuffer = ""
         searchServer?.addLDPhrase(nil, ending: true)
-        searchServer?.clearSuggestionContext()
     }
 
     /// Clear composing state. `force=true` removes inline chars from the document.
     private func clearComposing(force: Bool) {
         endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         if force {
             isSelfUpdate = true
             for _ in 0..<composingLength { textDocumentProxy.deleteBackward() }
@@ -2639,6 +2724,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Cancel composing without touching the document (cursor moved externally).
     private func cancelComposing() {
         endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         hideLimeToast()
         mComposing       = ""
         composingLength  = 0
@@ -2668,6 +2754,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Reset composing tracking after text has been committed or cleared.
     private func finishComposing() {
         endInterruptedLD()
+        currentSearchID &+= 1   // a search that still runs is for an input that has ended
         mComposing       = ""
         composingLength  = 0
         selectedCandidate = nil
@@ -2698,27 +2785,25 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // PROFILING: BEGIN — T1 close.
         Prof.end("ComposingPopup", id: popupID)
         // PROFILING: END
-        // On composing restart (length == 1): clear runtime suggestion context (spec §6)
-        if mComposing.count == 1 && smartChineseInput {
-            ss.clearSuggestionContext()
-        }
         // WB/Stroke5: query with at most 5 characters (spec §5)
         let code = ss.isWBTable ? String(mComposing.prefix(5)) : mComposing
         currentSearchID &+= 1
         let sid = currentSearchID
+        let turn = ss.newLdSearch(code)
 
         let capturedEnableEmoji = enableEmoji
         let capturedEmojiPosition = enableEmojiPosition
+        let search = { (most: Int) -> [Mapping] in
+            let results = ss.getMappingByCode(code, turn: turn, most: most)
+            guard !results.isEmpty, capturedEnableEmoji else { return results }
+            return ss.injectEmoji(into: results, insertAt: capturedEmojiPosition)
+        }
+        allCandidates = search
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            // Stage 1: quick fetch (INITIAL_RESULT_LIMIT).
             let q1ID = Prof.newID()
             Prof.begin("DBQueryStage1", id: q1ID)
-            var results = ss.getMappingByCode(code, isSoftKeyboard: true)
+            let results = search(SearchServer.shortList)
             Prof.end("DBQueryStage1", id: q1ID)
-            if !results.isEmpty, capturedEnableEmoji {
-                results = ss.injectEmoji(into: results, insertAt: capturedEmojiPosition)
-            }
-            let wasTruncated = results.contains(where: { $0.isHasMoreMarkRecord })
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.currentSearchID == sid else {
                     Prof.event("StrokeCancelled")
@@ -2738,34 +2823,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                     Prof.end("Stroke", id: strokeID)
                 }
             }
-            // Stage 2: full fetch, auto-fired when stage 1 was truncated. Upgrades the bar to the
-            // full set without a scroll (see docs/TWO_STAGE_CANDI.md).
-            guard wasTruncated else { return }
-            let q2ID = Prof.newID()
-            Prof.begin("DBQueryStage2", id: q2ID)
-            var fullResults = ss.getMappingByCode(code, isSoftKeyboard: true, getAllRecords: true)
-            Prof.end("DBQueryStage2", id: q2ID)
-            if !fullResults.isEmpty, capturedEnableEmoji {
-                fullResults = ss.injectEmoji(into: fullResults, insertAt: capturedEmojiPosition)
-            }
-            DispatchQueue.main.async { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    self.applyFullCandidateResults(fullResults, sid: sid)
-                }
-            }
         }
     }
 
-    /// Swap the full (un-truncated) candidate list into the bar after the background
-    /// follow-up fetch completes. Preserves scroll position via appendCandidates.
-    ///
-    /// The `hasCandidatesShown` guard is intentionally omitted: under the
-    /// double-dispatch order (see updateCandidates), stage 2 normally lands
-    /// after the stage-1 inner block sets `hasCandidatesShown = true`, but if
-    /// it ever lands first, the full list must still be shown — stage 1 and
-    /// stage 2 are by construction mutually consistent for one `sid`. We set
-    /// `hasCandidatesShown` here as well so downstream code stays consistent.
+    /// Swap the full candidate list into the bar when the user opens the grid. Preserves the scroll position via appendCandidates.
     private func applyFullCandidateResults(_ full: [Mapping], sid: UInt64) {
         guard currentSearchID == sid,
               !isShowingRelatedPhrases,
@@ -2777,16 +2838,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         let idx = CandidateSelectionPolicy.defaultHighlightedCandidateIndex(full)
         selectedCandidate = (idx >= 0) ? full[idx] : nil
         candidateBar.appendCandidates(full, selectedIndex: idx)
-        // If the expanded grid is currently visible for normal candidates,
-        // reload it so the truncated stage-1 list (with `…` sentinel) is
-        // replaced by the full stage-2 list. Related-phrase expansion already
-        // fetches with getAllRecords: true on demand and is unaffected.
-        if isExpandedCandidatesVisible {
-            expandedCandidates = full
-            expandedSelectedIndex = idx
-            reloadExpandedCandidates()
-            updateExpandedScrollThumb()
-        }
     }
 
     /// Set candidate list and default selection (spec §6 Default Candidate Selection).
@@ -2820,8 +2871,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         candidateBar.setCandidates(list, selectedIndex: selectedIndex)
     }
 
-    private func showExpandedCandidates(_ candidates: [Mapping], selectedIndex: Int = -1) {
+    private func showExpandedCandidates(_ candidates: [Mapping], selectedIndex: Int = -1, most: Int = 0) {
         expandedCandidates = candidates
+        expandedMost = most
+        isExpandedLoading = false
         expandedSelectedIndex = (selectedIndex >= 0 && selectedIndex < candidates.count) ? selectedIndex : -1
         expandedScrollView?.setContentOffset(.zero, animated: false)
         updateExpandedCandidateChromeMetrics()
@@ -2835,6 +2888,26 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         candidateBar.isHidden = true
         isExpandedCandidatesVisible = true
         updateExpandedScrollThumb()
+    }
+
+    /// The user scrolls near the end of the grid. The bar keeps its shorter list, because it draws all of it.
+    private func loadMoreExpandedCandidates() {
+        guard isExpandedCandidatesVisible, expandedMost > 0, !isExpandedLoading, let allCandidates else { return }
+        isExpandedLoading = true
+        let sid = currentSearchID, most = 2 * expandedMost
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let found = allCandidates(most)
+            DispatchQueue.main.async {
+                guard let self, self.currentSearchID == sid, self.isExpandedCandidatesVisible, self.isExpandedLoading else { return }
+                self.isExpandedLoading = false
+                guard !found.isEmpty else { return } // The database is not ready. The next scroll tries it again.
+                self.expandedMost = found.contains(where: \.isHasMoreMarkRecord) ? most : 0
+                let all = found.filter { !$0.isHasMoreMarkRecord }, old = self.expandedCandidates
+                self.expandedCandidates = all
+                // Another list has another start only after a decision of the user, for example ×.
+                self.reloadExpandedCandidates(from: zip(old, all).allSatisfy({ $0.word == $1.word }) && old.count <= all.count ? old.count : 0)
+            }
+        }
     }
 
     private func updateExpandedCandidateChromeMetrics() {
@@ -2869,14 +2942,38 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         candidateBar.isHidden = false
         isExpandedCandidatesVisible = false
         candidateBar.setChevronExpanded(false)
+        if candidateBar.isEditing { showEditingInExpandedCandidates(false) }
     }
 
-    private func reloadExpandedCandidates() {
-        guard let contentView = expandedContentView else { return }
+    /// The bar with 記住新詞 and 完成 then takes the place of the first row, which has the same candidates.
+    private func showEditingInExpandedCandidates(_ isOn: Bool) {
+        for view in [expandedFirstRowContainer, expandedCollapseButton, expandedMoreSep, expandedDismissButton] { view?.isHidden = isOn }
+        candidateBar.isHidden = isExpandedCandidatesVisible && !isOn
+        guard let panel = expandedCandidatesPanel, let parent = panel.superview, candidateBar.superview === parent else { return }
+        parent.insertSubview(isOn ? candidateBar : panel, aboveSubview: isOn ? panel : candidateBar)
+    }
 
-        // Remove all previous subviews (scroll body + fixed first-row header)
-        contentView.subviews.forEach { $0.removeFromSuperview() }
-        expandedFirstRowContainer?.subviews.forEach { $0.removeFromSuperview() }
+    @objc private func expandedCandidatesHeld(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, isExpandedCandidatesVisible, !candidateBar.isEditing, let panel = expandedCandidatesPanel else { return }
+        let button = panel.hitTest(gesture.location(in: panel), with: nil) as? UIButton
+        let isCandidate = button?.actions(forTarget: self, forControlEvent: .touchUpInside)?
+            .contains(NSStringFromSelector(#selector(expandedCandidateTapped(_:)))) == true
+        startEditing(isCandidate ? button.flatMap { $0.tag < expandedCandidates.count ? expandedCandidates[$0.tag] : nil } : nil)
+        guard candidateBar.isEditing else { return }
+        showEditingInExpandedCandidates(true)
+        reloadExpandedCandidates()
+    }
+
+    /// - Parameter start: the candidates before it stay as they are.
+    private func reloadExpandedCandidates(from start: Int = 0) {
+        guard let contentView = expandedContentView else { return }
+        let end = start > 0 ? expandedEnd : nil, start = end == nil ? 0 : start
+
+        if start == 0 {
+            // Remove all previous subviews (scroll body + fixed first-row header)
+            contentView.subviews.forEach { $0.removeFromSuperview() }
+            expandedFirstRowContainer?.subviews.forEach { $0.removeFromSuperview() }
+        }
 
         let pal = KeyboardPalette.palettes[max(0, min(resolvedKeyboardTheme, KeyboardPalette.palettes.count - 1))]
         let t = resolvedKeyboardTheme
@@ -2940,12 +3037,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return row == 0 ? chevronGlyphLeft - expandedSepWidth : panelWidth
         }
 
-        var row = 0
-        var x: CGFloat = expandedRowStartX(row: row)
-        var y: CGFloat = vPad
-        var isFirstInRow = true
+        var row = end?.row ?? 0
+        var x: CGFloat = end?.x ?? expandedRowStartX(row: row)
+        var y: CGFloat = end?.y ?? vPad
+        var isFirstInRow = end == nil
+        if row > 0 { (rowH, rowBias) = (restRowH, 0) }
 
-        for (i, mapping) in expandedCandidates.enumerated() {
+        for (i, mapping) in expandedCandidates.enumerated().dropFirst(start) {
             let isComposingCode = mapping.isComposingCodeRecord
             let btnFont = isComposingCode ? composingFont : font
             let text  = mapping.word
@@ -2956,7 +3054,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // vs. UIButton's actual width and pushes the last row-1 item to row 2.
             let btn = UIButton(type: .system)
             btn.backgroundColor = LayoutMetrics.TouchTrap.fill   // commit taps on a glyph's transparent padding (IOS_CANDI_TOUCH.md §Resolution), mirroring makeCandidateButton
-            btn.setTitle(text, for: .normal)
+            let hasBadge = candidateBar.isEditing && LimeDB.isRemovable(mapping)
+            btn.setTitle(hasBadge ? text + " ⓧ" : text, for: .normal)
+            btn.accessibilityLabel = hasBadge ? "移除\(text)" : nil
             btn.titleLabel?.font = btnFont
             let cellHPad = LayoutMetrics.CandidateBar.candidateHPad(isPad: onPad)
             // Width is determined by horizontal insets only (vertical insets
@@ -3000,7 +3100,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // Candidate styling
             let isSelected = (i == expandedSelectedIndex && expandedSelectedIndex >= 0)
             btn.setTitleColor(
-                isComposingCode && !isSelected
+                isSelected
+                    ? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)
+                    : isComposingCode
                     ? adaptedCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
                     : adaptedCandiText,
                 for: .normal)
@@ -3043,6 +3145,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             isFirstInRow = false
         }
 
+        expandedEnd = expandedCandidates.isEmpty ? nil : (row, x, y)
         // Scroll content holds only rows 2+ (row 0 is the fixed header), so subtract the first row.
         let totalH = expandedCandidates.isEmpty ? 0 : (y + rowH + vPad)
         expandedContentHeightConstraint?.constant = max(0, totalH - firstRowH)
@@ -3093,6 +3196,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // (see docs/#77_ISSUE.md). Filtering in candidateBarViewDidRequestMore
         // should keep this from triggering; treat it as a no-op if it does.
         guard !mapping.isHasMoreMarkRecord else { return }
+        if candidateBar.isEditing {
+            if LimeDB.isRemovable(mapping) { removeLearned(mapping) }
+            return
+        }
         fireHapticIfEnabled()
         hideExpandedCandidates()
         if isEmojiSearchMode && mapping.isEmojiRecord {
@@ -3302,7 +3409,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: - Commit Flow (spec §8 commitTyped)
 
     private func commitTyped() {
-        guard let candidate = selectedCandidate else { return }
+        guard var candidate = selectedCandidate else { return }
+        let isPrivate = isPrivateField
+        searchServer?.isPrivate = isPrivate
+        // Fast typing can pick from the list of an older input. The typed keys are then the whole present input.
+        if !mEnglishOnly, candidate.isComposingCodeRecord, !mComposing.isEmpty, candidate.word != mComposing {
+            candidate = Mapping(id: candidate.id, code: mComposing, word: mComposing, score: 0, baseScore: 0,
+                                recordType: Mapping.RecordType.composingCode)
+            selectedCandidate = candidate
+        }
 
         // Unicode surrogate / emoji: commit directly and force-clear (spec §8)
         let isEmoji = candidate.isEmojiRecord || containsEmojiSurrogatePair(candidate.word)
@@ -3313,23 +3428,25 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         for _ in 0..<composingLength { textDocumentProxy.deleteBackward() }
         composingLength = 0   // already deleted; clearComposing(force:true) must not delete again
 
-        // Han conversion: iOS uses CFStringTransform (spec §8 step 3)
-        var wordToCommit = candidate.word
-        if hanConvertOption == 1 {
-            // Traditional → Simplified
-            let mutable = NSMutableString(string: wordToCommit)
-            CFStringTransform(mutable, nil, "Hant-Hans" as CFString, false)
-            wordToCommit = mutable as String
-        } else if hanConvertOption == 2 {
-            // Simplified → Traditional
-            let mutable = NSMutableString(string: wordToCommit)
-            CFStringTransform(mutable, nil, "Hans-Hant" as CFString, false)
-            wordToCommit = mutable as String
-        }
+        // Han conversion (spec §8 step 3). The learning below gets the original word.
+        let wordToCommit = LimeDB.hanConvert(candidate.word, hanConvertOption)
 
         // Commit the word (spec §8 step 4)
-        textDocumentProxy.insertText(wordToCommit)
+        if let searchServer {
+            let isFirst = mCandidateList.first { !$0.isComposingCodeRecord }?.word == candidate.word
+            searchServer.commit(candidate, hasKeys: !mComposing.isEmpty && !isEmoji, isFirst: isFirst) { textDocumentProxy.insertText(wordToCommit) }
+        } else {
+            textDocumentProxy.insertText(wordToCommit)
+        }
         isSelfUpdate = false
+        if isPrivate {
+            commits.removeAll()
+            lastTyped.removeAll()
+        } else {
+            if LimeDB.givesNextWords { commits = commits.suffix(7) + [NextWords.Commit(word: candidate.word, shown: wordToCommit)] }
+            noteTyped(candidate, shown: wordToCommit)
+        }
+        searchServer?.countPickedEmoji(candidate)
 
         // Continuous typing check (spec §8 step 6)
         let codeLen = searchServer?.getRealCodeLength(
@@ -3375,7 +3492,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         searchServer?.learnRelatedPhraseAndUpdateScore(candidate)
         // Record committed candidate + its code for runtime phrase suggestion cross-check (spec §6)
-        if smartChineseInput { searchServer?.addToSuggestionContext(candidate, code: candidate.code) }
 
         // Reverse lookup: show committed word's codes in the configured IM strip (spec §8, §13).
         // §1.8: read the hot store so a hamburger-menu change takes effect immediately, without
@@ -3430,8 +3546,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // stick (the #77 fix 7 always-full fetch is superseded by this upgrade path).
         currentSearchID &+= 1
         let sid = currentSearchID
+        let words = wordsAfter(word, ss)
+        relatedWords = words
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            let related = ss.getRelatedByWord(word, getAllRecords: false)
+            let related = words(false)
             let wasTruncated = related.contains(where: { $0.isHasMoreMarkRecord })
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.currentSearchID == sid, self.mComposing.isEmpty else { return }
@@ -3456,7 +3574,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // Stage 2: full fetch, auto-fired when stage 1 was truncated. Upgrades the
             // bar in place; both stages share one sid so a newer stroke cancels this.
             guard wasTruncated else { return }
-            let full = ss.getRelatedByWord(word, getAllRecords: true)
+            let full = words(true)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.currentSearchID == sid,
                       self.mComposing.isEmpty, self.isShowingRelatedPhrases,
@@ -3466,6 +3584,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 self.candidateBar.appendCandidates(full, selectedIndex: 0)
             }
         }
+    }
+
+    /// A password. LIME learns nothing from it.
+    private var isPrivateField: Bool { textDocumentProxy.isSecureTextEntry == true }
+
+    /// On the main thread, because it reads the text of the field
+    private func wordsAfter(_ word: String, _ server: SearchServer) -> (Bool) -> [Mapping] {
+        let isPrivate = isPrivateField
+        let field = LimeDB.givesNextWords && !isPrivate ? textDocumentProxy.documentContextBeforeInput : nil
+        let commits = commits, isConverted = hanConvertOption != 0
+        return { server.getRelatedByWord(word, field: field, isPrivate: isPrivate, commits: commits, isConverted: isConverted, getAllRecords: $0) }
     }
 
     // MARK: - English Prediction (spec §7 — iOS: UITextChecker)
@@ -3511,6 +3640,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func commitEnglishSuggestion(_ word: String) {
         let suffix = word.count > tempEnglishWord.count
             ? String(word.dropFirst(tempEnglishWord.count)) : ""
+        searchServer?.endPairs()
         textDocumentProxy.insertText(suffix + " ")
         // ENGLISH_KB.md #0 / §2a: arm the punctuation swap — we just appended a space.
         pickedAutoSpace = true
@@ -3821,6 +3951,7 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
     func keyboardView(_ view: KeyboardView, didPress keyDef: KeyDef) {
         hideLimeToast()
+        endPhraseEditing()
         if shouldRouteKeyToEmojiSearchField(keyDef.code),
            handleEmojiSearchKey(code: keyDef.code) {
             return
@@ -5154,7 +5285,7 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
     private func loadEmojiCategoryPages() -> [[Mapping]] {
         let recent = searchServer?.loadRecentEmoji(32) ?? []
-        var pages = EmojiPanelFallback.categories.map { emojiMappings(from: $0) }
+        var pages = EmojiPanelFallback.shown.map { emojiMappings(from: $0) }
         pages[0] = EmojiRecentSeedQueue.merged(recent: recent,
                                                fallback: pages[0],
                                                limit: 32)
@@ -5172,7 +5303,7 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
     private func loadEmojiSearchFallbackItems() -> [Mapping] {
         var seen = Set<String>()
-        return EmojiPanelFallback.categories.flatMap { words in
+        return EmojiPanelFallback.shown.flatMap { words in
             words.compactMap { word in
                 guard seen.insert(word).inserted else { return nil }
                 return emojiMapping(word)
@@ -5192,9 +5323,11 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
     private func commitEmoji(_ mapping: Mapping) {
         if composingLength > 0 { clearComposing(force: true) }
+        searchServer?.endPairs()
         isSelfUpdate = true
         textDocumentProxy.insertText(mapping.word)
         isSelfUpdate = false
+        searchServer?.isPrivate = isPrivateField
         searchServer?.recordEmojiUsage(mapping.word)
     }
 
@@ -5219,6 +5352,9 @@ extension KeyboardViewController: KeyboardViewDelegate {
 }
 
 private enum EmojiPanelFallback {
+    /// Without the ones that the system cannot show
+    static let shown: [[String]] = categories.map { $0.filter(LimeDB.canShowEmoji) }
+
     static let categories: [[String]] = [
         ["😀", "😂", "😍", "🥰", "😘", "😭", "👍", "🙏", "👏", "🎉", "❤️", "✨", "🔥", "✅", "⭐", "💯"],
         ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "😘",
@@ -5248,11 +5384,146 @@ extension KeyboardViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === expandedScrollView else { return }
         updateExpandedScrollThumb()
+        if scrollView.contentOffset.y + 3 * scrollView.bounds.height > scrollView.contentSize.height { loadMoreExpandedCandidates() }
+    }
+}
+
+// MARK: - × and 記住新詞
+extension KeyboardViewController {
+
+    /// A name can come in parts, for example 陳, 曉 and 明. Eight characters are enough, because no phrase is longer.
+    private func noteTyped(_ candidate: Mapping, shown: String) {
+        let units = LimeDB.typedUnits(candidate), texts = shown.unicodeScalars.map(String.init)
+        guard LimePhrases.hasChinese(candidate.word), !candidate.isComposingCodeRecord, !candidate.isEnglishSuggestionRecord, texts.count == units.count else {
+            return lastTyped.removeAll()
+        }
+        lastTyped = (lastTyped + zip(units, texts).map { (unit: $0, shown: $1) }).suffix(8)
+    }
+
+    /// What of `lastTyped` is still directly before the typed keys. A moved cursor or another text ends it.
+    private func typedBeforeCursor() -> [(unit: LimePhrases.Unit, shown: String)] {
+        guard let field = textDocumentProxy.documentContextBeforeInput else { return [] }
+        let before = field.dropLast(composingLength)
+        return before.hasSuffix(lastTyped.map(\.shown).joined()) ? lastTyped : []
+    }
+
+    fileprivate func startEditing(_ held: Mapping?) {
+        guard !isEmojiSearchMode, !mEnglishOnly, !isPrivateField, searchServer != nil, LimeDB.givesNextWords else { return }
+        heldCandidate = held
+        candidateBar.setEditing(LimeDB.isRemovable, canRemember: learnPhrase)
+    }
+
+    /// Ends the mode and the editor. The bar keeps its candidates.
+    fileprivate func endPhraseEditing() {
+        phraseEditor?.removeFromSuperview()
+        phraseEditor = nil
+        heldCandidate = nil
+        guard candidateBar?.isEditing == true else { return }
+        candidateBar.setEditing(nil)
+        guard isExpandedCandidatesVisible else { return }
+        showEditingInExpandedCandidates(false)
+        reloadExpandedCandidates()
+        // The first choice can be a removed phrase, so a new search gives the list.
+        guard selectedCandidate.map({ selected in !mCandidateList.contains { $0.word == selected.word } }) == true else { return }
+        hideExpandedCandidates()
+        searchAgain()
+    }
+
+    /// The new list, after a decision of the user
+    private func searchAgain() {
+        if mComposing.isEmpty { updateRelatedPhrase() } else { updateCandidates() }
+    }
+
+    fileprivate func removeLearned(_ candidate: Mapping) {
+        searchServer?.removeLearned(candidate) { [weak self] isDone in
+            guard let self else { return }
+            self.showLimeToast(isDone ? "✓ 已移除「\(candidate.word)」" : "目前無法移除「\(candidate.word)」")
+            guard isDone else { return }
+            // The mode stays, so the user can remove several words. The expanded list keeps its place.
+            guard self.isExpandedCandidatesVisible else { return self.searchAgain() }
+            func isOther(_ other: Mapping) -> Bool { other.word != candidate.word }
+            self.expandedCandidates.removeAll { !isOther($0) }
+            self.expandedSelectedIndex = -1
+            self.mCandidateList.removeAll { !isOther($0) }
+            self.candidateBar.setCandidates(self.mCandidateList)
+            self.reloadExpandedCandidates()
+        }
+    }
+
+    fileprivate func openPhraseEditor() {
+        guard learnPhrase else { return }
+        func canUse(_ candidate: Mapping?) -> Bool {
+            guard let candidate, candidate.found != nil, PhraseEditorView.lengths ~= candidate.word.unicodeScalars.count else { return false }
+            return LimePhrases.hasChinese(candidate.word)
+        }
+        // While the user types: the held phrase, or the first one of the list. Else the word that is already in the application.
+        var units: [LimePhrases.Unit] = [], count = 0, isCommitted = false
+        if !mComposing.isEmpty, let phrase = canUse(heldCandidate) ? heldCandidate : mCandidateList.first(where: canUse) {
+            units = LimeDB.typedUnits(phrase)
+            count = units.count
+        } else {
+            units = typedBeforeCursor().map(\.unit)
+            (count, isCommitted) = (min(units.count, 4), true)
+        }
+        guard units.count >= PhraseEditorView.lengths.lowerBound else { return showLimeToast("沒有剛才輸入的詞") }
+        let input = mComposing
+        searchServer?.completeUnits(units) { [weak self] units in
+            guard let self, self.candidateBar.isEditing, self.mComposing == input else { return }
+            self.show(PhraseEditorView(units: units, count: count, isCommitted: isCommitted), isCommitted: isCommitted)
+        }
+    }
+
+    private func show(_ editor: PhraseEditorView, isCommitted: Bool) {
+        phraseEditor?.removeFromSuperview()
+        phraseEditor = editor
+        editor.charactersLike = { [weak self] unit, done in self?.searchServer?.charactersLike(unit, done) }
+        editor.onCancel = { [weak self] in self?.endPhraseEditing() }
+        editor.onSave = { [weak self] units, old in
+            guard let self else { return }
+            let word = units.map(\.character).joined()
+            self.hideExpandedCandidates()
+            self.endPhraseEditing()
+            self.searchServer?.remember(units) { [weak self] isDone in
+                guard let self else { return }
+                guard isDone else { return self.showLimeToast("目前無法記住「\(word)」") }
+                if isCommitted, word != old { self.replaceTyped(units) }
+                self.showLimeToast("✓ 已記住「\(word)」")
+                self.searchAgain()
+            }
+        }
+        editor.start()
+        editor.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(editor) // In front of the expanded list
+        NSLayoutConstraint.activate([
+            editor.topAnchor.constraint(equalTo: candidateBar.bottomAnchor, constant: 4),
+            editor.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6), editor.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6)
+        ])
+    }
+
+    /// 改成並記住: only if the text before the cursor is still exactly the old word
+    private func replaceTyped(_ units: [LimePhrases.Unit]) {
+        let typed = typedBeforeCursor()
+        guard mComposing.isEmpty, typed.count >= units.count else { return }
+        let new = units.map { (unit: $0, shown: LimeDB.hanConvert($0.character, hanConvertOption)) }
+        searchServer?.endPairs()
+        isSelfUpdate = true
+        for _ in units { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(new.map(\.shown).joined())
+        isSelfUpdate = false
+        lastTyped = typed.dropLast(units.count) + new
     }
 }
 
 // MARK: - CandidateBarViewDelegate
 extension KeyboardViewController: CandidateBarViewDelegate {
+
+    func candidateBarView(_ view: CandidateBarView, didHold mapping: Mapping?) { startEditing(mapping) }
+
+    func candidateBarView(_ view: CandidateBarView, didRemove mapping: Mapping) { removeLearned(mapping) }
+
+    func candidateBarViewDidRequestPhrase(_ view: CandidateBarView) { openPhraseEditor() }
+
+    func candidateBarViewDidEndEditing(_ view: CandidateBarView) { endPhraseEditing() }
 
     func candidateBarView(_ view: CandidateBarView, didSelect mapping: Mapping) {
         if isEmojiSearchMode {
@@ -5315,10 +5586,9 @@ extension KeyboardViewController: CandidateBarViewDelegate {
         }
 
         if isShowingRelatedPhrases {
-            guard let committed = committedCandidate, let ss = searchServer else { return }
-            let word = committed.word
+            guard committedCandidate != nil, let words = relatedWords else { return }
             DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-                let all = ss.getRelatedByWord(word, getAllRecords: true)
+                let all = words(true)
                 DispatchQueue.main.async { self?.showExpandedCandidates(all) }
             }
             return
@@ -5329,19 +5599,26 @@ extension KeyboardViewController: CandidateBarViewDelegate {
             composing: mComposing,
             hasChineseSymbolCandidatesShown: hasChineseSymbolCandidatesShown
         ) else { return }
-        // mCandidateList already holds the full emoji-injected list from the two-stage
-        // fetch. Use it directly so the expanded grid shows exactly the same items as
-        // the candidate bar (including any injected emoji). Filter the `…`
-        // (hasMoreMark) sentinel — it is a UI control, not a real candidate
-        // (see docs/#77_ISSUE.md). If the user requests expansion during the
-        // brief stage-1 window before stage 2 lands, the sentinel must not
-        // appear in the grid.
+        guard mCandidateList.contains(where: \.isHasMoreMarkRecord), let allCandidates else { return expandCandidates() }
+        let sid = currentSearchID
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let full = allCandidates(SearchServer.firstPage)
+            DispatchQueue.main.async {
+                guard let self, self.currentSearchID == sid, !self.isExpandedCandidatesVisible else { return }
+                self.applyFullCandidateResults(full, sid: sid)
+                self.expandCandidates()
+            }
+        }
+    }
+
+    /// The grid has the same items as the bar, without the `…` (hasMoreMark). That is a UI control and no candidate (see docs/#77_ISSUE.md).
+    private func expandCandidates() {
         let all = mCandidateList.filter { !$0.isHasMoreMarkRecord }
         // Reuse the single highlight policy so the expanded grid highlights the same default
         // entry the bar does. Keeping this in one place avoids the recurring drift where the
         // grid and the bar disagree (e.g. on an exact-match `，`/`。`). See docs/#96_ISSUE.md.
         let idx = CandidateSelectionPolicy.defaultHighlightedCandidateIndex(all)
-        showExpandedCandidates(all, selectedIndex: idx)
+        showExpandedCandidates(all, selectedIndex: idx, most: all.count < mCandidateList.count ? SearchServer.firstPage : 0)
     }
 }
 
@@ -5378,6 +5655,7 @@ extension KeyboardViewController: PopupKeyboardViewDelegate {
 
         // Clear any inline composing first (popup commits bypass the IM engine)
         if composingLength > 0 { clearComposing(force: true) }
+        searchServer?.endPairs()
         isSelfUpdate = true
         textDocumentProxy.insertText(char)
         isSelfUpdate = false
@@ -5397,6 +5675,7 @@ extension KeyboardViewController: EmojiPanelViewDelegate {
     }
 
     func emojiPanelViewDidRequestBackspace(_ view: EmojiPanelView) {
+        searchServer?.endPairs()
         textDocumentProxy.deleteBackward()
     }
 
@@ -6314,6 +6593,30 @@ extension KeyboardViewController {
         isShiftOn = false
     }
 
+    /// The grid of all candidates, without the rest of the keyboard
+    func _testMakeGrid(_ size: CGSize) -> UIScrollView {
+        view = UIInputView(frame: CGRect(origin: .zero, size: size), inputViewStyle: .keyboard)
+        let panel = UIView(frame: view.bounds), scroll = UIScrollView(frame: view.bounds), content = UIView(), header = UIView()
+        view.addSubview(panel)
+        for part in [scroll, header] { panel.addSubview(part) }
+        scroll.addSubview(content)
+        scroll.delegate = self
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let height = content.heightAnchor.constraint(equalToConstant: 0), guide = scroll.contentLayoutGuide
+        NSLayoutConstraint.activate([
+            height, content.topAnchor.constraint(equalTo: guide.topAnchor), content.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: guide.leadingAnchor), content.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
+        (expandedCandidatesPanel, expandedScrollView, expandedContentView, expandedContentHeightConstraint) = (panel, scroll, content, height)
+        expandedFirstRowContainer = header
+        return scroll
+    }
+    var _testGridWords: [String] { expandedCandidates.map(\.word) }
+
+    /// Read the stored settings again and hand them to the search server, as a new keyboard does.
+    func _testLoadSettings() { loadSettings() }
+
     /// Drive the real key handler for one primary code.
     func _testDriveKey(_ primaryCode: Int) { onKey(primaryCode: primaryCode) }
 
@@ -6325,7 +6628,9 @@ extension KeyboardViewController {
     func _testFirePopupKey(_ keyDef: KeyDef) { firePopupKey(keyDef) }
 
     var _testComposing: String { mComposing }
+    var _testCandidateBar: CandidateBarView { candidateBar }
     var _testCandidateCount: Int { mCandidateList.count }
+    var _testCandidates: [Mapping] { mCandidateList }
     var _testHasCandidatesShown: Bool { hasCandidatesShown }
     var _testSelectedCandidateWord: String? { selectedCandidate?.word }
 }

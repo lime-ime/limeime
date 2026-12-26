@@ -47,6 +47,7 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
     private ImageButton mKeyboardButton;
     private View mActionRow;
     private View mRightButtonParent;
+    private LinearLayout mEditTools;
     private CandidateView mCandidateView;
     private LIMEService mService;
     private static final long IDLE_TOOLS_REVEAL_DELAY_MS = 120L;
@@ -124,6 +125,9 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
             if (mActionRow != null) {
                 mActionRow.setBackgroundColor(actionRowBackgroundColor(mCandidateView.mColorBackground));
             }
+            mEditTools = mCandidateView.makeEditTools();
+            ((ViewGroup) findViewById(R.id.input_candidate_strip)).addView(mEditTools,
+                    new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
             if (mRightButtonParent != null) {
                 mRightButtonParent.setBackgroundColor(actionRowBackgroundColor(mCandidateView.mColorBackground));
             }
@@ -247,9 +251,20 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
             if (mRightButtonParent != null) {
                 mRightButtonParent.setVisibility((showIdleTools || showActiveChrome) ? View.VISIBLE : View.GONE);
             }
+            showEditTools();
         }
         
         super.requestLayout();
+    }
+
+    /** In the editing mode, ＋ 記住新詞 and 完成 are in the place of the other buttons. */
+    private void showEditTools() {
+        if (mEditTools == null) return;
+        mCandidateView.showEditTools(mEditTools);
+        if (!mCandidateView.isEditing()) return;
+        for (View button : new View[]{mDismissButton, mEmojiButton, mRightButton, mRightButtonParent}) {
+            if (button != null) button.setVisibility(View.GONE);
+        }
     }
 
     static int actionRowBackgroundColor(int candidateBackground) {
@@ -349,6 +364,7 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
                 if (mRightButtonParent != null) {
                     mRightButtonParent.setVisibility((showIdleTools || showActiveChrome) ? View.VISIBLE : View.GONE);
                 }
+                showEditTools();
                 ViewGroup.LayoutParams params = mCandidateView.getLayoutParams();
                 if (params instanceof LinearLayout.LayoutParams) {
                     LinearLayout.LayoutParams llParams = (LinearLayout.LayoutParams) params;
@@ -384,6 +400,7 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
                         buttonsWidth += buttonWidth;
                     }
                     
+                    if (mCandidateView.isEditing()) buttonsWidth = CandidateView.editToolsWidth(mEditTools);
                     int maxCandidateWidth = containerWidth - buttonsWidth;
                     if (DEBUG) {
                         Log.i(TAG, "Width constraint: buttonsWidth=" + buttonsWidth + 
@@ -422,7 +439,8 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (ev.getActionMasked() == MotionEvent.ACTION_UP
                 && mCandidateView != null
-                && !mCandidateView.isEmpty()) {
+                && !mCandidateView.isEmpty()
+                && !mCandidateView.isEditing()) {
             int candidateRowHeight = candidateRowHeight();
             int actionWidth = getResources().getDimensionPixelSize(R.dimen.candidate_expand_button_width);
             if (isRightEdgeActionTap(ev.getX(), ev.getY(), getWidth(), candidateRowHeight, actionWidth)) {

@@ -28,6 +28,8 @@ jobs:
           python3 scripts/test_limedb_order.py --all --base-ref "$BASE_REF"
           python3 scripts/test_hahacj_limedb.py
           python3 scripts/test_tricode_limedb.py
+          python3 scripts/test_array_limedb.py
+          python3 scripts/test_lime7_db.py
 
       - name: Read version from build.gradle
         id: version

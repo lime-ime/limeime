@@ -38,7 +38,8 @@ final class SharedDatabase {
     static let shared = SharedDatabase()
 
     private static let databaseName = "lime.db"
-    private let dataDirOverride: URL?
+    /// Only the tests have one.
+    let dataDirOverride: URL?
     /// The keyboard's live DB is HOT: every learning write must journal to `learn_outbox`
     /// in the same transaction (§3.1/§4.1), so the keyboard role opens LimeDB with
     /// `tracksHotLearning`. The app's live DB is COLD and must NOT create/journal the
@@ -52,7 +53,15 @@ final class SharedDatabase {
     // ponytail: plain var, advisory only — a torn/stale read at worst costs one extra
     // (harmless) reopen; correctness comes from reopenFromDisk rebinding to the file.
     private var openedInode: Int?
+    /// Why the database stays closed after the restore of a wrong file.
+    private var repairError: Error?
     private let lock = NSLock()
+    /// Only one publication at a time. Whoever needs more than one lock takes this one first.
+    private let publicationLock = NSRecursiveLock()
+    private let bootstrapLock = NSLock()
+    /// Its own lock, because `lock` can be held while the database opens, and the main thread reads this number.
+    private let contentLock = NSLock()
+    private var contentChanges = 0
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
          tracksHotLearning: Bool = SyncDatabaseLocator.isKeyboardExtension()) {
@@ -97,9 +106,42 @@ final class SharedDatabase {
 
     func withLiveAccess<T>(_ operation: (LimeDB) throws -> T) throws -> T {
         guard let datasource = current() else {
-            throw DBServerError.datasourceUnavailable
+            throw unavailableError
         }
-        return try operation(datasource)
+        return try datasource.whileFileStays { try operation(datasource) }
+    }
+
+    private static func inode(of url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
+    }
+
+    /// Only one thread at a time may publish the database or replace it. Two at once disturb each other: iOS ends a
+    /// read with "disk I/O error" if the file is replaced, and the older copy could be put in place last.
+    /// A keyboard can have several controllers alive, each with its own queue. They wait here for each other, never
+    /// on the main thread. It is no file lock, because iOS ends a keyboard that is suspended while it holds one.
+    func alone<T>(_ operation: () throws -> T) rethrows -> T {
+        publicationLock.lock()
+        defer { publicationLock.unlock() }
+        return try operation()
+    }
+
+    /// Like `withLiveAccess`. The database is looked up only after the wait, because a restore can replace it.
+    func withPublication<T>(_ operation: (LimeDB) throws -> T) throws -> T {
+        try alone { try withLiveAccess(operation) }
+    }
+
+    var unavailableError: Error {
+        lock.lock()
+        defer { lock.unlock() }
+        return repairError ?? DBServerError.datasourceUnavailable
+    }
+
+    /// The database, without one more try to repair it.
+    func currentWithoutRepair() -> LimeDB? {
+        lock.lock()
+        let isClosed = cachedDatasource == nil && repairError != nil
+        lock.unlock()
+        return isClosed ? nil : current()
     }
 
     func setCurrent(_ datasource: LimeDB?) {
@@ -123,18 +165,37 @@ final class SharedDatabase {
         closeCurrentForReplacement()
         setCurrent(nil)
         setCurrent(openDatasource())
+        contentChanged()
+    }
+
+    /// Goes up when the database has new content. So every controller sees a takeover that another one made.
+    var contentNumber: Int {
+        contentLock.lock()
+        defer { contentLock.unlock() }
+        return contentChanges
+    }
+
+    func contentChanged() {
+        contentLock.lock()
+        contentChanges += 1
+        contentLock.unlock()
     }
 
     func copyBundledDatabase(to destinationURL: URL) throws {
-        guard let sourceURL = Bundle.main.url(forResource: "lime", withExtension: "db") else {
-            throw DBServerError.bundledDatabaseMissing
-        }
+        guard let sourceURL = SuppliedDatabase.url else { throw DBServerError.bundledDatabaseMissing }
         try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        let copy = URL(fileURLWithPath: destinationURL.path + ".default_tmp.\(UUID().uuidString)")
+        DatabaseFile.discard(copy)
+        defer { DatabaseFile.discard(copy) }
+        try FileManager.default.copyItem(at: sourceURL, to: copy)
+        try DatabaseFile.replace(destinationURL, with: copy)
     }
 
     func ensureDatabaseFile() throws -> URL {
+        // Two controllers can start at the same time. The second must not replace the file that the first has open.
+        bootstrapLock.lock()
+        defer { bootstrapLock.unlock() }
         let directoryURL = dataDirURL
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let dbURL = directoryURL.appendingPathComponent(Self.databaseName)
@@ -142,7 +203,7 @@ final class SharedDatabase {
 
         if dataDirOverride == nil,
            SyncDatabaseLocator.isKeyboardExtension(),
-           let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
+           let bundledURL = SuppliedDatabase.url {
             let legacyURL = SyncDatabaseLocator.appGroupDirectory()?
                 .appendingPathComponent(Self.databaseName)
             _ = try SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
@@ -159,15 +220,25 @@ final class SharedDatabase {
         let dbURL: URL
         do {
             dbURL = try ensureDatabaseFile()
+            // If this fails, the database stays closed, because LIME would publish it. The next call tries again.
+            do {
+                try DatabaseFile.undoForeignRestore(dbURL)
+                repairError = nil
+            } catch {
+                repairError = DBServerError.forRepair(error)
+                throw error
+            }
         } catch {
             print("[DBServer] openDatasource: database bootstrap failed: \(error)")
             return nil
         }
+        // Before opening. If another process replaces the file now, the number is the old one, and LIME opens it again.
+        let number = try? DatabaseFile.fileNumber(dbURL.path)
         guard let db = try? makeLimeDB(path: dbURL.path) else { return nil }
-        if let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") {
+        if let bundledURL = SuppliedDatabase.url {
             db.repairKeyboardCatalogIfNeeded(from: bundledURL)
         }
-        openedInode = (try? FileManager.default.attributesOfItem(atPath: dbURL.path))?[.systemFileNumber] as? Int
+        openedInode = number ?? nil
         return db
     }
 
@@ -201,6 +272,10 @@ final class DBServer {
     // MARK: - Singleton
     static let shared = DBServer(database: .shared)
     private let database: SharedDatabase
+    /// Holds the type of 注音. Tests set their own.
+    var preferences = LIMEPreferenceManager.shared
+    /// The default database of this LIME, with the present related words. Tests set their own.
+    var defaultDatabaseURL = SuppliedDatabase.url
 
     // Internal (not private) so @testable import LimeIME tests can construct fresh
     // instances for isolation. Production code should use DBServer.shared.
@@ -210,6 +285,14 @@ final class DBServer {
 
     private init(database: SharedDatabase) {
         self.database = database
+        // Before anything else, so that no copy is in use.
+        if SyncDatabaseLocator.isKeyboardExtension() {
+            DatabaseFile.deleteOldCopiesOfKeyboard(hot: database.dataDirURL,
+                                                   appGroup: SyncDatabaseLocator.appGroupDirectory())
+        } else {
+            DatabaseFile.deleteOldCopiesOfApp(appGroup: database.dataDirURL,
+                                              temporary: FileManager.default.temporaryDirectory)
+        }
         schedulePendingEditorPublicationRecovery()
     }
 
@@ -232,8 +315,11 @@ final class DBServer {
         guard !SyncDatabaseLocator.isKeyboardExtension() else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
+            self.datasource?.createMissingCodeIndexes()
             do {
                 try self.publishPendingEditorChanges()
+                // LIME may have been stopped after the snapshot and before the list of input methods.
+                self.publishImJson()
             } catch {
                 NSLog("DBServer pending editor publication recovery failed: \(error)")
             }
@@ -338,14 +424,37 @@ final class DBServer {
     /// Closing + reopening rebinds the queue to the restored file. Mirrors the
     /// inline rebuild already used inside `backupDatabase` / `restoreDatabase`.
     func reopenDatabaseFromDisk() {
-        database.reopenFromDisk()
+        database.alone { database.reopenFromDisk() }
     }
+
+    /// Opens the database again if another process has replaced it.
+    func reopenIfReplaced() {
+        database.alone {
+            if database.fileReplacedSinceOpen() { database.reopenFromDisk() }
+        }
+    }
+
+    /// See `SharedDatabase.alone`.
+    func alone<T>(_ operation: () throws -> T) rethrows -> T {
+        try database.alone(operation)
+    }
+
+    /// See `SharedDatabase.contentNumber`.
+    var contentNumber: Int { database.contentNumber }
+
+    func contentChanged() { database.contentChanged() }
 
     /// #86 cross-process: true when another process replaced lime.db (full-replace = move)
     /// while this process stayed warm, leaving our datasource bound to the old inode.
     func hotFileReplacedSinceOpen() -> Bool {
         database.fileReplacedSinceOpen()
     }
+
+    /// Nobody in this process replaces the file during the work. Without an open database, the work does not run.
+    func whileFileStays(_ work: () -> Void) { try? database.withLiveAccess { _ in work() } }
+
+    /// Changes when the connection could not be opened again and a new one is in its place. A `SearchServer` keeps the old one.
+    var connectionID: ObjectIdentifier? { datasource.map(ObjectIdentifier.init) }
 
 #if DEBUG
     var _testHasOpenColdDatasource: Bool { database.hasCachedDatasource }
@@ -357,54 +466,114 @@ final class DBServer {
             throw DBServerError.fileNotFound(snapshotURL.path)
         }
         let dbURL = dataDirURL.appendingPathComponent(Self.databaseName)
-        let tempURL = dataDirURL.appendingPathComponent(Self.databaseName + ".sync_tmp")
+        let tempURL = dataDirURL.appendingPathComponent(Self.databaseName + ".sync_tmp.\(UUID().uuidString)")
 
         try fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
-        try? fm.removeItem(at: tempURL)
+        DatabaseFile.discard(tempURL)
+        defer { DatabaseFile.discard(tempURL) }
         try fm.copyItem(at: snapshotURL, to: tempURL)
+        try DatabaseFile.checkIntact(tempURL)
+        try replaceLiveDatabase(dbURL, with: tempURL, isOtherData: true)
+    }
 
-        let liveDatasource = datasource
-        liveDatasource?.holdDBConnection()
+    /// The first damaged file stays beside it, because it may have words that are nowhere else.
+    func replaceDamagedDatabase(_ dbURL: URL, with newFile: URL) throws {
+        try DatabaseFile.keepDamaged(dbURL)
+        try replaceLiveDatabase(dbURL, with: newFile, isOtherData: false)
+    }
+
+    /// Replaces the live database and opens the new one. If it fails, the old one is open again.
+    /// - Parameter isOtherData: the words that the user typed last do not belong to the new database
+    private func replaceLiveDatabase(_ dbURL: URL, with newFile: URL, isOtherData: Bool) throws {
+        try database.alone { try replaceLiveDatabaseAlone(dbURL, with: newFile, isOtherData: isOtherData) }
+    }
+
+    private func replaceLiveDatabaseAlone(_ dbURL: URL, with newFile: URL, isOtherData: Bool) throws {
+        if database.tracksHotLearning { try LearnedRows.startAgain(in: newFile) } else { try LearnedRows.restored(newFile, live: dbURL) }
+        let oldDatasource = database.currentWithoutRepair()
+        oldDatasource?.holdDBConnection()
         closeDatabase()
-        datasource = nil
+        // The closed connection stays in its place until then, so that nobody opens the old file again.
         defer {
+            // First, because opening waits for the end of the hold.
+            oldDatasource?.unHoldDBConnection()
             reopenDatabaseFromDisk()
-            datasource?.unHoldDBConnection()
-            try? fm.removeItem(at: tempURL)
         }
+        try DatabaseFile.replace(dbURL, with: newFile)
+        FirstStart.endPause(live: dbURL)
+        if isOtherData { oldDatasource?.forgetLdPhrases() }
+    }
 
-        for url in [
-            dbURL,
-            URL(fileURLWithPath: dbURL.path + "-wal"),
-            URL(fileURLWithPath: dbURL.path + "-shm")
-        ] {
-            try? fm.removeItem(at: url)
+    // MARK: - LIME 7
+
+    private static let firstStartQueue = DispatchQueue(label: "org.limeime.first-start", qos: .utility)
+
+    /// Brings the database of this process to LIME 7 if this is necessary. Not on the main thread. LIME works during it. If it throws, the
+    /// next call does the rest.
+    ///
+    /// Returns true if it reached the end. The app must then publish the database. The keyboard must load its settings again.
+    func runFirstStart(stop: FirstStart.Stop = FirstStart.Stop(), step: (String) throws -> Void = { _ in }) throws -> Bool {
+        guard SuppliedDatabase.hasModel, LimeCore.hasUsableSQLite else { return false }
+        let live = dataDirURL.appendingPathComponent(Self.databaseName)
+        // Two keyboards can run at the same time, in two apps.
+        let running = database.tracksHotLearning
+            ? try ProcessLock(dataDirURL.appendingPathComponent("first_start.lock")) : nil
+        guard running?.take() ?? Self.appFirstStart.try() else { return false }
+        defer { if let running { running.unlock() } else { Self.appFirstStart.unlock() } }
+        // It merges the learned words, so no takeover, flush or restore may run at the same time.
+        return try database.withPublication { datasource in
+            guard try datasource.needsFirstStart() else { return false }
+            let isDone = try FirstStart.run(live: live, stop: stop, step: step)
+            datasource.resetCache()
+            if isDone { database.contentChanged() } // Another controller must load its settings again too.
+            return isDone
         }
-        try fm.moveItem(at: tempURL, to: dbURL)
+    }
+
+    /// lime-core refused this database less than a day ago. Then LIME does not try it again by itself.
+    var isFirstStartPaused: Bool { FirstStart.isPaused(live: dataDirURL.appendingPathComponent(Self.databaseName)) }
+
+    /// Only the app has its database in the app group. iOS ends an app that sleeps with a lock on a file there, so the app also
+    /// has no `ProcessLock` for the first start.
+    private static let appFirstStart = NSLock()
+
+    /// For the app, each time the user comes to it, and after each restore and import. iOS gives it some time if the user
+    /// leaves the app. After that it stops, and it starts again when the user comes back.
+    func startFirstStart() {
+        guard SuppliedDatabase.hasModel, !database.tracksHotLearning else { return }
+        let stop = FirstStart.Stop()
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "first start of LIME 7") { [weak self] expired in
+            guard !expired else { return stop.set() }
+            guard let self else { return }
+            Self.firstStartQueue.sync {
+                do {
+                    guard !self.isFirstStartPaused else { return }
+                    if try self.runFirstStart(stop: stop) { try self.publishLearnedRows() }
+                } catch {
+                    NSLog("DBServer: the first start is not possible now: \(error)")
+                }
+            }
+        }
+    }
+
+    /// Also if no table changed: the keyboard takes the learned rows from this copy.
+    private func publishLearnedRows() throws {
+        try database.withPublication { datasource in
+            let liveURL = URL(fileURLWithPath: datasource.dbPath()), folder = liveURL.deletingLastPathComponent()
+            _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
+            try ColdPublisher(liveColdDatabaseURL: liveURL, appGroupBaseURL: folder).publish()
+            removeObsoleteEditorArtifactsAfterMarkedPublication(baseURL: folder)
+            publishImJson(from: datasource, liveURL: liveURL)
+        }
     }
 
     func markTableChangedAndPublish(_ table: String) throws {
         guard !table.isEmpty else { return }
-        try database.withLiveAccess { datasource in
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
-            try connection.write { db in
-                try Self.ensureColdIntentTables(in: db)
-                let revision = (try Self.revision(for: table, in: db)) + 1
-                try Self.upsertMeta("rev:\(table)", value: String(revision), in: db)
-                if try Self.editorManagedTables(in: db).contains(table) {
-                    try db.execute(sql: """
-                        INSERT INTO editor_table_fence(tbl, action, revision)
-                        VALUES (?, 'replace', ?)
-                        ON CONFLICT(tbl) DO UPDATE SET
-                            action = excluded.action,
-                            revision = excluded.revision
-                        """, arguments: [table, revision])
-                    try db.execute(sql: "DELETE FROM editor_fence WHERE tbl = ? AND revision <= ?",
-                                   arguments: [table, revision])
-                }
-            }
+            try connection.write { try Self.markTableReplaced(table, in: $0) }
             try ColdPublisher(liveColdDatabaseURL: liveURL,
                               appGroupBaseURL: liveURL.deletingLastPathComponent()).publish()
             removeObsoleteEditorArtifactsAfterMarkedPublication(baseURL: liveURL.deletingLastPathComponent())
@@ -412,16 +581,52 @@ final class DBServer {
         }
     }
 
+    /// The next publication tells the keyboard to take the whole table. Learning that waits in the keyboard stays.
+    static func markTableReplaced(_ table: String, in db: Database) throws {
+        try ensureColdIntentTables(in: db)
+        let revision = (try revision(for: table, in: db)) + 1
+        try upsertMeta("rev:\(table)", value: String(revision), in: db)
+        guard try editorManagedTables(in: db).contains(table) else { return }
+        try db.execute(sql: """
+            INSERT INTO editor_table_fence(tbl, action, revision)
+            VALUES (?, 'replace', ?)
+            ON CONFLICT(tbl) DO UPDATE SET
+                action = excluded.action,
+                revision = excluded.revision
+            """, arguments: [table, revision])
+        try db.execute(sql: "DELETE FROM editor_fence WHERE tbl = ? AND revision <= ?",
+                       arguments: [table, revision])
+    }
+
+    /// Not on the main thread. A changed row or pair moves its uses (`lime_learning_move`), and an older copy could bring the old ones back to the keyboard. So the
+    /// new copy comes directly after it. The other changes wait until the user leaves the page.
     @discardableResult
     func performEditorMutation(_ mutation: EditorMutation) throws -> EditorMutationResult {
-        try database.withLiveAccess { datasource in
+        let result = try database.withLiveAccess { datasource in
             try datasource.performEditorMutation(mutation)
         }
+        switch mutation {
+        case .updateMapping, .updateRelated:
+            guard result.affectedRows > 0, !database.tracksHotLearning else { break }
+            do {
+                try publishPendingEditorChanges()
+            } catch {
+                NSLog("DBServer: the copy after a changed record waits for the next one: \(error)") // The change itself is saved.
+            }
+        case .addMapping, .deleteMapping, .addRelated, .deleteRelated, .clearTable: break
+        }
+        return result
     }
 
     func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
         try database.withLiveAccess { datasource in
-            try datasource.performTableLifecycleMutation(mutation)
+            let type = preferences.phoneticKeyboardType
+            try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
+            if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
+                let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
+                let read = LimeDB.phoneticType(type, forImportedLayout: layout)
+                if read != type { preferences.phoneticKeyboardType = read }
+            }
         }
         if mutation.publishImmediately {
             try publishPendingEditorChanges()
@@ -429,12 +634,10 @@ final class DBServer {
     }
 
     func publishPendingEditorChanges() throws {
-        try database.withLiveAccess { datasource in
+        defer { startFirstStart() }
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
-            let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
-            let baselineChanged = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
-            let hasPending = try datasource.hasPendingEditorChanges(comparedToSnapshot: snapshotURL)
-            guard baselineChanged || hasPending else { return }
+            guard try applyEditorFenceBaselineIfNeeded(liveURL: liveURL) || datasource.hasPendingEditorChanges() else { return }
             try ColdPublisher(liveColdDatabaseURL: liveURL,
                               appGroupBaseURL: liveURL.deletingLastPathComponent()).publish()
             removeObsoleteEditorArtifactsAfterMarkedPublication(baseURL: liveURL.deletingLastPathComponent())
@@ -443,7 +646,8 @@ final class DBServer {
     }
 
     func publishColdSnapshot() throws {
-        try database.withLiveAccess { datasource in
+        defer { startFirstStart() }
+        try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
             try ColdPublisher(liveColdDatabaseURL: liveURL,
@@ -455,12 +659,19 @@ final class DBServer {
 
     @discardableResult
     private func applyEditorFenceBaselineIfNeeded(liveURL: URL) throws -> Bool {
-        let snapshotURL = SyncPaths.coldDB(liveURL.deletingLastPathComponent())
         if try Self.protocolMarker(in: liveURL) {
-            return !(try Self.protocolMarker(in: snapshotURL))
+            let queue = try Self.readOnlyQueue(liveURL)
+            defer { Self.closeQueue(queue, label: liveURL.path) }
+            return try !queue.read(LastPublication.isThere)
         }
+        // Only for a database of LIME 6. A damaged snapshot is like none. Otherwise not even a restore could be published.
+        let snapshotURL = SyncPaths.oldSnapshot(liveURL.deletingLastPathComponent())
+        let hasSnapshot = try Self.isReadable(snapshotURL)
 
-        guard FileManager.default.fileExists(atPath: snapshotURL.path) else {
+        // After a restore the keyboard takes over everything, so the old snapshot does not matter. An Android
+        // backup can also have other columns.
+        guard hasSnapshot,
+              !(try Self.isRestored(liveURL, since: snapshotURL)) else {
             let connection = try SyncDatabaseConnection(databaseURL: liveURL)
             try connection.write { db in
                 try Self.ensureColdIntentTables(in: db)
@@ -500,6 +711,31 @@ final class DBServer {
         return true
     }
 
+    private static func isReadable(_ url: URL) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        do {
+            let queue = try readOnlyQueue(url)
+            defer { closeQueue(queue, label: url.path) }
+            _ = try queue.read { db in
+                (try revisionMap(in: db), try SyncMetaStore.epochUUID(in: db))
+            }
+            return true
+        } catch let error as DatabaseError where DatabaseFile.isDamage(error) {
+            return false
+        }
+    }
+
+    /// True if the database was restored and the keyboard cannot see it yet.
+    private static func isRestored(_ liveURL: URL, since snapshotURL: URL) throws -> Bool {
+        func epoch(_ url: URL) throws -> String? {
+            let queue = try readOnlyQueue(url)
+            defer { closeQueue(queue, label: url.path) }
+            return try queue.read(SyncMetaStore.epochUUID)
+        }
+        guard let live = try epoch(liveURL) else { return false }
+        return try live != epoch(snapshotURL)
+    }
+
     private struct EditorBaselineComparison {
         let table: String
         let liveRevision: Int
@@ -528,12 +764,18 @@ final class DBServer {
                                   revisions: revisionMap(in: db))
         } ?? BaselineReadState(tables: [], revisions: [:])
         let tables = liveState.tables.union(snapshotState.tables).sorted()
+#if DEBUG
+        try ColdPublisher.testHook?(.snapshotIsBeingRead)
+#endif
 
         return try tables.map { table in
             let liveRevision = liveState.revisions[table] ?? 0
             let publishedRevision = snapshotState.revisions[table] ?? 0
             let needsReplace: Bool
-            if !liveState.tables.contains(table) || !snapshotState.tables.contains(table) {
+            if !snapshotState.tables.contains(table), liveRevision == 0,
+               try liveQueue.read({ try Bool.fetchOne($0, sql: "SELECT NOT EXISTS(SELECT 1 FROM \(table))") }) == true {
+                needsReplace = false // This LIME made the table when it opened the database, and there is nothing to take over.
+            } else if !liveState.tables.contains(table) || !snapshotState.tables.contains(table) {
                 needsReplace = true
             } else {
                 let liveColumns = try liveQueue.read { db in try comparableColumns(table: table, in: db) }
@@ -560,6 +802,7 @@ final class DBServer {
     private static func readOnlyQueue(_ url: URL) throws -> DatabaseQueue {
         var config = Configuration()
         config.readonly = true
+        config.busyMode = .timeout(5) // The keyboard locks the snapshot while it saves what it took over.
         return try DatabaseQueue(path: url.path, configuration: config)
     }
 
@@ -754,9 +997,7 @@ final class DBServer {
     /// rename, so the keyboard reads it FA-off without opening cold. Runs after every app-side
     /// cold publish. Reads via the concrete cold `datasource`, NOT `imConfigSource`.
     func publishImJson() {
-        guard let ds = datasource else { return }
-        let liveURL = liveDatabaseURL()
-        publishImJson(from: ds, liveURL: liveURL)
+        try? database.withPublication { publishImJson(from: $0, liveURL: URL(fileURLWithPath: $0.dbPath())) }
     }
 
     private func publishImJson(from datasource: LimeDB, liveURL: URL) {
@@ -772,13 +1013,46 @@ final class DBServer {
     /// `im` inbox writes and the wholesale hot mirror.
     // ponytail: publish per edit; debounce to screen-exit if VACUUM churn bites
     private func mutateAndPublishColdMetadata(_ mutation: (LimeDB) -> Void) {
-        try? database.withLiveAccess { datasource in
+        try? database.withPublication { datasource in
             mutation(datasource)
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             defer { publishImJson(from: datasource, liveURL: liveURL) }
             try ColdPublisher(liveColdDatabaseURL: liveURL,
                               appGroupBaseURL: liveURL.deletingLastPathComponent()).publish()
         }
+    }
+
+    /// Puts the app's list of input methods into a backup from the keyboard, whose own list is old.
+    func copyImList(intoBackup backupURL: URL) throws {
+        try database.withLiveAccess { try copyImList(from: URL(fileURLWithPath: $0.dbPath()), to: backupURL) }
+    }
+
+    private func copyImList(from liveURL: URL, to backupURL: URL) throws {
+        let app = try SyncDatabaseConnection(databaseURL: liveURL)
+        let backup = try SyncDatabaseConnection(databaseURL: backupURL)
+        try app.read { appDB in
+            try backup.write { db in
+                let known = Set(try Self.tableColumns(table: "im", in: db))
+                let columns = try Self.tableColumns(table: "im", in: appDB)
+                    .filter { $0 != "_id" && known.contains($0) }
+                    .map(Self.quotedIdentifier)
+                guard !columns.isEmpty else { throw DBServerError.archiveCreationFailed }
+                let list = columns.joined(separator: ", ")
+                // The row of the emoji belongs to the emoji in the backup.
+                try db.execute(sql: "DELETE FROM im WHERE code IS NOT 'emoji'")
+                let insert = try db.makeStatement(sql: """
+                    INSERT INTO im (\(list)) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))
+                    """)
+                // The values stay as they are: `disable` can be a number or a text.
+                let rows = try Row.fetchCursor(appDB, sql: "SELECT \(list) FROM im WHERE code IS NOT 'emoji' ORDER BY _id")
+                while let row = try rows.next() {
+                    try insert.execute(arguments: StatementArguments(row.databaseValues))
+                }
+            }
+        }
+        try app.close()
+        try backup.close()
+        try DatabaseFile.foldIntoOneFile(backupURL)
     }
 
     func liveDatabaseURL() -> URL {
@@ -829,7 +1103,8 @@ final class DBServer {
             print("[DBServer] exportTxtTable: datasource is nil")
             return false
         }
-        return ds.exportTxtTable(table, targetFile: targetFile, imConfig: imConfigList)
+        // A file without words would look like a good one.
+        return ds.tableHasData(table) && ds.exportTxtTable(table, targetFile: targetFile, imConfig: imConfigList)
     }
 
     @discardableResult
@@ -838,30 +1113,36 @@ final class DBServer {
     }
 
     // MARK: - 5. importDbRelated
-    func importDbRelated(sourcedb: URL) {
-        guard let ds = datasource else { return }
-        ds.importDbRelated(sourcedb)
-    }
-
-    // MARK: - 6. importZippedDbRelated
-    func importZippedDbRelated(compressedSourceDB: URL) {
+    /// Imports related words from a database or from a ZIP with exactly one database. See
+    /// `LimeDB.importDbRelated`. The app also hands them to the keyboard.
+    func importDbRelated(sourcedb: URL) throws {
+        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
+        guard FileManager.default.fileExists(atPath: sourcedb.path) else {
+            throw DBServerError.fileNotFound(sourcedb.path)
+        }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("limehd_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        do {
-            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-            let unzippedURLs = try unzipReturningFiles(source: compressedSourceDB, targetDir: tempDir)
-            guard unzippedURLs.count == 1 else {
-                print("[DBServer] importZippedDbRelated: expected 1 file in zip, found \(unzippedURLs.count)")
-                return
-            }
-            importDbRelated(sourcedb: unzippedURLs[0])
-            // Mirror Android SearchServer.resetCache(true) — iOS has no static SearchServer,
-            // so invalidate the LimeDB-level caches directly.
-            datasource?.resetCache()
-        } catch {
-            print("[DBServer] importZippedDbRelated: error — \(error)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        var databaseURL = tempDir.appendingPathComponent("related.db")
+        let handle = try FileHandle(forReadingFrom: sourcedb)
+        let isZip = try handle.read(upToCount: 4)?.starts(with: [0x50, 0x4B]) == true
+        try handle.close()
+        if isZip {
+            let files = try unzipReturningFiles(source: sourcedb, targetDir: tempDir)
+            guard files.count == 1 else { throw DBServerError.invalidRelatedFile }
+            databaseURL = files[0]
+        } else {
+            try FileManager.default.copyItem(at: sourcedb, to: databaseURL)
         }
+        try ds.importDbRelated(databaseURL)
+        if !database.tracksHotLearning { try publishPendingEditorChanges() }
+    }
+
+    // MARK: - 6. importZippedDbRelated
+    func importZippedDbRelated(compressedSourceDB: URL) throws {
+        try importDbRelated(sourcedb: compressedSourceDB)
     }
 
     // MARK: - 7. importDb
@@ -1048,57 +1329,19 @@ final class DBServer {
             throw DBServerError.invalidRestoreSource("備份檔路徑是空的")
         }
         try validateRestoreFile(at: srcFilePath)
-        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
-
         let dataDir = dataDirURL
         let sharedPrefBackup = dataDir.appendingPathComponent(DBServer.sharedPrefsBackupName)
         let preferenceManifest = dataDir.appendingPathComponent(DBServer.preferenceManifestPath)
-
-        ds.holdDBConnection()
-        closeDatabase()
-
-        // Temp path: Android backup lands here during extraction, then swapped in after
-        // the old datasource closes (so GRDB checkpoints into the OLD lime.db, not the backup).
+        // Everything that can fail happens with a copy beside the live database.
         let tempDBPath = dataDir.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
-        let dbURL = dataDir.appendingPathComponent(DBServer.databaseName)
 
-        var restoreSucceeded = false
-        defer {
-            // Step 1: release old datasource — GRDB checkpoints its WAL into the OLD lime.db.
-            // lime.db is still the pre-restore file at this point, so the checkpoint is safe.
-            datasource = nil
-            // Step 2: now that the old connection is closed, remove old lime.db + WAL/SHM.
-            if restoreSucceeded {
-                try? FileManager.default.removeItem(at: dbURL)
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-wal"))
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-shm"))
-                // Step 3: move the backup (held at temp) into place as the new lime.db.
-                if FileManager.default.fileExists(atPath: tempDBPath.path) {
-                    try? FileManager.default.moveItem(at: tempDBPath, to: dbURL)
-                }
-            }
-            // Step 4: open a fresh datasource on the restored (or original) file.
-            print("[DBServer] restore defer: reopening at \(dbURL.path), exists=\(FileManager.default.fileExists(atPath: dbURL.path)), restoreSucceeded=\(restoreSucceeded)")
-            datasource = try? database.makeLimeDB(path: dbURL.path)
-            ds.unHoldDBConnection()
-            if restoreSucceeded {
-                if FileManager.default.fileExists(atPath: preferenceManifest.path),
-                   restorePreferenceCompatibilityManifest(file: preferenceManifest) {
-                    try? FileManager.default.removeItem(at: preferenceManifest)
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                } else if FileManager.default.fileExists(atPath: sharedPrefBackup.path) {
-                    restoreDefaultSharedPreference(file: sharedPrefBackup)
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                }
-                datasource?.checkAndUpdateRelatedTable()
-                datasource?.ensureCurrentDatabase()
-                markDatabaseReplaced()
-            }
+        func removeTemporaryFiles() {
+            DatabaseFile.discard(tempDBPath)
+            try? FileManager.default.removeItem(at: preferenceManifest)
+            try? FileManager.default.removeItem(at: sharedPrefBackup)
         }
-
-        // Clean up any leftover temp file from a previous failed restore.
-        try? FileManager.default.removeItem(at: tempDBPath)
-        try? FileManager.default.removeItem(at: preferenceManifest)
+        removeTemporaryFiles()
+        defer { removeTemporaryFiles() }
 
         do {
             let archive: Archive
@@ -1108,47 +1351,110 @@ final class DBServer {
                 print("[DBServer] restoreDatabase: cannot open archive at \(srcFilePath): \(error)")
                 throw DBServerError.invalidRestoreArchive(srcFilePath)
             }
-            // Extract the DB plus preference sidecars — skip directory entries and unknown files.
-            // We look for lime.db at any depth (handles both iOS layout "lime.db"
-            // and Android layout "databases/lime.db"). Keep scanning after the DB
-            // because iOS backups append preferences/lime_prefs.json after lime.db.
-            var dbExtracted = false
-            for entry in archive {
-                guard entry.type == .file else { continue }
-                if entry.path == DBServer.preferenceManifestPath {
-                    try? FileManager.default.createDirectory(
-                        at: preferenceManifest.deletingLastPathComponent(),
-                        withIntermediateDirectories: true)
-                    try? FileManager.default.removeItem(at: preferenceManifest)
-                    _ = try archive.extract(entry, to: preferenceManifest, skipCRC32: false)
-                    continue
-                }
-                if URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.sharedPrefsBackupName {
-                    try? FileManager.default.removeItem(at: sharedPrefBackup)
-                    _ = try archive.extract(entry, to: sharedPrefBackup, skipCRC32: false)
-                    continue
-                }
-                guard !dbExtracted,
-                      URL(fileURLWithPath: entry.path).lastPathComponent == DBServer.databaseName else { continue }
-                try? FileManager.default.removeItem(at: tempDBPath)
-                _ = try archive.extract(entry, to: tempDBPath, skipCRC32: false)
-                try? FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-                let size = ((try? FileManager.default.attributesOfItem(atPath: tempDBPath.path))?[.size] as? Int) ?? -1
-                print("[DBServer] restore: extracted '\(entry.path)' to temp, size=\(size)")
-                dbExtracted = true
-            }
-            guard dbExtracted else {
+            // The database is "lime.db" on iOS and "databases/lime.db" on Android. If the user packed the backup again,
+            // the folder of the backup comes first.
+            let files = archive.filter { $0.type == .file }.map { (name: DBServer.backupEntryName($0.path), entry: $0) }
+            let databases = files.filter { ($0.name as NSString).lastPathComponent == DBServer.databaseName }
+            guard databases.count < 2 else { throw DBServerError.severalDatabasesInRestoreArchive }
+            guard let backup = databases.first else {
                 print("[DBServer] restoreDatabase: lime.db not found in archive")
                 throw DBServerError.missingDatabaseInRestoreArchive
             }
+            try archive.extractChecked(backup.entry, to: tempDBPath)
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
+            // SQLite finds the journal of an old backup only under this name.
+            if let journal = files.first(where: { $0.name == backup.name + "-journal" }) {
+                try archive.extractChecked(journal.entry, to: URL(fileURLWithPath: tempDBPath.path + "-journal"))
+            }
+            if let manifest = files.first(where: { ("/" + $0.name).hasSuffix("/" + DBServer.preferenceManifestPath) }) {
+                try? FileManager.default.createDirectory(
+                    at: preferenceManifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try archive.extractChecked(manifest.entry, to: preferenceManifest)
+            }
+            if let settings = files.first(where: { ($0.name as NSString).lastPathComponent == DBServer.sharedPrefsBackupName }) {
+                try archive.extractChecked(settings.entry, to: sharedPrefBackup)
+            }
             try validateRestoreFile(at: tempDBPath.path)
-            restoreSucceeded = true
+            try DatabaseFile.checkBackup(tempDBPath)
+            try installRestoredDatabase(tempDBPath)
         } catch {
-            print("[DBServer] restoreDatabase: extract failed — \(error)")
-            try? FileManager.default.removeItem(at: tempDBPath)
+            print("[DBServer] restoreDatabase: the old database stays — \(error)")
             throw error
         }
+
+        if !restorePreferenceCompatibilityManifest(file: preferenceManifest),
+           FileManager.default.fileExists(atPath: sharedPrefBackup.path) {
+            restoreDefaultSharedPreference(file: sharedPrefBackup)
+        }
+        if let data = try? Data(contentsOf: preferenceManifest), PreferenceBackupAdapter.isFromIphone(data) {
+            do {
+                try datasource?.fitRestoredPhoneticLayout(to: preferences.phoneticKeyboardType)
+            } catch {
+                print("[DBServer] restoreDatabase: the layout of 注音 stays — \(error)")
+            }
+        }
+        markDatabaseReplaced()
+    }
+
+    /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025. Some Windows programs write a backslash for "/".
+    static func backupEntryName(_ path: String) -> String {
+        let name = path.replacingOccurrences(of: "\\", with: "/")
+        return name.hasPrefix("/") ? String(name.dropFirst()) : name
+    }
+
+    /// Brings a checked database to the present version and puts it in the place of the live one.
+    /// Not private, for the tests.
+    func installRestoredDatabase(_ newFile: URL) throws {
+        try database.alone { try replaceDatabase(withRestored: newFile) }
+    }
+
+    private func replaceDatabase(withRestored newFile: URL) throws {
+        // If the file is gone, SQLite makes a new and empty one under its name. That must never be restored.
+        let number = try? DatabaseFile.fileNumber(newFile.path)
+        guard let number else { throw DBServerError.fileNotFound(newFile.lastPathComponent) }
+        do {
+            try database.makeLimeDB(path: newFile.path).closeForReplacement()
+            // It tells the keyboard to take over the whole database. It goes in place together with the data,
+            // so that LIME publishes the data later, also if it is stopped now.
+            _ = try SyncMetaStore(databaseURL: newFile).replaceEpochUUID()
+        } catch let error as DatabaseError {
+            throw DatabaseFile.backupError(error)
+        }
+        guard try DatabaseFile.fileNumber(newFile.path) == number else {
+            throw DBServerError.fileNotFound(newFile.lastPathComponent)
+        }
+        let base = dataDirURL
+        _ = datasource // Opening can need the same lock.
+        // The keyboard may be writing learned words into this database.
+        let lock = try KeyboardFlushLock.shared(baseURL: base)
+        guard try lock.lock(timeout: 5) else { throw DBServerError.databaseBusy }
+        defer { try? lock.unlock() }
+
+        try replaceLiveDatabase(base.appendingPathComponent(DBServer.databaseName), with: newFile, isOtherData: true)
+        // It speaks of the data before this restore.
+        clearForeignRestoreNotice()
+        guard let datasource else { throw DBServerError.datasourceUnavailable }
+        datasource.checkAndUpdateRelatedTable()
+        datasource.createMissingCodeIndexes()
+    }
+
+    // MARK: - After LIME 6.1.38 restored the database of another app
+
+    /// Why there is no database, or nil if it is open or can be opened now.
+    func openProblem() -> String? {
+        datasource == nil ? database.unavailableError.localizedDescription : nil
+    }
+
+    /// The message that LIME put its old data back, until the user has seen it.
+    func foreignRestoreNotice() -> String? {
+        guard datasource != nil,
+              FileManager.default.fileExists(atPath: DatabaseFile.foreignRestoreNotice(dataDirURL).path) else { return nil }
+        return "先前還原的檔案不是萊姆的備份，萊姆已恢復還原前的資料。之後安裝的輸入法和新增的詞請重新加入。"
+    }
+
+    func clearForeignRestoreNotice() {
+        try? FileManager.default.removeItem(at: DatabaseFile.foreignRestoreNotice(dataDirURL))
     }
 
     private func validateRestoreFile(at path: String) throws {
@@ -1165,51 +1471,17 @@ final class DBServer {
 
     // MARK: - Restore bundled DB (factory reset — copies lime.db from app bundle to App Group)
     func restoreBundledDatabase() throws {
-        guard let bundledURL = Bundle.main.url(forResource: "lime", withExtension: "db") else {
+        guard let bundledURL = SuppliedDatabase.url else {
             throw DBServerError.fileNotFound("lime.db (bundled)")
         }
-        guard let ds = datasource else { throw DBServerError.datasourceUnavailable }
-
-        let dataDir = dataDirURL
-        let dbURL = dataDir.appendingPathComponent(DBServer.databaseName)
-        let tempDBPath = dataDir.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
-
-        ds.holdDBConnection()
-        closeDatabase()
-
-        var restoreSucceeded = false
-        defer {
-            // Release old datasource — GRDB checkpoints its WAL into the OLD lime.db.
-            datasource = nil
-            if restoreSucceeded {
-                try? FileManager.default.removeItem(at: dbURL)
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-wal"))
-                try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("lime.db-shm"))
-                if FileManager.default.fileExists(atPath: tempDBPath.path) {
-                    try? FileManager.default.moveItem(at: tempDBPath, to: dbURL)
-                }
-            }
-            print("[DBServer] restoreBundledDatabase defer: reopening at \(dbURL.path), restoreSucceeded=\(restoreSucceeded)")
-            datasource = try? database.makeLimeDB(path: dbURL.path)
-            ds.unHoldDBConnection()
-            if restoreSucceeded {
-                datasource?.checkAndUpdateRelatedTable()
-                datasource?.ensureCurrentDatabase()
-                markDatabaseReplaced()
-            }
-        }
-
-        try? FileManager.default.removeItem(at: tempDBPath)
-        do {
-            try FileManager.default.copyItem(at: bundledURL, to: tempDBPath)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-            restoreSucceeded = true
-        } catch {
-            print("[DBServer] restoreBundledDatabase: copy failed — \(error)")
-            try? FileManager.default.removeItem(at: tempDBPath)
-            throw error
-        }
+        let tempDBPath = dataDirURL.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
+        DatabaseFile.discard(tempDBPath)
+        defer { DatabaseFile.discard(tempDBPath) }
+        try FileManager.default.copyItem(at: bundledURL, to: tempDBPath)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
+        try installRestoredDatabase(tempDBPath)
+        markDatabaseReplaced()
     }
 
     // MARK: - 12. backupDefaultSharedPreference
@@ -1329,7 +1601,7 @@ final class DBServer {
 
             var extracted = false
             for entry in archive {
-                _ = try archive.extract(entry, to: outputURL, skipCRC32: false)
+                try archive.extractChecked(entry, to: outputURL)
                 extracted = true
             }
             if !extracted {
@@ -1415,35 +1687,9 @@ final class DBServer {
             print("[DBServer] exportZippedDb: table is invalid or empty: \(tableName)")
             return nil
         }
-        do {
-            let cacheDir = FileManager.default.temporaryDirectory
-            let dbFile = cacheDir.appendingPathComponent(tableName + DBServer.databaseExt)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            try? FileManager.default.removeItem(at: targetDbFile)
-
-            progressCallback?()
-
-            if let template = bundledBlankTemplateURL(named: "blank") {
-                try FileManager.default.copyItem(at: template, to: dbFile)
-            }
-
-            ds.prepareBackup(targetFile: dbFile, tableNames: [tableName], includeRelated: false)
-            guard try rawTableHasData(databaseURL: dbFile, tableName: "custom") else {
-                try? FileManager.default.removeItem(at: dbFile)
-                return nil
-            }
-
-            let archive = try Archive(url: targetDbFile, accessMode: .create)
-            try archive.addEntry(with: dbFile.lastPathComponent, fileURL: dbFile)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: targetDbFile.path)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            return targetDbFile
-        } catch {
-            print("[DBServer] exportZippedDb: error — \(error)")
-            return nil
+        progressCallback?()
+        return exportZipped(tableName, template: "blank", to: targetDbFile) {
+            ds.prepareBackup(targetFile: $0, tableNames: [tableName], includeRelated: false)
         }
     }
 
@@ -1460,32 +1706,34 @@ final class DBServer {
             print("[DBServer] exportZippedDbRelated: datasource is nil")
             return nil
         }
+        progressCallback?()
+        return exportZipped(DBServer.dbTableRelated, template: "blankrelated", to: targetFile) {
+            ds.prepareBackup(targetFile: $0, tableNames: [], includeRelated: true)
+        }
+    }
+
+    /// Returns nil if the export is not complete or has no rows. Then no file stays.
+    private func exportZipped(_ table: String, template: String, to target: URL, _ copyRows: (URL) -> Bool) -> URL? {
+        let files = FileManager.default
+        let dbFile = files.temporaryDirectory.appendingPathComponent(table + DBServer.databaseExt)
+        try? files.removeItem(at: dbFile)
+        try? files.removeItem(at: target)
+        defer { try? files.removeItem(at: dbFile) }
         do {
-            let cacheDir = FileManager.default.temporaryDirectory
-            let dbFile = cacheDir.appendingPathComponent(DBServer.dbTableRelated + DBServer.databaseExt)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            try? FileManager.default.removeItem(at: targetFile)
-
-            progressCallback?()
-
-            if let template = bundledBlankTemplateURL(named: "blankrelated") {
-                try FileManager.default.copyItem(at: template, to: dbFile)
-            } else {
-                _ = try LimeDB(path: dbFile.path)
+            if let blank = bundledBlankTemplateURL(named: template) {
+                try files.copyItem(at: blank, to: dbFile)
             }
-
-            ds.prepareBackup(targetFile: dbFile, tableNames: [], includeRelated: true)
-
-            let archive = try Archive(url: targetFile, accessMode: .create)
+            let name = table == DBServer.dbTableRelated ? table : "custom"
+            guard copyRows(dbFile), try rawTableHasData(databaseURL: dbFile, tableName: name) else {
+                throw DBServerError.archiveCreationFailed
+            }
+            let archive = try Archive(url: target, accessMode: .create)
             try archive.addEntry(with: dbFile.lastPathComponent, fileURL: dbFile)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete], ofItemAtPath: targetFile.path)
-
-            try? FileManager.default.removeItem(at: dbFile)
-            return targetFile
+            try? files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
+            return target
         } catch {
-            print("[DBServer] exportZippedDbRelated: error — \(error)")
+            NSLog("[DBServer] the export of \(table) failed: \(error)")
+            try? files.removeItem(at: target)
             return nil
         }
     }
@@ -1549,7 +1797,7 @@ final class DBServer {
             try? FileManager.default.createDirectory(
                 at: destURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
-            _ = try archive.extract(entry, to: destURL, skipCRC32: false)
+            try archive.extractChecked(entry, to: destURL)
             // Apply complete file protection after extraction
             // (ZIPFoundation does not set protection attributes itself).
             try? FileManager.default.setAttributes(
@@ -1720,11 +1968,26 @@ final class DBServer {
         try database.copyBundledDatabase(to: destinationURL)
     }
 
+    /// Gives the related words of a new LIME to the database of the app, and then to the keyboard. If the app stops
+    /// before the second step, its next start publishes them. The start of the app also publishes, so one waits for the other.
+    func updateRelatedIfNeeded() throws {
+        // The language model replaces the supplied pairs.
+        guard !SuppliedDatabase.hasModel, !database.tracksHotLearning, let defaultDatabaseURL else { return }
+        try database.withPublication { ds in
+            if try ds.updateSuppliedRelated(from: defaultDatabaseURL) { try publishPendingEditorChanges() }
+        }
+    }
+
     private func importRelatedIfNeeded() {
-        guard !tableHasData("related") else { return }
-        guard let sourceURL = Bundle.main.url(forResource: "lime", withExtension: "db") else { return }
-        importDbRelated(sourcedb: sourceURL)
-        datasource?.resetCache()
+        // With the model, the table has only the pairs of the user, and it can be empty.
+        guard !SuppliedDatabase.hasModel, !tableHasData("related"), let sourceURL = SuppliedDatabase.url else { return }
+        // During a takeover the connection is closed, and the table only looks empty.
+        guard database.alone({ !tableHasData("related") }) else { return }
+        do {
+            try importDbRelated(sourcedb: sourceURL)
+        } catch {
+            NSLog("DBServer default related words failed: \(error)")
+        }
     }
 
     // MARK: - Related Proxies
@@ -1752,6 +2015,7 @@ final class DBServer {
     func importFromAttachedDB(sourcePath: String, tableName: String, publish: Bool = true) throws {
         try performTableLifecycleMutation(.replaceFromStaging(table: tableName,
                                                               stagingDatabaseURL: URL(fileURLWithPath: sourcePath),
+                                                              sourceTable: nil,
                                                               preserveLearning: false,
                                                               publishImmediately: publish))
     }
@@ -1774,6 +2038,7 @@ final class DBServer {
         defer { removeTemporaryItem(at: stagingURL.deletingLastPathComponent()) }
         try performTableLifecycleMutation(.replaceFromStaging(table: tableName,
                                                               stagingDatabaseURL: stagingURL,
+                                                              sourceTable: tableName,
                                                               preserveLearning: preserveLearning,
                                                               publishImmediately: publish))
     }
@@ -1787,20 +2052,31 @@ final class DBServer {
         datasource?.tableHasData(name) ?? false
     }
 
+    /// The table has the phrases of 注音連打. A user does not teach so many.
+    func hasSuppliedPhrases(_ table: String) -> Bool { datasource?.hasPhrases(table, moreThan: 10_000) ?? false }
+
+    /// The database of an import archive. With several, or in a full backup, nobody knows which one is meant.
+    static func singleImportDatabase(in paths: [String]) throws -> String {
+        let files = paths.filter { !($0 as NSString).lastPathComponent.hasPrefix("._") } // written by macOS
+        let databases = files.filter { ["db", "limedb"].contains(($0 as NSString).pathExtension.lowercased()) }
+        let isBackup = files.contains {
+            ($0 as NSString).lastPathComponent == sharedPrefsBackupName || $0.hasSuffix(preferenceManifestPath)
+        }
+        guard databases.count == 1, !isBackup else { throw DBServerError.notOneImportDatabase }
+        return databases[0]
+    }
+
     func importFromZip(at zipURL: URL, tableName: String) throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lime-import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { removeTemporaryItem(at: tempDir) }
         let files = try unzipReturningFiles(source: zipURL, targetDir: tempDir)
-        guard let dbURL = files.first(where: {
-            let lower = $0.path.lowercased()
-            return lower.hasSuffix(".db") || lower.hasSuffix(".limedb")
-        }) else {
-            throw DBServerError.invalidStagingDatabase(tableName)
-        }
+        let path = try Self.singleImportDatabase(in: files.map(\.path))
+        let dbURL = URL(fileURLWithPath: path)
         try performTableLifecycleMutation(.replaceFromStaging(table: tableName,
                                                               stagingDatabaseURL: dbURL,
+                                                              sourceTable: nil,
                                                               preserveLearning: false,
                                                               publishImmediately: true))
     }
@@ -1854,6 +2130,21 @@ final class DBServer {
     }
 }
 
+extension Archive {
+    /// `extract` of the library returns the checksum, but does not compare it.
+    func extractChecked(_ entry: Entry, to url: URL) throws {
+        let checksum: CRC32
+        do {
+            checksum = try extract(entry, to: url)
+        } catch let error where error is CocoaError || error is Data.DataError {
+            throw DBServerError.forUser(error)
+        } catch { // The error of damaged packed data is internal in the library.
+            throw DBServerError.damagedArchive
+        }
+        guard checksum == entry.checksum else { throw DBServerError.damagedArchive }
+    }
+}
+
 // MARK: - DBServerError
 enum DBServerError: Error {
     case datasourceUnavailable
@@ -1864,6 +2155,19 @@ enum DBServerError: Error {
     case invalidRestoreSource(String)
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
+    case severalDatabasesInRestoreArchive
+    case damagedArchive
+    case unusableBackup(String)
+    case backupIsNewer
+    case writeFailed
+    case invalidRelatedFile
+    case notOneImportDatabase
+    case notUTF8(line: Int)
+    case databaseBusy
+    case restoredButNotPublished
+    case repairNeedsSpace
+    case repairNeedsTime
+    case repairNeedsBackup
     case unsafeZipEntry(String)       // SEC: zip-slip rejected entry path
     case zipBombDetected              // SEC: archive exceeded size/count/ratio cap
     case securityScopedAccessDenied   // SEC: couldn't start security-scoped resource
@@ -1872,6 +2176,27 @@ enum DBServerError: Error {
     case recordNotFound(String)
     case invalidStagingDatabase(String)
     case retryableEditorBaseline(String)
+}
+
+extension DBServerError {
+    /// The errors of the ZIP library and of a full disk have no text that helps the user.
+    static func forUser(_ error: Error) -> Error {
+        switch error {
+        case Data.DataError.unwritableFile, CocoaError.fileWriteOutOfSpace, POSIXError.ENOSPC:
+            return DBServerError.writeFailed
+        case is Data.DataError, is Archive.ArchiveError:
+            return DBServerError.damagedArchive
+        default:
+            return error
+        }
+    }
+
+    /// Why LIME could not put its old data back.
+    static func forRepair(_ error: Error) -> DBServerError {
+        if case DBServerError.repairNeedsBackup = error { return .repairNeedsBackup }
+        if case DBServerError.writeFailed = forUser(error) { return .repairNeedsSpace }
+        return (error as? DatabaseError)?.resultCode == .SQLITE_FULL ? .repairNeedsSpace : .repairNeedsTime
+    }
 }
 
 extension DBServerError: LocalizedError {
@@ -1893,6 +2218,32 @@ extension DBServerError: LocalizedError {
             return "備份檔格式不正確"
         case .missingDatabaseInRestoreArchive:
             return "備份檔內找不到 lime.db"
+        case .severalDatabasesInRestoreArchive:
+            return "無法還原：檔案內有兩個以上的 lime.db，無法確定要還原哪一個。原有資料沒有變更。"
+        case .damagedArchive:
+            return "檔案已毀損或不完整。原有資料沒有變更。"
+        case .unusableBackup:
+            return "檔案毀損、不完整，或不是萊姆輸入法的備份檔。原有資料沒有變更。"
+        case .backupIsNewer:
+            return "備份檔來自較新版本，請先更新 LIME。原有資料沒有變更。"
+        case .notOneImportDatabase:
+            return "壓縮檔內必須只有一個字根資料庫。如果是備份檔，請使用「還原」。原有資料沒有變更。"
+        case .notUTF8(let line):
+            return "檔案不是 UTF-8 編碼（第 \(line) 行）。原有資料沒有變更。"
+        case .invalidRelatedFile:
+            return "檔案毀損，或不是關聯字庫。原有資料沒有變更。"
+        case .writeFailed:
+            return "請確認儲存空間足夠後再試一次。原有資料沒有變更。"
+        case .databaseBusy:
+            return "資料庫使用中，請稍後再試。原有資料沒有變更。"
+        case .restoredButNotPublished:
+            return "資料已還原，但還無法交給鍵盤。請確認儲存空間足夠，再重新開啟萊姆。"
+        case .repairNeedsSpace:
+            return "儲存空間不足，萊姆無法開啟資料庫。請先清出空間，再重新開啟萊姆。鍵盤的資料都還在。"
+        case .repairNeedsTime:
+            return "資料庫暫時無法開啟，請稍後再試。鍵盤的資料都還在。"
+        case .repairNeedsBackup:
+            return "先前還原的檔案不是萊姆的備份。請到「資料庫」頁還原備份或預設資料庫。還原前，鍵盤的資料都還在。"
         case .unsafeZipEntry:
             return "備份檔包含不安全的路徑"
         case .zipBombDetected:
@@ -1904,7 +2255,7 @@ extension DBServerError: LocalizedError {
         case .duplicateLogicalKey:
             return "資料已存在"
         case .recordNotFound:
-            return "找不到資料"
+            return "這筆資料已被更動，所以沒有儲存。請確認清單後再試一次。"
         case .invalidStagingDatabase:
             return "匯入檔格式不正確"
         case .retryableEditorBaseline(let message):

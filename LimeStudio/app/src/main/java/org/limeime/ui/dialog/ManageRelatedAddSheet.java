@@ -41,13 +41,12 @@ import org.limeime.ui.view.ManageRelatedFragment;
 /**
  * Bottom sheet dialog for adding a new related phrase entry.
  *
- * <p>Collects a combined pword+cword string and score, splits them, and
+ * <p>Collects a combined pword+cword string, splits them, and
  * delegates insertion to the hosting {@link ManageRelatedFragment}.
  */
 public class ManageRelatedAddSheet extends BottomSheetDialogFragment {
 
     private ManageRelatedFragment hostFragment;
-    private int score = 0;
 
     public static ManageRelatedAddSheet newInstance() {
         return new ManageRelatedAddSheet();
@@ -68,18 +67,11 @@ public class ManageRelatedAddSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageRelatedFragment.class);
 
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);
         TextInputEditText edtRelated = view.findViewById(R.id.edt_related);
-        TextInputEditText edtScore = view.findViewById(R.id.edt_score);
-        ManageSheetScoreInput.setScore(edtScore, score);
 
-        view.findViewById(R.id.btn_minus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.decrement(edtScore, score);
-        });
-        view.findViewById(R.id.btn_plus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.increment(edtScore, score);
-        });
         view.findViewById(R.id.btn_cancel).setOnClickListener(v -> {
             dismiss();
         });
@@ -91,9 +83,8 @@ public class ManageRelatedAddSheet extends BottomSheetDialogFragment {
                 Toast.makeText(requireContext(), R.string.insert_error, Toast.LENGTH_SHORT).show();
                 return;
             }
-            score = ManageSheetScoreInput.readScore(edtScore, score);
             if (hostFragment != null) {
-                hostFragment.addRelated(pword, cword, score);
+                hostFragment.addRelated(pword, cword);
             }
             dismiss();
         });

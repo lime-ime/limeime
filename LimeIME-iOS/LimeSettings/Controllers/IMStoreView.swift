@@ -48,12 +48,28 @@ final class IMDownloadManager: ObservableObject {
 
     // Persistent set of installed table names (read from lime.db on init)
     @Published private(set) var installedTables: Set<String> = []
+    /// Installed tables that are older than the common one of DIME and LIME
+    @Published private(set) var olderTables: Set<String> = []
+    /// The older table of 注音 has the phrases of 注音連打.
+    @Published private(set) var hasOldPhrases = false
+
+    /// Counts how often a table came or went while this page is open.
+    /// The first reading only finds what is there already, so it does not count.
+    @Published private(set) var tableChanges = 0
+    private(set) var finishedReadings = 0
+    private let readTables: @Sendable () -> Set<String>
 
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var progressObservers: [String: NSKeyValueObservation] = [:]
     private var restoreLearningFlags: [String: Bool] = [:]
 
-    init() { refreshInstalledTables() }
+    private let server: DBServer
+
+    init(server: DBServer = .shared, readTables: (@Sendable () -> Set<String>)? = nil) {
+        self.server = server
+        self.readTables = readTables ?? { Set(IMCatalog.allVariants.map { $0.tableName }.filter { server.tableHasData($0) }) }
+        refreshInstalledTables()
+    }
 
     // MARK: - Public
 
@@ -64,10 +80,19 @@ final class IMDownloadManager: ObservableObject {
 
     func install(_ variant: IMVariant, restoreLearning: Bool = false) {
         guard !state(for: variant).isActive else { return }
+        updates.remove(variant.id)
         restoreLearningFlags[variant.id] = restoreLearning
         states[variant.id] = .downloading(progress: 0)
         download(variant: variant)
     }
+
+    /// The new table over the installed older one, with one tap. What the user learned always stays, also if 還原已學習記錄 is off: this switch is not visible now.
+    func update(_ table: String) {
+        guard let variant = IMCatalog.common(table), !state(for: variant).isActive else { return }
+        install(variant, restoreLearning: true)
+        updates.insert(variant.id)
+    }
+    private var updates: Set<String> = []
 
     func cancel(_ variant: IMVariant) {
         tasks[variant.id]?.cancel()
@@ -77,16 +102,24 @@ final class IMDownloadManager: ObservableObject {
     }
 
     func refreshInstalledTables() {
-        Task.detached(priority: .background) { [weak self] in
-            let server = DBServer.shared
-            let tables = IMCatalog.allVariants
-                .map { $0.tableName }
-                .filter { server.tableHasData($0) }
-            let result = Set(tables)
+        Task.detached(priority: .background) { [weak self, server, readTables] in
+            let result = readTables()
+            let older = result.filter {
+                IMOlderTable.isOlder($0, source: server.getImConfig($0, "source"), version: server.getImConfig($0, "version"))
+            }
+            let hasOldPhrases = older.contains("phonetic") && server.hasSuppliedPhrases("phonetic")
             await MainActor.run { [weak self] in
-                self?.installedTables = result
+                self?.show(result)
+                self?.olderTables = older
+                self?.hasOldPhrases = hasOldPhrases
             }
         }
+    }
+
+    private func show(_ tables: Set<String>) {
+        if finishedReadings > 0, tables != installedTables { tableChanges += 1 }
+        finishedReadings += 1
+        if tables != installedTables { installedTables = tables }
     }
 
     // MARK: - Private download pipeline
@@ -139,12 +172,12 @@ final class IMDownloadManager: ObservableObject {
     }
 
     private func importDownloaded(tempURL: URL, variant: IMVariant, restoreLearning: Bool = false) {
+        let isUpdate = updates.contains(variant.id), server = server
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            let server = DBServer.shared
-
             do {
-                LIMEPreferenceManager.shared.setRestoreOnImport(restoreLearning, for: variant.tableName)
+                // An update does not ask the user, so it does not change the switch.
+                if !isUpdate { LIMEPreferenceManager.shared.setRestoreOnImport(restoreLearning, for: variant.tableName) }
                 try importDatabaseFile(server: server,
                                        url: tempURL,
                                        tableName: variant.tableName,
@@ -159,7 +192,8 @@ final class IMDownloadManager: ObservableObject {
 
                 await MainActor.run {
                     self.states[variant.id] = .installed
-                    self.installedTables.insert(variant.tableName)
+                    self.show(self.installedTables.union([variant.tableName]))
+                    self.olderTables.remove(variant.tableName)
                     self.tasks.removeValue(forKey: variant.id)
                     self.progressObservers.removeValue(forKey: variant.id)
                     self.restoreLearningFlags.removeValue(forKey: variant.id)
@@ -340,6 +374,37 @@ struct VariantRow: View {
                     .foregroundColor(SettingsTheme.destructive)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .offset(y: 14)
+            }
+        }
+    }
+}
+
+// MARK: - A newer table
+
+/// 「有新版字根」 and the button for it, in the row of an installed input method and on its page
+struct TableUpdateView: View {
+    let variant: IMVariant
+    @ObservedObject var manager: IMDownloadManager
+
+    private var state: IMInstallState { manager.state(for: variant) }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 8) {
+                Text("有新版字根").font(.caption).foregroundColor(.secondary)
+                switch state {
+                case .downloading(let progress): ProgressView(value: progress).frame(width: SettingsMetrics.installProgressWidth)
+                case .importing: ProgressView()
+                default:
+                    Button("更新") { manager.update(variant.tableName) }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("update_table_\(variant.tableName)")
+                }
+            }
+            if case .error(let message) = state {
+                Text(message).font(.caption2).foregroundColor(SettingsTheme.destructive)
+            } else if variant.tableName == "phonetic", manager.hasOldPhrases {
+                Text("新版沒有連打詞，改由智慧選字組詞").font(.caption2).foregroundColor(.secondary)
             }
         }
     }

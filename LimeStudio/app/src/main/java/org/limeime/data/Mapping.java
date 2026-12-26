@@ -23,6 +23,8 @@
 
 package org.limeime.data;
 
+import org.limeime.core.LimeLd;
+
 /**
  * Unified data model for IME mapping records.
  * 
@@ -69,6 +71,14 @@ public class Mapping {
 	//Jeremy '15,6,4 renamed to highLighted.
 	private Boolean highLighted = true;
 	private int recordType;
+	/** Only from the search of lime-core: the keys of each character without tones, or "" if they are not known */
+	private String[] readings;
+	private LimeLd.Found found;
+	// On a related word: the user used or added the pair.
+	private boolean ofUser;
+	private boolean ending;
+	// On the record of the typed keys: the search server chose the keys, not the next record.
+	private boolean defaultChoice;
 
 	// ==================== Record Type Constants ====================
 	public static final int RECORD_COMPOSING_CODE = 1;
@@ -105,6 +115,47 @@ public class Mapping {
 		this.setBasescore(mapping.basescore);
 		this.setHighLighted(mapping.isHighLighted());
 		this.setRecordType(mapping.recordType);
+		this.defaultChoice = mapping.defaultChoice;
+		this.setReadings(mapping.readings);
+		this.setFound(mapping.found);
+		this.ofUser = mapping.ofUser;
+		this.ending = mapping.ending;
+	}
+
+	/** @return true for a related word that the user used or added */
+	public boolean isEnding() {
+		return ending;
+	}
+
+	/** On a related word: it only ends the word before it, as 腦 after 電, and is no word that follows. */
+	public void setEnding(boolean ending) {
+		this.ending = ending;
+	}
+
+	public boolean isOfUser() {
+		return ofUser;
+	}
+
+	public void setOfUser(boolean ofUser) {
+		this.ofUser = ofUser;
+	}
+
+	/** @return the result of lime-core that this candidate shows, or null for a result of the present search */
+	public LimeLd.Found getFound() {
+		return found;
+	}
+
+	public void setFound(LimeLd.Found found) {
+		this.found = found;
+	}
+
+	/** @return the keys that the user typed for each character, or null for a result of the present search */
+	public String[] getReadings() {
+		return readings;
+	}
+
+	public void setReadings(String[] readings) {
+		this.readings = readings;
 	}
 
 	// ==================== Identity Accessors ====================
@@ -299,6 +350,14 @@ public class Mapping {
 
 	public void setHighLighted(Boolean related) {
 		this.highLighted = related;
+	}
+
+	public boolean isDefaultChoice() {
+		return defaultChoice;
+	}
+
+	public void setDefaultChoice(boolean defaultChoice) {
+		this.defaultChoice = defaultChoice;
 	}
 
 	private void setRecordType(int recordType) {

@@ -49,7 +49,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
 
     private ManageRelatedFragment hostFragment;
     private Related related;
-    private int score;
+    private static final String SAVED = "row";
 
     public static ManageRelatedEditSheet newInstance() {
         return new ManageRelatedEditSheet();
@@ -58,7 +58,6 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
     public void setFragment(ManageRelatedFragment fragment, Related related) {
         this.hostFragment = fragment;
         this.related = related;
-        this.score = related.getBasescore();
     }
 
     @Nullable
@@ -72,23 +71,23 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageRelatedFragment.class);
+        String[] saved = savedInstanceState == null ? null : savedInstanceState.getStringArray(SAVED);
+        if (related == null && saved != null) {
+            related = new Related();
+            related.setId(saved[0]);
+            related.setPword(saved[1]);
+            related.setCword(saved[2]);
+        }
 
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);
         TextInputEditText edtRelated = view.findViewById(R.id.edt_related);
-        TextInputEditText edtScore = view.findViewById(R.id.edt_score);
 
         if (related != null) {
             edtWord.setText(related.getPword());
             edtRelated.setText(related.getCword());
-            ManageSheetScoreInput.setScore(edtScore, score);
         }
 
-        view.findViewById(R.id.btn_minus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.decrement(edtScore, score);
-        });
-        view.findViewById(R.id.btn_plus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.increment(edtScore, score);
-        });
         view.findViewById(R.id.btn_cancel).setOnClickListener(v -> {
             dismiss();
         });
@@ -99,7 +98,7 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 .setMessage(R.string.dialog_delete_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.removeRelated(related.getIdAsInt());
+                        hostFragment.removeRelated(related);
                     }
                     dismiss();
                 })
@@ -114,19 +113,25 @@ public class ManageRelatedEditSheet extends BottomSheetDialogFragment {
                 Toast.makeText(requireContext(), R.string.update_error, Toast.LENGTH_SHORT).show();
                 return;
             }
-            score = ManageSheetScoreInput.readScore(edtScore, score);
             new androidx.appcompat.app.AlertDialog.Builder(requireContext())
                 .setTitle(R.string.dialog_update_title)
                 .setMessage(R.string.dialog_update_message)
                 .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
                     if (hostFragment != null && related != null) {
-                        hostFragment.updateRelated(related.getIdAsInt(), pword, cword, score);
+                        hostFragment.updateRelated(related, pword, cword);
                     }
                     dismiss();
                 })
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
         });
+    }
+
+    /** The entry of the user must stay if Android makes the sheet again, for example after a turn of the phone. */
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        if (related != null) out.putStringArray(SAVED, new String[]{related.getId(), related.getPword(), related.getCword()});
     }
 
     @Override

@@ -7,21 +7,18 @@ import android.util.Log;
 import android.widget.Toast;
 
 import org.limeime.R;
+import org.limeime.global.LIMEUtilities;
 import org.limeime.ui.controller.SetupImController;
 import org.limeime.ui.dialog.ImportDialog;
 
 import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 /**
  * Handles intent processing for LIMESettings.
  * 
  * <p>This class encapsulates all intent-related logic, including:
  * <ul>
- *   <li>ACTION_SEND: text/plain file imports (.lime, .cin files)</li>
+ *   <li>ACTION_SEND: a word from another app</li>
  *   <li>ACTION_VIEW: file imports with URI scheme handling</li>
  *   <li>File validation and type checking</li>
  *   <li>Input stream to file conversion</li>
@@ -72,17 +69,19 @@ public class IntentHandler {
     }
     
     /**
-     * Handles ACTION_SEND intent with text/plain type.
-     * 
-     * <p>Extracts the shared text and initiates file import process
-     * by delegating to {@link #handleImportTxt(String)}.
+     * Handles ACTION_SEND intent with text/plain type: the user can add the shared text to a table.
      * 
      * @param intent The ACTION_SEND intent
      */
     private void handleSendText(Intent intent) {
+        if (intent.hasExtra(Intent.EXTRA_STREAM)) { // A file. Its text is only the name of the file.
+            showToast(activity.getResources().getString(R.string.error_file_format));
+            return;
+        }
         String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
-        if (sharedText != null) {
-            handleImportTxt(sharedText);
+        if (sharedText != null && !sharedText.trim().isEmpty()) {
+            activity.getSupportFragmentManager().beginTransaction()
+                    .add(ImportDialog.newInstance(sharedText.trim()), "ImportDialog").commitAllowingStateLoss();
         }
     }
     
@@ -117,7 +116,8 @@ public class IntentHandler {
         if (fileName == null) {
             fileName = uri.getLastPathSegment();
         }
-        if (fileName == null) {
+        fileName = LIMEUtilities.plainFileName(fileName);
+        if (fileName.isEmpty()) {
             String errorMessage = activity.getResources().getString(R.string.error_no_file_name);
             Log.e(TAG, errorMessage);
             showToast(errorMessage);
@@ -138,51 +138,15 @@ public class IntentHandler {
             return;
         }
         
-        // Read file from URI
-        InputStream input;
-        try {
-            input = resolver.openInputStream(uri);
-        } catch (FileNotFoundException e) {
-            String errorMessage = activity.getResources().getString(R.string.error_file_opening_error);
-            Log.e(TAG, errorMessage, e);
-            showToast(errorMessage);
-            return;
-        }
-        
-        if (input == null) {
-            Log.e(TAG, "Input stream is null");
-            showToast(activity.getResources().getString(R.string.error_file_opening_error));
-            return;
-        }
-        
-        // Prepare import directory and file
-        File importDir = new File(activity.getCacheDir(), "imports");
-        if (!importDir.exists() && !importDir.mkdirs()) {
-            Log.w(TAG, "Failed to create import dir: " + importDir.getAbsolutePath());
-        }
-        File fileToImport = new File(importDir, fileName);
-        String importFilepath = fileToImport.getAbsolutePath();
-        
-        // Convert input stream to file
-        InputStreamToFile(input, importFilepath);
-        
+        File fileToImport = setupImController.copyForImport(uri, fileName);
+        if (fileToImport == null) return; // The user has seen an error.
+
         // Always ask the user which destination IM table to import into.
         // The selected table is the semantic identity; source filenames are only
         // kept as metadata and must not decide the import target.
-        handleImportFile(importFilepath);
+        handleImportFile(fileToImport.getAbsolutePath());
     }
     
-    /**
-     * Handles text file import (.lime or .cin).
-     * 
-     * <p>Shows import dialog for user to select target IM table.
-     * 
-     * @param importFilepath The path to the text file to import
-     */
-    private void handleImportTxt(String importFilepath) {
-        handleImportFile(importFilepath);
-    }
-
     /**
      * Handles mapping/database file import (.lime, .cin, .limedb, or .zip).
      *
@@ -204,28 +168,6 @@ public class IntentHandler {
             String errorMessage = activity.getResources().getString(R.string.error_import_db);
             Log.e(TAG, errorMessage, e);
             showToast(errorMessage + ": " + e.getMessage());
-        }
-    }
-    
-    /**
-     * Converts input stream to file.
-     * 
-     * @param inputStream The input stream to read from
-     * @param filePath The target file path to write to
-     */
-    private void InputStreamToFile(InputStream inputStream, String filePath) {
-        try {
-            OutputStream outputStream = new FileOutputStream(filePath);
-            byte[] buffer = new byte[1024];
-            int length;
-            while ((length = inputStream.read(buffer)) > 0) {
-                outputStream.write(buffer, 0, length);
-            }
-            outputStream.close();
-            inputStream.close();
-        } catch (Exception e) {
-            Log.e(TAG, "Error converting input stream to file", e);
-            showToast(activity.getResources().getString(R.string.error_file_opening_error));
         }
     }
     

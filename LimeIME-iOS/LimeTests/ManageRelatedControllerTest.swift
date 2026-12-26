@@ -132,23 +132,6 @@ final class ManageRelatedControllerTest: XCTestCase {
         }
     }
 
-    func testAddRelatedPersistsScore() async throws {
-        let (url, db) = try makeDB()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let controller = await LimeIME.ManageRelatedController(dbServer: LimeIME.DBServer(_testDatasource: db))
-
-        let result = await controller.addRelated(parentWord: "分數", childWord: "新增", score: 42)
-
-        guard case .success = result else {
-            XCTFail("Expected addRelated to succeed")
-            return
-        }
-        let phrases = db.getRelated(nil, 10, 0)
-        XCTAssertTrue(phrases.contains {
-            $0.parentWord == "分數" && $0.childWord == "新增" && $0.score == 42
-        })
-    }
-
     func testRelatedEditorSavesBumpRevisionAndPublish() async throws {
         let (url, db) = try makeDB()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -156,7 +139,7 @@ final class ManageRelatedControllerTest: XCTestCase {
         let controller = await LimeIME.ManageRelatedController(dbServer: server)
         let meta = try syncMeta(for: url)
 
-        let add = await controller.addRelated(parentWord: "i3", childWord: "新增", score: 1)
+        let add = await controller.addRelated(parentWord: "i3", childWord: "新增")
         guard case .success = add,
               let first = db.getRelated(nil, 10, 0).first(where: { $0.parentWord == "i3" }) else {
             XCTFail("Expected addRelated to succeed")
@@ -167,14 +150,13 @@ final class ManageRelatedControllerTest: XCTestCase {
 
         let update = await controller.updateRelated(id: first.id,
                                                     parentWord: "i3",
-                                                    childWord: "更新",
-                                                    score: 2)
+                                                    childWord: "更新")
         guard case .success = update else {
             XCTFail("Expected updateRelated to succeed")
             return
         }
         XCTAssertEqual(try meta.revision(forTable: "related"), 2)
-        XCTAssertEqual(try meta.generation(), 0)
+        XCTAssertEqual(try meta.generation(), 1, "a changed record brings its copy at once, because its uses moved")
 
         let delete = await controller.deleteRelated(id: first.id)
         guard case .success = delete else {
@@ -182,11 +164,11 @@ final class ManageRelatedControllerTest: XCTestCase {
             return
         }
         XCTAssertEqual(try meta.revision(forTable: "related"), 3)
-        XCTAssertEqual(try meta.generation(), 0)
+        XCTAssertEqual(try meta.generation(), 1)
 
         try server.publishPendingEditorChanges()
-        XCTAssertEqual(try meta.generation(), 1,
-                       "related editor edits publish once when the editor exits or Settings backgrounds")
+        XCTAssertEqual(try meta.generation(), 2,
+                       "related editor edits without a move publish once when the editor exits or Settings backgrounds")
     }
 
     func testAddRelatedEmptyParentReportsError() async throws {
@@ -244,33 +226,24 @@ final class ManageRelatedControllerTest: XCTestCase {
         XCTAssertTrue(updated.contains { $0.childWord == "三" })
     }
 
-    func testUpdateRelatedPersistsScore() async throws {
+    /// The page has no number. A new pair has no uses, and a changed pair keeps its own.
+    func testAChangedPairKeepsItsUses() async throws {
         let (url, db) = try makeDB()
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = await LimeIME.ManageRelatedController(dbServer: LimeIME.DBServer(_testDatasource: db))
+        func pairs() -> [String] { db.getRelated(nil, 10, 0).map { "\($0.parentWord)\($0.childWord)\($0.score)" }.sorted() }
 
-        let addResult = await controller.addRelated(parentWord: "分數", childWord: "編輯", score: 7)
-        guard case .success = addResult,
-              let first = db.getRelated(nil, 10, 0).first(where: {
-                  $0.parentWord == "分數" && $0.childWord == "編輯"
-              }) else {
-            XCTFail("Expected seeded related phrase")
-            return
-        }
-
-        let updateResult = await controller.updateRelated(id: first.id,
-                                                          parentWord: "分數",
-                                                          childWord: "更新",
-                                                          score: 88)
-
-        guard case .success = updateResult else {
-            XCTFail("Expected updateRelated to succeed")
-            return
-        }
-        let updated = db.getRelated(nil, 10, 0)
-        XCTAssertTrue(updated.contains {
-            $0.parentWord == "分數" && $0.childWord == "更新" && $0.score == 88
-        })
+        XCTAssertGreaterThan(db.addRecord("related", ["pword": "分數", "cword": "編輯", "score": 7]), 0)
+        XCTAssertGreaterThan(db.addRecord("related", ["pword": "分數", "cword": "合併", "score": 9]), 0)
+        guard case .success = await controller.addRelated(parentWord: "分數", childWord: "新增") else { return XCTFail("no new pair") }
+        XCTAssertEqual(pairs(), ["分數合併9", "分數新增0", "分數編輯7"].sorted())
+        let old = try XCTUnwrap(db.getRelated(nil, 10, 0).first { $0.childWord == "編輯" })
+        guard case .success = await controller.updateRelated(id: old.id, old: old, parentWord: "分數", childWord: "更新") else { return XCTFail("not changed") }
+        XCTAssertEqual(pairs(), ["分數合併9", "分數新增0", "分數更新7"].sorted())
+        // The pair is there already, so both become one. It has the larger number.
+        let changed = try XCTUnwrap(db.getRelated(nil, 10, 0).first { $0.childWord == "更新" })
+        guard case .success = await controller.updateRelated(id: changed.id, old: changed, parentWord: "分數", childWord: "合併") else { return XCTFail("not merged") }
+        XCTAssertEqual(pairs(), ["分數合併9", "分數新增0"].sorted())
     }
 
     func testUpdateRelatedEmptyWordReportsError() async throws {

@@ -1,22 +1,22 @@
 package org.limeime.ui;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 
 import org.limeime.R;
 import org.limeime.global.LIME;
+import org.limeime.global.LIMEUtilities;
 import org.limeime.ui.controller.SetupImController;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 /**
  * Manages share operations for IM tables and related phrases.
@@ -234,23 +234,20 @@ public class ShareManager {
                     : setupImController.exportZippedDb(tableName, tempFile, null);
         }
 
-        if (exported == null) {
-            Log.e(TAG, "Failed to export file for local save: " + tableName);
-            return;
-        }
+        boolean saved = save(activity.getContentResolver(), exported, targetUri);
+        if (exported == null) return; // The controller has told the user.
+        int message = saved ? R.string.share_save_local_finish : R.string.error_export_table;
+        activity.runOnUiThread(() -> Toast.makeText(activity, message, saved ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
+    }
 
-        try (InputStream in = new FileInputStream(exported);
-             OutputStream out = activity.getContentResolver().openOutputStream(targetUri)) {
-            if (out == null) throw new java.io.IOException("Unable to open output stream");
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = in.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
-            }
-            activity.runOnUiThread(() -> Toast.makeText(activity, R.string.share_save_local_finish, Toast.LENGTH_SHORT).show());
-        } catch (Exception e) {
+    /** @param exported null if the export failed */
+    public static boolean save(ContentResolver resolver, @Nullable File exported, Uri target) {
+        try {
+            LIMEUtilities.writeDocument(resolver, exported, target);
+            return true;
+        } catch (java.io.IOException | RuntimeException e) {
             Log.e(TAG, "Failed to save export file", e);
-            activity.runOnUiThread(() -> Toast.makeText(activity, R.string.error_export_table, Toast.LENGTH_LONG).show());
+            return false;
         }
     }
 

@@ -49,6 +49,7 @@ import org.limeime.global.LIME;
 import org.limeime.ui.LIMESettings;
 import org.limeime.R;
 import org.limeime.data.Related;
+import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.ManageImController;
 import org.limeime.ui.dialog.ManageRelatedAddSheet;
 import org.limeime.ui.dialog.ManageRelatedEditSheet;
@@ -229,6 +230,11 @@ public class ManageRelatedFragment extends Fragment implements ManageRelatedView
         // TODO: add ItemTouchHelper for swipe-to-edit / swipe-to-delete (future pass)
         this.txtNavigationInfo = rootView.findViewById(R.id.txtNavigationInfo);
 
+        // Each of these tasks can change the pairs of this page: an import, a restore, the first start of LIME 7.
+        DataTask.onFinish(getViewLifecycleOwner(), () -> {
+            page = 0;
+            searchRelated();
+        });
         searchRelated(null);
 
         return rootView;
@@ -311,26 +317,26 @@ public class ManageRelatedFragment extends Fragment implements ManageRelatedView
         this.txtNavigationInfo.setText(nav);
     }
 
-    public void removeRelated(int id){
+    public void removeRelated(Related old){
         if (manageImController != null) {
             // Keep the currently submitted page immutable. The controller deletes
             // the row and refreshes the view with a new database snapshot.
-            manageImController.deleteRelatedPhrase(id);
+            manageImController.deleteRelatedPhrase(old);
         }
     }
 
-    public void addRelated(String pword, String cword, int score) {
+    public void addRelated(String pword, String cword) {
         if (manageImController != null) {
-            manageImController.addRelatedPhrase(pword, cword, score);
+            manageImController.addRelatedPhrase(pword, cword, 0);
             // Refresh the grid after add
             searchRelated();
         }
     }
 
-    public void updateRelated(int id, String pword, String cword, int score) {
+    public void updateRelated(Related old, String pword, String cword) {
         if (manageImController != null) {
-            manageImController.updateRelatedPhrase(id, pword, cword, score);
-            // Refresh the grid after update to show new score
+            manageImController.updateRelatedPhrase(old, pword, cword);
+            // Refresh the grid after update
             searchRelated();
         }
     }
@@ -370,11 +376,15 @@ public class ManageRelatedFragment extends Fragment implements ManageRelatedView
     
     @Override
     public void showDeleteConfirmDialog(long id) {
+        Related phrase = null;
+        for (Related related : relatedlist) if (related.getIdAsInt() == id) phrase = related;
+        if (phrase == null) return;
+        Related old = phrase;
         // Show confirmation dialog before deleting
         new android.app.AlertDialog.Builder(activity)
             .setTitle(getResources().getString(R.string.dialog_delete_title))
             .setMessage(getResources().getString(R.string.dialog_delete_message))
-            .setPositiveButton(getResources().getString(R.string.dialog_confirm), (dialog, which) -> removeRelated((int) id))
+            .setPositiveButton(getResources().getString(R.string.dialog_confirm), (dialog, which) -> removeRelated(old))
             .setNegativeButton(getResources().getString(R.string.dialog_cancel), null)
             .show();
     }
@@ -384,7 +394,10 @@ public class ManageRelatedFragment extends Fragment implements ManageRelatedView
         searchRelated();
     }
 
-    
+    @Override
+    public void onUnchanged() {
+        if (activity != null) Toast.makeText(activity, R.string.error_related_unchanged, Toast.LENGTH_LONG).show();
+    }
 
     @Override
     public void onError(String message) {

@@ -6,12 +6,33 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		1C07E7C0DE00000000000006 /* LimeCoreLibrary */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 1C07E7C0DE00000000000008 /* Build configuration list for PBXAggregateTarget "LimeCoreLibrary" */;
+			buildPhases = (
+				1C07E7C0DE00000000000007 /* Build lime-core */,
+			);
+			dependencies = (
+			);
+			name = LimeCoreLibrary;
+			packageProductDependencies = (
+			);
+			productName = LimeCoreLibrary;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		04FD6465CA5C3B8D4745906A /* lime_array_number_ipad_narrow_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 119972450B81878675FCA6AC /* lime_array_number_ipad_narrow_shift.json */; };
 		054C1466956DBE2D8BEA3A34 /* lime_cj.json in Resources */ = {isa = PBXBuildFile; fileRef = 1736168811E753E9330AA481 /* lime_cj.json */; };
 		05655700F55F7F2F05431516 /* KeyboardPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55ACA3BC6FDCE9C013025EB0 /* KeyboardPickerView.swift */; };
 		05CE854A1417A2D45839D8D2 /* DBServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE1BC618A27E7629062FC20 /* DBServer.swift */; };
 		0638AFC436CE8D769E24B98D /* SetupImControllerTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9627C2D44209CBC7935864D /* SetupImControllerTest.swift */; };
+		242000000000000000000002 /* 3code_v.20260816.2_utf8-corrected.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */; };
+		242000000000000000000006 /* import_order.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000005 /* import_order.cin */; };
+		242000000000000000000008 /* import_order.lime in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000007 /* import_order.lime */; };
+		24200000000000000000000A /* import_order_expected.txt in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000009 /* import_order_expected.txt */; };
+		242000000000000000000004 /* 3code_v.20260805.2_known-working.cin in Resources */ = {isa = PBXBuildFile; fileRef = 242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */; };
 		06A7B8C9D0E1F20314253647 /* IntegrationTestBackupRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A7B8C9D0E1F20314253646 /* IntegrationTestBackupRestore.swift */; };
 		079D51B244090D1F399274BD /* ViewProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B737A52F55888952FFB32FC /* ViewProtocols.swift */; };
 		08271101006B46D88ED3D38C /* lime_dayi_ipad_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = F7D18AE89D0A449F88EDC8FE /* lime_dayi_ipad_shift.json */; };
@@ -30,11 +51,13 @@
 		1ABA5CCCC3B8B68420955EDA /* lime_wb_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = F8352DFA101AE0D5E1606C9A /* lime_wb_shift.json */; };
 		1D81EC3041A854E106B5F67F /* KeyLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F1C7A1DEDC91A7AF8E2B3C4 /* KeyLayout.swift */; };
 		1DBB21F1304CE6388E830E57 /* LIMEPreferenceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D7D0A62A4FA590A149AF441 /* LIMEPreferenceManager.swift */; };
+		BBCAC16E4A9DE178AB67A9BE /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F0D9FD72CDD669A0AA986E /* AppIdentity.swift */; };
 		1F3AF38E0937B9889CAEC6AE /* lime_ez_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = BF5C2CE83CEB146D8C56CA62 /* lime_ez_shift.json */; };
 		20711211C46BEC07A565CD7C /* lime_wb_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 0D819B671A1FD0C362ACCE45 /* lime_wb_ipad_narrow.json */; };
 		246EAA15755121E22608F909 /* lime_array_number.json in Resources */ = {isa = PBXBuildFile; fileRef = AB8617B6EB9EBC4689424A49 /* lime_array_number.json */; };
 		25133E620E364C2B8039FF8B /* lime_wb_ipad_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 205AC701934A472091D2DAFB /* lime_wb_ipad_shift.json */; };
 		273FC9499F6AFA5F033213D4 /* LIMEPreferenceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D7D0A62A4FA590A149AF441 /* LIMEPreferenceManager.swift */; };
+		91D67470C45374DB73A3B6EA /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F0D9FD72CDD669A0AA986E /* AppIdentity.swift */; };
 		27553064FBBC2A0E4E5ACDC9 /* Related.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14502A56A42472FB229360DB /* Related.swift */; };
 		277F7AAC5172A82852C00322 /* lime_ez.json in Resources */ = {isa = PBXBuildFile; fileRef = 00CD73E75A8CF0D717BCDC50 /* lime_ez.json */; };
 		2959F91F7A4340F19CCC3385 /* lime_ez_ipad.json in Resources */ = {isa = PBXBuildFile; fileRef = 134DA71217154B688820EDB4 /* lime_ez_ipad.json */; };
@@ -96,6 +119,7 @@
 		744094926E991E6E5A70982E /* lime_english_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = BCD5A4265F0CECF0152E94A4 /* lime_english_ipad_narrow.json */; };
 		76BEE873AC0F13CDBB4969AF /* lime_english_number.json in Resources */ = {isa = PBXBuildFile; fileRef = 526D1D44C8B349F1C4E03E4A /* lime_english_number.json */; };
 		77F10738CE2887D86C549599 /* PopupKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC93E8CE0357F72516F8621F /* PopupKeyboardView.swift */; };
+		1C07E7C0DE0000000000C132 /* PhraseEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000C131 /* PhraseEditorView.swift */; };
 		782E5A3464C0CEE76B8F75D9 /* lime_hsu_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 5D8D9FA3BB7317CC35DCEEE6 /* lime_hsu_shift.json */; };
 		789E933FF233931B215B68C9 /* lime_hs_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = A066ECD24F9A4BF55136EAD8 /* lime_hs_shift.json */; };
 		79960424E2AE4B7AA1684770 /* lime_cj_number_ipad.json in Resources */ = {isa = PBXBuildFile; fileRef = C1367E940D804EA39093602F /* lime_cj_number_ipad.json */; };
@@ -156,6 +180,7 @@
 		A74D09B3AEDBF27CDBBD079E /* lime_phonetic.json in Resources */ = {isa = PBXBuildFile; fileRef = 930EE39E03E98427009BFB60 /* lime_phonetic.json */; };
 		A7C1E5F90000000000000002 /* KeyboardHapticLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C1E5F90000000000000001 /* KeyboardHapticLifecycleTests.swift */; };
 		A80635FAE2E8FE18ED2B15A4 /* LIMEPreferenceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D7D0A62A4FA590A149AF441 /* LIMEPreferenceManager.swift */; };
+		A34757A3909D99C103FA8512 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F0D9FD72CDD669A0AA986E /* AppIdentity.swift */; };
 		A8AF9BBEF924BCFC21672E25 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 6D731A726502199FD73E3CF5 /* ZIPFoundation */; };
 		AA9958D46518A84859225554 /* EditRelatedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB3212ABE29FA8702C293DD9 /* EditRelatedView.swift */; };
 		AA9AEC42D8B5C49EC4AE3005 /* lime_ez_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E1116B7C1F2F6246A6A2FFA /* lime_ez_ipad_narrow.json */; };
@@ -180,9 +205,13 @@
 		BD958D0BA5A814EF01A5C2AD /* RelatedListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4100A6E7F721B8C08183DAF3 /* RelatedListView.swift */; };
 		C01D2A000000000000000002 /* ColdPublisherTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000001 /* ColdPublisherTest.swift */; };
 		C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000003 /* TableSyncEngineTest.swift */; };
+		DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A5AFE0000000000000002 /* DataSafetyTest.swift */; };
 		C01D2A000000000000000006 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000106 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000007 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000107 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000008 /* ColdPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000005 /* ColdPublisher.swift */; };
+		C01D2A000000000000000108 /* RelatedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000105 /* RelatedPlaces.swift */; };
 		C01D2A000000000000000010 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
 		C01D2A000000000000000011 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
 		C01D2A000000000000000012 /* TableSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D2A000000000000000009 /* TableSyncEngine.swift */; };
@@ -199,8 +228,14 @@
 		D028529390E0D4AB93F413FB /* lime_phonetic_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 6D385999861624C778BD7C83 /* lime_phonetic_shift.json */; };
 		D1B100000000000000000002 /* SyncMetaStoreTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B100000000000000000001 /* SyncMetaStoreTest.swift */; };
 		D1B100000000000000000004 /* SyncConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B100000000000000000003 /* SyncConnection.swift */; };
+		1C07E7C0DE000000000000D6 /* LdSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D5 /* LdSearch.swift */; };
+		1C07E7C0DE0000000000B036 /* NextWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B035 /* NextWords.swift */; };
 		D1B100000000000000000005 /* SyncConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B100000000000000000003 /* SyncConnection.swift */; };
+		1C07E7C0DE000000000000D7 /* LdSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D5 /* LdSearch.swift */; };
+		1C07E7C0DE0000000000B037 /* NextWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B035 /* NextWords.swift */; };
 		D1B100000000000000000006 /* SyncConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B100000000000000000003 /* SyncConnection.swift */; };
+		1C07E7C0DE000000000000D8 /* LdSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D5 /* LdSearch.swift */; };
+		1C07E7C0DE0000000000B038 /* NextWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B035 /* NextWords.swift */; };
 		D2C99879277543E7994303E2 /* lime_english_ipad_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = A4D8DE1874894D628643B31A /* lime_english_ipad_shift.json */; };
 		D36A2228BC96F0923712B3D5 /* lime_et_41_ipad_narrow_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 986EEF17C71ACB29FE01A014 /* lime_et_41_ipad_narrow_shift.json */; };
 		D3739EC294D3485404012D3B /* lime_number.json in Resources */ = {isa = PBXBuildFile; fileRef = C0A5FC3D6D44CBBA94E88C16 /* lime_number.json */; };
@@ -250,7 +285,10 @@
 		F3D439C5929342D486D38BAA /* lime_hs_ipad.json in Resources */ = {isa = PBXBuildFile; fileRef = 017BC0E1B4904D1192EEA120 /* lime_hs_ipad.json */; };
 		F458F33997B04DDAB0EEDB14 /* lime_et_41_ipad_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = A76D2494140D441F9CF79D0F /* lime_et_41_ipad_shift.json */; };
 		F4B771FCE2D64699B5EF2728 /* symbols3.json in Resources */ = {isa = PBXBuildFile; fileRef = 350ABF67B75EFC684F6A9FD5 /* symbols3.json */; };
-		F53C2E4E9B7651E92F79D30A /* lime.db in Resources */ = {isa = PBXBuildFile; fileRef = 3F0B16D9D4D0A632C53E2076 /* lime.db */; };
+		1C07E7C0DE000000000000B4 /* related_words_license.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A3 /* related_words_license.txt */; };
+		1C07E7C0DE0000000000B022 /* emoji.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B021 /* emoji.bin */; };
+		1C07E7C0DE0000000000B023 /* emoji.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B021 /* emoji.bin */; };
+		1C07E7C0DE0000000000A0A2 /* lime_core_license.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000A0A1 /* lime_core_license.txt */; };
 		F6DC3F8E9D7CB81AB558668A /* lime_english.json in Resources */ = {isa = PBXBuildFile; fileRef = 0A1B5D154B1A949CA010C9CE /* lime_english.json */; };
 		F732111715EF1196B7295C24 /* ChineseSymbol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C791A042EAF0B0D85E4AEC3 /* ChineseSymbol.swift */; };
 		F79D47ED27AC97AEA8F94FF6 /* lime_dayi_sym_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 4D1B24ACE9C3B290BB3D48C2 /* lime_dayi_sym_ipad_narrow.json */; };
@@ -265,6 +303,7 @@
 		F9B5EF722FEA677100DCC28D /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75E50434E278FAEF4A4654C /* KeyboardView.swift */; };
 		F9B5EF732FEA678000DCC28D /* CandidateBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B510DDC8A4131A41B66AF682 /* CandidateBarView.swift */; };
 		F9B5EF742FEA678900DCC28D /* PopupKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC93E8CE0357F72516F8621F /* PopupKeyboardView.swift */; };
+		1C07E7C0DE0000000000C133 /* PhraseEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000C131 /* PhraseEditorView.swift */; };
 		F9B5EF752FEA679B00DCC28D /* LayoutLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E84CB76CFC92DAA008483771 /* LayoutLoader.swift */; };
 		F9BC50C8AD88464EA5674598 /* lime_array_number_ipad.json in Resources */ = {isa = PBXBuildFile; fileRef = 6CFFF424F22642E59C3180C1 /* lime_array_number_ipad.json */; };
 		F9D73852B20448B404C09BAB /* LimeDB.swift in Sources */ = {isa = PBXBuildFile; fileRef = C413C5F3C96DA0D6411EAD4B /* LimeDB.swift */; };
@@ -291,6 +330,39 @@
 		DD91AB66B2CD4F5DB2E0AAF8 /* lime_num_sym2_ipad_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 705D69A8D5044F61BBF6FF1E /* lime_num_sym2_ipad_shift.json */; };
 		391C9CF404394B38829912EB /* lime_num_sym2_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 588F120BED324AAC9711E665 /* lime_num_sym2_ipad_narrow.json */; };
 		AC6CF06D9B08484FB448828D /* lime_num_sym2_ipad_narrow_shift.json in Resources */ = {isa = PBXBuildFile; fileRef = 4139C8ACCAA6482C9A290A7B /* lime_num_sym2_ipad_narrow_shift.json */; };
+		1C07E7C0DE00000000000020 /* LimeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000001 /* LimeCore.swift */; };
+		1C07E7C0DE000000000000D2 /* LimeLd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D1 /* LimeLd.swift */; };
+		1C07E7C0DE0000000000B002 /* LimeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B001 /* LimeText.swift */; };
+		1C07E7C0DE0000000000B032 /* LimeNext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B031 /* LimeNext.swift */; };
+		1C07E7C0DE0000000000B006 /* LimeEmoji.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B005 /* LimeEmoji.swift */; };
+		1C07E7C0DE000000000000E2 /* LimeLearn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000E1 /* LimeLearn.swift */; };
+		1C07E7C0DE000000000000B0 /* FirstStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A1 /* FirstStart.swift */; };
+		1C07E7C0DE00000000000030 /* liblime_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000004 /* liblime_core.a */; };
+		1C07E7C0DE00000000000021 /* LimeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000001 /* LimeCore.swift */; };
+		1C07E7C0DE000000000000D3 /* LimeLd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D1 /* LimeLd.swift */; };
+		1C07E7C0DE0000000000B003 /* LimeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B001 /* LimeText.swift */; };
+		1C07E7C0DE0000000000B033 /* LimeNext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B031 /* LimeNext.swift */; };
+		1C07E7C0DE0000000000B007 /* LimeEmoji.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B005 /* LimeEmoji.swift */; };
+		1C07E7C0DE000000000000E3 /* LimeLearn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000E1 /* LimeLearn.swift */; };
+		1C07E7C0DE000000000000B1 /* FirstStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A1 /* FirstStart.swift */; };
+		1C07E7C0DE00000000000031 /* liblime_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000004 /* liblime_core.a */; };
+		1C07E7C0DE00000000000022 /* LimeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000001 /* LimeCore.swift */; };
+		1C07E7C0DE000000000000D4 /* LimeLd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D1 /* LimeLd.swift */; };
+		1C07E7C0DE0000000000B004 /* LimeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B001 /* LimeText.swift */; };
+		1C07E7C0DE0000000000B034 /* LimeNext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B031 /* LimeNext.swift */; };
+		1C07E7C0DE0000000000B008 /* LimeEmoji.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B005 /* LimeEmoji.swift */; };
+		1C07E7C0DE000000000000E4 /* LimeLearn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000E1 /* LimeLearn.swift */; };
+		1C07E7C0DE000000000000B2 /* FirstStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A1 /* FirstStart.swift */; };
+		1C07E7C0DE00000000000032 /* liblime_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000004 /* liblime_core.a */; };
+		1C07E7C0DE00000000000023 /* LimeCoreTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000002 /* LimeCoreTest.swift */; };
+		1C07E7C0DE000000000000B3 /* FirstStartTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A2 /* FirstStartTest.swift */; };
+		1C07E7C0DE000000000000B5 /* FirstStartAppTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000A4 /* FirstStartAppTest.swift */; };
+		1C07E7C0DE0000000000B012 /* LimeTextTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B011 /* LimeTextTest.swift */; };
+		1C07E7C0DE000000000000DA /* LdSearchTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE000000000000D9 /* LdSearchTest.swift */; };
+		1C07E7C0DE0000000000B03A /* NextWordTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE0000000000B039 /* NextWordTest.swift */; };
+		1C07E7C0DE00000000A6C1A2 /* OrderAsLime6Test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000A6C1A1 /* OrderAsLime6Test.swift */; };
+		1C07E7C0DE00000000A6C2A2 /* TableUpdateTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000A6C2A1 /* TableUpdateTest.swift */; };
+		1C07E7C0DE00000000000062 /* LdModelTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07E7C0DE00000000000061 /* LdModelTest.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -314,6 +386,27 @@
 			proxyType = 1;
 			remoteGlobalIDString = 8E0810E1C8E2E432E67648A5;
 			remoteInfo = LimeIME;
+		};
+		1C07E7C0DE00000000000040 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AB8A5E21D4C217AD21F67C3A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C07E7C0DE00000000000006;
+			remoteInfo = LimeCoreLibrary;
+		};
+		1C07E7C0DE00000000000041 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AB8A5E21D4C217AD21F67C3A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C07E7C0DE00000000000006;
+			remoteInfo = LimeCoreLibrary;
+		};
+		1C07E7C0DE00000000000042 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AB8A5E21D4C217AD21F67C3A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C07E7C0DE00000000000006;
+			remoteInfo = LimeCoreLibrary;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -352,6 +445,7 @@
 		1736168811E753E9330AA481 /* lime_cj.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_cj.json; sourceTree = "<group>"; };
 		1C4F9CE98A2F9BFF29641233 /* lime_array.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_array.json; sourceTree = "<group>"; };
 		1D7D0A62A4FA590A149AF441 /* LIMEPreferenceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LIMEPreferenceManager.swift; sourceTree = "<group>"; };
+		32F0D9FD72CDD669A0AA986E /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
 		1E074B7B383D4AF7B2C63A4F /* lime_phonetic_ipad_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_phonetic_ipad_shift.json; sourceTree = "<group>"; };
 		1F1C7A1DEDC91A7AF8E2B3C4 /* KeyLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyLayout.swift; sourceTree = "<group>"; };
 		205AC701934A472091D2DAFB /* lime_wb_ipad_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_wb_ipad_shift.json; sourceTree = "<group>"; };
@@ -371,7 +465,9 @@
 		3A5E7D0C0000000000000001 /* SetupDetectionTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupDetectionTest.swift; sourceTree = "<group>"; };
 		3AC78AC5CB39D49E4AB23964 /* lime_et26_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_et26_ipad_narrow.json; sourceTree = "<group>"; };
 		3C613EA70B0BAEE33E2AA0F7 /* lime_dayi_sym_ipad_narrow_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_dayi_sym_ipad_narrow_shift.json; sourceTree = "<group>"; };
-		3F0B16D9D4D0A632C53E2076 /* lime.db */ = {isa = PBXFileReference; lastKnownFileType = file; path = lime.db; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000A3 /* related_words_license.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = related_words_license.txt; path = ../LimeStudio/app/src/main/res/raw/related_words_license.txt; sourceTree = SOURCE_ROOT; };
+		1C07E7C0DE0000000000B021 /* emoji.bin */ = {isa = PBXFileReference; lastKnownFileType = file; name = emoji.bin; path = "../native/lime-core/src/emoji/emoji.bin"; sourceTree = SOURCE_ROOT; };
+		1C07E7C0DE0000000000A0A1 /* lime_core_license.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = lime_core_license.txt; path = ../LimeStudio/app/src/main/res/raw/lime_core_license.txt; sourceTree = SOURCE_ROOT; };
 		4100A6E7F721B8C08183DAF3 /* RelatedListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelatedListView.swift; sourceTree = "<group>"; };
 		411FF606F97E46F888D2ECC0 /* lime_hsu_ipad.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_hsu_ipad.json; sourceTree = "<group>"; };
 		41390FAC918F440A66942DF3 /* SetupTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupTabView.swift; sourceTree = "<group>"; };
@@ -467,8 +563,14 @@
 		A76D2494140D441F9CF79D0F /* lime_et_41_ipad_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_et_41_ipad_shift.json; sourceTree = "<group>"; };
 		A7C1E5F90000000000000001 /* KeyboardHapticLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardHapticLifecycleTests.swift; sourceTree = "<group>"; };
 		A9627C2D44209CBC7935864D /* SetupImControllerTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupImControllerTest.swift; sourceTree = "<group>"; };
+		242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/3code_v.20260816.2_utf8-corrected.cin"; sourceTree = "<group>"; };
+		242000000000000000000005 /* import_order.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order.cin"; sourceTree = "<group>"; };
+		242000000000000000000007 /* import_order.lime */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order.lime"; sourceTree = "<group>"; };
+		242000000000000000000009 /* import_order_expected.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/import_order_expected.txt"; sourceTree = "<group>"; };
+		242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Fixtures/3code_v.20260805.2_known-working.cin"; sourceTree = "<group>"; };
 		AA11223344556677889900BB /* phone.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = phone.json; sourceTree = "<group>"; };
 		AAAA0000BBBB1111CCCC2222 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
+		CC8FC00171B27CEE982BCE20 /* LIME7Test.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LIME7Test.xcconfig; sourceTree = "<group>"; };
 		AB8617B6EB9EBC4689424A49 /* lime_array_number.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_array_number.json; sourceTree = "<group>"; };
 		AC4F0B69CBAE8FC8C5547350 /* AddRelatedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddRelatedView.swift; sourceTree = "<group>"; };
 		ACED9E1D33F7AF0CCFC091D5 /* lime_abc_ipad_narrow_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_abc_ipad_narrow_shift.json; sourceTree = "<group>"; };
@@ -495,7 +597,9 @@
 		BF5C2CE83CEB146D8C56CA62 /* lime_ez_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_ez_shift.json; sourceTree = "<group>"; };
 		C01D2A000000000000000001 /* ColdPublisherTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdPublisherTest.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000003 /* TableSyncEngineTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngineTest.swift; sourceTree = "<group>"; };
+		DA7A5AFE0000000000000002 /* DataSafetyTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSafetyTest.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000005 /* ColdPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColdPublisher.swift; sourceTree = "<group>"; };
+		C01D2A000000000000000105 /* RelatedPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelatedPlaces.swift; sourceTree = "<group>"; };
 		C01D2A000000000000000009 /* TableSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableSyncEngine.swift; sourceTree = "<group>"; };
 		C0A5FC3D6D44CBBA94E88C16 /* lime_number.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_number.json; sourceTree = "<group>"; };
 		C1367E940D804EA39093602F /* lime_cj_number_ipad.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_cj_number_ipad.json; sourceTree = "<group>"; };
@@ -513,6 +617,8 @@
 		D0CDCC557DD26055CA872A57 /* lime_et_41.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_et_41.json; sourceTree = "<group>"; };
 		D1B100000000000000000001 /* SyncMetaStoreTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncMetaStoreTest.swift; sourceTree = "<group>"; };
 		D1B100000000000000000003 /* SyncConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncConnection.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000D5 /* LdSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LdSearch.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B035 /* NextWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextWords.swift; sourceTree = "<group>"; };
 		D24944055DDE47B087AE5B88 /* lime_hs_ipad_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_hs_ipad_shift.json; sourceTree = "<group>"; };
 		D335FDB6A290654353AABCD7 /* lime_phonetic_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_phonetic_ipad_narrow.json; sourceTree = "<group>"; };
 		D75E50434E278FAEF4A4654C /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
@@ -520,6 +626,7 @@
 		DB7A5B6C8D9E4011A2B3C4D4 /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
 		DC5ECF6D5A70826768C351E8 /* lime_array_number_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_array_number_ipad_narrow.json; sourceTree = "<group>"; };
 		DC93E8CE0357F72516F8621F /* PopupKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupKeyboardView.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000C131 /* PhraseEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseEditorView.swift; sourceTree = "<group>"; };
 		DD94A60A323D4F42A29D307E /* lime_abc_ipad.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_abc_ipad.json; sourceTree = "<group>"; };
 		E1B9BBE872D2C3AB9F274121 /* lime_hs_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_hs_ipad_narrow.json; sourceTree = "<group>"; };
 		E291FC497AF0014D898E57FA /* lime_et26.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_et26.json; sourceTree = "<group>"; };
@@ -569,6 +676,24 @@
 		705D69A8D5044F61BBF6FF1E /* lime_num_sym2_ipad_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_num_sym2_ipad_shift.json; sourceTree = "<group>"; };
 		588F120BED324AAC9711E665 /* lime_num_sym2_ipad_narrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_num_sym2_ipad_narrow.json; sourceTree = "<group>"; };
 		4139C8ACCAA6482C9A290A7B /* lime_num_sym2_ipad_narrow_shift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_num_sym2_ipad_narrow_shift.json; sourceTree = "<group>"; };
+		1C07E7C0DE00000000000001 /* LimeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeCore.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000D1 /* LimeLd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeLd.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B001 /* LimeText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeText.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B031 /* LimeNext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeNext.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B005 /* LimeEmoji.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeEmoji.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000E1 /* LimeLearn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeLearn.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000A1 /* FirstStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStart.swift; sourceTree = "<group>"; };
+		1C07E7C0DE00000000000002 /* LimeCoreTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeCoreTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000A2 /* FirstStartTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStartTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000A4 /* FirstStartAppTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStartAppTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B011 /* LimeTextTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeTextTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE000000000000D9 /* LdSearchTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LdSearchTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE0000000000B039 /* NextWordTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextWordTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE00000000A6C1A1 /* OrderAsLime6Test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderAsLime6Test.swift; sourceTree = "<group>"; };
+		1C07E7C0DE00000000A6C2A1 /* TableUpdateTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableUpdateTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE00000000000061 /* LdModelTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LdModelTest.swift; sourceTree = "<group>"; };
+		1C07E7C0DE00000000000003 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; name = module.modulemap; path = LimeCoreC/module.modulemap; sourceTree = "<group>"; };
+		1C07E7C0DE00000000000004 /* liblime_core.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = liblime_core.a; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -584,6 +709,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000031 /* liblime_core.a in Frameworks */,
 				ECC6875166947EFFA1140D0B /* GRDB in Frameworks */,
 				381F28F38C655529F1922A2A /* ZIPFoundation in Frameworks */,
 			);
@@ -593,6 +719,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000030 /* liblime_core.a in Frameworks */,
 				D85527A1D89F1ACD5D86FE5A /* GRDB in Frameworks */,
 				D721F1B7CEA6C5FC9CD152A3 /* ZIPFoundation in Frameworks */,
 			);
@@ -602,6 +729,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000032 /* liblime_core.a in Frameworks */,
 				9A89239ABF584278D63C802F /* GRDB in Frameworks */,
 				A8AF9BBEF924BCFC21672E25 /* ZIPFoundation in Frameworks */,
 			);
@@ -637,6 +765,20 @@
 		4D9BBA9BACFA40D84274DB5E /* LimeTests */ = {
 			isa = PBXGroup;
 			children = (
+				1C07E7C0DE00000000000002 /* LimeCoreTest.swift */,
+				1C07E7C0DE000000000000A2 /* FirstStartTest.swift */,
+				1C07E7C0DE000000000000A4 /* FirstStartAppTest.swift */,
+				1C07E7C0DE000000000000D9 /* LdSearchTest.swift */,
+				1C07E7C0DE0000000000B039 /* NextWordTest.swift */,
+				1C07E7C0DE00000000A6C1A1 /* OrderAsLime6Test.swift */,
+				1C07E7C0DE00000000A6C2A1 /* TableUpdateTest.swift */,
+				1C07E7C0DE0000000000B011 /* LimeTextTest.swift */,
+				1C07E7C0DE00000000000061 /* LdModelTest.swift */,
+				242000000000000000000003 /* 3code_v.20260805.2_known-working.cin */,
+				242000000000000000000005 /* import_order.cin */,
+				242000000000000000000007 /* import_order.lime */,
+				242000000000000000000009 /* import_order_expected.txt */,
+				242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */,
 				B4F8A3C2D6E95F0A3B2C7D8E /* EngineLatencyBenchmark.swift */,
 				CC3A5071216F1AB96116BC3F /* DBServerTest.swift */,
 				FA51A7E0C0DEFACE00000002 /* FAStateTest.swift */,
@@ -649,6 +791,7 @@
 				D1B100000000000000000001 /* SyncMetaStoreTest.swift */,
 				C01D2A000000000000000001 /* ColdPublisherTest.swift */,
 				C01D2A000000000000000003 /* TableSyncEngineTest.swift */,
+				DA7A5AFE0000000000000002 /* DataSafetyTest.swift */,
 				06A7B8C9D0E1F20314253646 /* IntegrationTestBackupRestore.swift */,
 				F0BEEF0011223344556677A3 /* KeyDetectorTests.swift */,
 				F0BEEF0011223344556677C3 /* TouchTrackerTests.swift */,
@@ -670,6 +813,7 @@
 			isa = PBXGroup;
 			children = (
 				1D7D0A62A4FA590A149AF441 /* LIMEPreferenceManager.swift */,
+				32F0D9FD72CDD669A0AA986E /* AppIdentity.swift */,
 				A0B1C2D3E4F5061728394A50 /* PreferenceBackupAdapter.swift */,
 			);
 			path = Preferences;
@@ -678,6 +822,7 @@
 		65127AB5C42E2A957A36A91F /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				1C07E7C0DE00000000000004 /* liblime_core.a */,
 				7114E7123639C57474145B35 /* LimeIME.app */,
 				782285680D8D9FE97C096F39 /* LimeKeyboard.appex */,
 				2BBD717D9016C3670D1726BD /* LimeTests.xctest */,
@@ -702,6 +847,7 @@
 				A1B2C3D40E5F6071829304A5 /* LayoutMetrics.swift */,
 				E95F4D38E0DC06E619BAC1EE /* LimeKeyboard.entitlements */,
 				DC93E8CE0357F72516F8621F /* PopupKeyboardView.swift */,
+				1C07E7C0DE0000000000C131 /* PhraseEditorView.swift */,
 				C0A9736D68847FDA38616DD6 /* Layouts */,
 			);
 			path = LimeKeyboard;
@@ -750,11 +896,16 @@
 			children = (
 				ADE1BC618A27E7629062FC20 /* DBServer.swift */,
 				C01D2A000000000000000005 /* ColdPublisher.swift */,
+				C01D2A000000000000000105 /* RelatedPlaces.swift */,
 				C01D2A000000000000000009 /* TableSyncEngine.swift */,
-				3F0B16D9D4D0A632C53E2076 /* lime.db */,
+				1C07E7C0DE000000000000A3 /* related_words_license.txt */,
+				1C07E7C0DE0000000000A0A1 /* lime_core_license.txt */,
+				1C07E7C0DE0000000000B021 /* emoji.bin */,
 				C413C5F3C96DA0D6411EAD4B /* LimeDB.swift */,
 				FEBC0913BEADBB79C0E0CBBB /* LimeDBProtocol.swift */,
 				D1B100000000000000000003 /* SyncConnection.swift */,
+				1C07E7C0DE000000000000D5 /* LdSearch.swift */,
+				1C07E7C0DE0000000000B035 /* NextWords.swift */,
 				6E1A5C0D9B234F0187A6D423 /* SyncContract.swift */,
 			);
 			path = Database;
@@ -915,6 +1066,7 @@
 			isa = PBXGroup;
 			children = (
 				AAAA0000BBBB1111CCCC2222 /* Version.xcconfig */,
+				CC8FC00171B27CEE982BCE20 /* LIME7Test.xcconfig */,
 				F9EA39E72FC0738F00103C48 /* LimeIME.xctestplan */,
 				A04BC4797B2B8BB4A601D413 /* LimeSettings */,
 				90B414AA423E4CF237257A99 /* LimeKeyboard */,
@@ -949,12 +1101,28 @@
 		FAE59527757C912D6D45DF23 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				1C07E7C0DE00000000000005 /* Core */,
 				AD656E8960176F318C303682 /* Database */,
 				9C1506ACA815880475569550 /* Models */,
 				52229CF7656ADB872BEA5ADE /* Preferences */,
 				E57CCE835A3A3E3B16A04EBC /* Search */,
 			);
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		1C07E7C0DE00000000000005 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				1C07E7C0DE00000000000001 /* LimeCore.swift */,
+				1C07E7C0DE000000000000D1 /* LimeLd.swift */,
+				1C07E7C0DE000000000000E1 /* LimeLearn.swift */,
+				1C07E7C0DE0000000000B005 /* LimeEmoji.swift */,
+				1C07E7C0DE0000000000B001 /* LimeText.swift */,
+				1C07E7C0DE0000000000B031 /* LimeNext.swift */,
+				1C07E7C0DE000000000000A1 /* FirstStart.swift */,
+				1C07E7C0DE00000000000003 /* module.modulemap */,
+			);
+			path = Core;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -972,6 +1140,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				1C07E7C0DE00000000000052 /* PBXTargetDependency */,
 				646093ADABDEE146D3264DBF /* PBXTargetDependency */,
 			);
 			name = LimeTests;
@@ -988,8 +1157,8 @@
 			buildConfigurationList = 18F9B4C4E87B375A5284541D /* Build configuration list for PBXNativeTarget "LimeIME" */;
 			buildPhases = (
 				F5E01FBCA298C9F9AAE9A8A9 /* Copy lime.db to bundle */,
-				A103DBE00100000000000001 /* Copy emoji.db to bundle */,
-				A103DBE00100000000000002 /* Copy hanconvertv2.db to bundle */,
+				A103DBE00100000000000001 /* Copy emoji license to bundle */,
+				A103DBE00100000000000002 /* Copy hanconvert license to bundle */,
 				A2A322193FD1089E054DCD60 /* Sources */,
 				5CDE9B03925CC3482ECA1228 /* Resources */,
 				34D06C4DC6A0297415E88E79 /* Frameworks */,
@@ -998,6 +1167,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				1C07E7C0DE00000000000050 /* PBXTargetDependency */,
 				C80AD046DCC5225B065C1039 /* PBXTargetDependency */,
 			);
 			name = LimeIME;
@@ -1013,8 +1183,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 48AD57F172DCC0C2BD747A7B /* Build configuration list for PBXNativeTarget "LimeKeyboard" */;
 			buildPhases = (
-				8C33CDE3F88441899C2DAA42 /* Copy lime.db to bundle */,
-				7773AA62913279E155050F6F /* Copy emoji.db to bundle */,
+				7773AA62913279E155050F6F /* Copy emoji license to bundle */,
 				B1DDA941604063AA655294A3 /* Sources */,
 				F3F12614B80FA93D90347100 /* Resources */,
 				2FFA88706373A94A01C5524D /* Frameworks */,
@@ -1022,6 +1191,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				1C07E7C0DE00000000000051 /* PBXTargetDependency */,
 			);
 			name = LimeKeyboard;
 			packageProductDependencies = (
@@ -1093,6 +1263,7 @@
 				E5EEAC95CEE986BFC16612A3 /* LimeKeyboard */,
 				4E79250369850046806B9D14 /* LimeTests */,
 				F96A2D7F2FA5A904004124A7 /* LimeUITests */,
+				1C07E7C0DE00000000000006 /* LimeCoreLibrary */,
 			);
 		};
 /* End PBXProject section */
@@ -1105,6 +1276,8 @@
 				F9ADE13F2FEEB43F00BCDFA0 /* PrivacyInfo.xcprivacy in Resources */,
 				E6F12A9A974F2C5E8AA0B5EE /* Assets.xcassets in Resources */,
 				DB7A5B6C8D9E4011A2B3C4D5 /* Settings.bundle in Resources */,
+				1C07E7C0DE000000000000B4 /* related_words_license.txt in Resources */,
+				1C07E7C0DE0000000000A0A2 /* lime_core_license.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1112,7 +1285,12 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F53C2E4E9B7651E92F79D30A /* lime.db in Resources */,
+				242000000000000000000004 /* 3code_v.20260805.2_known-working.cin in Resources */,
+				242000000000000000000006 /* import_order.cin in Resources */,
+				242000000000000000000008 /* import_order.lime in Resources */,
+				24200000000000000000000A /* import_order_expected.txt in Resources */,
+				242000000000000000000002 /* 3code_v.20260816.2_utf8-corrected.cin in Resources */,
+				1C07E7C0DE0000000000B023 /* emoji.bin in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1120,6 +1298,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE0000000000B022 /* emoji.bin in Resources */,
 				15A7155D44FB31C8E5FA81A7 /* lime_abc.json in Resources */,
 				50E96984370C01489813E77A /* lime_abc_shift.json in Resources */,
 				12383EA9BE71DC6C521BE418 /* lime_array.json in Resources */,
@@ -1289,7 +1468,8 @@
 			shellPath = /bin/sh;
 			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\n";
 		};
-		7773AA62913279E155050F6F /* Copy emoji.db to bundle */ = {
+
+		7773AA62913279E155050F6F /* Copy emoji license to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1297,18 +1477,20 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
-			name = "Copy emoji.db to bundle";
+			name = "Copy emoji license to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "rm -f \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\" # of a build of LIME 6\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
-		8C33CDE3F88441899C2DAA42 /* Copy lime.db to bundle */ = {
+
+		A103DBE00100000000000001 /* Copy emoji license to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1316,58 +1498,38 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/lime.db",
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt",
 			);
-			name = "Copy lime.db to bundle";
+			name = "Copy emoji license to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/lime.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/lime.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/lime.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
-		};
-		A103DBE00100000000000001 /* Copy emoji.db to bundle */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Copy emoji.db to bundle";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "rm -f \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db\" # of a build of LIME 6\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt\"\n";
 		};
 		F5E01FBCA298C9F9AAE9A8A9 /* Copy lime.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../LimeStudio/app/src/main/res/raw/lime.db",
 			);
 			name = "Copy lime.db to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/lime.db",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/lime.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/lime.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "# LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model.\nif [ -n \"$LIME7_MODEL\" ]; then /usr/bin/python3 \"${SRCROOT}/../scripts/phone_database.py\" --check \"$LIME7_MODEL/lime.db\" || exit 1; fi\nSRC=\"${LIME7_MODEL:-${SRCROOT}/../LimeStudio/app/src/main/res/raw}\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}\"\nset -e\nrm -f \"$DST\"/ld_model*\ncp -f \"$SRC/lime.db\" \"$DST/lime.db\"\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin\" \"$DST/related_released.bin\"\nif [ -n \"$LIME7_MODEL\" ]; then\n  cp -f \"$SRC/licenses/ld_model.txt\" \"$DST/ld_model_license.txt\"\n  if [ -f \"$SRC/licenses/ld_model_contributors.txt\" ]; then\n    cp -f \"$SRC/licenses/ld_model_contributors.txt\" \"$DST/\"\n  fi\nfi\n";
 		};
-		A103DBE00100000000000002 /* Copy hanconvertv2.db to bundle */ = {
+		A103DBE00100000000000002 /* Copy hanconvert license to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1375,16 +1537,37 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt",
 			);
-			name = "Copy hanconvertv2.db to bundle";
+			name = "Copy hanconvert license to bundle";
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvertv2.db",
+				"$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvert_license.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\"\nif [ -f \"$SRC\" ]; then\n  cp -f \"$SRC\" \"$DST\"\nfi\n";
+			shellScript = "rm -f \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db\" # of a build of LIME 6\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt\" \"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvert_license.txt\"\n";
+		};
+		1C07E7C0DE00000000000007 /* Build lime-core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build lime-core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/liblime_core.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec /usr/bin/python3 \"${SRCROOT}/../scripts/build_lime_core.py\" ios --platform \"${PLATFORM_NAME}\" --out \"${BUILT_PRODUCTS_DIR}/liblime_core.a\" --arch ${ARCHS}\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1393,8 +1576,25 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000023 /* LimeCoreTest.swift in Sources */,
+				1C07E7C0DE000000000000B3 /* FirstStartTest.swift in Sources */,
+				1C07E7C0DE000000000000B5 /* FirstStartAppTest.swift in Sources */,
+				1C07E7C0DE000000000000DA /* LdSearchTest.swift in Sources */,
+				1C07E7C0DE0000000000B03A /* NextWordTest.swift in Sources */,
+				1C07E7C0DE00000000A6C1A2 /* OrderAsLime6Test.swift in Sources */,
+				1C07E7C0DE00000000A6C2A2 /* TableUpdateTest.swift in Sources */,
+				1C07E7C0DE0000000000B012 /* LimeTextTest.swift in Sources */,
+				1C07E7C0DE00000000000062 /* LdModelTest.swift in Sources */,
+				1C07E7C0DE00000000000022 /* LimeCore.swift in Sources */,
+				1C07E7C0DE000000000000D4 /* LimeLd.swift in Sources */,
+				1C07E7C0DE000000000000E4 /* LimeLearn.swift in Sources */,
+				1C07E7C0DE0000000000B008 /* LimeEmoji.swift in Sources */,
+				1C07E7C0DE0000000000B004 /* LimeText.swift in Sources */,
+				1C07E7C0DE0000000000B034 /* LimeNext.swift in Sources */,
+				1C07E7C0DE000000000000B2 /* FirstStart.swift in Sources */,
 				F9B5EF752FEA679B00DCC28D /* LayoutLoader.swift in Sources */,
 				F9B5EF742FEA678900DCC28D /* PopupKeyboardView.swift in Sources */,
+				1C07E7C0DE0000000000C133 /* PhraseEditorView.swift in Sources */,
 				F9B5EF732FEA678000DCC28D /* CandidateBarView.swift in Sources */,
 				F9B5EF722FEA677100DCC28D /* KeyboardView.swift in Sources */,
 				F0BEEF0011223344556677B3 /* KeyModel.swift in Sources */,
@@ -1417,9 +1617,13 @@
 				D1B100000000000000000002 /* SyncMetaStoreTest.swift in Sources */,
 				C01D2A000000000000000002 /* ColdPublisherTest.swift in Sources */,
 				C01D2A000000000000000004 /* TableSyncEngineTest.swift in Sources */,
+				DA7A5AFE0000000000000001 /* DataSafetyTest.swift in Sources */,
 				C01D2A000000000000000006 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000106 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000010 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000004 /* SyncConnection.swift in Sources */,
+				1C07E7C0DE000000000000D6 /* LdSearch.swift in Sources */,
+				1C07E7C0DE0000000000B036 /* NextWords.swift in Sources */,
 				6E1A5C0D9B234F0187A6D426 /* SyncContract.swift in Sources */,
 				2EE2BFCC6A02AFA1E73E7D27 /* ImConfig.swift in Sources */,
 				8D62ED56761A14A0C42204A9 /* KeyLayout.swift in Sources */,
@@ -1427,6 +1631,7 @@
 				B0B1C2D3E4F5061728394B51 /* KeyboardTypePolicy.swift in Sources */,
 				B0B1C2D3E4F5061728394BA1 /* PhoneKeyboardModePolicy.swift in Sources */,
 				1DBB21F1304CE6388E830E57 /* LIMEPreferenceManager.swift in Sources */,
+				BBCAC16E4A9DE178AB67A9BE /* AppIdentity.swift in Sources */,
 				30A1639B07058FC030BD00CF /* LIMEPreferenceManagerTest.swift in Sources */,
 				8B72D83300CAD566BFCF3FE2 /* KeyboardViewControllerTest.swift in Sources */,
 				F0BEEF0011223344556677B5 /* KeyDetectorTests.swift in Sources */,
@@ -1455,6 +1660,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000020 /* LimeCore.swift in Sources */,
+				1C07E7C0DE000000000000D2 /* LimeLd.swift in Sources */,
+				1C07E7C0DE000000000000E2 /* LimeLearn.swift in Sources */,
+				1C07E7C0DE0000000000B006 /* LimeEmoji.swift in Sources */,
+				1C07E7C0DE0000000000B002 /* LimeText.swift in Sources */,
+				1C07E7C0DE0000000000B032 /* LimeNext.swift in Sources */,
+				1C07E7C0DE000000000000B0 /* FirstStart.swift in Sources */,
 				EA5199243A781A843C22C763 /* AddRecordView.swift in Sources */,
 				C8B325C7466723E467598705 /* AddRelatedView.swift in Sources */,
 				D56F9308DBE0E2982A156EDC /* AppDelegate.swift in Sources */,
@@ -1463,8 +1675,11 @@
 				9F2367C0D0894DAA927C14D5 /* DBManagerView.swift in Sources */,
 				90A2992BD492D2D9B8D1ECB5 /* DBServer.swift in Sources */,
 				C01D2A000000000000000007 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000107 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000011 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000005 /* SyncConnection.swift in Sources */,
+				1C07E7C0DE000000000000D7 /* LdSearch.swift in Sources */,
+				1C07E7C0DE0000000000B037 /* NextWords.swift in Sources */,
 				E8E5B5DA570FE25A0B191DB8 /* EditRecordView.swift in Sources */,
 				AA9958D46518A84859225554 /* EditRelatedView.swift in Sources */,
 				AAB43ADB780D8C94FCFF9D68 /* IMCatalog.swift in Sources */,
@@ -1480,6 +1695,7 @@
 				B0B1C2D3E4F5061728394BA2 /* PhoneKeyboardModePolicy.swift in Sources */,
 				05655700F55F7F2F05431516 /* KeyboardPickerView.swift in Sources */,
 				A80635FAE2E8FE18ED2B15A4 /* LIMEPreferenceManager.swift in Sources */,
+				A34757A3909D99C103FA8512 /* AppIdentity.swift in Sources */,
 				8C4D2C17B8A1495297103E45 /* LimeToastState.swift in Sources */,
 				F9D73852B20448B404C09BAB /* LimeDB.swift in Sources */,
 				60877D3DCDD874F7F0FE15A6 /* LimeDBProtocol.swift in Sources */,
@@ -1513,12 +1729,22 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C07E7C0DE00000000000021 /* LimeCore.swift in Sources */,
+				1C07E7C0DE000000000000D3 /* LimeLd.swift in Sources */,
+				1C07E7C0DE000000000000E3 /* LimeLearn.swift in Sources */,
+				1C07E7C0DE0000000000B007 /* LimeEmoji.swift in Sources */,
+				1C07E7C0DE0000000000B003 /* LimeText.swift in Sources */,
+				1C07E7C0DE0000000000B033 /* LimeNext.swift in Sources */,
+				1C07E7C0DE000000000000B1 /* FirstStart.swift in Sources */,
 				FB1C3B404DFFA9F23F06F7A5 /* CandidateBarView.swift in Sources */,
 				8AC6B7DC76692A7FBFDDF3F9 /* ChineseSymbol.swift in Sources */,
 				05CE854A1417A2D45839D8D2 /* DBServer.swift in Sources */,
 				C01D2A000000000000000008 /* ColdPublisher.swift in Sources */,
+				C01D2A000000000000000108 /* RelatedPlaces.swift in Sources */,
 				C01D2A000000000000000012 /* TableSyncEngine.swift in Sources */,
 				D1B100000000000000000006 /* SyncConnection.swift in Sources */,
+				1C07E7C0DE000000000000D8 /* LdSearch.swift in Sources */,
+				1C07E7C0DE0000000000B038 /* NextWords.swift in Sources */,
 				A2E7579A48126A3587829923 /* ImConfig.swift in Sources */,
 				1D81EC3041A854E106B5F67F /* KeyLayout.swift in Sources */,
 				54537083062A7847A6BAE8BC /* Keyboard.swift in Sources */,
@@ -1530,6 +1756,7 @@
 				F0BEEF0011223344556677D1 /* TouchTracker.swift in Sources */,
 				8B72D83300CAD566BFCF3FE1 /* KeyboardViewController.swift in Sources */,
 				273FC9499F6AFA5F033213D4 /* LIMEPreferenceManager.swift in Sources */,
+				91D67470C45374DB73A3B6EA /* AppIdentity.swift in Sources */,
 				8C4D2C17B8A1495297103E46 /* LimeToastState.swift in Sources */,
 				F96A2D8E2FA5B0A2004124A7 /* Profiling.swift in Sources */,
 				C29DD224E7D5797D71BFD56C /* LayoutLoader.swift in Sources */,
@@ -1539,6 +1766,7 @@
 				6E1A5C0D9B234F0187A6D425 /* SyncContract.swift in Sources */,
 				17766B10C8DE7763C32633C1 /* Mapping.swift in Sources */,
 				77F10738CE2887D86C549599 /* PopupKeyboardView.swift in Sources */,
+				1C07E7C0DE0000000000C132 /* PhraseEditorView.swift in Sources */,
 				A0B1C2D3E4F5061728394A53 /* PreferenceBackupAdapter.swift in Sources */,
 				FB79C88DB4D99018F75EEAFA /* Record.swift in Sources */,
 				54E5706A45996F6DCC4C1C73 /* Related.swift in Sources */,
@@ -1571,6 +1799,21 @@
 			target = 8E0810E1C8E2E432E67648A5 /* LimeIME */;
 			targetProxy = F96A2D862FA5A904004124A7 /* PBXContainerItemProxy */;
 		};
+		1C07E7C0DE00000000000050 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1C07E7C0DE00000000000006 /* LimeCoreLibrary */;
+			targetProxy = 1C07E7C0DE00000000000040 /* PBXContainerItemProxy */;
+		};
+		1C07E7C0DE00000000000051 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1C07E7C0DE00000000000006 /* LimeCoreLibrary */;
+			targetProxy = 1C07E7C0DE00000000000041 /* PBXContainerItemProxy */;
+		};
+		1C07E7C0DE00000000000052 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1C07E7C0DE00000000000006 /* LimeCoreLibrary */;
+			targetProxy = 1C07E7C0DE00000000000042 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1587,8 +1830,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID)";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1672,12 +1920,40 @@
 					"@executable_path/../../Frameworks",
 				);
 				OTHER_SWIFT_FLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.keyboard;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).keyboard";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		4BFF027FB8265C05CF520C51 /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = LimeKeyboard/LimeKeyboard.entitlements;
+				INFOPLIST_FILE = LimeKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).keyboard";
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "LIME 7 Test";
 		};
 		8FF39468EF4F44DD35C4A434 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1689,8 +1965,13 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.tests;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).tests";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LimeIME.app/LimeIME";
@@ -1707,13 +1988,41 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.tests;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).tests";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LimeIME.app/LimeIME";
 			};
 			name = Release;
+		};
+		084B232B427966C6389F15AE /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).tests";
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LimeIME.app/LimeIME";
+			};
+			name = "LIME 7 Test";
 		};
 		A05A409135D5FF4182F4F8A2 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1728,12 +2037,42 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID)";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		7FC60A7F540D4722C904646A /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = LimeSettings/LimeSettings.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 3U596GDYGF;
+				INFOPLIST_FILE = LimeSettings/Info.plist;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID)";
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "LIME 7 Test";
 		};
 		C830F53EE27BB48488305885 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1747,8 +2086,13 @@
 				);
 				OTHER_SWIFT_FLAGS = "";
 				"OTHER_SWIFT_FLAGS[arch=*]" = "-D PROFILING";
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.keyboard;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).keyboard";
 				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Shared/Core/LimeCoreC";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1814,6 +2158,66 @@
 			};
 			name = Release;
 		};
+		B93FA4741534623240A69A89 /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = CC8FC00171B27CEE982BCE20 /* LIME7Test.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 3U596GDYGF;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = "LIME 7 Test";
+		};
 		F96A2D892FA5A904004124A7 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1830,7 +2234,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).uitests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -1855,7 +2259,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).uitests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1868,6 +2272,61 @@
 			};
 			name = Release;
 		};
+		5CE0BD39204BEE7D219008F7 /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_ENTITLEMENTS = LimeUITests/LimeUITests.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LIME_APP_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LimeIME;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "LIME 7 Test";
+		};
+		1C07E7C0DE00000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = Debug;
+		};
+		1C07E7C0DE0000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = Release;
+		};
+		B7E6836E6C1DD637457BEFE2 /* LIME 7 Test */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = "LIME 7 Test";
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1876,6 +2335,7 @@
 			buildConfigurations = (
 				22774EC58C3444B7FF5F925C /* Debug */,
 				A05A409135D5FF4182F4F8A2 /* Release */,
+				7FC60A7F540D4722C904646A /* LIME 7 Test */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1885,6 +2345,7 @@
 			buildConfigurations = (
 				2A0EBC8D367E93168B462073 /* Debug */,
 				DA9EADCE3613FA9BBFF53795 /* Release */,
+				B93FA4741534623240A69A89 /* LIME 7 Test */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1894,6 +2355,7 @@
 			buildConfigurations = (
 				C830F53EE27BB48488305885 /* Debug */,
 				3D094FE624A3A6EEEED6389D /* Release */,
+				4BFF027FB8265C05CF520C51 /* LIME 7 Test */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1903,6 +2365,7 @@
 			buildConfigurations = (
 				8FF39468EF4F44DD35C4A434 /* Debug */,
 				93C8EC47BB143F1224AEE96C /* Release */,
+				084B232B427966C6389F15AE /* LIME 7 Test */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1912,6 +2375,17 @@
 			buildConfigurations = (
 				F96A2D892FA5A904004124A7 /* Debug */,
 				F96A2D8A2FA5A904004124A7 /* Release */,
+				5CE0BD39204BEE7D219008F7 /* LIME 7 Test */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1C07E7C0DE00000000000008 /* Build configuration list for PBXAggregateTarget "LimeCoreLibrary" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1C07E7C0DE00000000000009 /* Debug */,
+				1C07E7C0DE0000000000000A /* Release */,
+				B7E6836E6C1DD637457BEFE2 /* LIME 7 Test */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

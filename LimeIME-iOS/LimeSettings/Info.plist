@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>萊姆輸入法</string>
+	<string>$(LIME_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -27,12 +27,20 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>limeime</string>
+				<string>$(LIME_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LIMEAppGroup</key>
+	<string>$(LIME_APP_GROUP)</string>
+	<key>LIMEAppID</key>
+	<string>$(LIME_APP_ID)</string>
+	<key>LIMETableBranch</key>
+	<string>$(LIME_TABLE_BRANCH)</string>
+	<key>LIMEURLScheme</key>
+	<string>$(LIME_URL_SCHEME)</string>
 	<key>LSApplicationCategoryType</key>
 	<string></string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

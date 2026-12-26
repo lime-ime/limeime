@@ -41,13 +41,12 @@ import org.limeime.ui.view.ManageImFragment;
 /**
  * Bottom sheet dialog for adding a new IM mapping record.
  *
- * <p>Collects code, word and score and delegates creation to the hosting
+ * <p>Collects code and word and delegates creation to the hosting
  * {@link ManageImFragment}.
  */
 public class ManageImAddSheet extends BottomSheetDialogFragment {
 
     private ManageImFragment hostFragment;
-    private int score = 0;
 
     public static ManageImAddSheet newInstance() {
         return new ManageImAddSheet();
@@ -68,18 +67,11 @@ public class ManageImAddSheet extends BottomSheetDialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         ImeAwareBottomSheet.applyInsets(view);
+        if (hostFragment == null) hostFragment = ImeAwareBottomSheet.page(this, ManageImFragment.class);
 
         TextInputEditText edtCode = view.findViewById(R.id.edt_code);
         TextInputEditText edtWord = view.findViewById(R.id.edt_word);
-        TextInputEditText edtScore = view.findViewById(R.id.edt_score);
-        ManageSheetScoreInput.setScore(edtScore, score);
 
-        view.findViewById(R.id.btn_minus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.decrement(edtScore, score);
-        });
-        view.findViewById(R.id.btn_plus).setOnClickListener(v -> {
-            score = ManageSheetScoreInput.increment(edtScore, score);
-        });
         view.findViewById(R.id.btn_cancel).setOnClickListener(v -> {
             dismiss();
         });
@@ -91,9 +83,8 @@ public class ManageImAddSheet extends BottomSheetDialogFragment {
                 Toast.makeText(requireContext(), R.string.insert_error, Toast.LENGTH_SHORT).show();
                 return;
             }
-            score = ManageSheetScoreInput.readScore(edtScore, score);
             if (hostFragment != null) {
-                hostFragment.addRecord(code, score, word);
+                hostFragment.addRecord(code, word);
             }
             dismiss();
         });

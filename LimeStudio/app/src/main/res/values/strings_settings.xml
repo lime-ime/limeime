@@ -268,15 +268,6 @@
     </string-array>
 
     <!-- Physical keyboard options List -->
-    <string-array name="physical_keyboard_options">
-        <item>一般鍵盤</item>
-        <item>Desire Z</item>
-        <item>ChaCha</item>
-        <item>Milestone</item>
-        <item>Milestone 2</item>
-        <item>Milestone 3</item>
-        <item>XPERIA PRO</item>
-    </string-array>
 
     <string-array name="phonetic_keyboard_type">
         <item>標準</item>
@@ -823,15 +814,6 @@
         <item>hsu</item>
         <item>hsu_symbol</item>
     </string-array>
-    <string-array name="physical_keyboard_options_values">
-        <item>normal_keyboard</item>
-        <item>desireZ</item>
-        <item>chacha</item>
-        <item>milestone</item>
-        <item>milestone2</item>
-        <item>milestone3</item>
-        <item>xperiapro</item>
-    </string-array>
     <string-array name="show_arrow_keys_values">
         <item>0</item>
         <item>1</item>
@@ -880,6 +862,9 @@
     <string name="about_manual_link">查看說明</string>
     <string name="about_license_label">授權</string>
     <string name="about_license_link">版權說明</string>
+    <string name="about_related_license">相關字詞的資料來源與授權</string>
+    <string name="about_core_license">lime-core 的資料來源與授權</string>
+    <string name="about_model_license">選字詞庫的資料來源與授權</string>
     <string name="about_source_label">原始碼</string>
     <!-- One-line copyright banner: "© LIME 萊姆輸入法 6.1.15 - 2026" -->
     <string name="about_copyright_format">© LIME 萊姆輸入法 %1$s - %2$d</string>
@@ -939,7 +924,7 @@
     <string name="db_status_restore_ok">✅ 還原完成</string>
     <string name="db_status_default_ok">✅ 已還原預設資料庫</string>
     <string name="db_status_backup_fail">❌ 備份失敗：%1$s</string>
-    <string name="db_status_restore_fail">❌ 還原失敗：%1$s</string>
+    <string name="db_status_restore_fail">❌ %1$s</string>
     <string name="im_reverse_lookup_screen_title">字根反查設定</string>
     <string name="im_reverse_lookup_summary">輸入字根無候選字時，以其他輸入法字根標注說明。</string>
     <string name="pref_section_appearance">鍵盤外觀</string>

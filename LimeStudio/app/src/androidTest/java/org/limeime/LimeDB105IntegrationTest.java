@@ -5,11 +5,12 @@
 package org.limeime;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
+import org.sqlite.database.sqlite.SQLiteDatabase;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -17,6 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.limeime.global.LIME;
 import org.limeime.limedb.LimeDB;
 
+import org.limeime.data.Mapping;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -28,6 +30,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -70,7 +76,7 @@ public class LimeDB105IntegrationTest {
     }
 
     @Test
-    public void freshInstallCopies105SeedAndRefreshesEmojiData() throws Exception {
+    public void freshInstallCopies105Seed() throws Exception {
         LimeDB db = new LimeDB(appContext);
         db.close();
 
@@ -78,12 +84,10 @@ public class LimeDB105IntegrationTest {
         assertEquals("bundled lime.db is a schema-only IM seed", 0,
                 queryInt("SELECT COUNT(*) FROM im WHERE code NOT IN ('emoji', 'dictionary')"));
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
-    public void openingVersion102DatabaseAddsEmojiSchemaAndData() throws Exception {
+    public void openingVersion102DatabaseUpgradesIt() throws Exception {
         replaceAppDatabaseWith(createSeedVariant("lime_102_no_emoji.db", 102, true, false));
 
         LimeDB db = new LimeDB(appContext);
@@ -91,12 +95,10 @@ public class LimeDB105IntegrationTest {
 
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
-    public void openingVersion103DatabaseRepairsMissingEmojiSchema() throws Exception {
+    public void openingVersion103DatabaseUpgradesIt() throws Exception {
         replaceAppDatabaseWith(createSeedVariant("lime_103_no_emoji.db", 103, true, false));
 
         LimeDB db = new LimeDB(appContext);
@@ -104,8 +106,6 @@ public class LimeDB105IntegrationTest {
 
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
@@ -136,34 +136,7 @@ public class LimeDB105IntegrationTest {
     }
 
     @Test
-    public void emojiRefreshPreservesValidUserUsageAndPrunesInvalidUsage() throws Exception {
-        LimeDB db = new LimeDB(appContext);
-        db.close();
-        String emoji = queryString("SELECT value FROM emoji_data LIMIT 1");
-
-        SQLiteDatabase writable = SQLiteDatabase.openDatabase(appDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
-        try {
-            writable.execSQL("UPDATE im SET desc = ? WHERE code = ?", new Object[]{"0.0", "emoji"});
-            writable.execSQL(
-                    "INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES(?, ?, ?)",
-                    new Object[]{emoji, 7, 1000});
-            writable.execSQL(
-                    "INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES(?, ?, ?)",
-                    new Object[]{"not-an-emoji", 3, 1000});
-        } finally {
-            writable.close();
-        }
-
-        LimeDB reopened = new LimeDB(appContext);
-        reopened.close();
-
-        assertEquals(7, queryInt("SELECT use_count FROM emoji_user WHERE value = ?", emoji));
-        assertEquals(0, queryInt("SELECT COUNT(*) FROM emoji_user WHERE value = ?", "not-an-emoji"));
-        assertEmojiDataLoaded();
-    }
-
-    @Test
-    public void restoreOldBackupRunsUpgradeRepairAndEmojiRefresh() throws Exception {
+    public void restoreOldBackupRunsUpgradeRepair() throws Exception {
         File oldDb = createSeedVariant("lime_restore_102_no_emoji.db", 102, true, false);
         File restoreZip = new File(appContext.getCacheDir(), "lime_restore_102_no_emoji.zip");
         createDatabaseRestoreZip(oldDb, restoreZip);
@@ -172,12 +145,10 @@ public class LimeDB105IntegrationTest {
 
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
-    public void restoreVersion101BackupRunsFullUpgradeAndEmojiRefresh() throws Exception {
+    public void restoreVersion101BackupRunsFullUpgrade() throws Exception {
         File oldDb = createSeedVariant("lime_restore_101_no_emoji.db", 101, true, false);
         File restoreZip = new File(appContext.getCacheDir(), "lime_restore_101_no_emoji.zip");
         createDatabaseRestoreZip(oldDb, restoreZip);
@@ -186,12 +157,10 @@ public class LimeDB105IntegrationTest {
 
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
-    public void restoreOldBackupWithStaleEmojiFtsSchemaRecreatesEmojiFts() throws Exception {
+    public void restoreOldBackupWithStaleEmojiFtsSchemaRemovesIt() throws Exception {
         File oldDb = createLegacyDbWithStaleEmojiFtsSchema("lime_restore_102_stale_emoji_fts.db", 102);
         File restoreZip = new File(appContext.getCacheDir(), "lime_restore_102_stale_emoji_fts.zip");
         createDatabaseRestoreZip(oldDb, restoreZip);
@@ -200,11 +169,7 @@ public class LimeDB105IntegrationTest {
 
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
-        String emojiFtsSql = queryString("SELECT sql FROM sqlite_master WHERE name = ?", "emoji_fts").toLowerCase();
-        assertTrue("emoji_fts should be recreated as Android platform FTS4",
-                emojiFtsSql.contains("using fts4"));
+        assertEquals("nothing can read a table of FTS5", 0, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_fts"));
     }
 
     @Test
@@ -218,12 +183,10 @@ public class LimeDB105IntegrationTest {
         assertTrue("restored DB should exist in Android databases folder", appDb.exists());
         assertEquals(105, queryUserVersion());
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
     }
 
     @Test
-    public void factoryResetRestores105SeedAndEmojiData() throws Exception {
+    public void factoryResetRestores105Seed() throws Exception {
         replaceAppDatabaseWith(createSeedVariant("lime_factory_103_no_emoji.db", 103, true, false));
 
         LimeDB db = new LimeDB(appContext);
@@ -234,33 +197,75 @@ public class LimeDB105IntegrationTest {
         assertEquals("factory reset restores the schema-only IM seed", 0,
                 queryInt("SELECT COUNT(*) FROM im WHERE code NOT IN ('emoji', 'dictionary')"));
         assertCj4SchemaExists();
-        assertEmojiSchemaExists();
-        assertEmojiDataLoaded();
+    }
+
+    private static List<String> panel(LimeDB db, String word) {
+        return words(db.searchEmoji(word, LimeDB.EmojiLocale.TW, 200));
+    }
+
+    /** The counts are from LIME 6. The emoji themselves come from lime-core, and the tables of LIME 6 stay for a return to it. */
+    @Test
+    public void anUpdateAndARestoreKeepTheCountsOfTheEmoji() throws Exception {
+        File old = createSeedVariant("lime_emoji_6138.db", 105, false, false), backup = new File(appContext.getCacheDir(), "lime_emoji_6138.zip");
+        try (SQLiteDatabase file = SQLiteDatabase.openDatabase(old.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            file.execSQL("DROP TABLE IF EXISTS emoji_data");
+            file.execSQL("CREATE TABLE emoji_data (value TEXT PRIMARY KEY)");
+            file.execSQL("INSERT INTO emoji_data(value) VALUES('😀')");
+            file.execSQL("CREATE TABLE IF NOT EXISTS emoji_user (value TEXT PRIMARY KEY REFERENCES emoji_data(value), last_used INTEGER, use_count INTEGER NOT NULL DEFAULT 0)");
+            file.execSQL("INSERT OR REPLACE INTO emoji_user(value, use_count, last_used) VALUES('😀', 7, 1000), ('❤️', 3, 2000)");
+        }
+        createDatabaseRestoreZip(old, backup);
+        replaceAppDatabaseWith(old);
+        LimeDB db = new LimeDB(appContext);
+        assertEquals(Arrays.asList("❤️", "😀"), words(db.loadRecentEmoji(8)));
+        db.close();
+        assertOldCounts();
+
+        deleteAppDatabaseFiles();
+        DBServer.getInstance(appContext).restoreDatabase(backup.getPath());
+        assertTrue(backup.delete());
+        assertOldCounts();
+    }
+
+    private void assertOldCounts() {
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM emoji_user WHERE value = '😀' AND use_count = 7 AND last_used = 1000"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM emoji_user WHERE value = '❤️' AND use_count = 3 AND last_used = 2000"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM emoji_data"));
+    }
+
+    /** lime-core has 繁簡 and the emoji. An update deletes what LIME 6 made. */
+    @Test
+    public void theAppHasNoSecondDatabaseForHanAndEmoji() throws Exception {
+        String[] names = {"emoji.db", "hanconvertv2.db", "hanconvert.db"};
+        for (String name : names) SQLiteDatabase.openOrCreateDatabase(appContext.getDatabasePath(name), null).close();
+        LimeDB db = new LimeDB(appContext);
+        db.ensureCurrentDatabase();
+        assertEquals("发", db.hanConvert("發", 1));
+        assertFalse(db.findEmojiForCandidate("飛機", LimeDB.EmojiLocale.TW, 8).isEmpty());
+        db.close();
+        for (String name : names) assertFalse(name, appContext.getDatabasePath(name).exists());
+        for (String name : new String[]{"emoji", "hanconvertv2"}) {
+            assertEquals(name, 0, appContext.getResources().getIdentifier(name, "raw", appContext.getPackageName()));
+        }
     }
 
     @Test
-    public void secondOpenDoesNotDuplicateEmojiImRows() throws Exception {
-        LimeDB db = new LimeDB(appContext);
-        db.close();
-        int emojiImRowsAfterFirstOpen = queryInt("SELECT COUNT(*) FROM im WHERE code = ?", "emoji");
-        int emojiDataRowsAfterFirstOpen = queryInt("SELECT COUNT(*) FROM emoji_data");
-
-        LimeDB reopened = new LimeDB(appContext);
-        reopened.close();
-
-        assertEquals(emojiImRowsAfterFirstOpen, queryInt("SELECT COUNT(*) FROM im WHERE code = ?", "emoji"));
-        assertEquals(emojiDataRowsAfterFirstOpen, queryInt("SELECT COUNT(*) FROM emoji_data"));
+    public void licensesOfTheEmojiAreInTheApp() throws Exception {
+        StringBuilder text = new StringBuilder();
+        try (InputStream input = appContext.getAssets().open("licenses/emoji.txt")) {
+            java.io.Reader reader = new java.io.InputStreamReader(input, StandardCharsets.UTF_8);
+            for (int c = reader.read(); c >= 0; c = reader.read()) text.append((char) c);
+        }
+        for (String part : new String[]{"UNICODE LICENSE V3", "Copyright © 1991-2026 Unicode, Inc.", "authorization of the copyright holder.",
+                "MIT License", "Copyright (c) 2017-2019 Miles Johnson", "OUT OF OR IN CONNECTION WITH THE SOFTWARE"}) {
+            assertTrue(part, text.indexOf(part) >= 0);
+        }
     }
 
-    private void assertEmojiSchemaExists() {
-        assertEquals(1, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_data"));
-        assertEquals(1, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_user"));
-        assertEquals(1, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", "emoji_fts"));
-    }
-
-    private void assertEmojiDataLoaded() {
-        assertTrue("emoji.db payload must be copied into lime.db", queryInt("SELECT COUNT(*) FROM emoji_data") > 0);
-        assertTrue("emoji IM rows must be rebuilt from emoji data", queryInt("SELECT COUNT(*) FROM im WHERE code = ?", "emoji") > 0);
+    private static List<String> words(List<Mapping> mappings) {
+        List<String> words = new ArrayList<>();
+        for (Mapping mapping : mappings) words.add(mapping.getWord());
+        return words;
     }
 
     private void assertCj4SchemaExists() {
@@ -323,6 +328,12 @@ public class LimeDB105IntegrationTest {
                             "lime_cj", "lime_cj_shift", "lime_abc", "lime_abc_shift",
                             "symbols", "symbols_shift", "lime", "lime_shift", "lime", "lime_shift", ""
                     });
+            // Every version of LIME had these. A restore refuses a file without them.
+            db.execSQL("CREATE TABLE related (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, pword TEXT, cword TEXT, score INTEGER)");
+            db.execSQL("CREATE TABLE custom (" +
+                    "_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, code3r TEXT, word TEXT, " +
+                    "related TEXT, score INTEGER)");
             insertStaleEmojiFtsSchema(db);
             db.setVersion(userVersion);
         } finally {

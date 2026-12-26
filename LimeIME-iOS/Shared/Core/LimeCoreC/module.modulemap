@@ -1,0 +1,14 @@
+// The C functions of lime-core for Swift. SWIFT_INCLUDE_PATHS of the targets has this folder.
+module LimeCoreC {
+    header "../../../../native/lime-core/include/lime_emoji.h"
+    header "../../../../native/lime-core/include/lime_files.h"
+    header "../../../../native/lime-core/include/lime_ld.h"
+    header "../../../../native/lime-core/include/lime_learn.h"
+    header "../../../../native/lime-core/include/lime_next.h"
+    header "../../../../native/lime-core/include/lime_pairs.h"
+    header "../../../../native/lime-core/include/lime_phrases.h"
+    header "../../../../native/lime-core/include/lime_text.h"
+    header "../../../../native/lime-core/include/lime_version.h"
+    header "../../../../native/lime_core_check.h"
+    export *
+}

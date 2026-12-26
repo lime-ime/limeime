@@ -30,7 +30,8 @@ final class SyncContractTest: XCTestCase {
     func testPathDerivations() {
         let base = URL(fileURLWithPath: "/tmp/x")
 
-        XCTAssertEqual(SyncPaths.coldDB(base).path, "/tmp/x/cold.limedb")
+        XCTAssertEqual(SyncPaths.coldDB(base).path, "/tmp/x/lime.db", "the keyboard reads the database of the app, there is no other file")
+        XCTAssertEqual(SyncPaths.oldSnapshot(base).path, "/tmp/x/cold.limedb")
         XCTAssertEqual(SyncPaths.inboxDir(base).path, "/tmp/x/inbox")
         XCTAssertEqual(SyncPaths.outboxDir(base).path, "/tmp/x/outbox")
         XCTAssertEqual(SyncPaths.exportRequest(base).path, "/tmp/x/outbox/export.request.json")

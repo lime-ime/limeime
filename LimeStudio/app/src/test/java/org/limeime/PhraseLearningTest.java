@@ -20,27 +20,11 @@ public class PhraseLearningTest {
         return row;
     }
 
-    @Test public void commitsOnlyConsumedKeys() {
-        assertEquals(3, PhraseLearning.consumed("wu0", "wu0 fu4"));
-        assertEquals(6, PhraseLearning.consumed("sucl", "su3cl3wu0"));
-        assertEquals(2, PhraseLearning.consumed("sucl", "su"));
-        for (String input : Arrays.asList("su3cl3", "suc", "su3", "su", "su3 ", "abc")) {
-            int n = PhraseLearning.consumed("su3", input);
-            String suffix = PhraseLearning.hasRemainder(input, n) ? input.substring(n) : "";
-            assertEquals(input, input.equals("su3cl3") ? "cl3" : input.equals("suc") ? "c" : "", suffix);
-        }
-    }
-
-    /** Second review H2: a phrase with more characters than were typed takes every typed key. */
-    @Test public void longerPhraseTakesEveryTypedKey() {
-        for (String[] pick : new String[][]{{"體育會", "wum4cjo4", "wu3m4cj"}, {"怎麼說", "ypa8gji", "yp3a86gj"},
-                {"你好", "sucl", "su3c"}, {"你好", "sucl", "su3"}}) {
-            String code = PhraseLearning.withoutTones(pick[1]);
-            assertEquals(pick[0], pick[2].length(), PhraseLearning.consumed(code, pick[2]));
-            assertFalse(PhraseLearning.hasRemainder(pick[2] + " ", PhraseLearning.consumed(code, pick[2] + " ")));
-        }
-        // The next key does not belong to the phrase.
-        assertEquals(4, PhraseLearning.consumed("5j", "56j4w"));
+    @Test public void aRestOfOnlySpacesIsNoInput() {
+        assertTrue(PhraseLearning.hasRemainder("su3cl3", 3));
+        assertTrue(PhraseLearning.hasRemainder("suc", 2));
+        assertFalse(PhraseLearning.hasRemainder("su3", 3));
+        assertFalse(PhraseLearning.hasRemainder("su3 ", 3));
     }
 
     @Test public void partialRowsKeepPickedReadingAndOrder() {
@@ -54,6 +38,32 @@ public class PhraseLearningTest {
                 (code, word) -> codes.add(code + word));
         assertEquals(Arrays.asList("smc9女孩", "sc女孩"), codes);
         assertSame(girl, rows.get(1));
+    }
+
+    /** The search of lime-core gives no row, but it knows the keys of each character. */
+    @Test public void theTypedReadingIsBeforeTheFirstRowOfTheWord() {
+        assertArrayEquals(new String[]{"5;"}, PhraseLearning.readings("長", "5;3", new int[0], true, false));
+        assertArrayEquals(new String[]{"5;", "1o"}, PhraseLearning.readings("長輩", "5;3 1o4", new int[]{4, 3}, true, false));
+        assertArrayEquals(new String[]{"ru", ""}, PhraseLearning.readings("𠮷野", "ruu", new int[]{2, 1}, true, true));
+        assertArrayEquals(new String[]{"", ""}, PhraseLearning.readings("長輩", "51", new int[0], true, false));
+        // In the other tables a digit is a key, and not a tone.
+        assertArrayEquals(new String[]{"73"}, PhraseLearning.readings("他", "73", new int[]{2}, false, false));
+        assertArrayEquals(new String[]{"73", "a4"}, PhraseLearning.readings("他人", "73a4", new int[]{2, 2}, false, false));
+
+        Mapping elder = row("長", "5;3"), pair = row("長輩", "5;31o4"), good = row("好", "cl");
+        elder.setId((String) null);
+        elder.setReadings(new String[]{"5;"});
+        pair.setId((String) null);
+        pair.setReadings(new String[]{"5;", ""});
+        good.setId((String) null);
+        good.setReadings(new String[]{"cl"});
+        List<String> codes = new ArrayList<>();
+        for (Mapping first : Arrays.asList(elder, new Mapping(pair))) {
+            PhraseLearning.learn(Arrays.asList(first, good), true,
+                    word -> Collections.singletonList(word.equals("輩") ? row("輩", "1o4") : row(word, "t;6")),
+                    (code, word) -> codes.add(code + word));
+        }
+        assertEquals(Arrays.asList("5;cl長好", "5c長好", "5;1ocl長輩好", "51c長輩好"), codes);
     }
 
     @Test public void failedUnitsNeverWriteFragmentsOrSkipNextPhrase() {

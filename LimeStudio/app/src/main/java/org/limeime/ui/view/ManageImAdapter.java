@@ -60,8 +60,7 @@ public class ManageImAdapter extends ListAdapter<Record, ManageImAdapter.ViewHol
         @Override
         public boolean areContentsTheSame(@NonNull Record oldItem, @NonNull Record newItem) {
             return oldItem.getCode().equals(newItem.getCode()) &&
-                   oldItem.getWord().equals(newItem.getWord()) &&
-                   oldItem.getScore() == newItem.getScore();
+                   oldItem.getWord().equals(newItem.getWord());
         }
     };
 
@@ -87,7 +86,6 @@ public class ManageImAdapter extends ListAdapter<Record, ManageImAdapter.ViewHol
             }
             holder.txtCode.setText(record.getCode());
             holder.txtWord.setText(wordtext);
-            holder.txtScore.setText(String.valueOf(record.getScore()));
 
             holder.itemView.setOnClickListener(v -> {
                 if (onItemClickListener != null) {
@@ -104,13 +102,11 @@ public class ManageImAdapter extends ListAdapter<Record, ManageImAdapter.ViewHol
     static class ViewHolder extends RecyclerView.ViewHolder {
         TextView txtWord;
         TextView txtCode;
-        TextView txtScore;
 
         ViewHolder(View itemView) {
             super(itemView);
             txtWord = itemView.findViewById(R.id.txtWord);
             txtCode = itemView.findViewById(R.id.txtCode);
-            txtScore = itemView.findViewById(R.id.txtScore);
         }
     }
 }

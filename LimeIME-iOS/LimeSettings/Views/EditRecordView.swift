@@ -40,7 +40,6 @@ struct EditRecordView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var code: String
     @State private var word: String
-    @State private var score: Int
     @State private var errorMessage: String = ""
     @State private var showDeleteConfirm = false
 
@@ -49,7 +48,6 @@ struct EditRecordView: View {
         self.record = record
         _code = State(initialValue: record.code)
         _word = State(initialValue: record.word)
-        _score = State(initialValue: record.score)
     }
 
     var body: some View {
@@ -61,7 +59,6 @@ struct EditRecordView: View {
                         .disableAutocorrection(true)
                     TextField("文字", text: $word)
                         .disableAutocorrection(true)
-                    ScoreInputRow(score: $score)
                 }
 
                 if !errorMessage.isEmpty {
@@ -105,7 +102,7 @@ struct EditRecordView: View {
     private func saveRecord() {
         Task {
             let result = await manageImController.updateRecord(
-                table: tableName, id: record.id, code: code, word: word, score: score)
+                table: tableName, id: record.id, old: record, code: code, word: word)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()
@@ -117,8 +114,12 @@ struct EditRecordView: View {
 
     private func deleteRecord() {
         Task {
-            _ = await manageImController.deleteRecord(table: tableName, id: record.id)
-            presentationMode.wrappedValue.dismiss()
+            switch await manageImController.deleteRecord(table: tableName, id: record.id, old: record) {
+            case .success:
+                presentationMode.wrappedValue.dismiss()
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

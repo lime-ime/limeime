@@ -64,8 +64,6 @@ public class ManageImEditDialogTest {
         assertEquals("編輯資料列", context.getString(R.string.manage_word_dialog_edit));
         assertNotEquals("Edit sheet should expose a cancel button",
                 0, R.id.btn_cancel);
-        assertNotEquals("Edit sheet should expose an editable score field",
-                0, R.id.edt_score);
     }
 
     private String getRootTagName(Context context, int layoutId) {

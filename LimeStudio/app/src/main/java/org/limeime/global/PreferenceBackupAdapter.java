@@ -40,6 +40,7 @@ public final class PreferenceBackupAdapter {
     private static final Map<String, Spec> SPECS = new LinkedHashMap<>();
 
     static {
+        add("keyboard_list", Type.STRING); // The input method that is in use, in spite of the name
         add("keyboard_theme", Type.INTEGER_AS_STRING);
         add("keyboard_size", Type.STRING);
         add("font_size", Type.STRING);
@@ -139,7 +140,14 @@ public final class PreferenceBackupAdapter {
         SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
         for (Spec spec : SPECS.values()) {
             if (!values.has(spec.key)) continue;
-            restoreValue(editor, spec.key, spec.type, values.get(spec.key));
+            if ("keyboard_list".equals(spec.key) && values.optString(spec.key).trim().isEmpty()) continue;
+            Object value = values.get(spec.key);
+            // An Android backup can have an iPhone name too, if LIME 6.1.38 restored an iPhone backup before.
+            // It needs the layout, so LimeDB.repairPhoneticKeyboardType translates it.
+            if ("phonetic_keyboard_type".equals(spec.key) && value instanceof String && isFromIphone(root)) {
+                value = LIMEPreferenceManager.phoneticKeyboardType((String) value);
+            }
+            restoreValue(editor, spec.key, spec.type, value);
         }
         java.util.Iterator<String> keys = values.keys();
         while (keys.hasNext()) {
@@ -158,7 +166,7 @@ public final class PreferenceBackupAdapter {
         if (hasLegacyGeometry && targetIsPhone) {
             int legacySplit = values.optInt("split_keyboard_mode", 0);
             int legacyOneHand = values.optInt("one_hand_mode", 0);
-            boolean legacyPhoneSplitSupported = !"ios".equalsIgnoreCase(root.optString("sourcePlatform"));
+            boolean legacyPhoneSplitSupported = !isFromIphone(root);
             if (!values.has("phone_portrait_keyboard_mode")) {
                 editor.putString("phone_portrait_keyboard_mode", Integer.toString(
                         PhoneKeyboardModePolicy.migratePortraitMode(
@@ -177,19 +185,28 @@ public final class PreferenceBackupAdapter {
         return editor.commit();
     }
 
+    public static boolean isFromIphone(JSONObject root) {
+        return root != null && "ios".equalsIgnoreCase(root.optString("sourcePlatform"));
+    }
+
     public static boolean restoreManifest(Context context, InputStream input) throws IOException, JSONException {
-        if (input == null) return false;
+        return restoreManifest(context, readManifest(input));
+    }
+
+    /** Null if there is none or if it is too large. */
+    public static JSONObject readManifest(InputStream input) throws IOException, JSONException {
+        if (input == null) return null;
 
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
         int count;
         while ((count = input.read(buffer)) != -1) {
             if (output.size() + count > MAX_MANIFEST_BYTES) {
-                return false;
+                return null;
             }
             output.write(buffer, 0, count);
         }
-        return restoreManifest(context, new JSONObject(output.toString(StandardCharsets.UTF_8.name())));
+        return new JSONObject(output.toString(StandardCharsets.UTF_8.name()));
     }
 
     private static void putIntegerAsString(JSONObject values, String key, Object value) throws JSONException {

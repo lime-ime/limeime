@@ -54,10 +54,10 @@ struct IMInstallView: View {
     @State private var statusMessage = ""
 
     // Cloud download state
-    @StateObject private var downloadManager = IMDownloadManager()
+    @StateObject private var downloadManager: IMDownloadManager
     @State private var expandedFamilies: Set<String> = []
     @State private var searchText = ""
-    @State private var relatedInstalled: Bool = false
+    @State private var asksBeforeRelatedImport = false
     @State private var hasPendingExternalImport: Bool = false
     @State private var pendingExternalChoice: PendingExternalImportChoice?
     @State private var showExternalImportChoiceDialog = false
@@ -70,8 +70,10 @@ struct IMInstallView: View {
         let requestedType: ImportType
     }
 
-    init(onRefresh: (() -> Void)? = nil) {
+    @MainActor
+    init(onRefresh: (() -> Void)? = nil, downloadManager: IMDownloadManager? = nil) {
         self.onRefresh = onRefresh
+        _downloadManager = StateObject(wrappedValue: downloadManager ?? IMDownloadManager())
     }
 
     var filteredFamilies: [IMFamily] {
@@ -165,30 +167,29 @@ struct IMInstallView: View {
 
                 DisclosureGroup(
                     isExpanded: Binding(
-                        get: { !relatedInstalled && expandedFamilies.contains("related") },
+                        get: { expandedFamilies.contains("related") },
                         set: { expanded in
-                            guard !relatedInstalled else { return }
                             if expanded { expandedFamilies.insert("related") }
                             else { expandedFamilies.remove("related") }
                         }
                     )
                 ) {
                     Button {
-                        beginImport(for: "related", requestedType: .relatedDb)
+                        asksBeforeRelatedImport = true
                     } label: {
                         Label("匯入 .limedb", systemImage: "archivebox")
                             .foregroundColor(.accentColor)
                     }
-                } label: {
-                    HStack {
-                        Label("關聯字庫", systemImage: "text.bubble")
-                        if relatedInstalled {
-                            Spacer()
-                            Text("已安裝")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                    .accessibilityIdentifier("import_related")
+                    .alert("匯入關聯字庫", isPresented: $asksBeforeRelatedImport) {
+                        Button("繼續") { beginImport(for: "related", requestedType: .relatedDb) }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("檔案裡的關聯字會取代萊姆內建的關聯字。您學習過和自己加入的關聯字會保留。")
                     }
+                } label: {
+                    // LIME always has related words, so unlike an input method this group is never locked.
+                    Label("關聯字庫", systemImage: "text.bubble")
                 }
             }
             .setupMatchedSectionBlock()
@@ -251,6 +252,9 @@ struct IMInstallView: View {
         }
         .onChange(of: downloadManager.installedTables) { _ in
             onRefresh?()
+        }
+        // Not when the page opens: the keyboard would cover the import buttons for up to 3 s and take the taps.
+        .onChange(of: downloadManager.tableChanges) { _ in
             triggerSyncProbe()
         }
         .background(
@@ -268,6 +272,8 @@ struct IMInstallView: View {
     /// extension runs its cold→hot sync now — the active IM then shows on the first
     /// keyboard appearance instead of only after a re-open.
     private func triggerSyncProbe() {
+        // Without LIME in the keyboard list of iOS, another keyboard would come and no sync would run.
+        guard SetupDetection.isKeyboardInSystemList() else { return }
         probeActive = true
         probeFocused = true
         // Dismiss the instant the keyboard rings `.syncScanDone` (its scan finished) — the 3 s
@@ -300,14 +306,7 @@ struct IMInstallView: View {
     private func refreshInstallStates() {
         downloadManager.refreshInstalledTables()
         // All families start expanded; isExpanded binding getter collapses installed ones.
-        expandedFamilies = Set(IMCatalog.families.map { $0.id }).union(["related"])
-        Task.detached(priority: .background) {
-            let hasData = DBServer.shared.tableHasData("related")
-            await MainActor.run {
-                relatedInstalled = hasData
-                if hasData { expandedFamilies.remove("related") }
-            }
-        }
+        expandedFamilies = Set(IMCatalog.families.map { $0.id })
     }
 
     private func beginImport(for tableName: String, requestedType: ImportType) {
@@ -422,10 +421,14 @@ struct IMInstallView: View {
             }
             if pickerType == .relatedDb {
                 let server = DBServer.shared
-                await Task.detached(priority: .userInitiated) {
-                    server.importDbRelated(sourcedb: importURL)
-                }.value
-                statusMessage = "關聯字庫匯入完成"
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try server.importDbRelated(sourcedb: importURL)
+                    }.value
+                    statusMessage = "關聯字庫匯入完成"
+                } catch {
+                    statusMessage = "匯入失敗：\(DBServerError.forUser(error).localizedDescription)"
+                }
                 manageRelatedController.invalidate()
             } else if ext == "limedb" || ext == "zip" {
                 let restoreLearning = LIMEPreferenceManager.shared.restoreOnImport(for: tableName)
@@ -470,7 +473,7 @@ private struct FamilyInstallGroup: View {
     let family: IMFamily
     let isInstalled: Bool
     @Binding var isExpanded: Bool
-    let downloadManager: IMDownloadManager
+    @ObservedObject var downloadManager: IMDownloadManager
     let onImportDB: () -> Void
     let onImportTxt: () -> Void
 
@@ -484,40 +487,12 @@ private struct FamilyInstallGroup: View {
         Binding(get: { restoreOnImport }, set: { restoreOnImport = $0 })
     }
 
+    /// The offer of the present table for an installed older one
+    private var update: IMVariant? { isInstalled && downloadManager.olderTables.contains(family.id) ? IMCatalog.common(family.id) : nil }
+
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            if hasBackup {
-                Toggle("還原已學習記錄", isOn: restoreOnImportBinding)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-            }
-            ForEach(family.variants) { variant in
-                VariantRow(variant: variant, manager: downloadManager, installOverride: { v in
-                    downloadManager.install(v, restoreLearning: restoreOnImport)
-                })
-            }
-            Button(action: onImportDB) {
-                Label("匯入 .limedb", systemImage: "archivebox")
-                    .foregroundColor(.accentColor)
-            }
-            Button(action: onImportTxt) {
-                Label("匯入 .cin / .lime", systemImage: "doc.text")
-                    .foregroundColor(.accentColor)
-            }
-        } label: {
-            HStack(spacing: SettingsMetrics.imRowSpacing) {
-                // Same grey rounded-square representative-character badge as the
-                // IM-list page (ㄅ / 倉 / 速 / 易 / 行 / 拼 …).
-                InstallBadge(character: installBadgeCharacter(for: family))
-                Text(family.chineseName)
-                if isInstalled {
-                    Spacer()
-                    Text("已安裝")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-        }
+        // An installed family never opens. In the label of a DisclosureGroup, a tap goes to the group and never to the button of the offer.
+        Group { if update != nil { header } else { group } }
         .task(id: isInstalled) {
             // Backup tables are keyed by the variant's `tableName` (set when the IM was
             // imported), which is NOT always equal to `family.id` — e.g. cangjie family
@@ -541,6 +516,48 @@ private struct FamilyInstallGroup: View {
                 isExpanded = true
             }
         }
+    }
+
+    private var header: some View {
+        HStack(spacing: SettingsMetrics.imRowSpacing) {
+            // Same grey rounded-square representative-character badge as the
+            // IM-list page (ㄅ / 倉 / 速 / 易 / 行 / 拼 …).
+            InstallBadge(character: installBadgeCharacter(for: family))
+            Text(family.chineseName)
+            if isInstalled {
+                Spacer()
+                if let update {
+                    TableUpdateView(variant: update, manager: downloadManager)
+                } else {
+                    Text("已安裝")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private var group: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            if hasBackup {
+                Toggle("還原已學習記錄", isOn: restoreOnImportBinding)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(family.variants) { variant in
+                VariantRow(variant: variant, manager: downloadManager, installOverride: { v in
+                    downloadManager.install(v, restoreLearning: restoreOnImport)
+                })
+            }
+            Button(action: onImportDB) {
+                Label("匯入 .limedb", systemImage: "archivebox")
+                    .foregroundColor(.accentColor)
+            }
+            Button(action: onImportTxt) {
+                Label("匯入 .cin / .lime", systemImage: "doc.text")
+                    .foregroundColor(.accentColor)
+            }
+        } label: { header }
     }
 
     /// Representative character for the family badge — same rule as the IM-list

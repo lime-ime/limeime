@@ -1,0 +1,12 @@
+// The test version of LIME 7, for the scheme "LIME 7 Test". It is another app than the released LIME, with its own data.
+#include "Version.xcconfig"
+MARKETING_VERSION = 7.0
+CURRENT_PROJECT_VERSION = 1
+CODE_SIGN_STYLE = Automatic
+LIME_APP_ID = org.limeime.lime7
+LIME_APP_GROUP = group.org.limeime.lime7
+LIME_DISPLAY_NAME = LIME 7 測試
+LIME_URL_SCHEME = limeime7
+LIME_TABLE_BRANCH = lime7
+// scripts/phone_database.py writes this folder. The build stops if it is missing.
+LIME7_MODEL = $(SRCROOT)/Model

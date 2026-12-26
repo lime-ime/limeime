@@ -39,7 +39,6 @@ struct AddRecordView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var code: String = ""
     @State private var word: String = ""
-    @State private var score: Int = 0
     @State private var errorMessage: String = ""
 
     var body: some View {
@@ -51,7 +50,6 @@ struct AddRecordView: View {
                         .disableAutocorrection(true)
                     TextField("文字 (word)", text: $word)
                         .disableAutocorrection(true)
-                    ScoreInputRow(score: $score)
                 }
 
                 if !errorMessage.isEmpty {
@@ -83,51 +81,13 @@ struct AddRecordView: View {
     private func addRecord() {
         Task {
             let result = await manageImController.addRecord(
-                table: tableName, code: code, word: word, score: score)
+                table: tableName, code: code, word: word)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()
             case .failure(let error):
                 errorMessage = error.localizedDescription
             }
-        }
-    }
-}
-
-struct ScoreInputRow: View {
-    @Binding var score: Int
-
-    var title: String = "分數"
-    var range: ClosedRange<Int> = 0...9999
-
-    var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Button {
-                score = max(range.lowerBound, score - 1)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.plain)
-            .disabled(score <= range.lowerBound)
-
-            TextField("", value: $score, format: .number)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.center)
-                .frame(width: SettingsMetrics.scoreFieldWidth)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: score) { newValue in
-                    score = min(max(newValue, range.lowerBound), range.upperBound)
-                }
-
-            Button {
-                score = min(range.upperBound, score + 1)
-            } label: {
-                Image(systemName: "plus.circle")
-            }
-            .buttonStyle(.plain)
-            .disabled(score >= range.upperBound)
         }
     }
 }

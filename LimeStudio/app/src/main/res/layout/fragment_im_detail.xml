@@ -160,6 +160,32 @@
                             android:contentDescription="@string/im_detail_edit_version_title" />
                     </LinearLayout>
 
+                    <!-- 有新版字根 row -->
+                    <LinearLayout
+                        android:id="@+id/row_update"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/tv_update"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/im_update_available"
+                            android:textAppearance="@style/LIME.Caption"
+                            android:textColor="?attr/colorPrimary" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_update"
+                            style="@style/Widget.MaterialComponents.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/im_update" />
+                    </LinearLayout>
+
                     <View
                         android:id="@+id/divider_version"
                         android:layout_width="match_parent"

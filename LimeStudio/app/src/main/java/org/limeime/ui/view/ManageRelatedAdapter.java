@@ -87,9 +87,7 @@ public class ManageRelatedAdapter extends ListAdapter<Related, ManageRelatedAdap
         @Override
         public boolean areContentsTheSame(@NonNull Related oldItem, @NonNull Related newItem) {
             return Objects.equals(oldItem.getPword(), newItem.getPword()) &&
-                   Objects.equals(oldItem.getCword(), newItem.getCword()) &&
-                   oldItem.getBasescore() == newItem.getBasescore() &&
-                   oldItem.getUserscore() == newItem.getUserscore();
+                   Objects.equals(oldItem.getCword(), newItem.getCword());
         }
     };
 
@@ -111,13 +109,11 @@ public class ManageRelatedAdapter extends ListAdapter<Related, ManageRelatedAdap
         if (r != null) {
             String pword = r.getPword();
             String cword = r.getCword();
-            int freq = r.getBasescore();
 
             cword = truncateByCodePoint(cword, 10);
 
             holder.txtPword.setText(pword);
             holder.txtWord.setText(cword);
-            holder.txtFreq.setText(String.format(java.util.Locale.US, "%,d", freq));
 
             holder.itemView.setOnClickListener(v -> {
                 if (onItemClickListener != null) {
@@ -130,13 +126,11 @@ public class ManageRelatedAdapter extends ListAdapter<Related, ManageRelatedAdap
     static class ViewHolder extends RecyclerView.ViewHolder {
         TextView txtPword;
         TextView txtWord;
-        TextView txtFreq;
 
         ViewHolder(View itemView) {
             super(itemView);
             txtPword = itemView.findViewById(R.id.txtPword);
             txtWord = itemView.findViewById(R.id.txtWord);
-            txtFreq = itemView.findViewById(R.id.txtFreq);
         }
     }
 }

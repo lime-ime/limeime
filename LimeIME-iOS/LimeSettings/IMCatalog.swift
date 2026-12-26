@@ -51,11 +51,19 @@ struct IMVariant: Identifiable, Hashable {
     let keyboardId: String   // im.keyboard_id
     let recordCount: Int     // approximate number of entries
     let compressedKB: Int    // approximate download size in KB
+    /// `version` in the table `im` of the file. Only for the common tables of DIME and LIME, which scripts/build_lime7_db.py makes: LIME offers them for an older table.
+    var version: String? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     static func == (l: IMVariant, r: IMVariant) -> Bool { l.id == r.id }
 
-    static let baseURL = "https://github.com/lime-ime/limeime/raw/master/Database/"
+    static var baseURL: String = {
+        #if DEBUG
+        // A test loads the files from a folder of the Mac.
+        if let folder = ProcessInfo.processInfo.environment["LIME_TABLE_FOLDER"] { return URL(fileURLWithPath: folder, isDirectory: true).absoluteString }
+        #endif
+        return "https://github.com/lime-ime/limeime/raw/\(AppIdentity.tableBranch)/Database/"
+    }()
 
     var downloadURL: URL {
         URL(string: Self.baseURL + filename)!
@@ -80,22 +88,17 @@ enum IMCatalog {
             description: "標準注音符號，適合台灣使用者",
             systemIcon: "character.phonetic",
             variants: [
-                .init(id: "phonetic",              name: "OpenVanilla 注音字根",          filename: "phonetic.zip",              tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 34_838,  compressedKB: 589),
-                .init(id: "phoneticbig5",          name: "OpenVanilla 注音字根 (BIG5字集)", filename: "phoneticbig5.zip",          tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 15_945,  compressedKB: 465),
-                .init(id: "phoneticcomplete",      name: "注音連打字根",                   filename: "phoneticcomplete.zip",      tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 95_029,  compressedKB: 2900),
-                .init(id: "phoneticcompletebig5",  name: "注音連打字根 (BIG5字集)",         filename: "phoneticcompletebig5.zip",  tableName: "phonetic", imName: "phonetic",         label: "注音",      keyboardId: "phonetic",  recordCount: 76_122,  compressedKB: 2400),
+                .init(id: "phonetic", name: "注音字根", filename: "lime7/phonetic.limedb", tableName: "phonetic", imName: "phonetic", label: "注音", keyboardId: "phonetic", recordCount: 97_925, compressedKB: 1825, version: "lime-core-phonetic-35b041c2a1da9ff2"),
             ]
         ),
         .init(
             id: "cj",
             chineseName: "倉頡",
             englishName: "Cangjie",
-            description: "倉頡輸入法，多種字集選擇",
+            description: "倉頡輸入法",
             systemIcon: "square.grid.2x2",
             variants: [
-                .init(id: "cj",     name: "倉頡字根",           filename: "cj.zip",     tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 28_596, compressedKB: 830),
-                .init(id: "cjbig5", name: "倉頡字根 (BIG5字集)", filename: "cjbig5.zip", tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 13_859, compressedKB: 506),
-                .init(id: "cjhk",   name: "倉頡香港字字根",      filename: "cjhk.zip",   tableName: "cj", imName: "cj", label: "倉頡五代", keyboardId: "cjnum", recordCount: 30_278, compressedKB: 884),
+                .init(id: "cj", name: "倉頡字根", filename: "lime7/cj.limedb", tableName: "cj", imName: "cj", label: "倉頡", keyboardId: "cjnum", recordCount: 119_087, compressedKB: 1915, version: "lime-core-cj-5-41ff4f3dcd-ec759057"),
             ]
         ),
         .init(
@@ -115,7 +118,7 @@ enum IMCatalog {
             description: "倉頡五代輸入法",
             systemIcon: "square.grid.2x2",
             variants: [
-                .init(id: "cj5", name: "倉頡五代字根", filename: "cj5.zip", tableName: "cj5", imName: "cj5", label: "倉頡五代", keyboardId: "cjnum", recordCount: 24_004, compressedKB: 491),
+                .init(id: "cj5", name: "倉頡五代字根", filename: "cj5.limedb", tableName: "cj5", imName: "cj5", label: "倉頡五代", keyboardId: "cjnum", recordCount: 35_871, compressedKB: 592),
             ]
         ),
         .init(
@@ -158,7 +161,7 @@ enum IMCatalog {
             description: "三碼輸入法，一字最多三碼",
             systemIcon: "textformat.alt",
             variants: [
-                .init(id: "tricode", name: "三碼字元", filename: "tricode.limedb", tableName: "tricode", imName: "tricode", label: "三碼", keyboardId: "limenumsym2", recordCount: 23_359, compressedKB: 355),
+                .init(id: "tricode", name: "三碼字元", filename: "tricode.limedb", tableName: "tricode", imName: "tricode", label: "三碼", keyboardId: "limenumsym2", recordCount: 23_614, compressedKB: 372),
             ]
         ),
         .init(
@@ -178,14 +181,7 @@ enum IMCatalog {
             description: "行列輸入法 30 鍵標準版",
             systemIcon: "table",
             variants: [
-                // Source: Android LIME.java DATABASE_CLOUD_IM_ARRAY.
-                // The Android URL uses array.limedb but that file wraps a long Android
-                // cache path (storage/emulated/0/Android/data/.../array.db) inside a zip.
-                // array.zip in the same Database/ folder is a cleaner zip wrapping a bare
-                // "array.db" — prefer that for the iOS unzip + attach pipeline.
-                .init(id: "array", name: "老刀行列字根", filename: "array.limedb",
-                      tableName: "array", imName: "array", label: "行列30",
-                      keyboardId: "array", recordCount: 32_386, compressedKB: 524),
+                .init(id: "array", name: "老刀行列字根", filename: "lime7/array.limedb", tableName: "array", imName: "array", label: "行列30", keyboardId: "array", recordCount: 32_851, compressedKB: 539, version: "lime-core-array-15b9a5edd166434d"),
             ]
         ),
         .init(
@@ -253,4 +249,29 @@ enum IMCatalog {
     static var allVariants: [IMVariant] {
         families.flatMap { $0.variants }
     }
+}
+
+// MARK: - Older tables
+
+/// The supplied tables before the common ones. LIME offers the new table for them, and never for a table of the user. The values are those of all files in the
+/// history of `Database/`. For a later table, add the version of the present one.
+enum IMOlderTable {
+    private static let sources = ["cj": ["Cangjie3-Plus (MIT)"], "phonetic": ["OpenVanilla bpmf-ext.cin"], "array": ["array30-", "廖明德 (行列輸入法), gontera"]]
+    private static let versions: [String: Set<String>] = [
+        "cj": ["lime-core-cj-small-6-41ff4f3dcd-model-36a4ebf5-lime", "lime-core-cj-big5-7-41ff4f3dcd-model-36a4ebf5-lime",
+               "lime-core-cj-hkscs-8-41ff4f3dcd-model-36a4ebf5-lime"],
+        "phonetic": ["lime-core-phonetic-3-40785d152c-full-model-36a4ebf5-lime"],
+        "array": ["v2026-1.0-20260329", "array30-regular-v2026-1.0", "ar30reg-v2026-1.0", "ar30reg-v2026-1.11"],
+    ]
+
+    /// The user can change `version` on the page of the input method, but not `source`. The old ZIP files have no version.
+    static func isOlder(_ table: String, source: String, version: String) -> Bool {
+        guard let starts = sources[table], let present = IMCatalog.common(table)?.version, version != present else { return false }
+        return source == table || starts.contains(where: source.hasPrefix) || versions[table]?.contains(version) == true
+    }
+}
+
+extension IMCatalog {
+    /// The common table of DIME and LIME, or nil for another input method
+    static func common(_ table: String) -> IMVariant? { allVariants.first { $0.tableName == table && $0.version != nil } }
 }

@@ -40,6 +40,8 @@
         android:minWidth="0dip"
         android:layout_marginStart="@dimen/candidate_dismiss_button_width"
         android:gravity="top"
+        android:singleLine="true"
+        android:ellipsize="start"
         />
     <LinearLayout
         android:layout_height="wrap_content"

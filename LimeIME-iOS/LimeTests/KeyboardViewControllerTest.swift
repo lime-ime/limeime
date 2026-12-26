@@ -23,10 +23,22 @@
 
 import XCTest
 import AVFoundation
+import GRDB
 import UIKit
 @testable import LimeIME
 
 final class KeyboardViewControllerTest: XCTestCase {
+
+    @MainActor
+    func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() {
+        let scroll = CandidateScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 48))
+        // Older systems have no edge effects. The gate counts a skipped test as a failure.
+        guard #available(iOS 26.0, *) else { return }
+        XCTAssertTrue(scroll.topEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.leftEdgeEffect.isHidden)
+        XCTAssertTrue(scroll.rightEdgeEffect.isHidden)
+    }
 
     private struct KeyboardLayoutFixture: Decodable {
         let rows: [KeyboardRowFixture]
@@ -435,6 +447,71 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(equals.popupKeyboard, "@xml/popup_template")
     }
 
+    /// The keys must not move under the finger when Shift is pressed.
+    func testShiftedLayoutsKeepTheKeyWidths() throws {
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: projectFileURL("LimeKeyboard/Layouts"), includingPropertiesForKeys: nil)
+        let names = Set(urls.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent })
+        // The shifted page of the stroke keyboard is another keyboard, with four rows.
+        let normal = names.filter { names.contains($0 + "_shift") && !$0.hasPrefix("lime_wb") }.sorted()
+        XCTAssertTrue(normal.contains("lime_et_41"))
+        for name in normal {
+            let widths = try loadKeyboardLayoutFixture(name).rows.map { $0.keys.map(\.widthPercent) }
+            let shifted = try loadKeyboardLayoutFixture(name + "_shift").rows.map { $0.keys.map(\.widthPercent) }
+            XCTAssertEqual(shifted, widths, name)
+        }
+    }
+
+    /// Each symbol of a phonetic keyboard has its key in every layout: iPhone, iPad and small iPad.
+    /// The halves of a split keyboard and the one-handed keyboard take their keys from the same files.
+    func testPhoneticLayoutsHaveAKeyForEverySymbol() throws {
+        // The key and the symbol on it, in the order of the tables BPMF_KEY and ETEN_KEY of LimeDB.
+        let standard = Array(zip("1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik,9ol.0p;/-",
+                                 "ㄅㄆㄇㄈㄉㄊㄋㄌˇㄍㄎㄏˋㄐㄑㄒㄓㄔㄕㄖˊㄗㄘㄙ˙ㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"))
+        let eten = Array(zip("abcdefghijklmnopqrstuvwxyz12347890-=;',./",
+                             "ㄚㄅㄒㄉㄧㄈㄐㄏㄞㄖㄎㄌㄇㄋㄛㄆㄟㄜㄙㄊㄩㄍㄝㄨㄡㄠ˙ˊˇˋㄑㄢㄣㄤㄥㄦㄗㄘㄓㄔㄕ"))
+        XCTAssertEqual(standard.count, 41)
+        XCTAssertEqual(eten.count, 41)
+
+        var missing: [String] = []
+        for suffix in ["", "_ipad", "_ipad_narrow"] {
+            for (base, table) in [("lime_phonetic", standard), ("lime_et_41", eten)] {
+                let keys = try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys)
+                for (key, symbol) in table {
+                    let code = Int(try XCTUnwrap(key.asciiValue))
+                    // Two layouts print ㄧ with the Chinese character 一.
+                    let printed = keys.first { $0.code == code }?.sublabel.replacingOccurrences(of: "一", with: "ㄧ")
+                    if printed != String(symbol) { missing.append("\(base + suffix): \(key) \(symbol)") }
+                }
+            }
+            // 倚天 26 and 許氏 use the letters only and print two or three symbols on some keys.
+            for base in ["lime_et26", "lime_hsu"] {
+                let keys = try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys)
+                let printed = keys.map { $0.label + $0.sublabel }.joined()
+                for (_, symbol) in standard where !printed.contains(symbol) {
+                    missing.append("\(base + suffix): \(symbol)")
+                }
+            }
+            for base in ["lime_et26", "lime_hsu", "lime", "lime_number"] {
+                let codes = Set(try loadKeyboardLayoutFixture(base + suffix).rows.flatMap(\.keys).map(\.code))
+                for letter in "abcdefghijklmnopqrstuvwxyz" where !codes.contains(Int(letter.asciiValue ?? 0)) {
+                    missing.append("\(base + suffix): \(letter)")
+                }
+            }
+        }
+        XCTAssertEqual(missing, [])
+    }
+
+    /// The page with Shift of 倚天 41 types ㄦ, ㄗ, ㄘ, ㄓ, ㄔ and ㄕ too.
+    func testShiftedET41LayoutsKeepTheSymbolKeys() throws {
+        for suffix in ["_shift", "_ipad_shift", "_ipad_narrow_shift"] {
+            let codes = Set(try loadKeyboardLayoutFixture("lime_et_41" + suffix).rows.flatMap(\.keys).map(\.code))
+            for key in "+:\"<>?" {
+                XCTAssertTrue(codes.contains(Int(key.asciiValue ?? 0)), "lime_et_41\(suffix): \(key)")
+            }
+        }
+    }
+
     // MARK: - #231 Easy Input popup roots
 
     /// Android splits `popupCharacters` on newline: first half → key.codes, second → display.
@@ -453,6 +530,40 @@ final class KeyboardViewControllerTest: XCTestCase {
             XCTAssertEqual(decoded.count, 1, "key \(sourceKey.code): no stray separator keys")
             XCTAssertEqual(decoded.first?.code, wanted.code, "key \(sourceKey.code)")
             XCTAssertEqual(decoded.first?.label, wanted.label, "key \(sourceKey.code)")
+        }
+    }
+
+    /// 輕鬆 has roots on the keys up to `'`, and the page with Shift shows the same roots.
+    func testEasyInputLayoutsHaveAKeyForEveryRoot() throws {
+        for suffix in ["", "_ipad", "_ipad_narrow"] {
+            let keys = try loadKeyboardLayoutFixture("lime_ez" + suffix).rows.flatMap(\.keys)
+            let popups = keys.flatMap { PopupCharacterLayoutPolicy.keys(from: $0.popupCharacters ?? "") }
+            let codes = Set(keys.map(\.code) + popups.map(\.code))
+            for root in "',-./0123456789;=[\\]abcdefghijklmnopqrstuvwxyz" {
+                XCTAssertTrue(codes.contains(Int(root.asciiValue ?? 0)), "lime_ez\(suffix): \(root)")
+            }
+            let shifted = try loadKeyboardLayoutFixture("lime_ez" + suffix + "_shift").rows.flatMap(\.keys)
+            for key in keys where (97...122).contains(key.code) {
+                XCTAssertEqual(shifted.first { $0.code == key.code - 32 }?.sublabel, key.sublabel,
+                               "lime_ez\(suffix)_shift: \(key.label)")
+            }
+        }
+    }
+
+    /// A key with one character on it sends this character. The strokes of 筆順 are no ASCII.
+    func testKeysSendTheCharacterOnTheirLabel() throws {
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: projectFileURL("LimeKeyboard/Layouts"), includingPropertiesForKeys: nil)
+        let names = urls.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent }
+            .filter { $0.hasPrefix("lime") }.sorted()
+        XCTAssertTrue(names.contains("lime_ez_shift"))
+        for name in names {
+            for key in try loadKeyboardLayoutFixture(name).rows.flatMap(\.keys) where key.code > 32 {
+                // The second symbol of a key follows a tab, written as \t in the files.
+                let label = key.label.components(separatedBy: "\\t")[0].lowercased()
+                guard label.count == 1, let ascii = label.first?.asciiValue else { continue }
+                XCTAssertEqual(String(UnicodeScalar(ascii)), Character(try XCTUnwrap(UnicodeScalar(key.code))).lowercased(), name)
+            }
         }
     }
 
@@ -490,6 +601,20 @@ final class KeyboardViewControllerTest: XCTestCase {
         try assertLetterKeyCodes(in: "lime_hs_ipad", shouldBeUppercase: false)
         try assertLetterKeyCodes(in: "lime_hs_shift", shouldBeUppercase: true)
         try assertLetterKeyCodes(in: "lime_hs_ipad_shift", shouldBeUppercase: true)
+    }
+
+    /// The codes of 華象 use every character key of a standard keyboard but `.
+    func testHSLayoutsHaveAKeyForEveryRoot() throws {
+        for id in ["lime_hs", "lime_hs_ipad", "lime_hs_ipad_narrow"] {
+            let keys = try loadKeyboardLayoutFixture(id).rows.flatMap(\.keys)
+            let popups = keys.flatMap { PopupCharacterLayoutPolicy.keys(from: $0.popupCharacters ?? "") }
+            let codes = Set(keys.map(\.code) + popups.map(\.code))
+            for root in "',-./0123456789;=[\\]abcdefghijklmnopqrstuvwxyz" {
+                XCTAssertTrue(codes.contains(Int(root.asciiValue ?? 0)), "\(id): \(root)")
+            }
+            let quote = try XCTUnwrap(keys.first { $0.code == 39 }, id)
+            XCTAssertEqual(quote.label.last, "'", id)
+        }
     }
 
     func testIPadOptionsMenuKeysAreNotTreatedAsDualRowSecondaryGlyphKeys() {
@@ -1040,6 +1165,100 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertFalse(CandidateBarSystemChrome.usesLightForeground(systemUserInterfaceStyle: .unspecified))
     }
 
+    // The bar shows the system backdrop. In dark mode over a white page it was #383838 on iOS 27.2 and
+    // #696969 on iOS 18.1. The pill tells what Space writes, so it must stand out from both.
+    func testSelectedCandidatePillIsVisibleOnDarkBackdropInEveryTheme() throws {
+        let backdrops = [0x38, 0x69].map { UIColor(white: CGFloat($0) / 255, alpha: 1) }
+        for theme in 0..<KeyboardPalette.palettes.count {
+            let pill = try selectedPill(theme: theme, style: .dark)
+            for backdrop in backdrops {
+                XCTAssertGreaterThanOrEqual(contrast(pill.color, backdrop), 1.5,
+                                            "theme \(theme): the pill must be visible on \(backdrop)")
+            }
+        }
+    }
+
+    // The bar has white text in dark mode, but the pills of the coloured themes stay light, so their text is black: 4.5.
+    // Light and Dark keep white text on the grey pill, which is 3.3. The candidates are large text, and for large text
+    // the WCAG asks for 3.0. That choice is intended.
+    func testTextOnSelectedCandidatePillIsReadableInEveryTheme() throws {
+        for theme in 0..<KeyboardPalette.palettes.count {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                for index in 0...1 {   // The typed keys, then a character.
+                    let pill = try selectedPill(theme: theme, style: style, index: index)
+                    let least: CGFloat = theme <= 1 && style == .dark ? 3.0 : 4.5
+                    XCTAssertGreaterThanOrEqual(contrast(pill.text, pill.color), least,
+                                                "theme \(theme), style \(style.rawValue), candidate \(index)")
+                }
+            }
+        }
+    }
+
+    func testSelectedCandidatePillStaysWhiteInLightMode() throws {
+        for theme in 0...1 {
+            let pill = try selectedPill(theme: theme, style: .light)
+            XCTAssertEqual(contrast(pill.color, .white), 1, accuracy: 0.001, "theme \(theme)")
+        }
+    }
+
+    private func selectedPill(theme: Int, style: UIUserInterfaceStyle, index: Int = 1) throws -> (color: UIColor, text: UIColor) {
+        let bar = CandidateBarView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
+        bar.systemUserInterfaceStyle = style
+        bar.theme = theme
+        bar.setCandidates([
+            Mapping(id: 0, code: "ab", word: "ab", score: 0, baseScore: 0,
+                    recordType: Mapping.RecordType.composingCode),
+            Mapping(id: 1, code: "ab", word: "明", score: 0, baseScore: 0),
+        ], selectedIndex: index)
+        let button = try XCTUnwrap(candidateButtons(in: bar).first { $0.tag == index })
+        let traits = UITraitCollection(userInterfaceStyle: style)
+        return (try XCTUnwrap(button.pillView.backgroundColor).resolvedColor(with: traits),
+                try XCTUnwrap(button.titleColor(for: .normal)).resolvedColor(with: traits))
+    }
+
+    /// Long typed keys leave the bar to the first candidate. Short ones, selected ones and lone ones keep their width.
+    func testLongTypedKeysTakeAThirdOfTheBar() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 48)), bar = CandidateBarView(frame: window.bounds)
+        window.addSubview(bar)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func show(_ keys: String, _ words: [String], selected: Int) throws -> (keys: CandidateButton, scroll: UIScrollView, word: CandidateButton?) {
+            bar.setCandidates([Mapping(id: 0, code: keys, word: keys, score: 0, baseScore: 0, recordType: Mapping.RecordType.composingCode)]
+                              + words.map { Mapping(id: 0, code: keys, word: $0, score: 0, baseScore: 0) }, selectedIndex: selected)
+            bar.layoutIfNeeded()
+            let cells = candidateButtons(in: bar), first = try XCTUnwrap(cells.first { $0.tag == 0 })
+            var parent = first.superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            return (first, try XCTUnwrap(parent as? UIScrollView), cells.first { $0.tag == 1 })
+        }
+        let sentence = "今天天氣很好", keys = "rupwu0wu0fu4cp3cl3"
+        for _ in 0..<2 { // The cells are used again.
+            let long = try show(keys, [sentence, "今天"], selected: 1)
+            XCTAssertEqual(long.keys.frame.width, long.scroll.bounds.width / 3, accuracy: 1)
+            XCTAssertEqual(long.keys.titleLabel?.lineBreakMode, .byTruncatingHead)
+            let word = try XCTUnwrap(long.word)
+            XCTAssertLessThanOrEqual(word.convert(word.bounds, to: long.scroll).maxX, long.scroll.bounds.width, "the sentence is complete")
+            for (typed, words, selected) in [("su3", ["你"], 1), (keys, [sentence], 0), (keys, [], 0)] {
+                let cell = try show(typed, words, selected: selected).keys
+                XCTAssertEqual(cell.frame.width, max(cell.intrinsicContentSize.width, try XCTUnwrap(cell.minWidthConstraint).constant), accuracy: 1, typed)
+            }
+        }
+    }
+
+    /// WCAG contrast ratio of two opaque colours.
+    private func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            func linear(_ c: CGFloat) -> CGFloat {
+                c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+        let first = luminance(a), second = luminance(b)
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
     // feat#N01: the candidate-bar dismiss (✕) button is 1.5× the former half-chevron tap
     // target — wider hit area only; height/color/corner style unchanged.
     func testDismissButtonWidthIs1_5xHalfChevron() {
@@ -1082,6 +1301,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("expandedComposingLabel?.textColor = adaptedCandiText.withAlphaComponent(LayoutMetrics.ComposingPopup.textAlpha)"))
         XCTAssertTrue(source.contains("btn.setTitleColor("))
         XCTAssertTrue(source.contains(": adaptedCandiText,"))
+        XCTAssertTrue(source.contains("? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)"))
         XCTAssertFalse(source.contains("adaptedCandiText = pal.candiText"))
     }
 
@@ -1340,7 +1560,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         let relatedMatch = try XCTUnwrap(relatedRegex.firstMatch(in: source, range: sourceRange))
         let related = String(source[Range(relatedMatch.range, in: source)!])
         XCTAssertFalse(related.contains("!committed.isComposingCodeRecord"))
-        XCTAssertTrue(related.contains("ss.getRelatedByWord(word, getAllRecords: true)"))
+        XCTAssertTrue(related.contains("let words = wordsAfter(word, ss)"))
     }
 
     // docs/AUTO_CHINESE_PUNC.md §10.3 (T-iOS-3): clearSuggestions() is the single
@@ -1560,6 +1780,404 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([composing, punctuation]), 1)
     }
 
+    // MARK: - Issue 235: what Space, Enter, a symbol key and the end key write
+
+    /// Issue 235: the mark of the search server decides, also for the end key.
+    func testMarkedTypedKeysAreTheDefaultForEveryKey() {
+        var typed = Mapping(id: 0, code: "12345", word: "12345", score: 0, baseScore: 0,
+                            recordType: Mapping.RecordType.composingCode)
+        let partial = Mapping(id: 1, code: "1", word: "一", score: 0, baseScore: 0,
+                              recordType: Mapping.RecordType.partialMatchToCode)
+        XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([typed, partial]), 1)
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex([typed, partial]), 1)
+        typed.isDefaultChoice = true
+        XCTAssertEqual(CandidateSelectionPolicy.defaultHighlightedCandidateIndex([typed, partial]), 0)
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex([typed, partial]), 0)
+    }
+
+    /// The database of LIME 7 after its first start, with a table that LIME ships, and Apple's word list.
+    private func shippedTable(_ table: String) throws -> (LimeDB, SearchServer) {
+        try XCTSkipUnless(SuppliedDatabase.hasModel, "only for a build with the language model")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: try XCTUnwrap(SuppliedDatabase.url), to: folder.appendingPathComponent("lime.db"))
+        let server = DBServer(_testDatabaseDirectory: folder)
+        server.importZippedDb(sourceDbFile: projectFileURL("../Database").appendingPathComponent(table + ".zip"), tableName: table)
+        XCTAssertTrue(try server.runFirstStart())
+        let db = try XCTUnwrap(server._datasourceForTesting)
+        XCTAssertGreaterThan(db.countRecords(table, nil, nil), 10_000)
+        let searchServer = SearchServer(db: db)
+        searchServer.initialCache()
+        searchServer.setTableName(table)
+        searchServer.learnPhrasePref = false
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer)
+        return (db, searchServer)
+    }
+
+    /// Types on a new keyboard and waits for the candidates after every key.
+    @MainActor
+    private func typeKeys(_ input: String, _ searchServer: SearchServer, smart: Bool, isPassword: Bool = false) -> (KeyboardViewController, TextProxy) {
+        searchServer.smartChineseInput = smart
+        searchServer.initialCache()
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(
+            imkeys: "abcdefghijklmnopqrstuvwxyz0123456789;/'-", limeendkey: "=", composing: "",
+            candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+            predictionOn: true, searchServer: searchServer)
+        let field = TextProxy("")
+        field.isSecureTextEntry = isPassword
+        field.attach(to: controller)
+        for key in input.utf8 {
+            controller._testDriveKey(Int(key))
+            let end = Date() + 5
+            while Date() < end, controller._testCandidates.first?.word != controller._testComposing {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            XCTAssertEqual(controller._testCandidates.first?.word, controller._testComposing, input)
+        }
+        return (controller, field)
+    }
+
+    /// Input, and what is written with 智慧組詞 on and off. The keys after | stay in the input.
+    @MainActor
+    private func checkGuess(_ table: String, _ cases: [(String, on: String?, off: String?)], endKey: Bool = true) throws {
+        let (_, searchServer) = try shippedTable(table)
+        for (input, on, off) in cases {
+            for (smart, expected) in [(true, on), (false, off)] {
+                guard let expected else { continue }
+                let parts = expected.split(separator: "|").map(String.init)
+                let name = "\(table) \(input), smart=\(smart)"
+                // In 注音 the first space can be a tone, which the LD/QP tests cover.
+                for key in table == "phonetic" ? [LimeKeyCode.enter.rawValue] : [LimeKeyCode.space.rawValue, LimeKeyCode.enter.rawValue] {
+                    let (controller, field) = typeKeys(input, searchServer, smart: smart)
+                    controller._testDriveKey(key)
+                    XCTAssertEqual(field.text, parts.joined(), "\(name), key \(key)")
+                    XCTAssertEqual(controller._testComposing, parts.count > 1 ? parts[1] : "", "\(name), key \(key)")
+                }
+                let (symbol, symbolField) = typeKeys(input, searchServer, smart: smart)
+                symbol._testDriveKey(63)   // '?'
+                XCTAssertEqual(symbolField.text, parts[0] + "?", name)
+                guard endKey else { continue }
+                let (end, endField) = typeKeys(input, searchServer, smart: smart)
+                end._testDriveKey(61)   // '='
+                XCTAssertTrue(endField.text.hasPrefix(parts[0]), "\(name), the end key writes \(endField.text)")
+            }
+        }
+    }
+
+    /// The rows that were wrong before.
+    @MainActor
+    func testTypedKeysAreWrittenWhereTheGuessWasWrong() throws {
+        try checkGuess("array10", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"),
+                                   ("2026", "2026", "乙|026"), ("38783", "測", "測")])
+        try checkGuess("array", [("abcde", "abcde", "abcde"), ("hello", "hello", "hello"),
+                                 ("server", "server", "server")])
+        try checkGuess("cj", [("abcde", "abcde", "abcde"), ("server", "server", "server")])
+        try checkGuess("scj", [("server", "server", "server")])
+        try checkGuess("dayi", [("12345", "12345", "12345"), ("0912345678", "0912345678", "0912345678"), ("hello", "hello", "hello")])
+        try checkGuess("ez", [("0912345678", "0912345678", "0912345678")])
+        try checkGuess("phonetic", [("hello", "hello", "hello"), ("server", "server", "server")])
+    }
+
+    /// Whole codes, issues 50 and 96, and characters in a row. The model knows all of these phrases except 是人 and 我你, so 智慧組詞 has no effect
+    /// on them. In 快倉, 人 and 像 have the code o, and 好像 is the more common word.
+    @MainActor
+    private func checkChinese(endKey: Bool) throws {
+        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好人"),
+                                   ("0361986754", "中文字", "中文字")], endKey: endKey)
+        try checkGuess("cj", [("onfvnd", "你好", "你好"), ("amyoo", "是人", "是|o"), ("irevfno", "台灣人", "台灣人")], endKey: endKey)
+        try checkGuess("scj", [("vdo", "好像", "好像"), ("jjnohegi", "輸入法", "輸入法")], endKey: endKey)
+        try checkGuess("array", [("lokjc", "我你", "我|kjc"), ("kq.jfup", "使用者", "使用者")], endKey: endKey)
+        try checkGuess("dayi", [("lga", "好人", "好人"), ("o1kxmg", "中文字", "中文字")], endKey: endKey)
+        try checkGuess("ez", [("vbo", "好人", "好人")], endKey: endKey)
+        try checkGuess("phonetic", [("su3cl3", "你好", "你好"), ("w96j0bp6", "台灣人", "台灣人"), ("56j4", "植物", "植物")],
+                       endKey: endKey)
+    }
+
+    @MainActor
+    func testChineseStaysWhereTheGuessWasRight() throws { try checkChinese(endKey: false) }
+
+    /// The related table has 台灣 136838 and 臺灣 24053 times, so 台灣人 comes first. With 臺 the user still gets 臺灣人.
+    @MainActor
+    func testTaiwanCanBeWrittenWithTheOtherCharacter() throws {
+        let (_, searchServer) = try shippedTable("phonetic")
+        let (controller, field) = typeKeys("w96j0bp6", searchServer, smart: true)
+        let shown = controller._testCandidates.map(\.word)
+        // The phrases come first, then the characters. Up to three emoji come before 臺.
+        XCTAssertLessThanOrEqual(shown.firstIndex(of: "臺灣人") ?? .max, 2, "\(shown.prefix(12))")
+        XCTAssertLessThanOrEqual(shown.filter { !$0.unicodeScalars.contains { $0.properties.isEmojiPresentation } }.firstIndex(of: "臺") ?? .max, 5, "\(shown.prefix(12))")
+        for (word, rest) in [("臺", "j0bp6"), ("灣", "bp6"), ("人", "")] {
+            let end = Date() + 5
+            while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == word },
+                                               "\(controller._testCandidates.prefix(12).map(\.word))"))
+            XCTAssertEqual(controller._testComposing, rest)
+        }
+        XCTAssertEqual(field.text, "臺灣人")
+    }
+
+    /// Text that goes directly into the field, or a deleted text, ends the chain of the pairs. Two picks one after the other stay a pair.
+    @MainActor
+    func testTextBetweenTwoPicksEndsThePair() throws {
+        let (_, searchServer) = try shippedTable("phonetic")
+        let (controller, field) = typeKeys("su3", searchServer, smart: true)
+        func pick(_ word: String, _ keys: String = "") throws {
+            for key in keys.utf8 { controller._testDriveKey(Int(key)) }
+            let end = Date() + 5
+            while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) { RunLoop.current.run(until: Date() + 0.005) }
+            controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == word }, word))
+        }
+        try pick("你")
+        try pick("好", "cl3")
+        XCTAssertEqual(searchServer._testScorelist, ["你", "好"])
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        try pick("你", "su3")
+        controller._testDriveKey(LimeKeyCode.enter.rawValue)
+        try pick("好", "cl3")
+        controller._testDriveKey(LimeKeyCode.delete.rawValue)
+        try pick("你", "su3")
+        controller._testFirePopupKey(KeyDef(code: 0, label: "8"))
+        XCTAssertEqual(field.text, "你好 你\n你8")
+        XCTAssertEqual(searchServer._testScorelist, ["你", "好", "", "你", "", "好", "", "你", ""])
+    }
+
+    /// No table changes, also not later, when the user types in a normal field again. The normal field shows that the check sees a change.
+    @MainActor
+    func testAPasswordIsNotLearned() throws {
+        let (db, searchServer) = try shippedTable("phonetic")
+        searchServer.learnPhrasePref = true
+        let watcher = try DatabaseQueue(path: db.dbPath())
+        // It changes with each write of another connection.
+        func version() throws -> Int { try watcher.read { try XCTUnwrap(Int.fetchOne($0, sql: "PRAGMA data_version")) } }
+        func finish() {
+            let done = expectation(description: "finished")
+            searchServer.postFinishInput { done.fulfill() }
+            wait(for: [done], timeout: 20)
+        }
+        /// Separate characters for one input, then two inputs one after the other, then an emoji
+        func type(isPassword: Bool) throws {
+            let (controller, field) = typeKeys("w96j0bp6", searchServer, smart: true, isPassword: isPassword)
+            func pick(_ word: String) throws {
+                let end = Date() + 5
+                while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) {
+                    RunLoop.current.run(until: Date() + 0.005)
+                }
+                controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == word }, word))
+            }
+            for word in ["臺", "灣", "人"] { try pick(word) }
+            for key in "su3".utf8 { controller._testDriveKey(Int(key)) }
+            try pick("你")
+            for key in "cl3".utf8 { controller._testDriveKey(Int(key)) }
+            try pick("好")
+            controller._testPick(Mapping(id: 0, code: "", word: "😀", score: 0, baseScore: 0, recordType: Mapping.RecordType.emoji))
+            XCTAssertEqual(field.text, "臺灣人你好😀")
+        }
+        finish()
+        let before = try version()
+        try type(isPassword: true)
+        finish()
+        XCTAssertEqual(try version(), before)
+        searchServer.isPrivate = false // As at the next pick in a normal field
+        finish()
+        XCTAssertEqual(try version(), before, "nothing waited")
+        try type(isPassword: false)
+        finish()
+        XCTAssertNotEqual(try version(), before)
+    }
+
+    /// Holding the bar starts the editing mode. Then × removes a learned phrase, and no tap writes a word.
+    @MainActor
+    func testTheEditingModeRemovesALearnedPhrase() throws {
+        let (_, searchServer) = try shippedTable("phonetic"), learned = expectation(description: "你好天")
+        searchServer.remember([("su3", "你"), ("cl3", "好"), ("wu0", "天")].map { LimePhrases.Unit(key: $0.0, character: $0.1) }) {
+            XCTAssertTrue($0)
+            learned.fulfill()
+        }
+        wait(for: [learned], timeout: 10)
+        searchServer.learnPhrasePref = true
+        let (controller, field) = typeKeys("su3cl3wu0", searchServer, smart: true), bar = controller._testCandidateBar
+        XCTAssertTrue(controller._testCandidates.contains { $0.word == "你好天" })
+        bar.delegate = controller // Only the real view sets it.
+        controller.candidateBarView(bar, didHold: nil)
+        XCTAssertTrue(bar.isEditing)
+        let badge = "你好天 ⓧ"
+        XCTAssertEqual(buttons(in: bar).filter { $0.title(for: .normal)?.hasSuffix(" ⓧ") == true && $0.title(for: .normal) == badge }.count, 1)
+        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == "你好" }).sendActions(for: .touchUpInside)
+        XCTAssertEqual(field.text, "su3cl3wu0", "a tap writes nothing")
+        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == badge }).sendActions(for: .touchUpInside)
+        let end = Date() + 5
+        while Date() < end, controller._testCandidates.contains(where: { $0.word == "你好天" }) || controller._testCandidates.count < 2 {
+            RunLoop.current.run(until: Date() + 0.005)
+        }
+        XCTAssertFalse(controller._testCandidates.contains { $0.word == "你好天" })
+        XCTAssertGreaterThan(controller._testCandidates.count, 1)
+        XCTAssertTrue(bar.isEditing, "the user can remove more")
+        controller.candidateBarViewDidEndEditing(bar)
+        XCTAssertFalse(bar.isEditing)
+        XCTAssertFalse(buttons(in: bar).contains { $0.title(for: .normal)?.hasSuffix(" ⓧ") == true })
+    }
+
+    @MainActor
+    private func buttons(in view: UIView) -> [CandidateButton] { view.subviews.flatMap { [$0 as? CandidateButton].compactMap { $0 } + buttons(in: $0) } }
+
+    /// − removes characters from the front, ＋ adds older ones, and a tap corrects one character.
+    @MainActor
+    func testTheEditorOfAPhrase() {
+        let units = [("d9", "開"), ("cp3", "很"), ("ej/", "工"), ("d9", "開"), ("n94", "賽")].map { LimePhrases.Unit(key: $0.0, character: $0.1) }
+        let editor = PhraseEditorView(units: units, count: 4, isCommitted: true)
+        var saved: ([String], String)?
+        editor.onSave = { saved = ($0.map(\.character), $1) }
+        editor.charactersLike = { unit, done in done(unit.character == "工" ? [unit, .init(key: "ej/", character: "公")] : [unit]) }
+        editor.start()
+        editor.change(by: -1)
+        XCTAssertEqual(editor.shown.map(\.character), ["工", "開", "賽"])
+        editor.select(0)
+        XCTAssertEqual(editor.save.title(for: .normal), "記住")
+        editor.replace(with: .init(key: "ej/", character: "公"))
+        XCTAssertEqual(editor.save.title(for: .normal), "改成並記住")
+        editor.save.sendActions(for: .touchUpInside)
+        XCTAssertEqual(saved?.0, ["公", "開", "賽"])
+        XCTAssertEqual(saved?.1, "工開賽")
+        editor.change(by: 1)
+        editor.change(by: 1)
+        editor.change(by: 1)
+        XCTAssertEqual(editor.shown.map(\.character), ["開", "很", "公", "開", "賽"], "not more than the user typed")
+        editor.replace(with: .init(key: "", character: "龘"))
+        XCTAssertFalse(editor.save.isEnabled, "no code")
+    }
+
+    @MainActor
+    func testEndKeyWritesWhatSpaceWrites() throws { try checkChinese(endKey: true) }
+
+    /// A number or a word stays whole if a comma or a full stop follows.
+    @MainActor
+    func testCommaAfterNumberOrWordKeepsTheTypedKeys() throws {
+        try checkGuess("array10", [("12345,", "12345,", "12345,")])
+        try checkGuess("array", [("hello,", "hello,", "hello,"), ("server.", "server.", "server.")])
+        try checkGuess("cj", [("hello,", "hello,", "hello,"), ("server,", "server,", "server,")])
+        try checkGuess("ez", [("12345,", "12345,", "12345,")])
+    }
+
+    /// With 智慧組詞 off, a comma or a full stop does not change the guess for two characters.
+    @MainActor
+    func testCommaAfterTwoCharactersKeepsTheFirst() throws {
+        try checkGuess("cj", [("amyoo,", nil, "是|o,"), ("amyoo.", nil, "是|o.")], endKey: false)
+        try checkGuess("dayi", [("kxa2,", nil, "文|a2,")], endKey: false)
+    }
+
+    /// Three characters that no source knows look like a number or a word, with 智慧組詞 on and off. LIME writes the keys there, except in 注音.
+    @MainActor
+    func testThreeCharactersWithoutPhrasesStayTyped() throws {
+        try checkGuess("ez", [("9d..7/", "9d..7/", "9d..7/")])
+        try checkGuess("cj", [("ojlkbqjka", "使用者", "使用者")])
+    }
+
+    /// The typed case is written.
+    func testCapitalLettersAreWrittenAsTyped() throws {
+        for (table, input, expected) in [("cj", "Server", "Server"), ("cj", "SERVER", "SERVER"), ("cj", "ONFVND", "你好")] {
+            let (_, searchServer) = try shippedTable(table)
+            var list: [Mapping] = []
+            for end in 1...input.count { list = searchServer.getMappingByCode(String(input.prefix(end))) }
+            XCTAssertEqual(list[CandidateSelectionPolicy.defaultHighlightedCandidateIndex(list)].word, expected)
+        }
+    }
+
+    /// In 注音 the first space can be a tone, so it is part of the input and is written after the word.
+    @MainActor
+    func testEnglishInPhoneticKeepsTheTypedSpace() throws {
+        let (db, searchServer) = try shippedTable("phonetic")
+        for (layout, smartValues) in [("phonetic", [true, false]), ("eten", [true, false]), ("hsu", [false]), ("eten26", [false])] {
+            db.phoneticKeyboardType = layout
+            for smart in smartValues {
+                let (controller, field) = typeKeys("hello ", searchServer, smart: smart)
+                controller._testDriveKey(LimeKeyCode.space.rawValue)
+                XCTAssertEqual(field.text, "hello ", "\(layout), smart=\(smart)")
+                XCTAssertEqual(controller._testComposing, "", layout)
+            }
+        }
+    }
+
+    /// Space comes before the search for the last key has ended. The typed keys are then the whole input.
+    @MainActor
+    func testTypedKeysOfAnOlderListAreTheWholeInput() throws {
+        let (_, searchServer) = try shippedTable("array10")
+        let (controller, field) = typeKeys("091234567", searchServer, smart: false)
+        controller._testDriveKey(56)   // '8'
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(field.text, "0912345678")
+        XCTAssertEqual(controller._testComposing, "")
+    }
+
+    /// Without an English dictionary Apple's check finds no fault in anything.
+    func testNoEnglishDictionaryMeansNoEnglishWord() {
+        let searchServer = SearchServer(db: SpyLimeDB())
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer)
+        XCTAssertEqual(searchServer.englishWordProvider?("hello"), true)
+        XCTAssertEqual(searchServer.englishWordProvider?("hellp"), false)
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer, languages: ["fr_FR"])
+        XCTAssertEqual(searchServer.englishWordProvider?("hello"), false)
+    }
+
+    /// With 倚天 26 keys, lime-core has no result for hello.
+    func testTheEndKeyWritesAnEnglishWordWithoutAnyResult() {
+        let searchServer = SearchServer(db: SpyLimeDB())
+        searchServer.setTableName("phonetic")
+        searchServer.englishWordProvider = { $0 == "hello" }
+        let list = searchServer.getMappingByCode("hello")
+        XCTAssertEqual(list.map(\.word), ["hello"])
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex(list), 0)
+        XCTAssertEqual(LimeEndkeyPolicy.commitCandidateIndex(searchServer.getMappingByCode("hellp")), -1)
+    }
+
+    /// A phrase that the user picked before stays first. The related table does not know this one.
+    @MainActor
+    func testLearnedPhraseStaysFirst() throws {
+        let (db, searchServer) = try shippedTable("array10")
+        searchServer.learnPhrasePref = true
+        XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
+        let (controller, _) = typeKeys("12345", searchServer, smart: true)
+        controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
+        let end = Date() + 5
+        while db.countRecords("array10", "code = ? AND word = ?", ["12345", "㔿十石"]) == 0, Date() < end {
+            RunLoop.current.run(until: Date() + 0.02)
+        }
+        for smart in [true, false] {
+            let (next, field) = typeKeys("12345", searchServer, smart: smart)
+            next._testDriveKey(LimeKeyCode.space.rawValue)
+            XCTAssertEqual(field.text, "㔿十石", "smart=\(smart)")
+        }
+    }
+
+    /// 輕鬆 has its own keys. With 倚天 41 for 注音, v and b gave 濟, not 好.
+    @MainActor
+    func testEzWritesTheSameWithEveryPhoneticKeyboard() throws {
+        let (_, searchServer) = try shippedTable("ez")
+        let keys = "abcdefghijklmnopqrstuvwxyz0123456789;,./'-[\\".map(String.init)
+        func words() -> [[String]] {
+            keys.map { searchServer.getMappingByCode($0).dropFirst().map(\.word) }
+        }
+        searchServer.setPhoneticKeyboardType("standard")
+        let standard = words()
+        XCTAssertEqual(standard[0].first, "日")
+        let types = ["standard", "et_41", "eten26", "eten26_symbol", "hsu", "hsu_symbol"]
+        for type in types {
+            searchServer.setPhoneticKeyboardType(type)
+            XCTAssertEqual(words(), standard, type)
+        }
+        // A pick changes the order of the lists, so the picks come last.
+        for type in types {
+            searchServer.setPhoneticKeyboardType(type)
+            for (input, word) in [("vb", "好"), ("oy", "你"), ("ab", "明"), ("jm", "直")] {
+                let (controller, field) = typeKeys(input, searchServer, smart: false)
+                controller._testDriveKey(LimeKeyCode.space.rawValue)
+                XCTAssertEqual(field.text, word, "\(input) with \(type)")
+            }
+        }
+    }
+
     // The exact-match rule is code-equality driven, not record-type driven: a candidate
     // whose code differs from the composing echo's code is NOT an exact match and the
     // composing echo stays highlighted.
@@ -1719,8 +2337,9 @@ final class KeyboardViewControllerTest: XCTestCase {
     @MainActor
     func testKeyThatIsNoRootEndsPhrase() {
         func row(_ code: String, _ word: String) -> Mapping {
-            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0,
-                    recordType: Mapping.RecordType.exactMatchToCode)
+            var row = Mapping(id: 1, code: code, word: word, score: 0, baseScore: 0, recordType: Mapping.RecordType.exactMatchToCode)
+            row.found = LimeLd.Found(_testText: word, code: code)
+            return row
         }
         // In abcd a key is left after the last pick.
         for (composing, highlighted, expected) in [
@@ -1755,11 +2374,13 @@ final class KeyboardViewControllerTest: XCTestCase {
     /// After a committed word, a pick of the first character must show the candidates of the keys that it leaves.
     func testFrontPickAfterCommitSearchesTheRest() {
         func row(_ code: String, _ word: String, exact: Bool = true) -> Mapping {
-            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1,
-                    recordType: exact ? Mapping.RecordType.exactMatchToCode : Mapping.RecordType.partialMatchToCode)
+            var row = Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1,
+                              recordType: exact ? Mapping.RecordType.exactMatchToCode : Mapping.RecordType.partialMatchToCode)
+            row.found = LimeLd.Found(_testText: word, code: code)
+            return row
         }
         let spy = SpyLimeDB()
-        spy.getMappingByCodeResponses = ["a": [row("a", "日")], "ab": [row("ab", "明")],
+        spy.searchLdResponses = ["a": [row("a", "日")], "ab": [row("ab", "明")],
                                          "abc": [row("ab", "明", exact: false)], "c": [row("c", "金")]]
         spy.relatedMappings = [Mapping(id: 2, code: "", word: "天", score: 1, baseScore: 1,
                                        recordType: Mapping.RecordType.relatedPhrase)]
@@ -1793,6 +2414,83 @@ final class KeyboardViewControllerTest: XCTestCase {
         expectSelected("日", "the new key has its candidates")
         RunLoop.current.run(until: Date() + 0.6)
         XCTAssertEqual(controller._testSelectedCandidateWord, "日", "the related words came too late")
+    }
+
+    /// The grid starts with 210 words and gets the others while the user scrolls. No number of words is its end.
+    func testTheGridShowsTwoThousandWords() throws {
+        let words = (0..<2000).map { String(UnicodeScalar(0x4E00 + $0)!) }
+        let spy = SpyLimeDB()
+        spy.searchLdResponses = ["a": words.map {
+            var row = Mapping(id: 1, code: "a", word: $0, score: 0, baseScore: 1, recordType: Mapping.RecordType.exactMatchToCode)
+            row.found = LimeLd.Found(_testText: $0, code: "a")
+            return row
+        }]
+        let searchServer = SearchServer(db: spy)
+        searchServer.setTableName("cj")
+        let controller = KeyboardViewController(), bar = CandidateBarView(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
+        controller._testConfigureDeclaredEndkeyPath(imkeys: "abc", limeendkey: "", composing: "", candidateBar: bar, predictionOn: true, searchServer: searchServer)
+        TextProxy("").attach(to: controller)
+        let grid = controller._testMakeGrid(CGSize(width: 390, height: 260))
+        func wait(_ message: String, _ isDone: () -> Bool) {
+            let end = Date() + 10
+            while !isDone(), Date() < end { RunLoop.current.run(until: Date() + 0.02) }
+            XCTAssertTrue(isDone(), message)
+        }
+        func shown() -> [String] { controller._testGridWords.filter { $0 != "a" } }
+
+        controller._testDriveKey(97)
+        wait("the bar") { controller._testCandidates.contains(where: \.isHasMoreMarkRecord) }
+        controller.candidateBarViewDidRequestMore(bar)
+        wait("the grid") { !shown().isEmpty }
+        XCTAssertEqual(shown(), Array(words.prefix(210)))
+        while shown().count < 2000 {
+            let before = shown().count, y = grid.contentSize.height - grid.bounds.height
+            XCTAssertGreaterThan(y, 0)
+            grid.contentOffset.y = y
+            wait("more than \(before) words") { shown().count > before }
+            guard shown().count > before else { return }
+        }
+        XCTAssertEqual(shown(), words)
+        let cells = grid.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+        XCTAssertEqual(Set(cells.map(\.tag)).count, cells.count, "each candidate has one cell")
+        XCTAssertEqual(cells.max { $0.tag < $1.tag }?.currentTitle, words.last)
+        XCTAssertLessThanOrEqual(cells.map(\.frame.maxY).max() ?? 0, grid.contentSize.height + 1)
+        let rows = Dictionary(grouping: cells, by: \.frame.minY).values.map { $0.sorted { $0.frame.minX < $1.frame.minX } }
+        for row in rows { for (left, right) in zip(row, row.dropFirst()) { XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX + 0.5) } }
+    }
+
+    /// A slow search must not show its candidates after the input has ended. Space or Enter would insert the first one.
+    func testSlowSearchShowsNothingAfterTheInputEnds() {
+        func row(_ code: String, _ word: String) -> Mapping {
+            Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1, recordType: Mapping.RecordType.exactMatchToCode)
+        }
+        for (composing, end) in [("", "Back on the only key"), ("ab", "a key that is no root after a front pick")] {
+            let spy = SpyLimeDB()
+            spy.searchLdResponses = ["a": [row("a", "日")], "b": [row("b", "月")]]
+            spy.onSearchLd = { Thread.sleep(forTimeInterval: 0.3) }
+            let searchServer = SearchServer(db: spy)
+            searchServer.setTableName("cj")
+            let controller = KeyboardViewController()
+            controller._testConfigureDeclaredEndkeyPath(
+                imkeys: "abcdefghijklmnopqrstuvwxyz", limeendkey: "", composing: composing,
+                candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
+                predictionOn: true, searchServer: searchServer)
+            let field = TextProxy(composing)
+            field.attach(to: controller)
+            if composing.isEmpty {
+                controller._testDriveKey(97)   // 'a'
+                controller._testDriveKey(LimeKeyCode.delete.rawValue)
+                XCTAssertEqual(field.text, "")
+            } else {
+                controller._testHighlight(row("a", "日"))
+                controller._testDriveKey(49)   // '1'
+                XCTAssertEqual(field.text, "日1")
+            }
+            XCTAssertEqual(controller._testComposing, "", end)
+            RunLoop.current.run(until: Date() + 1)
+            XCTAssertNil(controller._testSelectedCandidateWord, end)
+            XCTAssertFalse(controller._testHasCandidatesShown, end)
+        }
     }
 
     func testSettingsGroupedSurfacesMatchSetupTabColors() throws {
@@ -2539,6 +3237,24 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller.hotReverseLookup(for: im), "array30")   // hot still wins
     }
 
+    /// The settings page shows 智慧組詞 as on until the user touches the switch. The keyboard must do the same.
+    func testKeyboardReadsMissingSmartInputAsTheSettingsPage() throws {
+        let stored = try XCTUnwrap(UserDefaults(suiteName: LIMEPreferenceManager.suiteName))
+        let key = "smart_chinese_input", saved = stored.object(forKey: key)
+        defer { stored.set(saved, forKey: key) }
+        let searchServer = SearchServer(db: SpyLimeDB())
+        let controller = KeyboardViewController()
+        controller._testConfigureDeclaredEndkeyPath(imkeys: "", limeendkey: "", composing: "",
+                                                    candidateBar: CandidateBarView(), searchServer: searchServer)
+        for (value, expected) in [(nil, true), (false, false), (true, true)] as [(Bool?, Bool)] {
+            stored.removeObject(forKey: key)
+            if let value { stored.set(value, forKey: key) }
+            controller._testLoadSettings()
+            XCTAssertEqual(searchServer.smartChineseInput, expected, "stored: \(String(describing: value))")
+            XCTAssertEqual(LIMEPreferenceManager(defaults: stored).smartChineseInput, expected)
+        }
+    }
+
     func testETEN41LayoutPickerAndPhoneticTypeUseSameRemap() {
         for value in ["phoneticet41", "et_41"] {
             let type = KeyboardViewController.phoneticPreferenceType(value)
@@ -2661,6 +3377,7 @@ private final class TextProxy: NSObject, UITextDocumentProxy {
     var selectedText: String? { nil }
     var documentInputMode: UITextInputMode? { nil }
     let documentIdentifier = UUID()
+    var isSecureTextEntry = false
     var hasText: Bool { !text.isEmpty }
     func adjustTextPosition(byCharacterOffset offset: Int) {}
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {}

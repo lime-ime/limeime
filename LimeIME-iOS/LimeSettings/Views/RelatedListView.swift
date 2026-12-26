@@ -113,9 +113,6 @@ struct RelatedListView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text(phrase.childWord)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(canEdit ? phrase.score.description : "—")
-                                .frame(width: 48, alignment: .trailing)
-                                .foregroundColor(.secondary)
                         }
                         .font(.body)
                         .contentShape(Rectangle())
@@ -223,8 +220,11 @@ struct RelatedListView: View {
 
     private func deletePhrase(_ phrase: Related) {
         guard canEdit else { return }
+        statusMessage = ""
         Task {
-            _ = await manageRelatedController.deleteRelated(id: phrase.id)
+            if case .failure(let error) = await manageRelatedController.deleteRelated(id: phrase.id, old: phrase) {
+                statusMessage = error.localizedDescription
+            }
             loadPhrases()
         }
     }
@@ -234,7 +234,7 @@ struct RelatedListView: View {
     private var unlockHint: String {
         relayActiveState.isSyncPending
             ? "鍵盤資料同步中，完成後即可編輯…"
-            : "開啟完整取用並將鍵盤切換至萊姆輸入法以編輯關聯字庫（顯示實際分數）"
+            : "開啟完整取用並將鍵盤切換至萊姆輸入法以編輯關聯字庫"
     }
 
     private var capabilityMessage: String {

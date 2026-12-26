@@ -37,7 +37,6 @@ struct AddRelatedView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var parentWord: String = ""
     @State private var childWord: String = ""
-    @State private var score: Int = 0
     @State private var errorMessage: String = ""
 
     var body: some View {
@@ -48,7 +47,6 @@ struct AddRelatedView: View {
                         .disableAutocorrection(true)
                     TextField("關聯字 (related)", text: $childWord)
                         .disableAutocorrection(true)
-                    ScoreInputRow(score: $score)
                 }
 
                 if !errorMessage.isEmpty {
@@ -80,7 +78,7 @@ struct AddRelatedView: View {
     private func addPhrase() {
         Task {
             let result = await manageRelatedController.addRelated(
-                parentWord: parentWord, childWord: childWord, score: score)
+                parentWord: parentWord, childWord: childWord)
             switch result {
             case .success:
                 presentationMode.wrappedValue.dismiss()

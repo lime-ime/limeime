@@ -34,13 +34,13 @@ Reference screenshot: iOS "下載 / 匯入輸入法" page (2026-05-12).
 │   ┌─ 還原已學習記錄  ────────── [●] ─┐ │  ← restore switch (green)
 │   │                                   │ │
 │   │  倉頡字根               [安裝]    │ │  ← variant row: name line
-│   │  28,596 字 · 830 KB               │ │    metadata line (count + size)
+│   │  37,244 字 · 618 KB               │ │    metadata line (count + size)
 │   │                                   │ │
 │   │  倉頡字根 (BIG5字集)    [安裝]    │ │
-│   │  13,859 字 · 506 KB               │ │
+│   │  16,692 字 · 286 KB               │ │
 │   │                                   │ │
 │   │  倉頡香港字字根         [安裝]    │ │
-│   │  30,278 字 · 884 KB               │ │
+│   │  37,202 字 · 617 KB               │ │
 │   │                                   │ │
 │   │ [🗄] 匯入 .limedb                 │ │  ← import button with icon
 │   │ [📄] 匯入 .cin / .lime            │ │
@@ -48,7 +48,7 @@ Reference screenshot: iOS "下載 / 匯入輸入法" page (2026-05-12).
 ├─────────────────────────────────────────┤
 │ [⊞]  倉頡五代                      ∨  │
 │   │  倉頡五代字根           [安裝]    │
-│   │  24,004 字 · 491 KB               │
+│   │  35,871 字 · 592 KB               │
 │   │ [🗄] 匯入 .limedb                 │
 └─────────────────────────────────────────┘
 ```
@@ -96,14 +96,9 @@ Measured from GitHub raw asset sizes (to be added to `CloudVariant`):
 
 | Family | Variant label key | Count | Est. file size |
 |---|---|---|---|
-| 注音 | phonetic_big5 | 15,945 | ~370 KB |
-| 注音 | phonetic | 34,838 | ~755 KB |
-| 注音 | phonetic_adv_big5 | 76,122 | ~1.3 MB |
-| 注音 | phonetic_adv | 95,029 | ~1.6 MB |
-| 倉頡 | cj_big5 | 13,859 | ~506 KB |
-| 倉頡 | cj | 28,596 | ~830 KB |
-| 倉頡 | cjhk | 30,278 | ~884 KB |
-| 倉頡五代 | cj5 | 24,004 | ~491 KB |
+| 注音 | lime7/phonetic | 97,925 | ~1.8 MB |
+| 倉頡 | lime7/cj | 119,087 | ~1.9 MB |
+| 倉頡五代 | cj5 | 35,871 | ~592 KB |
 | 速倉 | scj | 74,250 | ~1.2 MB |
 | 英文倉頡 | ecj | 13,119 | ~390 KB |
 | 英文倉頡 | ecjhk | 27,853 | ~625 KB |
@@ -111,7 +106,7 @@ Measured from GitHub raw asset sizes (to be added to `CloudVariant`):
 | 大易 | dayiunip | 117,766 | ~2.1 MB |
 | 大易 | dayi | 18,638 | ~465 KB |
 | 輕鬆 | ez | 14,422 | ~340 KB |
-| 行列 | array | 32,386 | ~680 KB |
+| 行列 | lime7/array | 32,851 | ~539 KB |
 | 行列十 | array10 | 32,120 | ~670 KB |
 | 華象 | hs | 183,659 | ~3.2 MB |
 | 華象 v1 | hs_v1 | 50,845 | ~1.1 MB |
@@ -119,7 +114,7 @@ Measured from GitHub raw asset sizes (to be added to `CloudVariant`):
 | 華象 v3 | hs_v3 | 64,324 | ~1.2 MB |
 | 五筆 | wb | 26,378 | ~590 KB |
 | 拼音 | pinyin | 34,753 | ~730 KB |
-| 三碼 | tricode | 14,489 | 234 KB |
+| 三碼 | tricode | 23,614 | ~372 KB |
 
 > **Note**: Sizes marked "Est." — verify by fetching `Content-Length` headers from the GitHub raw URLs before shipping.
 
@@ -149,7 +144,7 @@ The iOS design for each cloud variant:
 ```
 ┌─────────────────────────────────────┐
 │  倉頡字根                  [安裝]   │  ← name (Body1) + outlined button
-│  28,596 字 · 830 KB                 │  ← caption, gray
+│  37,244 字 · 618 KB                 │  ← caption, gray
 └─────────────────────────────────────┘
 ```
 

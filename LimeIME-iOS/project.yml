@@ -27,32 +27,38 @@ targets:
           - "Database/*.db"
     preBuildScripts:
       - name: Copy lime.db to bundle
+        basedOnDependencyAnalysis: false
         script: |
-          SRC="${SRCROOT}/../LimeStudio/app/src/main/res/raw/lime.db"
-          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/lime.db"
-          if [ -f "$SRC" ]; then
-            cp -f "$SRC" "$DST"
+          # LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model.
+          if [ -n "$LIME7_MODEL" ]; then /usr/bin/python3 "${SRCROOT}/../scripts/phone_database.py" --check "$LIME7_MODEL/lime.db" || exit 1; fi
+          SRC="${LIME7_MODEL:-${SRCROOT}/../LimeStudio/app/src/main/res/raw}"
+          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}"
+          set -e
+          rm -f "$DST"/ld_model*
+          cp -f "$SRC/lime.db" "$DST/lime.db"
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin" "$DST/related_released.bin"
+          if [ -n "$LIME7_MODEL" ]; then
+            cp -f "$SRC/licenses/ld_model.txt" "$DST/ld_model_license.txt"
+            if [ -f "$SRC/licenses/ld_model_contributors.txt" ]; then
+              cp -f "$SRC/licenses/ld_model_contributors.txt" "$DST/"
+            fi
           fi
-        outputFiles:
-          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/lime.db
-      - name: Copy emoji.db to bundle
+      - name: Copy emoji license to bundle
         script: |
-          SRC="${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db"
-          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db"
-          if [ -f "$SRC" ]; then
-            cp -f "$SRC" "$DST"
-          fi
+          rm -f "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db" # of a build of LIME 6
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt"
+        inputFiles:
+          - $(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt
         outputFiles:
-          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db
-      - name: Copy hanconvertv2.db to bundle
+          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt
+      - name: Copy hanconvert license to bundle
         script: |
-          SRC="${SRCROOT}/../LimeStudio/app/src/main/res/raw/hanconvertv2.db"
-          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db"
-          if [ -f "$SRC" ]; then
-            cp -f "$SRC" "$DST"
-          fi
+          rm -f "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvertv2.db" # of a build of LIME 6
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/hanconvert_license.txt"
+        inputFiles:
+          - $(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/hanconvert.txt
         outputFiles:
-          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvertv2.db
+          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/hanconvert_license.txt
     dependencies:
       - package: GRDB
       - package: ZIPFoundation
@@ -77,10 +83,10 @@ targets:
       path: LimeIME/LimeIME.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.org.limeime
+          - $(LIME_APP_GROUP)
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.limeime
+        PRODUCT_BUNDLE_IDENTIFIER: $(LIME_APP_ID)
         SWIFT_VERSION: "5.0"
         DEVELOPMENT_TEAM: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -96,15 +102,14 @@ targets:
     resources:
       - path: LimeIMEKeyboard/Layouts
     preBuildScripts:
-      - name: Copy emoji.db to bundle
+      - name: Copy emoji license to bundle
         script: |
-          SRC="${SRCROOT}/../LimeStudio/app/src/main/res/raw/emoji.db"
-          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db"
-          if [ -f "$SRC" ]; then
-            cp -f "$SRC" "$DST"
-          fi
+          rm -f "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji.db" # of a build of LIME 6
+          cp -f "${SRCROOT}/../LimeStudio/app/src/main/assets/licenses/emoji.txt" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/emoji_license.txt"
+        inputFiles:
+          - $(SRCROOT)/../LimeStudio/app/src/main/assets/licenses/emoji.txt
         outputFiles:
-          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji.db
+          - $(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/emoji_license.txt
     dependencies:
       - package: GRDB
       - package: ZIPFoundation
@@ -124,10 +129,10 @@ targets:
       path: LimeIMEKeyboard/LimeIMEKeyboard.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.org.limeime
+          - $(LIME_APP_GROUP)
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.limeime.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: $(LIME_APP_ID).keyboard
         SWIFT_VERSION: "5.0"
         DEVELOPMENT_TEAM: ""
 
@@ -143,7 +148,7 @@ targets:
       - target: LimeIME
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.limeime.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(LIME_APP_ID).tests
         SWIFT_VERSION: "5.0"
         DEVELOPMENT_TEAM: ""
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/LimeIME.app/LimeIME

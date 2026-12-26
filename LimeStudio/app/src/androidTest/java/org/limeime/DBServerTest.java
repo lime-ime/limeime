@@ -24,7 +24,7 @@
 package org.limeime;
 
 import android.content.Context;
-import android.database.sqlite.SQLiteDatabase;
+import org.sqlite.database.sqlite.SQLiteDatabase;
 import android.os.RemoteException;
 import android.util.Log;
 
@@ -1582,7 +1582,8 @@ public class DBServerTest {
                 // Log warning but continue
             }
             
-            // Export IM database
+            // Export IM database. An export without words gives no file.
+            dbServer.datasource.addOrUpdateMappingRecord("custom", "test1", "測試", 10);
             File result = dbServer.exportZippedDb("custom", targetFile, null);
             
             // Verify file was created
@@ -1727,7 +1728,8 @@ public class DBServerTest {
                 // Log warning but continue
             }
             
-            // Export related database
+            // Export related database. An export without words gives no file.
+            dbServer.datasource.addOrUpdateRelatedPhraseRecord("測試", "詞彙");
             File result = dbServer.exportZippedDbRelated(targetFile, null);
             
             // Verify file was created
@@ -1781,7 +1783,7 @@ public class DBServerTest {
             limeDB.addOrUpdateRelatedPhraseRecord("æ¸¬è©¦", "è©å½3");
             
             // Step 3: Count records before backup
-            int originalCount = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int originalCount = limeDB.countRelatedForManagement(null);
             assertTrue("Should have at least 3 records before backup", originalCount >= 3);
             
             // Step 4: Prepare backup using LimeDB.prepareBackup() with includeRelated=true
@@ -1812,14 +1814,14 @@ public class DBServerTest {
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
             
             // Verify table is empty
-            int countAfterDelete = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterDelete = limeDB.countRelatedForManagement(null);
             assertEquals("Related table should be empty after deleteAll", 0, countAfterDelete);
             
             // Step 6: Import the backup using DBServer.importDbRelated()
             dbServer.importDbRelated(tempBackup);
             
             // Step 7: Verify the record count matches the original count
-            int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterImport = limeDB.countRelatedForManagement(null);
             if (countAfterImport != originalCount) {
                 Log.e(TAG, "ERROR: Related record count mismatch - original: " + originalCount + ", after import: " + countAfterImport);
                 fail("ERROR: Related record count should match after import. Expected: " + originalCount + ", Actual: " + countAfterImport);
@@ -2111,13 +2113,13 @@ public class DBServerTest {
             limeDB.addOrUpdateRelatedPhraseRecord(pword3, cword3);
             
             // Step 3: Count records before export
-            int originalCount = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int originalCount = limeDB.countRelatedForManagement(null);
             assertTrue("Should have at least 3 records before export", originalCount >= 3);
             
             // Verify specific records exist
-            org.limeime.data.Mapping related1 = limeDB.isRelatedPhraseExist(pword1, cword1);
-            org.limeime.data.Mapping related2 = limeDB.isRelatedPhraseExist(pword2, cword2);
-            org.limeime.data.Mapping related3 = limeDB.isRelatedPhraseExist(pword3, cword3);
+            org.limeime.data.Related related1 = TableRows.pair(limeDB, pword1, cword1);
+            org.limeime.data.Related related2 = TableRows.pair(limeDB, pword2, cword2);
+            org.limeime.data.Related related3 = TableRows.pair(limeDB, pword3, cword3);
             assertNotNull("Related phrase 1 should exist before export", related1);
             assertNotNull("Related phrase 2 should exist before export", related2);
             assertNotNull("Related phrase 3 should exist before export", related3);
@@ -2147,20 +2149,20 @@ public class DBServerTest {
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
             
             // Verify table is empty
-            int countAfterDelete = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterDelete = limeDB.countRelatedForManagement(null);
             assertEquals("Related table should be empty after deleteAll", 0, countAfterDelete);
             
             // Step 6: Import using DBServer.importZippedDbRelated()
             dbServer.importZippedDbRelated(tempZip);
             
             // Step 7: Verify record count matches original
-            int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterImport = limeDB.countRelatedForManagement(null);
             assertEquals("Record count should match original count after import", originalCount, countAfterImport);
             
             // Step 8: Verify specific records exist after import
-            org.limeime.data.Mapping importedRelated1 = limeDB.isRelatedPhraseExist(pword1, cword1);
-            org.limeime.data.Mapping importedRelated2 = limeDB.isRelatedPhraseExist(pword2, cword2);
-            org.limeime.data.Mapping importedRelated3 = limeDB.isRelatedPhraseExist(pword3, cword3);
+            org.limeime.data.Related importedRelated1 = TableRows.pair(limeDB, pword1, cword1);
+            org.limeime.data.Related importedRelated2 = TableRows.pair(limeDB, pword2, cword2);
+            org.limeime.data.Related importedRelated3 = TableRows.pair(limeDB, pword3, cword3);
             assertNotNull("Related phrase 1 should exist after import", importedRelated1);
             assertNotNull("Related phrase 2 should exist after import", importedRelated2);
             assertNotNull("Related phrase 3 should exist after import", importedRelated3);
@@ -2219,9 +2221,9 @@ public class DBServerTest {
             assertTrue("Should have at least 3 records before export", originalCount >= 3);
             
             // Verify specific records exist
-            List<org.limeime.data.Mapping> mappings1 = limeDB.getMappingByCode(code1, true, false);
-            List<org.limeime.data.Mapping> mappings2 = limeDB.getMappingByCode(code2, true, false);
-            List<org.limeime.data.Mapping> mappings3 = limeDB.getMappingByCode(code3, true, false);
+            List<org.limeime.data.Mapping> mappings1 = TableRows.of(limeDB, code1);
+            List<org.limeime.data.Mapping> mappings2 = TableRows.of(limeDB, code2);
+            List<org.limeime.data.Mapping> mappings3 = TableRows.of(limeDB, code3);
             assertNotNull("Mappings for code1 should exist before export", mappings1);
             assertTrue("Mappings for code1 should not be empty", mappings1.size() > 0);
             assertNotNull("Mappings for code2 should exist before export", mappings2);
@@ -2265,9 +2267,9 @@ public class DBServerTest {
             assertEquals("Record count should match original count after import", originalCount, countAfterImport);
             
             // Step 8: Verify specific records exist after import
-            List<org.limeime.data.Mapping> importedMappings1 = limeDB.getMappingByCode(code1, true, false);
-            List<org.limeime.data.Mapping> importedMappings2 = limeDB.getMappingByCode(code2, true, false);
-            List<org.limeime.data.Mapping> importedMappings3 = limeDB.getMappingByCode(code3, true, false);
+            List<org.limeime.data.Mapping> importedMappings1 = TableRows.of(limeDB, code1);
+            List<org.limeime.data.Mapping> importedMappings2 = TableRows.of(limeDB, code2);
+            List<org.limeime.data.Mapping> importedMappings3 = TableRows.of(limeDB, code3);
             assertNotNull("Mappings for code1 should exist after import", importedMappings1);
             assertTrue("Mappings for code1 should not be empty after import", importedMappings1.size() > 0);
             assertNotNull("Mappings for code2 should exist after import", importedMappings2);
@@ -2354,7 +2356,7 @@ public class DBServerTest {
             
             // Step 3: Count records before backup
             int originalCustomCount = limeDB.countRecords(tableName, null, null);
-            int originalRelatedCount = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int originalRelatedCount = limeDB.countRelatedForManagement(null);
             assertTrue("Should have at least 2 records in custom table before backup", originalCustomCount >= 2);
             assertTrue("Should have at least 1 record in related table before backup", originalRelatedCount >= 1);
             
@@ -2407,7 +2409,7 @@ public class DBServerTest {
             
             // Verify tables are empty
             int countAfterDeleteCustom = limeDB.countRecords(tableName, null, null);
-            int countAfterDeleteRelated = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterDeleteRelated = limeDB.countRelatedForManagement(null);
             assertEquals("Custom table should be empty after deleteAll", 0, countAfterDeleteCustom);
             assertEquals("Related table should be empty after deleteAll", 0, countAfterDeleteRelated);
             
@@ -2419,7 +2421,7 @@ public class DBServerTest {
             
             // Step 8: Verify record counts match original
             int countAfterRestoreCustom = limeDB.countRecords(tableName, null, null);
-            int countAfterRestoreRelated = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterRestoreRelated = limeDB.countRelatedForManagement(null);
             
             // Note: restoreDatabase restores entire database, so counts may not match exactly
             // but should be at least as many as before
@@ -2427,9 +2429,9 @@ public class DBServerTest {
             assertTrue("Related table should have records after restore", countAfterRestoreRelated >= originalRelatedCount);
             
             // Step 9: Verify specific records exist after restore
-            List<org.limeime.data.Mapping> restoredMappings1 = limeDB.getMappingByCode(code1, true, false);
-            List<org.limeime.data.Mapping> restoredMappings2 = limeDB.getMappingByCode(code2, true, false);
-            org.limeime.data.Mapping restoredRelated = limeDB.isRelatedPhraseExist(pword1, cword1);
+            List<org.limeime.data.Mapping> restoredMappings1 = TableRows.of(limeDB, code1);
+            List<org.limeime.data.Mapping> restoredMappings2 = TableRows.of(limeDB, code2);
+            org.limeime.data.Related restoredRelated = TableRows.pair(limeDB, pword1, cword1);
             
             // Verify mappings exist (may be in different order, but should exist)
             assertTrue("Mappings for code1 should exist after restore", 
@@ -2885,7 +2887,7 @@ public class DBServerTest {
             
             limeDB.addOrUpdateRelatedPhraseRecord("æ¸¬è©¦", "è©å½1");
             limeDB.addOrUpdateRelatedPhraseRecord("æ¸¬è©¦", "è©å½2");
-            int originalCount = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int originalCount = limeDB.countRelatedForManagement(null);
             assertTrue("Should have at least 2 records", originalCount >= 2);
             
             // Step 2: Prepare backup
@@ -2906,13 +2908,13 @@ public class DBServerTest {
             
             // Step 3: Clear related table
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
-            assertEquals("Related table should be empty after deleteAll", 0, limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null));
+            assertEquals("Related table should be empty after deleteAll", 0, limeDB.countRelatedForManagement(null));
             
             // Step 4: Import using DBServer.importDbRelated()
             dbServer.importDbRelated(tempBackup);
             
             // Step 5: Verify records were imported
-            int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+            int countAfterImport = limeDB.countRelatedForManagement(null);
             assertTrue("Record count after import should match original", countAfterImport >= originalCount);
             
         } catch (Exception e) {
@@ -3050,7 +3052,7 @@ public class DBServerTest {
             
             // Step 3: Clear related table
             limeDB.clearTable(LIME.DB_TABLE_RELATED);
-            assertEquals("Related table should be empty after deleteAll", 0, limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null));
+            assertEquals("Related table should be empty after deleteAll", 0, limeDB.countRelatedForManagement(null));
             
             // Step 4: Import from text file (importTxtTable handles related table format)
             try {
@@ -3103,7 +3105,7 @@ public class DBServerTest {
                 }
                 
                 // Step 5: Verify data consistency
-                int countAfterImport = limeDB.countRecords(LIME.DB_TABLE_RELATED, null, null);
+                int countAfterImport = limeDB.countRelatedForManagement(null);
                 
                 // Step 6: Get all restored records and compare with original
                 List<org.limeime.data.Related> restoredRecords = limeDB.getRelated(null, 0, 0);
@@ -3643,14 +3645,15 @@ public class DBServerTest {
             limeDB.setTableName("custom");
             limeDB.clearTable("custom");
             limeDB.addOrUpdateMappingRecord("custom", "base1", "åºç¤1", 0); // score = 0, not user-learned
+            limeDB.dropBackupTable("custom"); // a backup that was not restored stays
             limeDB.backupUserRecords("custom");
 
-            // With no score>0 rows, backupUserRecords drops the custom_user
-            // table entirely (see LimeDB.backupUserRecords). Verify via the
+            // With no score>0 rows, backupUserRecords makes no custom_user
+            // table (see LimeDB.backupUserRecords). Verify via the
             // public existence-check; do NOT call getBackupTableRecords here â
             // its lazy Cursor throws SQLITE_ERROR on getCount() when the table
             // doesn't exist, which is the legitimate state we want to assert.
-            assertFalse("Backup table should be dropped when no user records exist",
+            assertFalse("There should be no backup table when no user records exist",
                     limeDB.checkBackupTable("custom"));
             
         } catch (Exception e) {

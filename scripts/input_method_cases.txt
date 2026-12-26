@@ -1,0 +1,532 @@
+# The first page of LIME 6 for some codes of each input method, computed from the tables in Database/ with the order of LIME 6:
+# the rows of the full code, then the rows of longer and shorter codes. Fields with a tab: file, table, code, words.
+
+array.zip	array	nbb.	廖	寥	憀	之	心	度
+array.zip	array	zkkk	麳	㰰	䴳	䵃	不	大	雨	夫	夾	丈
+array.zip	array	pf	由	早	曲	毌	时	团	畢	围	邮	固
+array.zip	array	zjsi	规	覔	䨘	不	有	大	規	雨	夫	冇
+array.zip	array	y;jsi	髚	髛	亴	䯩	立	言	亮	享
+array.zip	array	nkxv	庺	梥	䆿	之	心	穴	忪	庂
+array.zip	array	of	牛	午	垂	舁	物	特	制	技	缺	製
+array.zip	array	zh	太	犬	雱	态	飆	飙	戍	迖	猋	盇
+array.zip	array	qjk	軟	軔	軜	融	鞷	鬲	鬷	翮	鬺	鷊
+array.zip	array	eaci	錖	尗	閇	上	卡	門	止	鬥	閂
+array.zip	array	dsi	乢	凣	㞦	山	片	繫
+array.zip	array	ykj;	商	諮	啻	裯	袑	谘	啇	立	言	六
+array.zip	array	oj	看	印	卬	捔	报	興	換	换	迎	招
+array.zip	array	np;w	寠	廔	慺	之	心	廣	恛
+array.zip	array	rsz	毒	毐	坶	纛	世	士	土	廿	圠
+array.zip	array	rl.mi	赘	䫨	䵅	表	士	土	廿	贅	敖
+array.zip	array	yfyfi	辩	辡	辬	立	言	計	辛	辯
+array.zip	array	dzi	峡	屵	㞸	嶡	嶥	山	片	候
+array.zip	array	arb;	珈	琚	璚	一	王	廷	壬
+array.zip	array	lz;b	勪	敽	䎗	竹	吞	夭	呑
+array.zip	array	hidk	瘚	方	禮
+array.zip	array	bxl;	屫	又	力	展
+array.zip	array	;zf	唪	喯	口	器	吥	：	；	○
+array.zip	array	olq	托	扥	撬	㧌	手	抱	斤	臼	氕
+array.zip	array	yk.z	䙎	交	立	言	六	衫	診
+array.zip	array	ulp	胉	脾	腺	膍	䐚	䑈	啦	月	皿
+array.zip	array	rro	斳	士	土	廿	圭	堇
+array.zip	array	.xzm	䫣	後	身	奚	猦	。
+array.zip	array	qne	輨	工	車	連	七
+array.zip	array	kfh	付	儰	怤	姇	㖚	䵾	人	什	入	八
+array.zip	array	lsam	頄	竹	九	匕
+array.zip	array	syuq	躘	擁	乙
+array.zip	array	vypr	橦	權	木	柆
+array.zip	array	rfcr	鞺	士	土	革	廿
+array.zip	array	spbb	蹋	乙	昏
+array.zip	array	dzl	㟲	㟶	㠣	山	片	候
+array.zip	array	zsm	尳	不	大	雨	夫	充	尢
+array.zip	array	,q;	熰	火	米	灴	，
+array.zip	array	vl.	楤	木	材
+array.zip	array	;.x	呱	嗘	口	史	：	；	○
+array.zip	array	/xo	蛑	四	環	虫
+array.zip	array	.pw	邍	身	復	。
+array.zip	array	fnf	藼	十	芝	芯
+array.zip	array	i.x	鈲	金	半	釤	銵
+array.zip	array	ynu	誼	谊	竩	這	立	言
+array10.zip	array10	48878	栨	赍	賫	䵀	十	木	耒	枌	朳	苂
+array10.zip	array10	991978	須	须	䫉	身	竹
+array10.zip	array10	6383171	褙	襉	褃	疝	衤	氷	㽷
+array10.zip	array10	985103	衛	衞	䘙	躗	躛	竹	㣗	乊
+array10.zip	array10	9148126	犧	犠	㦵	㼡	竹	牛	午	朱	垂	竿
+array10.zip	array10	488898	麥	䴿	䵆	來	十	木	杰	耒	麨	䴭
+array10.zip	array10	4886	求	麱	䵁	救	樵	裘	椎	逑	榫	棯
+array10.zip	array10	58585858	叕	敠	习	廴	癶	又	及	石	戶	羽
+array10.zip	array10	98141	筌	彺	䇮	䉝	䡓	竹	夅	䈂	乊
+array10.zip	array10	701612	鼆	覭	䒌	目	角	刀	召	冋
+array10.zip	array10	2344	∮	∵	∴	乙	丩	䟖
+array10.zip	array10	2333	℅	¯	￣	＿	ˍ	﹉	﹊	﹍	﹎	﹋
+array10.zip	array10	947	看	捔	㧅	換	招	擔	揮	搖	探	挽
+array10.zip	array10	588196	駹	駀	䮂	又	及	馬	石	戶
+array10.zip	array10	494848	蔾	䔉	䔧	十	才	芊	萪	薭	藊	䔣
+array10.zip	array10	7488912	魠	鯢	魹	䰴	䰿	用	目	魚	角	刀
+array10.zip	array10	741901	睹	觰	鲌	用	目	角	刀	冊	冉	睰
+array10.zip	array10	94078	損	损	頢	手	竹	千	升	扣	舌	拐
+array10.zip	array10	2334	﹌	﹟	﹠	﹡	乙	丩	䟖
+array10.zip	array10	14118	玞	珡	㺯	琦	瑧	琫	玶	瓀	瑃	璙
+array10.zip	array10	605912	䛏	言	䚮
+array10.zip	array10	41617111	壠	十	士	土	垃	廿	苤	芣	圡	丗
+array10.zip	array10	21	女	好	如	鳳	她	妳	始	妹	姐	媽
+array10.zip	array10	133168	䢝	一	亞	丁	丌	琧	丅
+array10.zip	array10	70378	瞶	瞆	目	角	刀	召	冋
+array10.zip	array10	901956	的	白	竹
+array10.zip	array10	818519	銻	人	入	金	八	伕	釞	釟	㐲	亼
+array10.zip	array10	06310	蛅	螘	口	虫	：	；	○
+array10.zip	array10	79813	䀪	目	角	刀	冈	罓
+array10.zip	array10	5173	帇	的	石	戶	刁
+array10.zip	array10	60926	訙	言	訅
+array10.zip	array10	8418168	㒓	人	什	入	八	半	供	仕	㓋	仐
+array10.zip	array10	94694188	摭	手	竹	千	升	扩
+array10.zip	array10	8141833	羺	人	全	入	任	金	八	針	羊	并
+array10.zip	array10	83112	佌	偝	偨	人	們	入	八	仙	企	丫
+array10.zip	array10	3141816	闥	山	門	止	閧	㞷	䦌	岍	屽	丄
+array10.zip	array10	0197	晌	晑	咘	哊	喐	暞	曍	㖽	日	口
+array10.zip	array10	948137	搠	手	竹	千	升	笨	扒	禾	捦	扖
+array10.zip	array10	12458	駂	轰	辍	一	七	兀	车
+array10.zip	array10	12012	郾	鶠	匽	㰽	䭬	一	七	旨	兀	叵
+array10.zip	array10	0661711	蠬	口	虫	吣	：	；	○
+array10.zip	array10	3859410	潳	小	水	山	氻	沰	沪	沯	丬	㞤
+array10.zip	array10	4694	蔗	蓆	蘑	蘼	藦	蔴	䕷	十	寸
+array10.zip	array10	06190	蛨	口	虫	㕸	：	；	○
+array10.zip	array10	8348	㒥	人	入	八	仙	丫	屳	仚	个	丬
+cj.zip	cj	oghaf	鶴	鵀	䳡	人	仕	隹	玍
+cj.zip	cj	su	已	己	㔾	改	异	屆	忌	屈	熙	屗
+cj.zip	cj	om	丘	仝	仜	亼	㒰	会	會	何	全	合
+cj.zip	cj	pomn	愉	忾	忴	心	长	勽
+cj.zip	cj	thon	荇	蘅	葕	䕔	廿
+cj.zip	cj	giq	摯	摰	㨍	去	土	圹	圡
+cj.zip	cj	gdhne	穀	榖	糓	㝅	土
+cj.zip	cj	pp	比	匂	㤈	毕	皆	毙	惭	怅	惚	怐
+cj.zip	cj	onl	伄	氕	㲴	氟	氘	氚	刉	刏	㓱	氠
+cj.zip	cj	um	匕	屵	屸	㞢	㞬	岸	豈	岩	崖	炭
+cj.zip	cj	ttnau	艵	艶	䒎	并	井	廿	卌
+cj.zip	cj	gfhne	縠	鷇	㷤	土	灻
+cj.zip	cj	comn	鈐	钤	鍮	金	釞	釒	钅
+cj.zip	cj	of	伙	尒	仦	尓	您	伴	倦	償	偿	伞
+cj.zip	cj	iod	庥	栥	楽	府	戈	庂	丶
+cj.zip	cj	eg	圣	坔	汢	法	準	濤	洁	澎	澆	瀆
+cj.zip	cj	cogs	鐫	镌	鎸	金	錐	锥	釞	釒	钅
+cj.zip	cj	rsmg	喔	嚁	哐	口	叼	㕧
+cj.zip	cj	yrbd	槀	稁	稾	占	卜	䚴
+cj.zip	cj	uomr	峆	峇	嵢	㟏	㟔	山	岴	㞤	㞥
+cj.zip	cj	buafu	䁜	月	目	冚
+cj.zip	cj	scwa	層	尸	匹
+cj.zip	cj	mgypd	㻯	一	王	壬	㺪	圧
+cj.zip	cj	nlikv	䧪	引	弓	弔	阝	亅
+cj.zip	cj	tomi	苓	荟	廿	茊
+cj.zip	cj	ydoo	逨	卜
+cj.zip	cj	smii	䎒	尸	刁	镸	匞
+cj.zip	cj	tmy	芐	蔫	齹	甘	廿	㐀
+cj.zip	cj	fddh	爩	火	米	炑
+cj.zip	cj	tbhs	葄	廿
+cj.zip	cj	atrk	曔	日	曰	㫒
+cj.zip	cj	pywd	懍	心
+cj.zip	cj	cje	鈘	金	針	针	釒	钅
+cj.zip	cj	chgf	鑂	金	鈓	釒	钅
+cj.zip	cj	bnqjs	䵻	月	肊	㐍
+cj.zip	cj	hqgd	特	竹	牛	牡	牜
+cj.zip	cj	jbr	囊	十	巿
+cj.zip	cj	vfyt	繸	繶	䋨	縌	女
+cj.zip	cj	bhq	胜	䝟	腄	胅	月
+cj.zip	cj	pqsj	辄	心	车	匆
+cj.zip	cj	luo	䧵	中	儿	乚	丨	丿
+cj.zip	cj	omp	倵	人	丘	仝	仜	亼	㒰
+cj.zip	cj	vfdo	䋱	女	欒	䊾
+cj.zip	cj	hrr	簞	䉷	竹
+cj.zip	cj	sfjc	䮟	尸	䭴
+cj5.zip	cj5	rymu	嚙	啮	噛	口	卟
+cj5.zip	cj5	vo	乆	亾	兦	嫵	妗	蠡	姶	妠	盠	婎
+cj5.zip	cj5	sm	刁	彐	匞	長	司	習	灵	寻	尋	层
+cj5.zip	cj5	tknl	鄭	郑	鄚	关	艾	廿	荑	艽	芖
+cj5.zip	cj5	ykhaf	鵁	鷟	鳼	鴍	鸆	鵺	文	头	达	卜
+cj5.zip	cj5	hsmg	筐	籊	箼	竹	戶	勹	丿
+cj5.zip	cj5	hrok	啟	敌	敋	竹	丿
+cj5.zip	cj5	tog	萑	茌	雈	舊	蕉	蒦	囏	廿
+cj5.zip	cj5	srln	剧	刟	剾	尸	叵
+cj5.zip	cj5	yuoii	齡	龄	齢	卜	辿
+cj5.zip	cj5	yrtgi	議	讛	譵	占	卜
+cj5.zip	cj5	fbr	尚	炯	尙	當	常	党	黨	堂	賞	赏
+cj5.zip	cj5	rsmg	喔	嚁	哐	口	叼
+cj5.zip	cj5	mkp	憨	忝	懕	一	天
+cj5.zip	cj5	hihaf	鵝	鴟	鵞	么	竹	丿
+cj5.zip	cj5	eyrn	渟	涥	湸	水	沾
+cj5.zip	cj5	twln	夢	萝	甍	藅	蘮	曲	苗	廿
+cj5.zip	cj5	yuryo	齪	龊	蹵	卜	辿	噵
+cj5.zip	cj5	dkp	憖	慭	憗	慗	木	夬	杕
+cj5.zip	cj5	ym	上	辷	氵	还	此	言	卡	远	运	歲
+cj5.zip	cj5	otmv	偡	人	佄
+cj5.zip	cj5	rmhnd	跺	口	叿
+cj5.zip	cj5	yryrv	讓	占	卜	詀	訃
+cj5.zip	cj5	xukcf	嶚
+cj5.zip	cj5	yrqmb	請	占	卜
+cj5.zip	cj5	gtt	垪	墡	土
+cj5.zip	cj5	xxxtw	藅
+cj5.zip	cj5	bcdh	財	貱	月	罙	
+cj5.zip	cj5	ucsh	岎	山	崟	崯
+cj5.zip	cj5	ddb	栜	鬱	欎	棾	鬰	林	木
+cj5.zip	cj5	cyoj	錊	金	釙
+cj5.zip	cj5	busrr	瞘	月	目	冚
+cj5.zip	cj5	hpm	氐	頿	顖	笉	旣	竹	乇	丿
+cj5.zip	cj5	jpmig	耋	十	它
+cj5.zip	cj5	xmkoi	饜
+cj5.zip	cj5	bol	则	月	贝
+cj5.zip	cj5	sjpk	聦	耳	恥	尸	憵	肀
+cj5.zip	cj5	mwnm	醁	一
+cj5.zip	cj5	rqs	嗷	口
+cj5.zip	cj5	xrto	嗬	。
+cj5.zip	cj5	ipy	袭	麈	麍	麐	詟	麖	麞	麡	戈	弋
+cj5.zip	cj5	vfy	統	織	紋	縫	絃	綽	締	紡	絞	繾
+cj5.zip	cj5	khbs	猙	大	乂
+cj5.zip	cj5	yrww	讄	占	卜	畗
+cj5.zip	cj5	mgmm	玩	珸	一	王	玒	圧
+ecj.zip	ecj	sy	匪	屝	騑	尸
+ecj.zip	ecj	yl	新	部	近	速	迎	郭	訓	逝	辣	郊
+ecj.zip	ecj	tm	差	翔	薩	甘	芷	萱	莖	堇	薑	酋
+ecj.zip	ecj	sw	醫	騮	屇	駎	髷	尸
+ecj.zip	ecj	vi	將	幾	約	蠻	繼	姆	絃	縛	娥	紜
+ecj.zip	ecj	hx	稻	簫	臼	臿	穧	艩	竹
+ecj.zip	ecj	hs	動	房	秀	戶	犧	筋	彷	勳	舅	乍
+ecj.zip	ecj	vm	經	組	紅	姐	姓	纖	妲	爿	紺	嫋
+ecj.zip	ecj	tx	舊	蕭	萏	薺	廿
+ecj.zip	ecj	ht	算	血	扁	升	盤	籃	艦	笠	盥	艋
+ecj.zip	ecj	dy	梅	朴	栴	棑	柝	柊	棜	榧	檌	木
+ecj.zip	ecj	sr	區	局	司	騎	居	君	臨	驅	召	譬
+ecj.zip	ecj	ms	功	巧	勵	勁	霧	丐	磅	琇	万	雱
+ecj.zip	ecj	fx	焰	熽	爓	火
+ecj.zip	ecj	du	相	概	札	枕	楣	欖	梳	杞	橇	杷
+ecj.zip	ecj	wp	思	罷	恩	愚	毗	毘	囮	罠	慁	罳
+ecj.zip	ecj	bt	體	冊	髒	瞪	瞌	皿	胼	豋	骿	臚
+ecj.zip	ecj	qp	慧	批	擺	托	攏	撼	拽	捻	挓	扺
+ecj.zip	ecj	go	走	款	坎	堤	塚	垓	壕	趒	欯	垗
+ecj.zip	ecj	ao	是	閃	歇	闕	閡	昃	曷	晁	欥	昳
+ecj.zip	ecj	uu	出	兇	崗	艷	艸	崛	嵋	覬	峗	芔
+ecj.zip	ecj	cl	卻	爺	斧	郤	丫	釧	鉀	銂	鎯	鉚
+ecj.zip	ecj	ch	分	弟	錫	鈔	鍚	銻	鉍	釤	釮	鈖
+ecj.zip	ecj	bj	軍	辭	賊	肝	脾	罕	睥	腩	瞱	盰
+ecj.zip	ecj	hl	所	節	印	郵	鼻	卿	斤	秉	御	卯
+ecj.zip	ecj	jm	直	空	士	輕	宜	宣	翅	翰	軾	矗
+ecj.zip	ecj	yk	交	文	放	夜	效	送	誤	族	敵	獻
+ecj.zip	ecj	bd	爭	采	睜	脖	睏	睬	眛	瞇	孚	臊
+ecj.zip	ecj	sg	聖	屆	堅	屋	壁	駐	匯	匡	翟	騅
+ecj.zip	ecj	mv	要	環	震	耍	裂	辰	釀	霎	靄	琅
+ecj.zip	ecj	ri	戰	哦	喲	吋	踐	嘎	蹲	嚼	嘰	嗤
+ecj.zip	ecj	yb	請	論	通	市	講	育	適	帝	遇	謂
+ecj.zip	ecj	hr	和	各	管	告	向	答	船	后	喬	譽
+ecj.zip	ecj	uk	凶	巖	嶽	獃	岆	岟	敳	巘	山
+ecj.zip	ecj	je	支	寂	寢	寇	輟	寑	嘏	軗	寖	毄
+scj.zip	scj	tknl	鄭	䣐	鄚	對	前	其	華	關	著	美
+scj.zip	scj	yvb	裔	肓	膂	牽	盲	這	上	就	交	文
+scj.zip	scj	ttm	並	苷	韈	瓶	韁	葚	萁	頩	對	前
+scj.zip	scj	tjz	華	草	蓮	革	萍	苹	蘋	蓬	薛	卅
+scj.zip	scj	wjz	畢	罩	毋	睪	圉	圛	毌	罱	罼	國
+scj.zip	scj	zchut	出	七	漆	齣	怵	主	著	處	住	注
+scj.zip	scj	ihs	成	廬	祚	鳶	資	為	能	麼	之	台
+scj.zip	scj	iaz	諸	詢	譜	諧	昶	褚	詣	諳	庴	廜
+scj.zip	scj	wrz	點	回	圖	略	固	迴	畸	黠	圄	礨
+scj.zip	scj	ujz	峰	岸	嶂	崒	㟸	峯	峷	崋	崥	嵙
+scj.zip	scj	zjin	戰	展	荐	薦	闡	剪	箭	賤	踐	墊
+scj.zip	scj	zha	下	哈	夏	吓	蝦	霞	暇	瑕	廈	遐
+scj.zip	scj	idu	祂	廂	麾	資	為	能	麼	之	台	成
+scj.zip	scj	epi	沟	溝	汋	汮	沒	法	清	又	水	灣
+scj.zip	scj	thdh	莠	菞	蕛	對	前	其	華	著	美	期
+scj.zip	scj	mwf	票	羈	醺	醮	粟	不	一	到	要	可
+scj.zip	scj	hde	彼	穫	稜	稷	黍	斅	釋	的	我	學
+scj.zip	scj	eni	泓	汐	漒	涌	汿	沀	洺	沒	法	清
+scj.zip	scj	ylo	遺	逃	齒	這	上	就	交	文	說	過
+scj.zip	scj	zsik	式	色	識	息	適	惜	釋	食	析	悉
+scj.zip	scj	ckss	釱	分	公	錯	弟	卻	金	曾	錢	儿
+scj.zip	scj	sjhqu	毦	那	已	長	己	聽	區	改	取	馬
+scj.zip	scj	vfvvd	繅	以	好	如	經	女	她	將	給	網
+scj.zip	scj	hopi	彴	瓝	的	我	學	看	生	所	得	自
+scj.zip	scj	bcije	賕	用	同	然	愛	體	見	月	目	且
+scj.zip	scj	zxbl	︸	△	1991	–	—	‘	’	“	”	‥
+scj.zip	scj	dnin	栘	杼	來	想	機	本	樣	相	才	校
+scj.zip	scj	dkhafs	鴂	來	想	機	本	樣	相	才	校	東
+scj.zip	scj	cd	儿	財	鍊	錚	鎳	缽	鑠	銖	鈹	錸
+scj.zip	scj	jcqiu	窺	都	家	真	定	事	者	實	車	教
+scj.zip	scj	lvo	蝝	數	中	被	裡	由	書	版	非	北
+scj.zip	scj	buotf	瞴	用	同	然	愛	體	見	月	目	且
+scj.zip	scj	vr	如	給	結	始	絡	紹	姑	牆	娟	恕
+scj.zip	scj	oue	傻	儍	人	個	你	會	他	們	知	信
+scj.zip	scj	unq	嶰	嵥	出	山	豐	峰	凱	崇	岸	幽
+scj.zip	scj	tvn	菉	歁	對	前	其	華	著	美	期	歡
+scj.zip	scj	hvq	鼱	的	我	學	看	生	所	得	自	後
+scj.zip	scj	rmtg	躇	蹉	只	嗎	吧	路	呢	民	別	啦
+scj.zip	scj	ivmo	諮	誣	資	為	能	麼	之	台	成	或
+scj.zip	scj	wfjb	黰	國	因	果	點	回	里	四	買	男
+scj.zip	scj	kqmn	軻	有	大	在	車	力	太	友	加	希
+scj.zip	scj	qkrx	鼇	提	手	打	把	找	表	接	指	持
+scj.zip	scj	ahv	昂	是	時	問	最	題	日	開	明	關
+scj.zip	scj	yh	方	謝	話	選	記	設	近	訴	講	邊
+scj.zip	scj	ekj	渀	沒	法	清	又	水	灣	活	決	流
+ez.zip	ez	o0	催	鴿	儸	僱	鴒	糴	儺	鵂	倠	鶺
+ez.zip	ez	s0x	鳲	鶋	鶌	鷵	鷿	戶	尸	雇
+ez.zip	ez	oix	倵	俴	傶	戧	韱	饖	人	入	代	儀
+ez.zip	ez	o/x	伝	佉	俬	伀	倯	人	入	傀	餽
+ez.zip	ez	q9	攝	抑	挪	擲	揖	拎	揶	挕	揤	擳
+ez.zip	ez	tk	美	英	莫	芙	葵	糗	羹	糢	奠	猷
+ez.zip	ez	ajx	暐	闥	韙	旰	晬	暲	暺	暽	曋	閈
+ez.zip	ez	aax	闇	闍	昍	暙	閶	閽	日	間	門	暗
+ez.zip	ez	qb	打	搞	捕	摘	捐	撐	攜	掙	抒	揣
+ez.zip	ez	ow	個	儡	餾	佃	儅	偭	畬	佪	偗	偤
+ez.zip	ez	vmx	妲	妅	姃	姮	娙	婭	媗	嫿	嬗	嬧
+ez.zip	ez	uvx	峖	崣	嶁	巕	山
+ez.zip	ez	ad	昧	闌	閑	杲	暕	闑	日	門	鬥	曰
+ez.zip	ez	4dx	誄	誺	諃	謋	言	課	謀	謎	諜	誅
+ez.zip	ez	nn	弱	羽	駕	粥	弔	劭	弼	翂	翑	弓
+ez.zip	ez	ewx	洒	洄	澢	沺	洇	浀	涃	渵	渻	湢
+ez.zip	ez	9o	險	聚	陡	隄	陔	耳
+ez.zip	ez	4[	讓	謔	謳	誏	詎	誆	誫	諘	譨	言
+ez.zip	ez	r;x	躕	哷	嗕	噂	噚	跗	跱	蹡	口	吋
+ez.zip	ez	yx	交	文	被	放	夜	效	敵	複	敦	凌
+ez.zip	ez	zwx	遒	逌	道	迴	逼	迪	遁	迺	遏	遛
+ez.zip	ez	.k	癸	。
+ez.zip	ez	wu	黜	罍	目	田
+ez.zip	ez	kxx	攲	敧	大	爽
+ez.zip	ez	ocx	鎥	人	入
+ez.zip	ez	ym	上	虛	祖	症	盧	瘟	虐	祉	袒	痙
+ez.zip	ez	7n	寫	助	穹	窮	寡	窈	騫	髑	寯	寪
+ez.zip	ez	z.x	遯	逐	巡	遂	邃	遽	遝
+ez.zip	ez	,4	譽	詹	狺	譥	讆	，
+ez.zip	ez	t	廿	廾	對	當	前	其	華	著	常	美
+ez.zip	ez	10x	鷜	我	鴦	雌	帷
+ez.zip	ez	0nx	鷌	鳥	雋	隹
+ez.zip	ez	[1x	斲	臣	匠	匣	匝	「
+ez.zip	ez	ax	最	暖	曼	暇	曖	閔	旻	暾	旼	昄
+ez.zip	ez	l]	蜭	中	虫
+ez.zip	ez	.a	矠	。
+ez.zip	ez	v]	嫍	女
+ez.zip	ez	bl	膙	蜰	月
+ez.zip	ez	7i	戭	宬	窢	妳
+ez.zip	ez	a4	誾	謈	日	門	鬥	曰
+ez.zip	ez	l=	蝎	蝳	中	虫
+ez.zip	ez	yc	凎	錖	卜	、
+ez.zip	ez	3f	緂	繺	纁	糸
+ez.zip	ez	g3	縶	士	土
+dayi.zip	dayi	imo	榕	桐	櫺	檛	欞	木	棗	朿
+dayi.zip	dayi	o8	只	叭	咪	唒	嗡	吩	嗲	噌	噂	口
+dayi.zip	dayi	xbc	泡	池	氾	又	水	灣	乂	溤
+dayi.zip	dayi	iv	模	杕	枎	棒	橋	椅	樁	椿	榛	橇
+dayi.zip	dayi	kok	哀	衷	襄	之	立	商
+dayi.zip	dayi	q	几	儿	石	鳳	凰	風	研	確	确	破
+dayi.zip	dayi	aop	命	郃	偮	人	入	合
+dayi.zip	dayi	akx	雙	隻	傚	人	位	入
+dayi.zip	dayi	xft	潔	浾	溹	又	水	圣	溝	夆	乂
+dayi.zip	dayi	kop	部	郭	鄗	之	立	商
+dayi.zip	dayi	jbo	吻	胊	朐	月	騰
+dayi.zip	dayi	sok	衷	囊	艱	辜	十	古	右	革	廿
+dayi.zip	dayi	rb1	引	弗	弔	費	匜	刜	鄪	盄	艴	工
+dayi.zip	dayi	xf	圣	溝	夆	法	清	逢	濤	洁	潔	澎
+dayi.zip	dayi	6.	轉	閍	輈	敷	閼	閬	車	片	門	鬥
+dayi.zip	dayi	ikq	梳	杭	櫬	根	木	柆
+dayi.zip	dayi	eoj	可	事	哥	一	吾	彳
+dayi.zip	dayi	9	足	止	卜	上	些	此	路	跟	北	卡
+dayi.zip	dayi	6	車	片	門	鬥	甫	爿	丱	問	開	關
+dayi.zip	dayi	m8o	容	窩	窘	窖	冏	雨	穴	冞
+dayi.zip	dayi	0tf	鏜	鐑	金	祭
+dayi.zip	dayi	su3b	翸	十	革	廿	卉
+dayi.zip	dayi	w.rk	崀	山	嶽	臼	凵	屮
+dayi.zip	dayi	bb/5	戤	馬	乃	羽
+dayi.zip	dayi	/6na	簐	竹	簫
+dayi.zip	dayi	3/ds	睥	目	財
+dayi.zip	dayi	2mfo	犗	牛
+dayi.zip	dayi	0fq	鐃	金	鐘	釷
+dayi.zip	dayi	e,jv	豯	一	豕	彳
+dayi.zip	dayi	gy.z	慦	手	求	撫
+dayi.zip	dayi	08	鑽	銤	銳	鉛	銻	鈆	鈖	鋊	鐏	鏻
+dayi.zip	dayi	x	又	水	乂	沒	法	清	各	灣	活	希
+dayi.zip	dayi	meo0	迵	同	雨	宣
+dayi.zip	dayi	ux9x	蔋	艾	艸	廾
+dayi.zip	dayi	egu	盂	一	于	彳
+dayi.zip	dayi	y9n	燦	火
+dayi.zip	dayi	ffw	豐	豔	艷	酆	士	土	丰	圭
+dayi.zip	dayi	j2d	腹	月	舜
+dayi.zip	dayi	xdk	灝	澋	又	水	汨	沓	汩	乂
+dayi.zip	dayi	,ed	狟	力	狙
+dayi.zip	dayi	3v3	瞡	目	睽
+dayi.zip	dayi	ute	茪	蔡	艸	廾
+dayi.zip	dayi	iem	柄	欐	本	木
+dayi.zip	dayi	qxr	磲	几	儿	石	泵	砅	殳
+dayi.zip	dayi	3q3	覞	見	目
+hs.zip	hs	pu.y	陸軍士校	陸軍官兵	陸軍官校	陸軍軍官	陸軍軍校	陸軍軍隊	陸軍部校	陸軍部隊	屆	耳
+hs.zip	hs	uto//	贻	赂	赔	赒	內	山	帖	出入口	贴
+hs.zip	hs	qtbj	更低的	更氣的	更短的	更鹹的	過敏的	轉傳的	軟	田	暫
+hs.zip	hs	ptd2	居住於	陷人於不義	遍佈於	所	防	耳
+hs.zip	hs	t4.4	失業救助	你還寫	無為	人	無	甒
+hs.zip	hs	xcxc	茫茫	勒荔	勸募	又	芒	蓲
+hs.zip	hs	7e].	虐待	處理得	處理得宜	七	虐
+hs.zip	hs	6nxz	金絨蓮	金線蓮	鐵線蓮	六	紊
+hs.zip	hs	t8a/	佾	下半月	上半月	人	餐	倫
+hs.zip	hs	r//	几	兀	夙	儿	號	尺
+hs.zip	hs	yf-f	東找西找	東拉西扯	東看西看	木	杆
+hs.zip	hs	xyil	葉片	燕麥片	藥片	又	某
+hs.zip	hs	6qz/	鈣離子	鈉離子	新點子	銀離子	鐹	六	鏈	鈿
+hs.zip	hs	2y.2	資本主義	資本額	資格賽	二	米	籿
+hs.zip	hs	pd3a	防滑	防潮	防	耳
+hs.zip	hs	f-3y	看不清楚	搞不清楚	摸不清楚	手	拯	抔
+hs.zip	hs	3q5/	海鳥	溜鳥	涄	鸓	三	油	鶅
+hs.zip	hs	2tt/	文化人	半個人	兩面人	欬	二	夫	资
+hs.zip	hs	tse3	上台表演	伍惠珍	偽刻印章係偽造印文之階段行為，偽造印文係偽造文書之部分行為，為偽造文書行為所吸收，不另論罪；又偽造文書之旨係在行使，偽造之低度行為應為高度之行使行為所吸收，亦不另論罪。	人	仍
+hs.zip	hs	yqz/	柚子	相思子	梅子	檛	東	木	槤
+hs.zip	hs	-s1-	不到一天	雲	橫
+hs.zip	hs	wm;	爓	火
+hs.zip	hs	iby	惈	真的想	直昇機	直	恆
+hs.zip	hs	moo;	闾	問	門	闆
+hs.zip	hs	xkxj	茵芋	又	英	莽
+hs.zip	hs	zo-2	狗頭	狗	乙
+hs.zip	hs	4xoe	矔	四	鼻	賂
+hs.zip	hs	xxj-	芝蔴小事	草草了事	又	艾	荊
+hs.zip	hs	'jp3	利尿	我	利
+hs.zip	hs	scc	蚷	虫	虻
+hs.zip	hs	/jgj	列寧	列	歹
+hs.zip	hs	.t34	寧夏省	窾	。
+hs.zip	hs	-e7r	零售處	雪	橫
+hs.zip	hs	8't-	全程僅需	八	餓
+hs.zip	hs	[f3f	右手掌	左手掌	十	矸
+hs.zip	hs	-st	不能上	融入	融化	不能坐	不能人道	不能做	雲氣	雲	橫
+hs.zip	hs	vts	感化到	女	姒
+hs.zip	hs	jki	可塑性	也太快了	也太慢了	丁	夾克
+hs.zip	hs	tn1	條紋衣	傳統禮服	傳統禮節	傳統禮儀	繁複	人	侅
+hs.zip	hs	[n2	十幾元	十幾次	十	索
+hs.zip	hs	bm8	時間倉促	日
+hs.zip	hs	gu1	跨出一大步	跨出一步	心	齒
+hs.zip	hs	zj0	墾丁國家公園	墾丁國小	墾丁國中	乙	獰
+hs.zip	hs	';=	穄	我	稻
+hs.zip	hs	2l2	元廚料理	惡質文化	毫米	糖廠冰棒	二	卷
+pinyin.zip	pinyin	tan4	欢	探	嘆	叹	碳	歎	炭	湠	撢	埮
+pinyin.zip	pinyin	zha2	炸	札	扎	紮	閘	闸	軋	喋	轧	鍘
+pinyin.zip	pinyin	ting	聽	听	廳	厅	汀	耵	桯	綎	艼	朾
+pinyin.zip	pinyin	tan3	坦	毯	袒	忐	钽	襢	儃	嗿	憳	醓
+pinyin.zip	pinyin	xin4	信	釁	衅	芯	蕈	舋	杋	焮	囟	煡
+pinyin.zip	pinyin	zi4	资	自	字	恣	漬	渍	孳	辎	眥	眦
+pinyin.zip	pinyin	hui2	回	违	迴	韦	徊	洄	蛔	痐	恛	佪
+pinyin.zip	pinyin	huai4	壞	坏	坯	蘾	諙	咶	壊	阫	華	化
+pinyin.zip	pinyin	xiu	修	休	羞	咻	脩	鵂	鸺	茠	銝	庥
+pinyin.zip	pinyin	tui2	頹	颓	隤	魋	穨	弚	藬	蹪	橔	墤
+pinyin.zip	pinyin	huan3	緩	缓	浣	皖	晥	澣	睆	㣪	㬊	㼫
+pinyin.zip	pinyin	dang3	當	当	黨	党	檔	擋	挡	讜	欓	瓽
+pinyin.zip	pinyin	suo	縮	缩	莎	衰	梭	唆	娑	嗦	簑	蓑
+pinyin.zip	pinyin	mo4	沒	没	万	幕	莫	嘿	末	默	冒	麥
+pinyin.zip	pinyin	gang4	鋼	钢	槓	杠	戇	戆	戅	焵	筻	㧏
+pinyin.zip	pinyin	dai	待	呆	獃	懛	大	得	代	帶	带	戴
+pinyin.zip	pinyin	yong4	用	佣	醟	禜	苚	㞲	㶲	砽	擁	拥
+pinyin.zip	pinyin	cao4	造	操	糙	肏	橾	慥	襙	鄵	撡	艁
+pinyin.zip	pinyin	zun	尊	遵	樽	鳟	鐏	繜	墫	嶟	鷷	罇
+pinyin.zip	pinyin	rou2	柔	揉	蹂	鶔	煣	騥	楺	鞣	禸	輮
+pinyin.zip	pinyin	qiong	穹	芎	銎	宆	焪	熍	窮	穷	瓊	琼
+pinyin.zip	pinyin	zao3	早	澡	蚤	藻	棗	枣	劋	璪	繰	缫
+pinyin.zip	pinyin	xve	薛	噱	靴	吙	辥	鞾	㔃	㔎	㖸	㗾
+pinyin.zip	pinyin	zan2	咱	偺	糌	喒	㑑	紮	攒	匝	簪	咂
+pinyin.zip	pinyin	feng3	风	泛	讽	唪	覂	䟪	分	風	封	瘋
+pinyin.zip	pinyin	yang	央	鴦	鸯	殃	泱	秧	胦	紻	柍	抰
+pinyin.zip	pinyin	ba4	把	罷	罢	伯	爸	霸	壩	坝	耙	杷
+pinyin.zip	pinyin	sou	搜	艘	蒐	餿	馊	嗖	叟	颼	飕	廋
+pinyin.zip	pinyin	chang	场	昌	倡	猖	娼	倀	錩	伥	锠	鯧
+pinyin.zip	pinyin	chai	差	拆	釵	钗	荖	芆	靫	㼮	䂘	䐤
+pinyin.zip	pinyin	bie3	癟	瘪	㿜	逼	鱉	鳖	憋	虌	屄	蟞
+pinyin.zip	pinyin	guang3	廣	迋	鄺	獷	犷	広	家	關	关	光
+pinyin.zip	pinyin	jie2	結	结	節	节	傑	杰	截	捷	潔	劫
+pinyin.zip	pinyin	xiao3	小	曉	晓	篠	筱	箫	謏	暁	皢	筿
+pinyin.zip	pinyin	bi2	鼻	荸	逼	屄	偪	豍	箄	悂	毴	螕
+pinyin.zip	pinyin	rou	肉	柔	揉	蹂	鶔	煣	騥	楺	鞣	禸
+pinyin.zip	pinyin	niang	娘	酿	釀	孃	嬢	醸	䖆	蔫
+pinyin.zip	pinyin	rao	擾	扰	绕	繞	饒	饶	缭	蕘	荛	遶
+pinyin.zip	pinyin	xva	還	还	選	选	宣	縣	旋	軒	轩	暖
+pinyin.zip	pinyin	ken	肯	傾	坑	懇	恳	墾	垦	吭	啃	齦
+pinyin.zip	pinyin	shui	說	说	水	誰	谁	睡	稅	税	蛻	蜕
+pinyin.zip	pinyin	lian	兩	两	連	连	聯	联	量	練	练	戀
+pinyin.zip	pinyin	zo	從	从	总	總	走	宗	奏	縱	纵	蹤
+pinyin.zip	pinyin	n	你	能	那	年	女	呢	您	內	内	難
+pinyin.zip	pinyin	sh	是	上	時	时	說	说	提	生	信	事
+wb.zip	wb	//	業	叢	鑿	懟	刂	對	业	旧	紧	临
+wb.zip	wb	m,/n/	而	面	存	布	耐	碍	耍	靦	耎	耏
+wb.zip	wb	nmm//	問	開	關	間	門	聞	閒	閃	闆	閱
+wb.zip	wb	/m/n,	贞	鹹	鹼	鹵	鹺			卥	是	中
+wb.zip	wb	/..nm	忋	忚	惽	愵	是	中	以	上	時	過
+wb.zip	wb	/n/n.	峻	嵺	嵾	嶍	幓	嶝	𢄪	峄	峅	是
+wb.zip	wb	m/,.,	机	格	板	极	松	檢	检	构	梅	析
+wb.zip	wb	,n.,m	馗	匊	鵴	夝	凲	的	我	個	會	用
+wb.zip	wb	,n,nn	犯	獵	猭		犸	狕	的	我	個	會
+wb.zip	wb	nn/,/	附	隍	陴	隉	隗	隩	𨺲	了	好	也
+wb.zip	wb	/nm,.	只	因	哈	央	史	啥	呼	唸	恩	叭
+wb.zip	wb	/mmmn	北	冀	邶	鄁	是	中	以	上	時	過
+wb.zip	wb	m/m//	歡	萬	觀	英	夢	敢	幕	蘭	草	莫
+wb.zip	wb	m//n/	节	萨	荫	荪	葿	蕯	不	一	有	大
+wb.zip	wb	nmnm,	异	彌	弼	瓕	了	好	也	能	如	那
+wb.zip	wb	,n.	么	久	凡	丸	夕	夂	夊	多	然	名
+wb.zip	wb	,//.,	償	偿	倘	俏	儻	傥	儅	㑽	侊	僘
+wb.zip	wb	/..m,	忧	恹	忲	怄	恗	恠	悏	愞	慽	是
+wb.zip	wb	..n,.	容	窗	審	窩	窝	窮	穷	穴	竊	窃
+wb.zip	wb	,m/m.	犧	犒	犆	犈	犉	犗	犥	犪	𤜆	
+wb.zip	wb	,/m,/	優	佈	佑	佰	侑	伓	侕	伾	俖	偭
+wb.zip	wb	mm,.m	替	輦	辇	鄻	蝅	賛	鄼	蠺	不	一
+wb.zip	wb	nmn.,	弹	粥	鬻	彅	了	好	也	能	如	那
+wb.zip	wb	n.n/m	預	预	了	好	也	能	如	出	子	台
+wb.zip	wb	,.//	刈	的	我	人	个	個	會	學	他	們
+wb.zip	wb	mnn.m	瓧	瓲	瓸	甅	不	一	有	大	到	要
+wb.zip	wb	/n,.	水	內	内	贝	网	则	败	肉	贴	购
+wb.zip	wb	m,.m/	奇	套	奔	夺	奢	奎	奲	欹	奩	匼
+wb.zip	wb	n/m.,	陕	了	好	也	能	如	出	子	將	裝
+wb.zip	wb	nnn/n	巢	剿	勦	邋	邕	甾	鄛	疀	雝	鶅
+wb.zip	wb	n,mmn	姨	姪	妣	婕	娆	娙	嫟	嫕	𡟹	媘
+wb.zip	wb	n//nm	阳	陨	陧	叾	凾	焏	了	好	也	能
+wb.zip	wb	,n..,	遙	灸	鷂	繇	颻	𦅚	夈	粂	的	我
+wb.zip	wb	n.,n,	欢	皴	逡	㕙	了	好	也	能	如	出
+wb.zip	wb	,,/nm	很	律	彿	徦	徲	徤	的	我	個	會
+wb.zip	wb	mnm	比	车	较	连	转	软	输	轻	辑	皆
+wb.zip	wb	,//m	似	順	顺	佔	偵	侦	偌	倬	儆	偀
+wb.zip	wb	,//,	修	條	悠	攸	倏	脩	焂	絛	偗	翛
+wb.zip	wb	,.mm	会	全	錯	金	錢	錄	舍	鐵	鍵	銘
+wb.zip	wb	./.	情	性	快	怪	怕	慢	懷	怀	忙	憶
+wb.zip	wb	.mn/	贏	赢	盲	嬴	肓	羸	鸁	蠃	臝	𠗠
+wb.zip	wb	n/,/	陮	隖	﨩	隝	了	好	也	能	如	出
+wb.zip	wb	,./n	兌	肏	仚	屳	汆	敓	氽	的	我	人
+wb.zip	wb	m/..	过	忑	不	一	有	大	到	要	可	來
+wb.zip	wb	//,	临	监	鉴	览	是	中	以	上	時	過
+tricode.limedb	tricode	mo	問	冋	问	闆	闡	腮	胭	胛	閘	閭
+tricode.limedb	tricode	qed	勗	昜	眄	鴠	日	目	旦	曰	曲	眎
+tricode.limedb	tricode	n/n	耋	饪	耊	埵	堹	鮏	土	士	久	耂
+tricode.limedb	tricode	mnl	脆	阄	鬮	月	門	鬥	肚	冉	ㄇ	冂
+tricode.limedb	tricode	o,'	吭	蹴	囥	䟘	喨	噈	嚫	口	田	呻
+tricode.limedb	tricode	so.	怠	缌	緦	台	，	甾	。	ㄍ	ㄑ	ㄙ
+tricode.limedb	tricode	aft	鈽	钸	釿	人	入	大	夫	金	錿	亼
+tricode.limedb	tricode	adj	刳	侴	鐞	人	入	大	夫	金	鈕	夷
+tricode.limedb	tricode	o/d	嗚	鳴	呜	鸣	啲	嘄	鴫	口	田	囗
+tricode.limedb	tricode	nex	埂	鲠	鯁	土	士	龶	⺈	丄
+tricode.limedb	tricode	wao	烚	焓	粭	誊	熗	小	火	尖	灬	⺗
+tricode.limedb	tricode	u/j	崢	刿	峛	崻	山	臼	岁	ㄩ	屮	凵
+tricode.limedb	tricode	aeh	钘	铔	鈃	人	入	大	夫	金	奈	仺
+tricode.limedb	tricode	//z	稃	艀	馟	多	夕	ㄔ	ㄟ	彳	㇒	丿
+tricode.limedb	tricode	meo	同	脴	腷	羀	月	且	門	鬥	閂	闩
+tricode.limedb	tricode	fio	店	庙	痁	痦	左	斤	虎	斥	疘	瘂
+tricode.limedb	tricode	;ex	浭	澉	瀀	水	沶	氺	氵	冫	𡿨	⺀
+tricode.limedb	tricode	/.k	稂	艆	躴	夕	ㄔ	ㄟ	彳	㇒	丿	㇏
+tricode.limedb	tricode	oo'	咒	巽	呪	呮	巺	噀	回	口	田	囗
+tricode.limedb	tricode	z	了	子	孑	孓	豕	犭	豸	孒	𧰨	乑
+tricode.limedb	tricode	xya	嫩	婡	嫰	又	女	妹	杀	条	妺	ㄆ
+tricode.limedb	tricode	,ik	襲	中	申	虹	虫	卞	虲	蚟	亠
+tricode.limedb	tricode	w/y	秌	小	少	火	尐	灬	⺗	⺌	⺍
+tricode.limedb	tricode	lfw	遮	七	乙	戎	戊	戈	弋	戉	ㄣ	戋
+tricode.limedb	tricode	ntn	鼞	土	士	龶	⺈	丄
+tricode.limedb	tricode	yls	檵	木	未	末	札	耒	丫	朰	杙	栈
+tricode.limedb	tricode	x'c	媨	又	女	処	ㄆ	ㄨ	ㄡ	乂	卍	卐
+tricode.limedb	tricode	yho	楛	楉	榙	木	未	末	耕	耒	丫	棩
+tricode.limedb	tricode	am.	愈	人	入	大	夫	金	脊	钔	钥	鈅
+tricode.limedb	tricode	xfj	媷	嫭	又	女	婋	ㄆ	ㄨ	ㄡ	乂	卍
+tricode.limedb	tricode	'ix	攸	俶	豃	八	九	伍	仆	儿	几	尢
+tricode.limedb	tricode	sad	绔	絝	ａ	，	ｂ	ｃ	ｄ	ｅ	ｆ	ｇ
+tricode.limedb	tricode	.ao	恰	愴	心	忕	惍	˙	ˊ	ˋ	忄	㣺
+tricode.limedb	tricode	.'y	恘	心	凣	˙	ˊ	ˋ	忄	㣺	、	⼂
+tricode.limedb	tricode	,da	訣	蚗	中	方	申	虫	虭	亠
+tricode.limedb	tricode	gr	顮	穴	ㄢ	冖	宀	乛	⺳	𢎘
+tricode.limedb	tricode	kg	管	箜	笃	筦	簺	筞	簆	箮	篧	片
+tricode.limedb	tricode	.f	恢	怖	慷	惰	惦	慵	忻	恹	懭	憈
+tricode.limedb	tricode	wq	爆	糧	焊	煬	煜	焜	粑	煴	覍	煶
+tricode.limedb	tricode	qz	瞰	旸	䁅	瞲	日	目	曰	曲	ㄖ	⺜
+tricode.limedb	tricode	vo	鄯	总	单	兽	兑	曽	敾	譱	羊	ˇ
+tricode.limedb	tricode	h;	落	薄	莎	蕩	藻	藩	范	茫	蒲	萍
+tricode.limedb	tricode	zv	猶	骈	猐	獇	獈	貖	了	子	孑	孓
+tricode.limedb	tricode	k.	筷	筤	片	竹	爿	⺮	𥫗	𠂉	𧘇	丬
+tricode.limedb	tricode	ou	喘	咄	踹	蹦	嗤	唲	哕	嗺	嘊	啱

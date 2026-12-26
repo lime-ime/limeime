@@ -30,6 +30,8 @@ import org.limeime.ui.dialog.NewsDialog;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.navigationrail.NavigationRailView;
+import org.limeime.ui.controller.DataTask;
+import org.limeime.ui.controller.FirstStartTask;
 import org.limeime.ui.view.LIMESettingsView;
 
 /*
@@ -170,6 +172,8 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         } else {
             searchServer = new SearchServer(this);
             dbServer = DBServer.getInstance(this);
+            dbServer.prepareDatabaseInBackground();
+            FirstStartTask.start(this);
         }
         manageImController = new ManageImController(searchServer);
         setupImController = new SetupImController(this, dbServer, searchServer);
@@ -198,6 +202,19 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         progressManager = new ProgressManager(this);
         shareManager = new ShareManager(this, setupImController, progressManager);
         navigationManager = new NavigationManager(this);
+
+        // An import or restore may run already, started before the user turned the phone.
+        View cancel = findViewById(R.id.activity_progress_cancel);
+        cancel.setOnClickListener(v -> DataTask.cancel());
+        DataTask.state().observe(this, state -> {
+            cancel.setVisibility(state.cancellable ? View.VISIBLE : View.GONE);
+            if (state.progress != null) {
+                showProgress(state.progress);
+            } else {
+                hideProgress();
+                setupImController.loadNavigationMenu(); // It is empty if this screen was made during the task.
+            }
+        });
 
         // Set navigation callbacks to NavigationManager
         setupImController.setNavigationManager(navigationManager);
@@ -235,7 +252,9 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
         }
         // Don't process intent in onCreate during tests to avoid blocking startActivitySync()
         if (!isRunningInTestMode()) {
-            intentHandler.processIntent(getIntent());
+            // After a turn of the phone the dialog of the import is still there, or the import runs already.
+            if (savedInstanceState == null) intentHandler.processIntent(getIntent());
+            showDamageNotice();
         }
 
         String versionStr = "";
@@ -263,6 +282,17 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
             mLIMEPref.setParameter("current_version", versionStr);
         }
 
+    }
+
+    /** LIME starts with the default database if its own is damaged or not one of LIME. The user must know why the words are gone. */
+    private void showDamageNotice() {
+        int text = DBServer.damageNoticeText(this);
+        if (text == 0) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(text)
+                .setCancelable(false)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> DBServer.clearDamageNotice(this))
+                .show();
     }
 
     public static boolean shouldShowInitialHelpDialog(String currentVersion, String versionStr) {

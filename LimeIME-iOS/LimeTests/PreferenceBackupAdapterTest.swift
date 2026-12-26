@@ -148,6 +148,22 @@ final class PreferenceBackupAdapterTest: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "unknown_pref"))
     }
 
+    /// Android has another name for 倚天 41 鍵. Backups of Android also carry what LIME until 6.1.38 took from an iPhone.
+    func testRestoreGivesThePhoneticTypesOfAndroidTheirNamesOnIOS() throws {
+        for (stored, expected) in [("standard", "standard"), ("eten", "et_41"), ("eten26", "eten26"),
+                                   ("eten26_symbol", "eten26_symbol"), ("hsu", "hsu"), ("hsu_symbol", "hsu_symbol"),
+                                   ("et_41", "et_41"), ("phoneticet41", "et_41"), ("et26", "eten26_symbol"),
+                                   ("phonetic", "standard"), ("limenum", "standard")] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "schema": 1,
+                "sourcePlatform": "android",
+                "preferences": ["phonetic_keyboard_type": stored]
+            ])
+            XCTAssertTrue(try PreferenceBackupAdapter.restoreManifestData(data, defaults: defaults))
+            XCTAssertEqual(defaults.string(forKey: "phonetic_keyboard_type"), expected, stored)
+        }
+    }
+
     func testRestoreAndroidStyleManifestOnIOS() throws {
         let json = """
         {

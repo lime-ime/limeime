@@ -27,27 +27,25 @@
 package org.limeime.limedb;
 
 import android.content.Context;
-import android.database.sqlite.SQLiteDatabase;
+import org.sqlite.database.sqlite.SQLiteDatabase;
+import org.sqlite.database.sqlite.SQLiteDatabaseCorruptException;
 import android.util.Log;
 
 import org.limeime.global.LIME;
-import org.limeime.R;
 import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEUtilities;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 
-//import android.database.DatabaseErrorHandler;
+//import org.sqlite.database.DatabaseErrorHandler;
 
 /**
  * Lightweight replacement for Android's {@code SQLiteOpenHelper} used by LIME.
  *
  * <p>This helper provides application-specific database initialization logic
  * (copying a prepackaged database from resources), version upgrade handling,
- * and a shared static {@link android.database.sqlite.SQLiteDatabase} instance
+ * and a shared static {@link org.sqlite.database.sqlite.SQLiteDatabase} instance
  * used across the app's database components.
  *
  * <p>Subclasses should implement {@link #onUpgrade(SQLiteDatabase, int, int)}
@@ -88,6 +86,35 @@ public abstract class LimeSQLiteOpenHelper {
 
 
     public synchronized SQLiteDatabase getWritableDatabase() {
+        // The keyboard and the settings have their own helpers for one file and one connection. Only one may
+        // open it, or both would move it away.
+        synchronized (LimeSQLiteOpenHelper.class) {
+            try {
+                return openWritableDatabase();
+            } catch (SQLiteDatabaseCorruptException e) {
+                // LIME must start, but the words of the user may still be readable with other tools.
+                Log.e(TAG, "The database cannot be used, starting with the default one", e);
+                File live = mContext.getDatabasePath(mName);
+                return setAside(live, e instanceof ForeignDatabaseException) ? openWritableDatabase() : null;
+            }
+        }
+    }
+
+    private boolean setAside(File live, boolean foreign) {
+        LimeDatabaseFile.leaveDamageNotice(mContext, foreign);
+        boolean moved = foreign ? LimeDatabaseFile.setForeignAside(mContext, live) : LimeDatabaseFile.setAside(mContext, live);
+        if (!moved) LimeDatabaseFile.clearDamageNotice(mContext);
+        return moved;
+    }
+
+    /** The file is intact, but it does not have the tables of LIME. */
+    private static class ForeignDatabaseException extends SQLiteDatabaseCorruptException {
+        ForeignDatabaseException(String message) {
+            super(message);
+        }
+    }
+
+    private SQLiteDatabase openWritableDatabase() {
 
         if(DEBUG)
             Log.i(TAG,"getWritableDatabase()");
@@ -113,23 +140,14 @@ public abstract class LimeSQLiteOpenHelper {
 
         final int minDatabaseSizeBytes = 10000; // Minimum valid database file size
         if (!dbPath.exists() || dbPath.length() < minDatabaseSizeBytes) {
-
-            InputStream from =  mContext.getResources().openRawResource( R.raw.lime);
-            
+            if (dbPath.exists()) {
+                // Cut off. An empty file has nothing to keep.
+                if (dbPath.length() == 0) LimeDatabaseFile.leaveDamageNotice(mContext, false);
+                else if (!setAside(dbPath, false)) return null;
+            }
 
             try {
-                FileOutputStream to = new FileOutputStream(dbPath);
-                byte[] buffer = new byte[LIME.BUFFER_SIZE_4KB];
-                int bytes_read;
-                if (from != null) {
-                    while ((bytes_read = from.read(buffer)) != -1) {
-                        to.write(buffer, 0, bytes_read);
-                    }
-                }
-                if (from != null) {
-                    from.close();
-                }
-                to.close();
+                LimeDatabaseFile.installDefault(mContext, dbPath);
 
                 // The preloaded database has new column user_score in the table related
 
@@ -160,9 +178,18 @@ public abstract class LimeSQLiteOpenHelper {
         //if (mDatabase != null) mDatabase. .lock();
         try {
 
-        	db = SQLiteDatabase.openDatabase(dbPath.getAbsolutePath(), null, SQLiteDatabase.OPEN_READWRITE
-        			| SQLiteDatabase.NO_LOCALIZED_COLLATORS);
-        }catch(Exception e){
+        	// Not Android's default handler: it deletes lime.db, also if only an attached file is damaged.
+        	// The mode WAL writes into the file, and one of another app must stay as it is. LIME looks at a file without this mode first.
+        	if (!LimeDatabaseFile.isInWalMode(dbPath)) {
+                try (SQLiteDatabase unchanged = LimeDatabaseFile.open(dbPath)) {
+                    String missing = LimeDatabaseFile.missingInLime(unchanged);
+                    if (missing != null) throw new ForeignDatabaseException(missing);
+                }
+            }
+        	db = LimeDatabaseFile.openLive(dbPath);
+        } catch (SQLiteDatabaseCorruptException e) {
+            throw e;
+        } catch (Exception e) {
 
             File ch = new File(dbPath.getAbsolutePath());
             Log.i("LIME", ch.getAbsolutePath());
@@ -173,6 +200,10 @@ public abstract class LimeSQLiteOpenHelper {
         }
         try {
         	 mIsInitializing = true;
+            // Before the upgrade, which needs these tables.
+            String missing = LimeDatabaseFile.missingInLime(db);
+            if (missing != null) throw new ForeignDatabaseException(missing);
+
             int version = db.getVersion();
             if(DEBUG)
             	Log.i(TAG,"getWritableDatabase(), db version= "+ version +"; newversion = " + mNewVersion + "WAL mode=" + db.isWriteAheadLoggingEnabled());
@@ -215,9 +246,11 @@ public abstract class LimeSQLiteOpenHelper {
             Log.i(TAG,"close()");
         if (mIsInitializing) throw new IllegalStateException("Closed during initialization");
 
-        if (mDatabase != null && mDatabase.isOpen()) {
-            mDatabase.close();
-            mDatabase = null;
+        synchronized (LimeSQLiteOpenHelper.class) {
+            if (mDatabase != null && mDatabase.isOpen()) {
+                mDatabase.close();
+                mDatabase = null;
+            }
         }
     }
 

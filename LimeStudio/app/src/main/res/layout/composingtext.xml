@@ -28,7 +28,9 @@
     android:layout_height="wrap_content"
     android:textSize="@dimen/composing_text_size"
     android:minWidth="0dip"
-    android:gravity="top" 
+    android:gravity="top"
+    android:singleLine="true"
+    android:ellipsize="start"
     />
 <!-- 
 	android:textColor="?android:attr/textColorPrimaryInverse"

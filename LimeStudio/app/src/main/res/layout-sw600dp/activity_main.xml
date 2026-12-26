@@ -62,6 +62,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content" />
 
+                <Button
+                    android:id="@+id/activity_progress_cancel"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end"
+                    android:text="@string/dialog_cancel"
+                    android:textColor="#FFFFFF"
+                    android:visibility="gone" />
+
             </LinearLayout>
         </FrameLayout>
 

@@ -23,17 +23,35 @@
 
 package org.limeime.limedb;
 
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
+import androidx.annotation.WorkerThread;
+
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
-import android.database.sqlite.SQLiteException;
+import org.sqlite.database.sqlite.SQLiteDatabase;
+import org.sqlite.database.sqlite.SQLiteStatement;
+import org.sqlite.database.sqlite.SQLiteException;
+import android.os.CancellationSignal;
 import android.os.Looper;
+import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.util.Log;
 import android.util.Pair;
 import android.util.SparseArray;
 
+import org.limeime.BuildConfig;
+import org.limeime.PhraseLearning;
+import org.limeime.core.LimeEmoji;
+import org.limeime.core.LimeCore;
+import org.limeime.core.LimeLd;
+import org.limeime.core.LimeLearn;
+import org.limeime.core.LimeNext;
+import org.limeime.core.LimePairs;
+import org.limeime.core.LimePhrases;
+import org.limeime.core.LimeScores;
+import org.limeime.core.LimeText;
 import org.limeime.data.ImConfig;
 import org.limeime.data.Record;
 import org.limeime.global.LIME;
@@ -41,22 +59,31 @@ import org.limeime.R;
 import org.limeime.data.ChineseSymbol;
 import org.limeime.data.Keyboard;
 import org.limeime.data.Mapping;
+import org.limeime.data.PhoneticKeyboardType;
 import org.limeime.data.Related;
 import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEProgressListener;
 import org.limeime.global.LIMEUtilities;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -65,9 +92,18 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
+import java.util.zip.ZipFile;
 
 /**
  * Main database helper class for LIME Input Method Engine.
@@ -90,7 +126,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Key features:
  * <ul>
  *   <li>Supports multiple input methods (phonetic, dayi, array, cj, etc.)</li>
- *   <li>Handles dual-code mapping for physical keyboards</li>
  *   <li>Provides code remapping for different keyboard layouts</li>
  *   <li>Manages related phrase learning and suggestions</li>
  *   <li>Includes blacklist caching for invalid codes</li>
@@ -121,12 +156,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private static SQLiteDatabase db = null;  //Jeremy '12,5,1 add static modifier. Shared db instance for dbserver and searchserver
     private final static int DATABASE_VERSION = 105;
-    private final static String EMOJI_DATA_VERSION = "17.0";
     // Scored English dictionary payload (docs/ENG_AUTO_COMPLETION.md). Self-versioned via
     // an im(code='dictionary', title='version') row — independent of DATABASE_VERSION.
     private final static String DICTIONARY_DATA_VERSION = "1.0";
     private final static String DICTIONARY_TABLE = "dictionary";
     private final static String DICTIONARY_PAYLOAD_TABLE = "dictionary_data";
+    /** The words after a commit come from lime-core. It needs {@link FirstStart#enabled} too. See LIME7.md. */
+    public static volatile boolean nextOfCore = BuildConfig.LIME7;
+    /** Each new use and each new file. {@link LimeEmoji} then gets the uses again. All objects of this class have the same file. */
+    private static final AtomicInteger EMOJI_CHANGES = new AtomicInteger();
+    private static final Object EMOJI_USES = new Object();
+    private static volatile int knownEmojiChanges = -1;
     private final static String EMOJI_TABLE_DATA = "emoji_data";
     private final static String EMOJI_TABLE_FTS = "emoji_fts";
     private final static String EMOJI_TABLE_USER = "emoji_user";
@@ -135,61 +175,48 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     //private final static Boolean fuzzySearch = false;
     // hold database connection when database is in maintainable. Jeremy '15,5,23
-    private static boolean databaseOnHold = false;
+    private static volatile boolean databaseOnHold = false;
+
+    /**
+     * All who write share it, and the one who closes the file takes it alone. close() alone does not wait for a
+     * write of another thread, and its learning would be lost. Take it before the monitor of an instance, never after.
+     */
+    private static final ReentrantReadWriteLock FILE_LOCK = new ReentrantReadWriteLock();
+    /** See {@link #learnInOrder}. One for all, because all use the same file. */
+    private static final ExecutorService PICKS = Executors.newSingleThreadExecutor(work -> new Thread(work, "LimeDB picks"));
+    /** Long enough for a replacement of the file, and short enough for Android. */
+    private static final int MAIN_THREAD_WAIT_SECONDS = 3;
+
+    /** What a write does to the tables of the input methods. During ROWS, the search of lime-core does not wait for the database. */
+    private enum Change {ROWS, SCORES, NONE}
+
+    private static final AtomicInteger LONG_WRITES = new AtomicInteger();
+    /** So many wait for {@link #FILE_LOCK} to close the file. The first start then stops. */
+    private static final AtomicInteger CLOSINGS = new AtomicInteger();
+    private static final Set<CancellationSignal> READS = ConcurrentHashMap.newKeySet();
+    /** One for all, because all use the same file. */
+    private static final LdSearch LD_SEARCH = new LdSearch(LimeDB::readNow);
 
     //Jeremy '11,8,5
     private final static String INITIAL_RESULT_LIMIT = "15";
     private final static String FINAL_RESULT_LIMIT = "210";
+    /** The results for each key. The candidate view asks for more while the user scrolls: first {@link #LONG_LIST}, then four times as many. */
+    @VisibleForTesting
+    public static final int SHORT_LIST = 50;
+    @VisibleForTesting
+    public static final int LONG_LIST = 200;
+    /** The keys of the last long list that was not complete, and its length */
+    private String longKeys = "";
+    private int longMost;
     //private final static int INITIAL_RELATED_LIMIT = 5;
-    private final static int COMPOSING_CODE_LENGTH_LIMIT = 16; //Jeremy '12,5,30 changed from 12 to 16 because of improved performance using binary tree.
-    private final static int DUALCODE_COMPOSING_LIMIT = 16; //Jeremy '12,5,30 changed from 7 to 16 because of improved performance using binary tree.
-    private final static int DUALCODE_NO_CHECK_LIMIT = 2; //Jeremy '12,5,30 changed from 5 to 3 for phonetic correct valid code display.
+    /** The line above the list shows the key names of the whole input. It is LONGEST_INPUT of lime-core, and the same on the iPhone. */
+    @VisibleForTesting
+    public static final int COMPOSING_CODE_LENGTH_LIMIT = 200;
     //private final static int BETWEEN_SEARCH_WAY_BACK_LEVELS = 5; //Jeremy '15,6,30
-
-    private static boolean codeDualMapped = false;
 
     public enum EmojiLocale {
         EN,
         TW
-    }
-
-    public static class EmojiDataRow {
-        public final String value;
-        public final String cp;
-        public final String groupName;
-        public final String subgroup;
-        public final int sortOrder;
-        public final String nameEn;
-        public final String nameTw;
-        public final String tagsEn;
-        public final String tagsTw;
-        public final double version;
-
-        public EmojiDataRow(String value, String cp, String groupName, String subgroup, int sortOrder,
-                            String nameEn, String nameTw, String tagsEn, String tagsTw, double version) {
-            this.value = value;
-            this.cp = cp;
-            this.groupName = groupName;
-            this.subgroup = subgroup;
-            this.sortOrder = sortOrder;
-            this.nameEn = nameEn;
-            this.nameTw = nameTw;
-            this.tagsEn = tagsEn;
-            this.tagsTw = tagsTw;
-            this.version = version;
-        }
-    }
-
-    /**
-     * Checks if the current code has dual mapping enabled.
-     * 
-     * <p>Dual mapping allows a single key to map to multiple characters,
-     * which is useful for certain physical keyboard layouts.
-     * 
-     * @return true if dual mapping is active, false otherwise
-     */
-    public static boolean isCodeDualMapped() {
-        return codeDualMapped;
     }
 
     /** Database column name for record ID */
@@ -202,13 +229,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public final static String FIELD_RELATED = LIME.DB_TABLE_RELATED;
     /** Database column name for user score */
     public final static String FIELD_SCORE = "score";
+    /** The name for {@link LearnedWords#uses} in the queries here */
+    private static final String FIELD_USES = "uses";
     /** Database column name for base frequency score from han converter */
     public final static String FIELD_BASESCORE = "basescore"; //jeremy '11,9,8 base frequency got from han converter when table loading.
     /** Database column name for phonetic code without tone symbols */
     public final static String FIELD_NO_TONE_CODE = "code3r";
-
-    /** Virtual column name for exact match flag in query results */
-    public final static String FILE_EXACT_MATCH = "exactmatch";
 
     //public final static String FIELD_DIC_id = "_id";
     //public final static String FIELD_DIC_pcode = "pcode";
@@ -266,122 +292,25 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private final static String ETEN_KEY = "abcdefghijklmnopqrstuvwxyz12347890-=;',./!@#$&*()<>?_+:\"";
     private final static String ETEN_KEY_REMAP = "81v2uzrc9bdxasiqoknwme,j.l7634f0p;/-yh5tg7634f0p;5tg/yh-";
-    //private final static String DESIREZ_ETEN_KEY_REMAP = 	"-`81v2uzrc9bdxasiqoknwme,j.l7634f0p;/-yh5tg/";
-    //private final static String MILESTONE_ETEN_KEY_REMAP =  "-`81v2uzrc9bdxasiqoknwme,j.l7634f0p;/-yh5tg/";
-    //private final static String MILESTONE3_ETEN_KEY_REMAP = "-h81v2uzrc9bdxasiqoknwme,j.l7634f0p;/-yh5tg/";
-    private final static String DESIREZ_ETEN_DUALKEY = "o,ukm9iq5axesa"; // remapped from "qwer uiop,vlnm";
-    private final static String DESIREZ_ETEN_DUALKEY_REMAP = "7634f0p;thg/-h"; // remapped from "1234 7890;-/='";
-    private final static String CHACHA_ETEN_DUALKEY = ",uknljvcrx1?"; // remapped from "werszxchglb?" 
-    private final static String CHACHA_ETEN_DUALKEY_REMAP = "7634f0p/g-hy"; // remapped from "1234789-/=';";
-    private final static String XPERIAPRO_ETEN_DUALKEY = "o,ukm9iqa52z"; // remapped from "qweruiopm,df";
-    private final static String XPERIAPRO_ETEN_DUALKEY_REMAP = "7634f0p;th/-"; // remapped from "12347890;'=-";
-    private final static String MILESTONE_ETEN_DUALKEY = "o,ukm9iq5aec"; // remapped from "qweruiop,mvh";
-    private final static String MILESTONE_ETEN_DUALKEY_REMAP = "7634f0p;th/-"; // remapped from "12347890;'=-";
-    private final static String MILESTONE2_ETEN_DUALKEY = "o,ukm9iq5aer"; //remapped from "qweruiop,mvg";
-    private final static String MILESTONE2_ETEN_DUALKEY_REMAP = "7634f0p;th/-";
-    private final static String MILESTONE3_ETEN_DUALKEY = "5aew"; // ",mvt"
-    private final static String MILESTONE3_ETEN_DUALKEY_REMAP = "th/-";
     private final static String ETEN_CHAR =
             "ㄚ|ㄅ|ㄒ|ㄉ|ㄧ|ㄈ|ㄐ|ㄏ|ㄞ|ㄖ|ㄎ|ㄌ|ㄇ|ㄋ|ㄛ|ㄆ|ㄟ|ㄜ|ㄙ|ㄊ|ㄩ|ㄍ|ㄝ|ㄨ|ㄡ|ㄠ" +
                     "|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|ㄥ|ㄦ|ㄗ|ㄘ|ㄓ|ㄔ|ㄕ|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|ㄓ|ㄔ|ㄕ|ㄥ|ㄦ|ㄗ|ㄘ";
-    private final static String DESIREZ_ETEN_CHAR =
-            "@|`|ㄚ|ㄅ|ㄒ|ㄉ|(ㄧ/ˇ)|ㄈ|ㄐ|ㄏ|(ㄞ/ㄢ)|ㄖ|ㄎ|(ㄌ/ㄕ)|(ㄇ/ㄘ)|(ㄋ/ㄦ)|(ㄛ/ㄣ)|(ㄆ/ㄤ)|(ㄟ/˙)" +
-                    "|(ㄜ/ˋ)|ㄙ|ㄊ|(ㄩ/ㄑ)|(ㄍ/ㄥ)|(ㄝ/ˊ)|ㄨ|ㄡ|ㄠ" +
-                    "|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|ㄥ|ㄦ|ㄗ|ㄘ|(ㄓ/ㄗ)|ㄔ|ㄕ|?";
-    private final static String MILESTONE_ETEN_CHAR =
-            "ㄦ|`|ㄚ|ㄅ|ㄒ|ㄉ|(ㄧ/ˇ)|ㄈ|ㄐ|(ㄏ/ㄦ)|(ㄞ/ㄢ)|ㄖ|ㄎ|ㄌ|(ㄇ/ㄘ)|ㄋ|(ㄛ/ㄣ)|(ㄆ/ㄤ)|(ㄟ/˙)" +
-                    "|(ㄜ/ˋ)|ㄙ|ㄊ|(ㄩ/ㄑ)|(ㄍ/ㄥ)|(ㄝ/ˊ)|ㄨ|ㄡ|ㄠ" +
-                    "|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|ㄥ|ㄦ|ㄗ|ㄘ|(ㄓ/ㄗ)|ㄔ|ㄕ|ㄥ";
-    private final static String MILESTONE2_ETEN_CHAR =
-            "ㄦ|`|ㄚ|ㄅ|ㄒ|ㄉ|(ㄧ/ˇ)|ㄈ|(ㄐ/ㄦ)|ㄏ|(ㄞ/ㄢ)|ㄖ|ㄎ|ㄌ|(ㄇ/ㄘ)|ㄋ|(ㄛ/ㄣ)|(ㄆ/ㄤ)|(ㄟ/˙)" +
-                    "|(ㄜ/ˋ)|ㄙ|ㄊ|(ㄩ/ㄑ)|(ㄍ/ㄥ)|(ㄝ/ˊ)|ㄨ|ㄡ|ㄠ" +
-                    "|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|ㄥ|ㄦ|ㄗ|ㄘ|(ㄓ/ㄗ)|ㄔ|ㄕ|ㄥ";
-    private final static String MILESTONE3_ETEN_CHAR =
-            "ㄦ|ㄘ|ㄚ|ㄅ|ㄒ|ㄉ|ㄧ|ㄈ|ㄐ|ㄏ|ㄞ|ㄖ|ㄎ|ㄌ|(ㄇ/ㄘ)|ㄋ|ㄛ|ㄆ|ㄟ|ㄜ|ㄙ|(ㄊ/ㄦ)|ㄩ|ㄍ|ㄝ|ㄨ|ㄡ|ㄠ" +
-                    "|˙|ˊ|ˇ|ˋ|ㄑ|ㄢ|ㄣ|ㄤ|(ㄍ/ㄥ)|ㄦ|ㄗ|ㄘ|(ㄓ/ㄗ)|ㄔ|ㄕ|ㄥ";
 
     private final static String ETEN26_KEY = "qazwsxedcrfvtgbyhnujmikolp,.";
     private final static String ETEN26_KEY_REMAP_INITIAL = "y8lhnju2vkzewr1tcsmba9dixq<>";
     private final static String ETEN26_KEY_REMAP_FINAL = "y8lhnju7vk6ewr1tcsm3a94ixq<>";
-    private final static String ETEN26_DUALKEY_REMAP = "o,gf;5p-s0/.pbdz2";
-    private final static String ETEN26_DUALKEY = "yhvewrscpaxqs3467";
     private final static String ETEN26_CHAR_INITIAL =
             "(ㄗ/ㄟ)|ㄚ|ㄠ|(ㄘ/ㄝ)|ㄙ|ㄨ|ㄧ|ㄉ|(ㄕ/ㄒ)|ㄜ|ㄈ|(ㄍ/ㄑ)|(ㄊ/ㄤ)|(ㄐ/ㄓ)|ㄅ|ㄔ|(ㄏ/ㄦ)|(ㄋ/ㄣ)|ㄩ|ㄖ|(ㄇ/ㄢ)|ㄞ|ㄎ|ㄛ|(ㄌ/ㄥ)|(ㄆ/ㄡ)|，|。";
     private final static String ETEN26_CHAR_FINAL =
             "(ㄗ/ㄟ)|ㄚ|ㄠ|(ㄘ/ㄝ)|ㄙ|ㄨ|ㄧ|˙|(ㄕ/ㄒ)|ㄜ|ˊ|(ㄍ/ㄑ)|(ㄊ/ㄤ)|(ㄐ/ㄓ)|ㄅ|ㄔ|(ㄏ/ㄦ)|(ㄋ/ㄣ)|ㄩ|ˇ|(ㄇ/ㄢ)|ㄞ|ˋ|ㄛ|(ㄌ/ㄥ)|(ㄆ/ㄡ)|，|。";
 
-    //Jeremy '12,5,31 use dual codes instead of initial/final remap for Hsu phonetic keyboard
     private final static String HSU_KEY = "azwsxedcrfvtgbyhnujmikolpq,.";
     private final static String HSU_KEY_REMAP_INITIAL = "hylnju2vbzfwe18csm5a9d.xq`<>";
     private final static String HSU_KEY_REMAP_FINAL = "hyl7ju6vb3fwe18csm4a9d.xq`<>";
-    private final static String HSU_DUALKEY_REMAP = "g8t5r/-,okip0;n2z";
-    private final static String HSU_DUALKEY = "vbf45x/uhecsad763";
     private final static String HSU_CHAR_INITIAL =
             "(ㄘ/ㄟ)|ㄗ|ㄠ|ㄙ|ㄨ|(ㄧ/ㄝ)|ㄉ|(ㄕ/ㄒ)|ㄖ|ㄈ|(ㄔ/ㄑ)|ㄊ|(ㄍ/ㄜ)|ㄅ|ㄚ|(ㄏ/ㄛ)|(ㄋ/ㄣ)|ㄩ|(ㄐ/ㄓ)|(ㄇ/ㄢ)|ㄞ|(ㄎ/ㄤ)|ㄡ|(ㄌ/ㄥ/ㄦ)|ㄆ|q|，|。";
     private final static String HSU_CHAR_FINAL =
             "(ㄘ/ㄟ)|ㄗ|ㄠ|(ㄙ/˙)|ㄨ|(ㄧ/ㄝ)|(ㄉ/ˊ)|(ㄕ/ㄒ)|ㄖ|(ㄈ/ˇ)|(ㄔ/ㄑ)|ㄊ|(ㄍ/ㄜ)|ㄅ|ㄚ|(ㄏ/ㄛ)|(ㄋ/ㄣ)|ㄩ|(ㄐ/ㄓ/ˋ)|(ㄇ/ㄢ)|ㄞ|(ㄎ/ㄤ)|ㄡ|(ㄥ/ㄦ)|ㄆ|q|，|。";
-
-    private final static String DESIREZ_KEY = "@qazwsxedcrfvtgbyhnujmik?olp,.";
-    private final static String DESIREZ_BPMF_KEY_REMAP = "1qaz2wsedc5tg6yh4uj8ik9ol0;-,.";
-    private final static String DESIREZ_BPMF_DUALKEY_REMAP = "xrfvb3n7m,.p/";
-    private final static String DESIREZ_BPMF_DUALKEY = "sedcg6h4jkl0;";
-    private final static String DESIREZ_DUALKEY_REMAP = "1234567890;-/='";
-    private final static String DESIREZ_DUALKEY = "qwertyuiop,vlnm";
-    private final static String DESIREZ_BPMF_CHAR =
-            "ㄅ|ㄆ|ㄇ|ㄈ|ㄉ|ㄊ|(ㄋ/ㄌ)|(ㄍ/ㄐ)|(ㄎ/ㄑ)|(ㄏ/ㄒ)|ㄓ|ㄔ|(ㄕ/ㄖ)|(ˊ/ˇ)|ㄗ|(ㄘ/ㄙ)|(ˋ/˙)" +
-                    "|ㄧ|(ㄨ/ㄩ)|ㄚ|ㄛ|(ㄜ/ㄝ)|ㄞ|ㄟ|(ㄠ/ㄡ)|(ㄢ/ㄣ)|(ㄤ/ㄥ)|ㄦ|,|.";
-    private final static String DESIREZ_DAYI_CHAR =
-            "@|(言/石)|人|心|(牛/山)|革|水|(目/一)|日|鹿|(四/工)|土|禾|(王/糸)|手|馬|(門/火)|鳥|魚|(田/艸)|月|雨|"
-                    + "(米/木)|立|?|(足/口)|(女/竹)|(金/耳)|(力/虫)|舟";
-
-
-    private final static String CHACHA_KEY = "qazwsxedcrfvtgbyhnujmik?olp,.";
-    private final static String CHACHA_BPMF_KEY_REMAP = "qax2scedb5t3yh4uj68k.9o/0p-<>";
-    private final static String CHACHA_BPMF_DUALKEY_REMAP = "1zwrfvnmgi,7l;";
-    private final static String CHACHA_BPMF_DUALKEY = "qxsedchjt8k6op";
-    private final static String CHACHA_DUALKEY_REMAP = "123456789-/=';";
-    private final static String CHACHA_DUALKEY = "wersdfzxchglb?";
-    private final static String CHACHA_BPMF_CHAR =
-            "(ㄅ/ㄆ)|(ㄇ/ㄈ)|ㄌ|ㄉ|(ㄊ/ㄋ)|(ㄏ/ㄒ)|(ㄍ/ㄐ)|(ㄎ/ㄑ)|ㄖ|ㄓ|(ㄔ/ㄕ)|ˇ|ㄗ|(ㄘ/ㄙ)|ˋ|ㄧ|(ㄨ/ㄩ)|(ˊ/˙)" +
-                    "|(ㄚ/ㄛ)|(ㄜ/ㄝ)|ㄡ|ㄞ|(ㄟ/ㄠ)|ㄥ|ㄢ|(ㄣ/ㄤ)|ㄦ|,|.";
-
-    private final static String XPERIAPRO_KEY = "qazZwsxXedcCrfvVtgbByhnNujmMik`~ol'\"pP!/@";
-    private final static String XPERIAPRO_BPMF_KEY_REMAP = "1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik,9ol.0p;/-";
-    //private final static String XPERIAPRO_BPMF_DUALKEY_REMAP = 		"";
-    //private final static String XPERIAPRO_BPMF_DUALKEY = 			"";
-    private final static String XPERIAPRO_DUALKEY_REMAP = "1234567890;,=-";
-    private final static String XPERIAPRO_DUALKEY = "qwertyuiopm.df";
-    //private final static String XPERIAPRO_BPMF_CHAR =; // Use BPMF_CHAR 
-
-    private final static String MILESTONE = "milestone";
-    private final static String MILESTONE2 = "milestone2";
-    private final static String MILESTONE3 = "milestone3";
-    private final static String MILESTONE_DUALKEY_REMAP = "1234567890;'=-";
-    private final static String MILESTONE_DUALKEY = "qwertyuiop,mhv";
-    private final static String MILESTONE_KEY = "qazwsxedcrfvtgbyhnujmik,ol.p/?";
-    private final static String MILESTONE_BPMF_CHAR =
-            "(ㄅ/ㄆ)|ㄇ|ㄈ|(ㄉ/ㄊ)|ㄋ|ㄌ|(ㄍ/ˇ)|ㄎ|ㄏ|(ㄐ/ˋ)|ㄑ|ㄒ|(ㄓ/ㄔ)|ㄕ|ㄖ|(ㄗ/ˊ)|ㄘ|ㄙ|(ㄧ/˙)" +
-                    "|ㄨ|ㄩ|(ㄚ/ㄛ)|ㄜ|(ㄝ/ㄤ)|(ㄞ/ㄟ)|ㄠ|ㄡ|(ㄢ/ㄣ)|ㄥ|ㄦ";
-    private final static String MILESTONE_DAYI_CHAR =
-            "(言/石)|人|心|(牛/山)|革|水|(目/一)|日|鹿|(四/工)|土|禾|(王/糸)|手|馬|(門/火)|鳥|魚|(田/艸)|月|雨|"
-                    + "(米/木)|立|(力/虫)|(足/口)|女|舟|(金/耳)|竹|?";
-
-    private final static String MILESTONE2_DUALKEY_REMAP = "1234567890;'=-";
-    private final static String MILESTONE2_DUALKEY = "qwertyuiop,mgv";
-
-
-    private final static String MILESTONE3_KEY = "1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik,9ol.0p/";
-    private final static String MILESTONE3_DUALKEY_REMAP = ";";
-    private final static String MILESTONE3_DUALKEY = ",";
-    private final static String MILESTONE3_BPMF_DUALKEY_REMAP = ";/-";
-    private final static String MILESTONE3_BPMF_DUALKEY = "l.p";
-    private final static String MILESTONE3_BPMF_CHAR =
-            "ㄅ|ㄆ|ㄇ|ㄈ|ㄉ|ㄊ|ㄋ|ㄌ|ˇ|ㄍ|ㄎ|ㄏ|ˋ|ㄐ|ㄑ|ㄒ|ㄓ|ㄔ|ㄕ|ㄖ|ˊ|ㄗ|ㄘ|ㄙ|˙|" +
-                    "ㄧ|ㄨ|ㄩ|ㄚ|ㄛ|ㄜ|ㄝ|ㄞ|ㄟ|(ㄠ/ㄤ)|(ㄡ/ㄥ)|ㄢ|ㄣ|ㄥ";
-    private final static String MILESTONE3_DAYI_CHAR =
-            "言|石|人|心|牛|山|革|水|目|一|日|鹿|四|工|土|禾|王|糸|手|馬|門|火|鳥|魚|田|" +
-                    "艸|月|雨|米|木|立|(力/虫)|足|口|女|舟|金|耳|竹";
-
 
     private final static String CJ_KEY = "qwertyuiopasdfghjklzxcvbnm";
     private final static String CJ_CHAR = "手|田|水|口|廿|卜|山|戈|人|心|日|尸|木|火|土|竹|十|大|中|重|難|金|女|月|弓|一";
@@ -392,12 +321,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private final static String EZ_KEY = "',-./0123456789;=abcdefghijklmnopqrstuvwxyz[\\`";
     private final static String EZ_CHAR = "⺃|⼃|儿|㇏|⼛|鳥|⼁|車|糸|言|貝|雨|⼧|八|耳|寸|母|日|月|金|木|水|火|土|竹|戈|十|大|中|一|弓|人|心|手|口|尸|廾|山|女|田|乂|⼂|辶|⼕|的|厂";
 
-    private final HashMap<String, HashMap<String, String>> keysDefMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysReMap = new HashMap<>();
-    private final HashMap<String, HashMap<String, String>> keysDualMap = new HashMap<>();
+    // The candidate search, the cache and the screen use these at the same time. A map inside never changes after its put.
+    private final Map<String, HashMap<String, String>> keysDefMap = new ConcurrentHashMap<>();
+    private final Map<String, HashMap<String, String>> keysReMap = new ConcurrentHashMap<>();
 
-    private String lastCode = "";
-    private String lastValidDualCodeList = "";
+    private volatile String lastCode = "";
+    /** The reading of the first result for {@link #lastCode}, in standard keys. Only with {@link #hasTwoMeanings}. */
+    private volatile String lastReading;
 
     private File filename = null;
     private String tableName = "custom";
@@ -411,22 +341,21 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private boolean isPhysicalKeyboardPressed = false;
 
-    private static ConcurrentHashMap<String, Boolean> blackListCache = null;
-
     private final LIMEPreferenceManager mLIMEPref;
 
     private final Context mContext;
 
     private Thread importThread = null;
     private Thread exportThread = null;
-    private boolean threadAborted = false;
+    private volatile boolean threadAborted = false;
 
-    // Cache for Related Score
-    private final HashMap<String, Integer> relatedScore = new HashMap<>();
+    /** The last text import replaced its table. */
+    private volatile boolean importSucceeded = false;
 
-    // Han and Emoji Databases
-    private LimeHanConverter hanConverter;
-
+    /** For {@link #getBaseScore} */
+    private final Object scoresLock = new Object();
+    private LimeScores scores;
+    private boolean scoresOpened;
     private final int SLEEP_DELAY_100_MS = 100;
     /**
      * Initializes the LIME database with the given context.
@@ -435,7 +364,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * <ul>
      *   <li>Initializes the SQLite database helper</li>
      *   <li>Creates a LIMEPreferenceManager instance</li>
-     *   <li>Initializes the blacklist cache</li>
      *   <li>Opens the database connection</li>
      * </ul>
      *
@@ -452,9 +380,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         mLIMEPref = new LIMEPreferenceManager(mContext.getApplicationContext());
 
 
-        blackListCache = new ConcurrentHashMap<>(LIME.LIMEDB_CACHE_SIZE);
 
 
+        if (FirstStart.enabled) SuppliedDatabase.load(mContext);
         // Jeremy '12,4,7 open DB connection in constructor
         // Reuse a healthy shared connection; openDBConnection(false) now verifies
         // the handle before reusing it and reopens stale handles.
@@ -550,6 +478,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return 0; // Return 0 if column is missing
     }
 
+    /** All columns of an input table, and how often the user picked each row. Only lime-core writes this number. */
+    private String[] columnsWithUses(String table) {
+        if (LIME.DB_TABLE_IM.equals(table) || LIME.DB_TABLE_KEYBOARD.equals(table)) return null; // They have no score.
+        return new String[]{table + ".*", LearnedWords.uses(db, table) + " AS " + FIELD_USES};
+    }
+
     // ==================== Cursor to Object Conversion ====================
 
     /**
@@ -566,10 +500,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         Record record = new Record();
         record.setId(getCursorString(cursor, LIME.DB_COLUMN_ID));
         record.setCode(getCursorString(cursor, LIME.DB_COLUMN_CODE));
+        record.setCodeorig(getCursorString(cursor, LIME.DB_COLUMN_CODE)); // getCode() makes it lower case.
         record.setCode3r(getCursorString(cursor, LIME.DB_COLUMN_CODE3R));
         record.setWord(getCursorString(cursor, LIME.DB_COLUMN_WORD));
         record.setRelated(getCursorString(cursor, LIME.DB_COLUMN_RELATED));
-        record.setScore(getCursorInt(cursor, LIME.DB_COLUMN_SCORE));
+        record.setScore(getCursorInt(cursor, cursor.getColumnIndex(FIELD_USES) < 0 ? LIME.DB_COLUMN_SCORE : FIELD_USES));
         record.setBasescore(getCursorInt(cursor, LIME.DB_COLUMN_BASESCORE));
         return record;
     }
@@ -716,7 +651,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     private String resolvePhoneticKeyboardCode() {
         String selectedPhoneticKeyboardType = mLIMEPref != null
-                ? mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC)
+                ? mLIMEPref.getPhoneticKeyboardType()
                 : LIME.DB_TABLE_PHONETIC;
         switch (selectedPhoneticKeyboardType) {
             case LIME.DB_TABLE_PHONETIC:
@@ -806,15 +741,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             long endTime = System.currentTimeMillis();
             Log.i(TAG, "OnUpgrade() upgrade database to verser 102.  Elapsed time = " + (endTime - startTime) + "ms.");
         }
-        // Emoji payload currency is NOT decided here. ensureCurrentDatabase() ->
-        // refreshEmojiDataIfNeeded() runs on every open/restore/factory-reset (right after
-        // getWritableDatabase() in the constructor), re-creates the emoji tables
-        // idempotently, and imports/refreshes data gated on the im-table version row
-        // (im.code='emoji', title='version'), not on the DB user_version. Gating emoji on
-        // an onUpgrade(oldVersion<103) line was insufficient and contributed to the #88
-        // restore-crash family (a restored DB can claim a current version but carry stale
-        // schema, skipping onUpgrade). Do NOT reintroduce a version-gated emoji line here;
-        // the same rule applies to the English dictionary payload.
+        // The English dictionary is not here: it has its own version row in the table im, because a restored database can claim a
+        // current version with an old dictionary (#88). refreshDictionaryDataIfNeeded() looks at each start.
         if (oldVersion < 104) {
             ensureCj4Schema(dbin);
         }
@@ -824,9 +752,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         // runs onUpgrade only when the stored version < DATABASE_VERSION and stamps the version
         // itself afterwards, so a 105 stamp GUARANTEES the DB is complete. That guarantee lets the
         // every-load net in ensureCurrentDatabase() be removed (the bundled seed ships at 104 so a
-        // fresh install completes here; a restore of any pre-105 backup re-runs onUpgrade). Emoji
-        // is NOT gated here — it floats free of user_version and stays in refreshEmojiDataIfNeeded
-        // (see the DB 103 note above).
+        // fresh install completes here; a restore of any pre-105 backup re-runs onUpgrade).
         if (oldVersion < 105) {
             ensureCj4Schema(dbin);
             ensureTricodeSchema(dbin);
@@ -873,7 +799,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
             }
         }
-        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name = 'related_idx_pword'", null, null, null, null)) {
+        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name like 'related_idx_pword%'", null, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) {
                 try {
                     db.execSQL("create index 'related_idx_pword' on related (pword)");
@@ -883,7 +809,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             }
         }
-        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name = 'related_idx_cword'", null, null, null, null)) {
+        try (Cursor cursor = db.query("sqlite_master", null, "type='index' and name like 'related_idx_cword%'", null, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) {
                 try {
                     db.execSQL("create index 'related_idx_cword' on related (cword)");
@@ -974,38 +900,62 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 Log.i(TAG, "db.isOpen()" + db.isOpen());
         }
 
-        if (!force_reload && db != null && db.isOpen()) {
-            try (Cursor cursor = db.rawQuery("SELECT 1", null)) {
-                return true;
-            } catch (Exception e) {
-                Log.w(TAG, "openDBConnection(): existing database handle is stale, reopening", e);
-                try {
-                    db.close();
-                } catch (Exception closeError) {
-                    Log.e(TAG, "Error closing stale database handle", closeError);
+        // During an import the query below would wait until its end, also on the main thread. During a restore it would
+        // open the file that is being replaced. The one who holds the database opens it again.
+        if (!force_reload && databaseOnHold && Thread.currentThread() != importThread) return false;
+
+        if (!force_reload) {
+            // Another thread can put a new one in its place at any time.
+            SQLiteDatabase present = db;
+            if (present != null && present.isOpen()) {
+                try (Cursor cursor = present.rawQuery("SELECT 1", null)) {
+                    return true;
+                } catch (Exception e) {
+                    Log.w(TAG, "openDBConnection(): existing database handle is stale, reopening", e);
+                    try {
+                        present.close();
+                    } catch (Exception closeError) {
+                        Log.e(TAG, "Error closing stale database handle", closeError);
+                    }
                 }
             }
+            return openIfFileStays();
         }
 
-        // Reset related phrase score cache
-        relatedScore.clear();
-
-        if (force_reload) {
-            try {
-                // Use the helper's own close() rather than a raw db.close(): a raw close
-                // leaves this SQLiteOpenHelper holding a stale handle, so a later
-                // getWritableDatabase() (e.g. restoredToDefault deletes + recreates the DB
-                // file) can hand back a dead connection and throw "attempt to re-open an
-                // already-closed object". close() drops the cached connection so the
-                // getWritableDatabase() below opens the (new) file fresh.
-                close();
-            } catch (Exception e) {
-                Log.e(TAG, "Error in database operation", e);
-            }
+        try {
+            // Use the helper's own close() rather than a raw db.close(): a raw close
+            // leaves this SQLiteOpenHelper holding a stale handle, so a later
+            // getWritableDatabase() (e.g. restoredToDefault deletes + recreates the DB
+            // file) can hand back a dead connection and throw "attempt to re-open an
+            // already-closed object". close() drops the cached connection so the
+            // getWritableDatabase() below opens the (new) file fresh.
+            close();
+        } catch (Exception e) {
+            Log.e(TAG, "Error in database operation", e);
         }
         db = this.getWritableDatabase();
+        EMOJI_CHANGES.incrementAndGet();
         databaseOnHold = false;
         return db != null && db.isOpen();
+    }
+
+    /**
+     * Opens the file only if nobody replaces it. Otherwise LIME would go on with the old file, and all that the user learns
+     * later would be lost. It must not wait: the caller can have the monitor of this object, and the one who replaces the
+     * file needs that for {@link #close()}.
+     */
+    private boolean openIfFileStays() {
+        if (!FILE_LOCK.readLock().tryLock()) return false;
+        try {
+            if (databaseOnHold && Thread.currentThread() != importThread) return false;
+            // The one who has replaced the file has opened the new one.
+            if (db != null && db.isOpen()) return true;
+            db = getWritableDatabase();
+            EMOJI_CHANGES.incrementAndGet();
+            return db != null && db.isOpen();
+        } finally {
+            FILE_LOCK.readLock().unlock();
+        }
     }
 
     public void ensureCurrentDatabase() {
@@ -1013,20 +963,59 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             return;
         }
 
-        // Guard against a stale handle (restoredToDefault deletes + recreates the DB file):
-        // make sure we hold a live, open connection before issuing the cj4 DDL below.
-        if (db == null || !db.isOpen()) {
-            db = this.getWritableDatabase();
-        }
-
         // LIME DB 105: the schema/keyboard repairs and the imkeys/imkeynames backfill moved to
         // the one-time version < 105 migration in onUpgrade() — SQLiteOpenHelper runs it only on a
         // version increase and stamps the version itself, so a 105 DB is complete and there is
-        // nothing to repair on every open. Only content-currency refreshes remain here: emoji and
-        // the English dictionary float free of user_version (gated on their own im-table version
-        // rows, per the DB 103 note in onUpgrade) and are cheap no-ops when already current.
-        refreshEmojiDataIfNeeded();
+        // nothing to repair on every open. Only the English dictionary remains here: it has
+        // its own version row in the table im, and this costs almost nothing if it is current.
+        // LIME 6 made these files. Now lime-core has both.
+        for (String name : new String[]{"emoji.db", "hanconvertv2.db", "hanconvert.db"}) {
+            if (mContext.getDatabasePath(name).exists()) SQLiteDatabase.deleteDatabase(mContext.getDatabasePath(name));
+        }
         refreshDictionaryDataIfNeeded();
+        repairPhoneticKeyboardType();
+        // With the first start, lime-core brings the new related words.
+        if (!FirstStart.enabled) RelatedUpdate.startIfNeeded(db, mContext, () -> org.limeime.SearchServer.resetCache(true));
+    }
+
+    @Override
+    public void close() {
+        RelatedUpdate.stop();
+        super.close();
+    }
+
+    /**
+     * Until 6.1.38, a layout with 注音 symbols could stand beside another type. A table of 注音 can still name one.
+     *
+     * <p>6.1.38 also stored the name that an iPhone has for the type, and read the keys as 標準. If the keyboard shows 標準 too,
+     * it stays 標準, because that is how the user types. With another layout the name becomes the one of Android.
+     */
+    private void repairPhoneticKeyboardType() {
+        try {
+            List<ImConfig> rows = getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+            if (rows == null || rows.isEmpty()) return;
+            String layout = rows.get(0).getKeyboard();
+            String stored = mLIMEPref.getParameterString("phonetic_keyboard_type", LIME.DB_TABLE_PHONETIC);
+            String present = mLIMEPref.getPhoneticKeyboardType();
+            boolean nameOfIphone = !present.equals(stored);
+            setPhoneticKeyboardType(stored, nameOfIphone && LIME.DB_TABLE_PHONETIC.equals(layout) ? LIME.IM_PHONETIC_STANDARD
+                    : PhoneticKeyboardType.repaired(present, layout));
+        } catch (org.sqlite.database.SQLException e) {
+            Log.e(TAG, "Cannot read the layout of the phonetic keyboard", e);
+        }
+    }
+
+    private void setPhoneticKeyboardType(String present, String type) {
+        if (type.equals(present)) return;
+        mLIMEPref.setParameter("phonetic_keyboard_type", type);
+        mLIMEPref.resetStartupConfigVersion();
+    }
+
+    /** The caller gives up then, so the log must show it. It must not show the word. */
+    private boolean cannotSaveWord() {
+        boolean unavailable = checkDBConnection();
+        if (unavailable) Log.w(TAG, "a word or score was not saved, because the database is not available");
+        return unavailable;
     }
 
     /**
@@ -1040,7 +1029,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "checkDBConnection()");
 
-        if (databaseOnHold) {   //mapping loading in progress, database is not available for query
+        // The text import holds the database itself and must still reach it inside its transaction.
+        if (databaseOnHold && Thread.currentThread() != importThread) {   //mapping loading in progress, database is not available for query
             if (DEBUG)
                 Log.i(TAG, "checkDBConnection() : mapping loading ");
             
@@ -1104,26 +1094,55 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param tableName The tableName name to clear (must be a valid tableName name)
      */
     public void clearTable(String tableName) {
+        write(() -> clearTableNow(tableName));
+    }
+
+    /**
+     * The user removes an input method without its learned words: the rows, their picks and the saved copy go together, or nothing.
+     *
+     * @throws RuntimeException if nothing changed
+     */
+    public void clearWithoutLearned(String table) {
+        if (!isValidTableName(table) || LIME.DB_TABLE_RELATED.equals(table)) throw new IllegalArgumentException(table);
+        waitForTextImport();
+        LD_SEARCH.finishWriting(); // A pick from before must not come after it.
+        boolean done = write(false, () -> {
+            if (checkDBConnection()) return false;
+            db.beginTransaction();
+            try {
+                db.delete(table, null, null);
+                LearnedWords.forget(db, table);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            return true;
+        });
+        if (!done) throw new IllegalStateException("The database is not available");
+        clearTable(table); // the rest: the information about the table and the caches
+    }
+
+    private void clearTableNow(String tableName) {
 
         if (DEBUG)
             Log.i(TAG, "clearTable()");
-        if (importThread != null) {
-            threadAborted = true;
-            while (importThread.isAlive()) {
-                Log.d(TAG, "clearTable():waiting for loadingMappingThread stopped...");
-                SystemClock.sleep(SLEEP_DELAY_100_MS);
+        waitForTextImport();
+
+        if (LIME.DB_TABLE_RELATED.equals(tableName) && keepsPairsInCore()) changePair(LimePairs::clear);
+        if (countRecords(tableName, null, null) > 0) {
+            db.beginTransaction();
+            try {
+                db.delete(tableName, null, null);
+                if (LIME.DB_TABLE_RELATED.equals(tableName)) RelatedList.empty(db);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
             }
         }
-
-        if (countRecords(tableName, null, null) > 0)
-            db.delete(tableName, null, null);
 
 
         finish = false;
         resetImConfig(tableName);
-
-        if (blackListCache != null)
-            blackListCache.clear();//Jeremy '12, 6,3 clear black list cache after mapping file updated 
 
         // Reset cache in SearchServer to ensure consistency
         org.limeime.SearchServer.resetCache(true);
@@ -1301,17 +1320,21 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param cword The child word (next word in the phrase), or null for frequency tracking
      * @return The updated score after the operation, or -1 if operation was skipped
      */
-    public synchronized int addOrUpdateRelatedPhraseRecord(String pword, String cword) {
+    public int addOrUpdateRelatedPhraseRecord(String pword, String cword) {
+        return write(-1, () -> learnPair(pword, cword), Change.NONE);
+    }
+
+    private synchronized int learnPair(String pword, String cword) {
 
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return -1;
+        if (cannotSaveWord()) return -1;
 
         // Jeremy '11,6,12
         // Return if not learning related words and cword is not null (recording word frequency in IM relatedlist field)
         if (!mLIMEPref.getLearnRelatedWord() && cword != null) return -1;
 
-        // Remove all the chinese symbols from the related words
-        if (mLIMEPref.getLearnRelatedWord()) {
+        // Remove all the chinese symbols from the related words. lime-core has its own rule for them.
+        if (mLIMEPref.getLearnRelatedWord() && !keepsPairsInCore()) {
             try {
                 // Remove Punctuation
                 String[] chineseSymbols = ChineseSymbol.chineseSymbols.split("\\|");
@@ -1332,36 +1355,40 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): pword:" + pword + " cword:" + cword + "dictotoal:" + dictotal);
 
+        if (keepsPairsInCore()) {
+            LD_SEARCH.learnPair(pword, cword);
+            return usesOf(pword, cword);
+        }
+
         int score = 1;
 
         ContentValues cv = new ContentValues();
         try {
-            Mapping munit = this.isRelatedPhraseExistOnDB(db, pword, cword);
+            // An import between the search and the write could give the number of the row to another pair.
+            db.beginTransaction();
+            try {
+                Mapping munit = this.isRelatedPhraseExistOnDB(db, pword, cword);
 
-            if (munit == null) {
-                cv.put(LIME.DB_RELATED_COLUMN_PWORD, pword);
-                cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
-                cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                db.insert(LIME.DB_TABLE_RELATED, null, cv);
-                dictotal++;
-                mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal));
-                if (DEBUG)
-                    Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): new record, dictotal:" + dictotal);
-            } else {//the item exist in preload related database.
-                Integer existingScore = relatedScore.get(munit.getId());
-                if (existingScore == null) {
+                if (munit == null) {
+                    cv.put(LIME.DB_RELATED_COLUMN_PWORD, pword);
+                    cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
+                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
+                    db.insert(LIME.DB_TABLE_RELATED, null, cv);
+                    dictotal++;
+                    mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal));
+                    if (DEBUG)
+                        Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): new record, dictotal:" + dictotal);
+                } else {//the item exist in preload related database.
                     score = munit.getScore() + 1;
-                    relatedScore.put(munit.getId(), score);
-                } else {
-                    score = existingScore + 1;
-                    relatedScore.put(munit.getId(), score);
+                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
+                    db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + munit.getId(), null);
+
+                    if (DEBUG)
+                        Log.i(TAG, "addOrUpdateRelatedPhraseRecord():update score on existing record; score:" + score);
                 }
-                cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + munit.getId(), null);
-
-
-                if (DEBUG)
-                    Log.i(TAG, "addOrUpdateRelatedPhraseRecord():update score on existing record; score:" + score);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
             }
         } catch (Exception e) {
             Log.e(TAG, "Error in addOrUpdateRelatedPhraseRecord() database operation", e);
@@ -1382,7 +1409,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param code The input code
      * @param word The output word
      */
-    public synchronized void addOrUpdateMappingRecord(String code, String word) {
+    public void addOrUpdateMappingRecord(String code, String word) {
         addOrUpdateMappingRecord(this.tableName, code, word, -1);
     }
 
@@ -1392,7 +1419,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * <p>This method handles user dictionary learning for code-to-word mappings:
      * <ul>
      *   <li>If the mapping doesn't exist, creates a new record</li>
-     *   <li>If the mapping exists, updates the score</li>
+     *   <li>If the mapping exists, updates the score until the first start of LIME 7 is complete. Then lime-core keeps the picks, and an
+     *       existing row stays as it is</li>
      *   <li>For phonetic table, also creates/updates the no-tone code column</li>
      *   <li>Removes the code from blacklist cache if it was previously blacklisted</li>
      * </ul>
@@ -1405,26 +1433,30 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param word The output word
      * @param score The score to set, or -1 to auto-increment existing score or set to 1 for new records
      */
-    public synchronized void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+    public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
+        write(() -> learnWord(table, code, word, score), Change.SCORES);
+    }
+
+    private synchronized void learnWord(String table, String code, String word, int score) {
         //String code = preProcessingRemappingCode(raw_code);  //Jeremy '12,6,4 the code is build from mapping.getcode() should not do remap again.
         if (DEBUG)
             Log.i(TAG, "addOrUpdateMappingRecord(), code = '" + code + "'. word=" + word + ", score =" + score);
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return;
+        if (cannotSaveWord()) return;
 
         try {
             Mapping munit = isMappingExistOnDB(db, table, code, word);
             ContentValues cv = new ContentValues();
+            // The old score of a row has no effect any more, so it does not change. LearnedWords.uses is the number of its picks.
+            if (munit != null && FirstStart.canSearch(db)) return;
 
             if (munit == null) {
                 if (!code.isEmpty() && !word.isEmpty()) {
 
                     cv.put(FIELD_CODE, code);
-                    removeFromBlackList(code);  // remove from black list if it listed. Jeremy 12,6, 4
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
                         String noToneCode = code.replaceAll("[ 3467]", "");
                         cv.put(FIELD_NO_TONE_CODE, noToneCode);//Jeremy '12,6,1, add missing space
-                        removeFromBlackList(noToneCode); // remove from black list if it listed. Jeremy 12,6, 4
                     }
                     cv.put(FIELD_WORD, word);
                     cv.put(FIELD_SCORE, (score == -1) ? 1 : score);
@@ -1455,7 +1487,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * <p>This method increments the user score for a selected mapping:
      * <ul>
      *   <li>For related phrase records: updates the userscore in the related table</li>
-     *   <li>For regular mapping records: updates the score in the IM table</li>
+     *   <li>For regular mapping records: counts the pick for each code of the word, as LIME 6 does, also for the first result and
+     *       without 啟動選取排序. lime-core writes this to {@code ngram}. Until the first start of LIME 7 is complete, the score of the IM
+     *       table grows, and the first start takes it</li>
      * </ul>
      * 
      * <p>The score increment helps the system learn which mappings are preferred
@@ -1463,15 +1497,19 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * @param srcUnit The Mapping object containing the record to update
      */
-    public synchronized void addScore(Mapping srcUnit) {
+    public void addScore(Mapping srcUnit) {
         addScore(srcUnit, tableName);
     }
 
     /** The user can switch the table before this runs, so the caller names the table of the pick. */
-    public synchronized void addScore(Mapping srcUnit, String table) {
+    public void addScore(Mapping srcUnit, String table) {
+        write(() -> learnPick(srcUnit, table), Change.SCORES);
+    }
+
+    private synchronized void learnPick(Mapping srcUnit, String table) {
 
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return;
+        if (cannotSaveWord()) return;
 
         //Jeremy '11,7,31  even selected from related list, update the corresponding score in im table.
         // Jeremy '11,6,12 Id=null denotes selection from related list in im table
@@ -1484,29 +1522,27 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (DEBUG) Log.i(TAG, "addScore(): addScore on word:" + srcUnit.getWord());
 
                 if (srcUnit.isRelatedPhraseRecord()) {
-
-                    int score;
-                    Integer existingScore = relatedScore.get(srcUnit.getId());
-                    if (existingScore == null) {
-                        score = srcUnit.getScore() + 1;
-                        relatedScore.put(srcUnit.getId(), score);
-                    } else {
-                        score = existingScore + 1;
-                        relatedScore.put(srcUnit.getId(), score);
-                    }
-
-                    ContentValues cv = new ContentValues();
-                    cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-                    db.update(LIME.DB_TABLE_RELATED, cv, FIELD_ID + " = " + srcUnit.getId(), null);
-
-                    //Log.i("TAG RELATED B", srcUnit.getId() + " : Related ADD Score :" + score);
-
+                    // learnPair counts this commit as a use of the pair.
+                    if (keepsPairsInCore()) return;
+                    // An import can have replaced the related words since the candidate was read, and then its row number
+                    // belongs to another pair. So the two words decide, and the number only between equal pairs.
+                    db.execSQL("UPDATE related SET score = IFNULL(score, 0) + 1 WHERE _id = (SELECT _id FROM related"
+                            + " WHERE pword = ? AND cword = ? ORDER BY _id = ? DESC, _id LIMIT 1)",
+                            new Object[]{srcUnit.getPword(), srcUnit.getWord(), srcUnit.getId()});
                 } else {
                     if (!isValidTableName(table)) return;
+                    if (isBuilt(srcUnit)) { // It has no row. Before the first start is complete, this raises the scores of its starts.
+                        List<String[]> starts = startsOf(srcUnit, table);
+                        if (!starts.isEmpty()) LD_SEARCH.learnPlaces(table, starts, 0);
+                        return;
+                    }
                     // Jeremy 11',7,29  update according to word instead of ID, may have multiple records matching word but with diff code/id
                     // The candidate can be older than its row, so a pick must not lower the saved score.
-                    db.execSQL("UPDATE " + table + " SET " + FIELD_SCORE + " = MAX(IFNULL(" + FIELD_SCORE + ",0), ?) + 1"
-                            + " WHERE " + FIELD_WORD + " = ?", new Object[]{srcUnit.getScore(), srcUnit.getWord()});
+                    if (LearnedWords.raiseScore(db, table, null, srcUnit.getWord(), srcUnit.getScore())) return;
+                    // From here on, nothing writes a score for a pick.
+                    if (!learnsWithLimeCore() || !hasRow(srcUnit)) return;
+                    Mapping row = rowOf(srcUnit, table); // lime-core counts the pick for each code of the word, as LIME 6 on Android.
+                    if (row != null && row.getCodeorig() != null) LD_SEARCH.learnWord(table, row.getCodeorig(), row.getWord(), 0);
                 }
             }
         } catch (Exception e) {
@@ -1514,6 +1550,85 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
     }
 
+
+    /** The input table has the picked text. The search without lime-core gives the number of its row. */
+    private static boolean hasRow(Mapping picked) {
+        LimeLd.Found found = picked.getFound();
+        if (found != null) return (found.sources & LimeLd.TABLE) != 0;
+        return picked.getId() != null && (picked.isExactMatchToCodeRecord() || picked.isPartialMatchToCodeRecord());
+    }
+
+    /** lime-core joined it from words, and the table does not have it. */
+    private static boolean isBuilt(Mapping picked) {
+        LimeLd.Found found = picked.getFound();
+        return found != null && (found.sources & LimeLd.BUILT) != 0 && (found.sources & LimeLd.TABLE) == 0;
+    }
+
+    /** @return the codes of the word, each with the word */
+    private List<String[]> placesOf(String word, String table) {
+        Set<String> codes = new LinkedHashSet<>();
+        List<Mapping> rows = getMappingByWord(word, table);
+        if (rows != null) for (Mapping row : rows) if (row.getCodeorig() != null && !row.getCodeorig().isEmpty()) codes.add(row.getCodeorig());
+        List<String[]> places = new ArrayList<>();
+        for (String code : codes) places.add(new String[]{code, word});
+        return places;
+    }
+
+    /**
+     * LIME 6 counts each start of a phrase that it built: the first character, the first two, and so on, but no later character alone. Only
+     * this one code counts, and only if the table has the row. In 注音 it is only the first character.
+     */
+    private List<String[]> startsOf(Mapping picked, String table) {
+        List<String[]> places = new ArrayList<>();
+        LimeLd.Found found = picked.getFound();
+        String[] readings = picked.getReadings();
+        if ((found.flags & LimeLd.SHORT_CODE) != 0 || readings == null || !mLIMEPref.getLearnPhrase()) return places;
+        String word = picked.getWord();
+        if (LIME.DB_TABLE_PHONETIC.equals(table)) {
+            if (found.cuts.length != readings.length || found.cuts[0] > found.code.length()) return places;
+            Mapping first = new Mapping();
+            first.setWord(word.substring(0, word.offsetByCodePoints(0, 1)));
+            first.setCode(found.code.substring(0, found.cuts[0]));
+            first.setReadings(new String[]{readings[0]});
+            Mapping row = rowOf(first, table);
+            if (row != null) places.add(new String[]{row.getCodeorig(), row.getWord()});
+            return places;
+        }
+        StringBuilder code = new StringBuilder();
+        for (int i = 0, end = 0; i < readings.length && !readings[i].isEmpty(); i++) {
+            code.append(readings[i]);
+            end = word.offsetByCodePoints(end, 1);
+            for (String[] place : placesOf(word.substring(0, end), table)) if (place[0].equalsIgnoreCase(code.toString())) places.add(place);
+        }
+        return places;
+    }
+
+    /**
+     * The row of a result of lime-core, which has no row number. Its code can lack the tones, so the row has the right one. SearchServer.swift
+     * has the same for iOS.
+     */
+    private Mapping rowOf(Mapping picked, String table) {
+        List<Mapping> rows = getMappingByWord(picked.getWord(), table);
+        String typed = picked.getCode(), read = picked.getReadings() == null ? "" : String.join("", picked.getReadings());
+        if (rows == null || typed == null) return null;
+        boolean phonetic = LIME.DB_TABLE_PHONETIC.equals(table);
+        // An empty reading: the user typed only the start of the last character, or lime-core does not know the keys of each one.
+        if (picked.getReadings() != null && !Arrays.asList(picked.getReadings()).contains("")) {
+            rows.removeIf(row -> !(phonetic ? row.getCode().replaceAll("[3467 ]", "") : row.getCode()).equalsIgnoreCase(read));
+        }
+        String keys = typed.trim(), spoken = keys.replace(" ", "");
+        for (Mapping row : rows) if (row.getCode().trim().equals(keys)) return row;
+        // 2 characters can have only one typed tone. The row must have it too.
+        if (phonetic) for (Mapping row : rows) if (isPartOf(spoken, row.getCode())) return row;
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** The text has these keys in the same order, and maybe others between them. */
+    private static boolean isPartOf(String keys, String text) {
+        int found = 0;
+        for (int i = 0; i < text.length() && found < keys.length(); i++) if (text.charAt(i) == keys.charAt(found)) found++;
+        return found == keys.length();
+    }
 
     /**
      * Retrieves all mapping records that match a given word.
@@ -1545,8 +1660,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             if (keyword != null && !keyword.trim().isEmpty()) {
                 Cursor cursor;
-                cursor = db.query(table, null, FIELD_WORD + " = '" + keyword + "'", null, null,
-                        null, FIELD_SCORE + " DESC", null);
+                cursor = db.query(table, columnsWithUses(table), FIELD_WORD + " = ?", new String[]{keyword}, null,
+                        null, FIELD_USES + " DESC", null);
                 if (DEBUG)
                     Log.i(TAG, "getMappingByWord():table name:" + table + "  keyword:"
                             + keyword + "  cursor.getCount:"
@@ -1558,9 +1673,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             Mapping munit = new Mapping();
                             munit.setId(getCursorString(cursor,FIELD_ID));
                             munit.setCode(getCursorString(cursor, FIELD_CODE));
+                            munit.setCodeorig(getCursorString(cursor, FIELD_CODE)); // getCode() makes it lower case.
                             munit.setWord(getCursorString(cursor, FIELD_WORD));
                             munit.setExactMatchToWordRecord();
-                            munit.setScore(getCursorInt(cursor, FIELD_SCORE));
+                            munit.setScore(getCursorInt(cursor, FIELD_USES));
                             result.add(munit);
 
                         } while (cursor.moveToNext());
@@ -1609,7 +1725,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
             if (keyword != null && !keyword.trim().isEmpty()) {
                 Cursor cursor;
-                cursor = db.query(table, null, FIELD_WORD + " = '" + keyword + "'", null, null,
+                cursor = db.query(table, null, FIELD_WORD + " = ?", new String[]{keyword}, null,
                         null, null, null);
                 if (DEBUG)
                     Log.i(TAG, "getCodeListStringByWord():table name:" + table + "  keyword:"
@@ -1667,7 +1783,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      *   <li>Table type (phonetic, dayi, array, etc.)</li>
      *   <li>Physical keyboard type (if physical keyboard is pressed)</li>
      *   <li>Phonetic keyboard type (for phonetic table)</li>
-     *   <li>Whether composing text is being built (affects dual code handling)</li>
+     *   <li>Whether composing text is being built: its keys can have two meanings</li>
      * </ul>
      * 
      * <p>If the code length exceeds COMPOSING_CODE_LENGTH_LIMIT and composingText
@@ -1675,7 +1791,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * @param code The input code to convert
      * @param table The table name (determines conversion rules)
-     * @param composingText If true, this is for composing text display (may use dual codes)
+     * @param composingText If true, this is for composing text display, with the layout of the user
      * @return The converted key name string, or original code if conversion fails
      */
     public String keyToKeyName(String code, String table, Boolean composingText) {
@@ -1688,85 +1804,47 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      */
     public String keyToKeyName(String code, String table, Boolean composingText,
                                String configuredImKeys, String configuredImKeynames) {
-        //Jeremy '11,8,30 
+        //Jeremy '11,8,30
         if (composingText && code.length() > COMPOSING_CODE_LENGTH_LIMIT)
             return code;
 
-        String keyboardType = mLIMEPref.getPhysicalKeyboardType();
-        String phonetickeyboardtype = mLIMEPref.getPhoneticKeyboardType();
-        String keyTable = table;
-
-        if (DEBUG)
-            Log.i(TAG, "keyToKeyName():code:" + code +
-                    " lastValidDualCodeList=" + lastValidDualCodeList +
-                    " table:" + table + " tableName:" + tableName +
-                    " isPhysicalKeyboardPressed:" + isPhysicalKeyboardPressed +
-                    " keyboardType: " + keyboardType +
-                    " composingText:" + composingText);
-
-
-        if (isPhysicalKeyboardPressed) {
-            if (composingText && table.equals(LIME.DB_TABLE_PHONETIC)) {// doing composing popup
-                keyTable = table + keyboardType + phonetickeyboardtype;
-            } else if (composingText)
-                keyTable = table + keyboardType;
-        } else if (composingText && tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-            keyTable = table + phonetickeyboardtype;
+        boolean phonetic = LIME.DB_TABLE_PHONETIC.equals(table);
+        String layout = composingText && phonetic ? mLIMEPref.getPhoneticKeyboardType() : LIME.DB_TABLE_PHONETIC;
+        String reading = lastReading;
+        if (composingText && phonetic && reading != null && code.equals(lastCode)) {
+            code = reading;
+            layout = LIME.DB_TABLE_PHONETIC;
         }
-        if (DEBUG)
-            Log.i(TAG, "keyToKeyName():keyTable:" + keyTable);
-
-        if (composingText) {// building composing text and get dual mapped codes		
-
-            if (!code.equals(lastCode)) {
-                // un-synchronized cache. do the preprocessing again.
-                //preProcessingForExtraQueryConditions(preProcessingRemappingCode(code));
-                getMappingByCode(code, false, false);
-            }
-            //String dualCodeList = lastValidDualCodeList;
-            if (lastValidDualCodeList != null) {
-                if (DEBUG)
-                    Log.i(TAG, "keyToKeyName():lastValidDualCodeList:" + lastValidDualCodeList +
-                            " table:" + table + " tableName:" + tableName);
-                //code = dualCodeList;
-                if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-                    keyTable = LIME.DB_TABLE_PHONETIC;
-                    keyboardType = LIME.KEYBOARD_NORMAL;
-                    phonetickeyboardtype = LIME.IM_PHONETIC_KEYBOARD_PHONETIC;
-                }
-                if (tableName.equals(LIME.DB_TABLE_DAYI)) {
-                    keyTable = LIME.DB_TABLE_DAYI;
-                    keyboardType = LIME.KEYBOARD_NORMAL;
-                }
-
-            }
-        }
-
-        if (DEBUG)
-            Log.i(TAG, "keyToKeyName():code:" + code +
-                    " table:" + table + " tableName:" + tableName + " keyTable:" + keyTable);
-
-        if (keysDefMap.get(keyTable) == null
-                || Objects.requireNonNull(keysDefMap.get(keyTable)).isEmpty()) {
-
-            String keyString, keynameString, finalKeynameString = null;
+        String keyTable = phonetic ? table + layout : table;
+        if (keysDefMap.get(keyTable) == null) {
             //Jeremy 11,6,4 Load keys and keynames from im table.
-            keyString = configuredImKeys != null
-                    ? configuredImKeys : getImConfig(table, "imkeys");
-            keynameString = configuredImKeynames != null
-                    ? configuredImKeynames : getImConfig(table, "imkeynames");
-
-            // Force the system to use the Default KeyString for Array Keyboard
-            if (table.equals(LIME.DB_TABLE_ARRAY)) {
-                keyString = "";
-                keynameString = "";
-            }
-
-            if (DEBUG)
-                Log.i(TAG, "keyToKeyName(): load from db: imKeys:keyString=" + keyString + ", imKeynames=" + keynameString);
-
-            if (table.equals(LIME.DB_TABLE_PHONETIC) || table.equals(LIME.DB_TABLE_DAYI) ||
-                    keyString.isEmpty() || keynameString.isEmpty()) {
+            String keyString = configuredImKeys != null ? configuredImKeys : getImConfig(table, "imkeys");
+            String keynameString = configuredImKeynames != null ? configuredImKeynames : getImConfig(table, "imkeynames");
+            String finalKeynameString = null;
+            if (phonetic) {
+                switch (twoMeaningsOf(layout)) {
+                    case LimeLd.KEYS_ETEN26:
+                        keyString = ETEN26_KEY;
+                        keynameString = ETEN26_CHAR_INITIAL;
+                        finalKeynameString = ETEN26_CHAR_FINAL;
+                        break;
+                    case LimeLd.KEYS_HSU:
+                        keyString = HSU_KEY;
+                        keynameString = HSU_CHAR_INITIAL;
+                        finalKeynameString = HSU_CHAR_FINAL;
+                        break;
+                    default:
+                        boolean eten = layout.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN);
+                        keyString = eten ? ETEN_KEY : BPMF_KEY;
+                        keynameString = eten ? ETEN_CHAR : BPMF_CHAR;
+                }
+            } else if (table.equals(LIME.DB_TABLE_DAYI)) {
+                keyString = DAYI_KEY;
+                keynameString = DAYI_CHAR;
+            } else if (table.equals(LIME.DB_TABLE_ARRAY)) {
+                keyString = ARRAY_KEY;
+                keynameString = ARRAY_CHAR;
+            } else if (keyString.isEmpty() || keynameString.isEmpty()) {
                 switch (table) {
                     case LIME.DB_TABLE_CJ:
                     case LIME.DB_TABLE_CJ4:
@@ -1775,122 +1853,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     case LIME.DB_TABLE_ECJ:
                         keyString = CJ_KEY;
                         keynameString = CJ_CHAR;
-                        break;
-                    case LIME.DB_TABLE_PHONETIC:
-                        if (composingText) {  // building composing text popup
-                            if (phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                                keyString = ETEN_KEY;
-                                if (keyboardType.equals(MILESTONE) && isPhysicalKeyboardPressed)
-                                    keynameString = MILESTONE_ETEN_CHAR;
-                                else if (keyboardType.equals(MILESTONE2) && isPhysicalKeyboardPressed)
-                                    keynameString = MILESTONE2_ETEN_CHAR;
-                                else if (keyboardType.equals(MILESTONE3) && isPhysicalKeyboardPressed)
-                                    keynameString = MILESTONE3_ETEN_CHAR;
-                                else if (keyboardType.equals("desireZ") && isPhysicalKeyboardPressed)
-                                    keynameString = DESIREZ_ETEN_CHAR;
-                                else
-                                    keynameString = ETEN_CHAR;
-                            } else if (phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
-                                keyString = ETEN26_KEY;
-                                keynameString = ETEN26_CHAR_INITIAL;
-                                finalKeynameString = ETEN26_CHAR_FINAL;
-                            } else if (phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
-                                keyString = HSU_KEY;
-                                keynameString = HSU_CHAR_INITIAL;
-                                finalKeynameString = HSU_CHAR_FINAL;
-                            } else if ((keyboardType.equals(MILESTONE) || keyboardType.equals(MILESTONE2))
-                                    && isPhysicalKeyboardPressed) {
-                                keyString = MILESTONE_KEY;
-                                keynameString = MILESTONE_BPMF_CHAR;
-                            } else if (keyboardType.equals(MILESTONE3) && isPhysicalKeyboardPressed) {
-                                keyString = MILESTONE3_KEY;
-                                keynameString = MILESTONE3_BPMF_CHAR;
-                            } else if (keyboardType.equals("desireZ") && isPhysicalKeyboardPressed) {
-                                keyString = DESIREZ_KEY;
-                                keynameString = DESIREZ_BPMF_CHAR;
-                            } else if (keyboardType.equals("chacha") && isPhysicalKeyboardPressed) {
-                                keyString = CHACHA_KEY;
-                                keynameString = CHACHA_BPMF_CHAR;
-                            } else if (keyboardType.equals("xperiapro") && isPhysicalKeyboardPressed) {
-                                keyString = XPERIAPRO_KEY;
-                                keynameString = BPMF_CHAR;
-                            } else {
-                                keyString = BPMF_KEY;
-                                keynameString = BPMF_CHAR;
-                            }
-
-                        } else {
-                            keyString = BPMF_KEY;
-                            keynameString = BPMF_CHAR;
-                        }
-                        break;
-                    case LIME.DB_TABLE_ARRAY:
-                        keyString = ARRAY_KEY;
-                        keynameString = ARRAY_CHAR;
-                        break;
-                    case LIME.DB_TABLE_DAYI:
-                        if (isPhysicalKeyboardPressed && composingText) { // only do this on composing mapping popup
-                            switch (keyboardType) {
-                                case MILESTONE:
-                                case MILESTONE2:
-                                    keyString = MILESTONE_KEY;
-                                    keynameString = MILESTONE_DAYI_CHAR;
-                                    break;
-                                case MILESTONE3:
-                                    keyString = MILESTONE3_KEY;
-                                    keynameString = MILESTONE3_DAYI_CHAR;
-                                    break;
-                                case "desireZ":
-                                    keyString = DESIREZ_KEY;
-                                    keynameString = DESIREZ_DAYI_CHAR;
-                                    break;
-                                default:
-                                    keyString = DAYI_KEY;
-                                    keynameString = DAYI_CHAR;
-                                    break;
-                            }
-                        } else {
-                            keyString = DAYI_KEY;
-                            keynameString = DAYI_CHAR;
-                        }
-                        break;
                 }
             }
-            if (DEBUG)
-                Log.i(TAG, "keyToKeyname():keyboardType:" + keyboardType + " phonetickeyboardtype:" + phonetickeyboardtype +
-                        " composing?:" + composingText +
-                        " keyString:" + keyString + " keynameString:" + keynameString + " finalkeynameString:" + finalKeynameString);
             if (!keyString.isEmpty()) {
-                HashMap<String, String> keyMap = new HashMap<>();
-                HashMap<String, String> finalKeyMap = null;
-                if (finalKeynameString != null)
-                    finalKeyMap = new HashMap<>();
-
-                String[] charlist = keynameString.split("\\|");
-                String[] finalCharlist = null;
-
-                if (finalKeyMap != null)
-                    finalCharlist = finalKeynameString.split("\\|");
-
-                // Ignore the exception of key name mapping.
-                try {
-                    for (int i = 0; i < keyString.length(); i++) {
-                        keyMap.put(keyString.substring(i, i + 1), charlist[i]);
-                        if (finalKeyMap != null)
-                            finalKeyMap.put(keyString.substring(i, i + 1), finalCharlist[i]);
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "Error parsing key mapping", e);
-                }
-
-                keyMap.put("|", "|"); //put the seperator for multi-code display
-                keysDefMap.put(keyTable, keyMap);
-                if (finalKeyMap != null)
-                    keysDefMap.put("final_" + keyTable, finalKeyMap);
+                // The final map comes first: another thread that finds the other one needs both.
+                if (finalKeynameString != null) keysDefMap.put("final_" + keyTable, keyNames(keyString, finalKeynameString));
+                keysDefMap.put(keyTable, keyNames(keyString, keynameString));
             }
-
         }
-
 
         // Starting doing key to keyname conversion ------------------------------------
         if (keysDefMap.get(keyTable) == null
@@ -1900,12 +1870,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             return code;
 
         } else {
-            if (composingText &&
-                    (lastValidDualCodeList != null)) //Jeremy '11,10,6 bug fixed on rmapping returning orignal code.
-                code = lastValidDualCodeList;
-            if (DEBUG)
-                Log.i(TAG, "keyToKeyName():lastValidDualCodeList=" + lastValidDualCodeList);
-
             StringBuilder result = new StringBuilder();
             HashMap<String, String> keyMap = keysDefMap.get(keyTable);
             HashMap<String, String> finalKeyMap = keysDefMap.get("final_" + keyTable);
@@ -1922,14 +1886,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (code.length() == 1) {
 
                     String c = "";
-                    if (phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26) &&
+                    if (layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26) &&
                             (code.equals("q") || code.equals("w")
                                     || code.equals("d") || code.equals("f")
                                     || code.equals("j") || code.equals("k"))) {
                         // Dual mapped INITIALS have words mapped for ��and �� for ETEN26
                         assert keyMap != null;
                         c = keyMap.get(code);
-                    } else if (phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) //Jeremy '12,5,31 process hsu with dual code mapping only.
+                    } else if (layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) //Jeremy '12,5,31 process hsu with dual code mapping only.
                     {
                         assert keyMap != null;
                         c = keyMap.get(code);
@@ -1943,17 +1907,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         String c;
                         if (i > 0) {
                             //Jeremy '12,6,3 If the last character is a tone symbol, the preceding will be intial
-                            if (tableName.equals(LIME.DB_TABLE_PHONETIC)
+                            if (phonetic
                                     && i > 1
                                     && code.substring(0, i).matches(".+[sdfj ]$")
-                                    && phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
+                                    && layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
                                 if (DEBUG)
                                     Log.i(TAG, "preProcessingRemappingCode() hsu finalremap, subcode = " + code.substring(0, i));
                                 c = keyMap.get(code.substring(i, i + 1));
-                            } else if (tableName.equals(LIME.DB_TABLE_PHONETIC)
+                            } else if (phonetic
                                     && i > 1
                                     && code.substring(0, i).matches(".+[dfjk ]$")
-                                    && phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
+                                    && layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
                                 if (DEBUG)
                                     Log.i(TAG, "preProcessingRemappingCode() hsu finalremap, subcode = " + code.substring(0, i));
                                 c = keyMap.get(code.substring(i, i + 1));
@@ -1981,504 +1945,31 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     }
 
-    private static final boolean probePerformance = false;
+    private static HashMap<String, String> keyNames(String keys, String names) {
+        HashMap<String, String> map = new HashMap<>();
+        String[] list = names.split("\\|");
+        for (int i = 0; i < Math.min(keys.length(), list.length); i++) map.put(keys.substring(i, i + 1), list[i]);
+        return map;
+    }
+
+    /** The keys of 許氏 and 倚天 26 have two or three meanings. The search decides which one. */
+    public static boolean hasTwoMeanings(String table, LIMEPreferenceManager settings) {
+        return LIME.DB_TABLE_PHONETIC.equals(table) && twoMeaningsOf(settings.getPhoneticKeyboardType()) != 0;
+    }
+
+    private static int twoMeaningsOf(String layout) {
+        if (layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) return LimeLd.KEYS_HSU;
+        return layout.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26) ? LimeLd.KEYS_ETEN26 : 0;
+    }
+
     
-    /**
-     * Retrieves mapping records that match the given code.
-     * 
-     * <p>This is the core query method for the IME. It performs a sophisticated
-     * search that includes:
-     * <ul>
-     *   <li>Code preprocessing and remapping</li>
-     *   <li>Dual code expansion (for physical keyboards)</li>
-     *   <li>Between search (finds partial matches like "ab", "abc" when searching "abcd")</li>
-     *   <li>No-tone code search (for phonetic table)</li>
-     *   <li>Result sorting by exact match, code length, and score</li>
-     * </ul>
-     * 
-     * <p>The method respects user preferences for:
-     * <ul>
-     *   <li>Sort suggestions (different for soft vs physical keyboard)</li>
-     *   <li>Result limit (INITIAL_RESULT_LIMIT or FINAL_RESULT_LIMIT)</li>
-     * </ul>
-     * 
-     * <p>Results are marked with exact match flags and sorted to prioritize:
-     * <ol>
-     *   <li>Exact matches with single-character words</li>
-     *   <li>Exact matches</li>
-     *   <li>Longer code matches</li>
-     *   <li>Shorter code matches (up to 5 characters)</li>
-     *   <li>Score and base score (if sorting enabled)</li>
-     * </ol>
-     * 
-     * @param code The input code to search for
-     * @param softKeyboard If true, uses soft keyboard sorting preference; if false, uses physical keyboard preference
-     * @param getAllRecords If true, returns up to FINAL_RESULT_LIMIT records; if false, returns up to INITIAL_RESULT_LIMIT
-     * @return List of Mapping objects matching the code, sorted by relevance, or null if database error
-     */
-    public List<Mapping> getMappingByCode(String code, boolean softKeyboard, boolean getAllRecords) {
-
-        String codeOrig = code;
-
-        long startTime=0;
-        if (DEBUG||probePerformance) {
-            startTime = System.currentTimeMillis();
-            Log.i(TAG,"getMappingByCode(): code='" + code + ", table=" + tableName + ", getAllRecords=" + getAllRecords);
-        }
-
-        //Jeremy '12,5,1 !checkDBConnection() when db is restoring or replaced.
-        if (checkDBConnection()) return null;
-
-
-        boolean sort;
-        if (softKeyboard) sort = mLIMEPref.getSortSuggestions();
-        else sort = mLIMEPref.getPhysicalKeyboardSortSuggestions();
-        isPhysicalKeyboardPressed = !softKeyboard;
-
-        // Add by Jeremy '10, 3, 27. Extension on multi table query.
-        lastCode = code;
-        lastValidDualCodeList = null; // reset the lastValidDualCodeList
-        List<Mapping> result = null;
-
-        //Two-steps query with code pre-processing. Jeremy '11,6,15
-        // Step.1 Code re-mapping.  
-        code = preProcessingRemappingCode(code);
-        code = code.toLowerCase(Locale.US); //Jeremy '12,4,1 moved from SearchService.getMappingByCode();
-        // Step.2 Build extra getMappingByCode conditions. (e.g. dualcode remap)
-        Pair<String, String> extraConditions = preProcessingForExtraQueryConditions(code);
-        String extraSelectClause = "";
-        String extraExactMatchClause = "";
-        if (extraConditions != null) {
-            extraSelectClause = extraConditions.first;
-            extraExactMatchClause = extraConditions.second;
-        }
-        //Jeremy '11,6,11 separated suggestions sorting option for physical keyboard
-
-
-        try {
-            if (!code.isEmpty()) {
-
-                try {
-
-
-                    Cursor cursor;
-                    // Jeremy '11,8,2 Query noToneCode instead of code for code contains no tone symbols
-                    // Jeremy '12,6,5 rewrite to consistent with expanddualcode
-                    // Jeremy '15,6,6 always search no tone code for phonetic. The db will be upgraded in onUprade if code3r is not present
-
-                    String codeCol = FIELD_CODE;
-
-                    String front = "";
-                    boolean tonesRemoved = false;
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && !isCodeDualMapped()) {
-                        String keys = code.trim();
-                        code = withoutPickingSpace(code, true);
-                        tonesRemoved = !code.trim().equals(keys);
-                    }
-                    final String typed = code;
-                    final boolean tonePresent = code.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
-                    final boolean toneNotLast = code.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
-
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-                        // Layouts with dual codes have no LD, so they need no front.
-                        if (!isCodeDualMapped()) {
-                            front = firstSyllable(code);
-                            if (front.trim().length() >= code.trim().length()) front = "";
-                        }
-                        if (tonePresent) {
-                            //LD phrase if tone symbols present but not in last character or in last character but the length > 4
-                            // (phonetic combinations never has length >4)
-                            if (toneNotLast || (code.length() > 4)) {
-                                code = code.replaceAll("[3467 ]", "");
-                                tonesRemoved = true;
-                            }
-
-                        } else { // no tone symbols present, check NoToneCode column
-                            codeCol = FIELD_NO_TONE_CODE;
-                        }
-                        code = code.trim();
-                    }
-
-
-                    String selectClause;
-                    String sortClause;
-                    String escapedCode = code.replaceAll("'", "''");
-                    int codeLen = code.length();
-
-                    String limitClause = (getAllRecords) ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT;
-
-                    //Jeremy '15, 6, 1 between search clause without using related column for better sorting order.
-                    //if(betweenSearch){
-                    String exactMatchCondition = " (" + codeCol + " ='" + escapedCode + "' " + extraExactMatchClause + ") ";
-                    int similarCodeCandidates = mLIMEPref.getSimilarCodeCandidates();
-                    if (similarCodeCandidates <= 0) {
-                        selectClause = exactMatchCondition;
-                    } else {
-                        selectClause = expandBetweenSearchClause(codeCol, code) + extraSelectClause;
-                    }
-                    // Sort key order (issue #49 follow-up):
-                    //   1. exactmatch DESC                      -- exact hits always above partial hits
-                    //   2. length(code) >= codeLen              -- at-least-as-long-as-typed first
-                    //   3. exactmatch-with-score single-char priority / score DESC / basescore DESC
-                    //                                           -- when `sort` pref is on, score now
-                    //                                              dominates over code-length so picks
-                    //                                              from the partial-match list can
-                    //                                              float to the top after score bumps
-                    //   4. (length(code) <= 5) * length(code)   -- tiebreaker among equal-score rows
-                    //   5. _id ASC                              -- source insertion order for exact duplicate codes
-                    sortClause = "exactmatch desc, (length(" + codeCol + ") >= " + codeLen + " ) desc, ";
-
-
-                    StringBuilder sortClauseBuilder = new StringBuilder(sortClause);
-                    if (sort) {
-                        sortClauseBuilder.append("( exactmatch = 1 and ( score > 0 or  basescore >0) and length(word)=1) desc, ");
-                        sortClauseBuilder.append("score desc, basescore desc, ");
-                    }
-                    sortClauseBuilder.append("(length(" + codeCol + ") <= " + (Math.min(codeLen, 5)) + " )*length(" + codeCol + ") desc, ");
-                    sortClauseBuilder.append("_id asc");
-                    String finalSortClause = sortClauseBuilder.toString();
-
-                    String selectString = "select _id, code, code3r, word, score, basescore, " + exactMatchCondition + " as exactmatch  " +
-                            " from " + tableName + " where word is not null and " + selectClause +
-                            " order by " + finalSortClause + " limit " + limitClause;
-                    cursor = db.rawQuery(selectString, null);
-
-                    if (DEBUG)
-                        Log.i(TAG, "getMappingByCode() between search select string:" + selectString);
-
-
-                    // Jeremy '11,8,5 limit initial getMappingByCode to limited records
-                    // Jeremy '11,6,15 Using getMappingByCode with preprocessed code and extra getMappingByCode conditions.
-
-                    if (cursor != null) {
-                        result = buildQueryResult(code, codeOrig, cursor, getAllRecords, !tonesRemoved);
-                        cursor.close();
-                        if (!front.isEmpty() && similarCodeCandidates > 0) {
-                            result = withFrontCharacters(result, typed, front, codeLen, sort, getAllRecords);
-                        }
-                    }
-
-                } catch (SQLiteException e) {
-                    Log.e(TAG, "Error in database operation", e);
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error in database operation", e);
-        }
-
-        if(DEBUG|| probePerformance){
-            Log.i(TAG,"getMappingByCode() time elapsed = " + (System.currentTimeMillis() - startTime));
-        }
-
-        return result;
-    }
-
-    private static final String TONES = "3467 ";
-
-    /** The first syllable of standard phonetic keys, with its tone: su3cl3 gives su3, sucl3 gives su. */
-    static String firstSyllable(String code) {
-        int end = 0;
-        for (String part : new String[]{"1qaz2wsxedcrfv5tgbyhn", "ujm", "8ik,9ol.0p;/-"}) {
-            if (end < code.length() && part.indexOf(code.charAt(end)) >= 0) end++;
-        }
-        if (end > 0 && end < code.length() && TONES.indexOf(code.charAt(end)) >= 0) end++;
-        return code.substring(0, end);
-    }
-
-    /**
-     * The typed keys that say something, for the runtime phrase. The table can have no phrases, so here a character
-     * with the first tone is enough. Every other decision is the one of the lookup.
-     */
-    public String searchKeys(String typed) {
-        if (typed == null || typed.indexOf(' ') < 0 || !LIME.DB_TABLE_PHONETIC.equals(tableName) || checkDBConnection()) return typed;
-        String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
-        if (isCodeDualMapped() || standard.length() != typed.length()) return typed;
-        String kept = withoutPickingSpace(standard, false);
-        StringBuilder keys = new StringBuilder();
-        for (int i = 0; i < typed.length() && keys.length() < kept.length(); i++) {
-            if (standard.charAt(i) == kept.charAt(keys.length())) keys.append(typed.charAt(i));
-        }
-        return keys.toString();
-    }
-
-    /**
-     * The typed keys without the spaces that say nothing, for the lookup. A space after a tone says nothing. After
-     * other keys it is the first tone if the table has such a reading and every earlier syllable has a tone or a
-     * space. Otherwise the user types without tones, and the space only starts a pick, so the list must not change.
-     * A space that keeps two syllables apart always stays: 5 ul4 is 只要, 5ul4 is one syllable.
-     */
-    private String withoutPickingSpace(String code, boolean needsPhrase) {
-        if (code.indexOf(' ') < 0) return code;
-        StringBuilder kept = new StringBuilder();
-        boolean tonesTyped = true;
-        for (String rest = code; !rest.isEmpty(); ) {
-            String syllable = firstSyllable(rest);
-            if (syllable.isEmpty()) {
-                if (rest.charAt(0) != ' ' || kept.length() == 0) kept.append(rest.charAt(0));
-                rest = rest.substring(1);
-                continue;
-            }
-            rest = rest.substring(syllable.length());
-            if (!syllable.endsWith(" ")) {
-                tonesTyped &= syllable.length() > 1 && TONES.indexOf(syllable.charAt(syllable.length() - 1)) >= 0;
-                kept.append(syllable);
-                continue;
-            }
-            String keys = syllable.substring(0, syllable.length() - 1), next = rest.replaceAll("^ +", "");
-            boolean firstTone = firstSyllable(keys + next).replaceAll("[3467 ]+$", "").length() > keys.length();
-            if (!firstTone && tonesTyped) {
-                if (kept.length() == 0 || !needsPhrase) {
-                    firstTone = !lookUp("where " + FIELD_CODE + " = ? and length(word) = 1 limit 1", keys).isEmpty();
-                } else {
-                    List<String> syllables = new ArrayList<>();
-                    List<Mapping> phrases = tonedPhrases(kept + syllable, syllables, "_id", "1");
-                    // At the end, only a phrase of this length can use the tone.
-                    firstTone = phrases != null && !phrases.isEmpty()
-                            && (!next.isEmpty() || length(phrases.get(0)) == syllables.size());
-                }
-            }
-            kept.append(firstTone ? syllable : keys);
-        }
-        return kept.toString();
-    }
-
-    /**
-     * Keeps the characters of the first syllable within reach, however many rows match the whole input.
-     *
-     * <p>With a typed tone, the phrases that match it come first: up to three, then five characters of the first
-     * syllable, then the other phrases and characters. Rows that contradict a tone, such as 諸 for 56j4, are last.
-     *
-     * <p>Without a tone the phrases keep their order, because a code such as 5c can also be the first keys of 正好.
-     * The places of single characters are filled again: first the characters among the first three rows that match
-     * the whole input, then the front characters, then the others. If more than three rows would still stand before
-     * the first front character, five of them follow the third row.
-     */
-    private List<Mapping> withFrontCharacters(List<Mapping> rows, String typed, String front, int codeLength,
-                                              boolean sort, boolean getAllRecords) {
-        final int limit = Integer.parseInt(INITIAL_RESULT_LIMIT);
-        final String order = sort ? "score desc, basescore desc, _id" : "_id";
-        boolean toned = TONES.indexOf(front.charAt(front.length() - 1)) >= 0;
-        List<Mapping> fronts = lookUp("where " + (toned ? FIELD_CODE : FIELD_NO_TONE_CODE)
-                + " = ? and length(word) = 1 order by " + order, front.trim());
-        List<String> syllables = new ArrayList<>();
-        List<Mapping> phrases = tonedPhrases(typed, syllables, order, getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
-        if (fronts.isEmpty() && phrases == null) return rows;
-
-        HashSet<String> known = new HashSet<>();
-        for (Mapping m : fronts) known.add(m.getWord());
-        Mapping more = null;
-        if (phrases != null) {
-            for (Mapping m : phrases) known.add(m.getWord());
-            int leading = 0;
-            List<Mapping> likely = new ArrayList<>();
-            while (leading < Math.min(3, phrases.size()) && length(phrases.get(leading)) <= syllables.size()) {
-                likely.add(phrases.get(leading++));
-            }
-            List<Mapping> ordered = likelyFirst(fronts, likely);
-            if (!getAllRecords && (ordered.size() > limit || phrases.size() == limit)) more = hasMoreRecordsMark();
-            if (more != null && ordered.size() > limit) ordered = ordered.subList(0, limit);
-            int visible = Math.min(5, ordered.size());
-            List<Mapping> result = new ArrayList<>(phrases.subList(0, leading));
-            result.addAll(ordered.subList(0, visible));
-            result.addAll(phrases.subList(leading, phrases.size()));
-            result.addAll(ordered.subList(visible, ordered.size()));
-            for (Mapping m : rows) {
-                if (m.isHasMoreRecordsMarkRecord()) more = m;
-                else if (!known.contains(m.getWord())) {
-                    if (m.isExactMatchToCodeRecord()) m.setPartialMatchToCodeRecord();
-                    result.add(m);
-                }
-            }
-            if (more != null) result.add(more);
-            return result;
-        }
-
-        boolean cut = !getAllRecords && fronts.size() > limit;
-        if (cut) more = hasMoreRecordsMark();
-        List<Mapping> characters = new ArrayList<>();
-        List<Mapping> others = new ArrayList<>();
-        List<Mapping> likely = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i++) {
-            Mapping m = rows.get(i);
-            if (i < 3 && length(m) > 1) likely.add(m);
-            if (m.isHasMoreRecordsMarkRecord()) more = m;
-            else if (length(m) == 1 && !known.contains(m.getWord())) {
-                (i < 3 && m.getCode() != null && m.getCode().length() >= codeLength ? characters : others).add(m);
-            }
-        }
-        fronts = likelyFirst(fronts, likely);
-        characters.addAll(cut ? fronts.subList(0, limit) : fronts);
-        characters.addAll(others);
-        List<Mapping> result = new ArrayList<>();
-        Iterator<Mapping> next = characters.iterator();
-        for (Mapping m : rows) {
-            if (m.isHasMoreRecordsMarkRecord()) continue;
-            if (length(m) != 1) result.add(m);
-            else if (next.hasNext()) result.add(next.next());
-        }
-        while (next.hasNext()) result.add(next.next());
-        // A lone initial has only its symbol, such as ㄋ. It needs no better place.
-        if (result.indexOf(fronts.get(0)) > 3 && fronts.get(0).getWord().charAt(0) > '\u312f') {
-            List<Mapping> visible = new ArrayList<>(fronts.subList(0, Math.min(5, fronts.size())));
-            result.removeAll(visible);
-            result.addAll(3, visible);
-        }
-        if (more != null) result.add(more);
-        return result;
-    }
-
-    /** The user most likely picks the characters that start the first phrases. */
-    private static List<Mapping> likelyFirst(List<Mapping> fronts, List<Mapping> phrases) {
-        LinkedHashSet<String> starts = new LinkedHashSet<>();
-        for (Mapping m : phrases) starts.add(m.getWord().substring(0, m.getWord().offsetByCodePoints(0, 1)));
-        List<Mapping> ordered = new ArrayList<>();
-        for (String word : starts) for (Mapping m : fronts) if (word.equals(m.getWord())) ordered.add(m);
-        for (Mapping m : fronts) if (!starts.contains(m.getWord())) ordered.add(m);
-        return ordered;
-    }
-
-    /**
-     * The phrases that match every typed tone, or null if there is no tone to match. Phrase rows have no tones, so
-     * each character needs a row of its own with the typed reading. A neutral tone after the first syllable is often
-     * only a way to speak, so it fits every tone. A phrase must have the characters of all complete syllables that it
-     * covers: 56j4w first finds phrases of three characters, then 植物.
-     */
-    private List<Mapping> tonedPhrases(String typed, List<String> syllables, String order, String limit) {
-        StringBuilder tones = new StringBuilder();
-        List<String> readings = new ArrayList<>();
-        List<String> codes = new ArrayList<>();
-        StringBuilder plain = new StringBuilder();
-        for (String rest = typed; !rest.isEmpty(); ) {
-            String syllable = firstSyllable(rest);
-            if (syllable.isEmpty()) return null;
-            syllables.add(syllable);
-            rest = rest.substring(syllable.length());
-            char tone = syllable.charAt(syllable.length() - 1);
-            boolean toned = syllable.length() > 1 && TONES.indexOf(tone) >= 0;
-            String keys = toned ? syllable.substring(0, syllable.length() - 1) : syllable;
-            codes.add(plain.append(keys).toString());
-            if (!toned) continue;
-            boolean anyTone = tone == '7' && syllables.size() > 1;
-            tones.append(" and (length(word) < ").append(syllables.size()).append(" or substr(word,").append(syllables.size())
-                    .append(",1) in (select word from ").append(tableName).append(" where ")
-                    .append(anyTone ? FIELD_NO_TONE_CODE : FIELD_CODE).append(" = ?))");
-            readings.add(anyTone ? keys : syllable.trim());
-        }
-        int count = syllables.size();
-        if (count < 2 || readings.isEmpty()) return null;
-
-        String all = plain.toString();
-        StringBuilder where = new StringBuilder("where ((code3r >= ? and code3r < ? and length(word) >= " + count + ")");
-        List<String> arguments = new ArrayList<>();
-        arguments.add(all);
-        arguments.add(all.substring(0, all.length() - 1) + (char) (all.charAt(all.length() - 1) + 1));
-        for (int i = 2; i < count; i++) {
-            where.append(" or (code3r = ? and length(word) = ").append(i).append(")");
-            arguments.add(codes.get(i - 1));
-        }
-        arguments.addAll(readings);
-        arguments.add(all);
-        List<Mapping> phrases = lookUp(where + ")" + tones + " order by length(word) > " + count
-                + ", min(length(code3r), " + all.length() + ") desc, code3r = ? desc, " + order + " limit " + limit,
-                arguments.toArray(new String[0]));
-        for (Mapping m : phrases) {
-            if (length(m) == count && all.equalsIgnoreCase(m.getCode().replaceAll("(?<=.)[3467 ]", ""))) m.setExactMatchToCodeRecord();
-        }
-        return phrases;
-    }
-
-    /** Rows of the current table as partial matches, each word once. */
-    private List<Mapping> lookUp(String clause, String... arguments) {
-        List<Mapping> found = new ArrayList<>();
-        HashSet<String> words = new HashSet<>();
-        try (Cursor cursor = db.rawQuery("select _id, code, code3r, word, score, basescore from " + tableName + " " + clause, arguments)) {
-            while (cursor.moveToNext()) {
-                Mapping m = new Mapping();
-                m.setId(getCursorString(cursor, FIELD_ID));
-                m.setCode(getCursorString(cursor, FIELD_CODE));
-                m.setCodeorig(lastCode);
-                m.setWord(getCursorString(cursor, FIELD_WORD));
-                m.setScore(getCursorInt(cursor, FIELD_SCORE));
-                m.setBasescore(getCursorInt(cursor, FIELD_BASESCORE));
-                m.setPartialMatchToCodeRecord();
-                if (words.add(m.getWord())) found.add(m);
-            }
-        }
-        return found;
-    }
-
-    private static int length(Mapping m) {
-        return m.getWord().codePointCount(0, m.getWord().length());
-    }
-
-    private static Mapping hasMoreRecordsMark() {
-        Mapping mark = new Mapping();
-        mark.setCode("has_more_records");
-        mark.setWord("...");
-        mark.setHasMoreRecordsMarkRecord();
-        return mark;
-    }
-
-    /**
-     * Expands a search clause to include partial code matches using between search.
-     * 
-     * <p>This method creates a SQL WHERE clause that matches codes in a hierarchical manner:
-     * <ul>
-     *   <li>For code "abcd", it matches: "a", "ab", "abc", and codes starting with "abcd"</li>
-     *   <li>Prefix matches are limited to the first 5 characters (or code length if shorter)</li>
-     *   <li>Uses a BETWEEN-style range query (>= code AND < nextCode) for codes starting with the full code</li>
-     * </ul>
-     * 
-     * <p>Example: For code "abc", this generates:
-     * <pre>
-     * code = 'a' or code = 'ab' or (code >= 'abc' and code < 'abd')
-     * </pre>
-     * 
-     * <p>This allows finding mappings even when the user hasn't typed the complete code yet,
-     * improving the user experience by showing suggestions as they type.
-     * 
-     * <p>The method properly escapes single quotes in the code to prevent SQL injection.
-     * 
-     * @param searchColumn The database column name to search in (e.g., "code" or "code3r")
-     * @param code The input code to expand (will be escaped for SQL safety)
-     * @return A SQL WHERE clause string with OR conditions for partial matches and a range query
-     */
-    private String expandBetweenSearchClause(String searchColumn, String code) {
-
-        StringBuilder selectClause = new StringBuilder();
-
-        int len = code.length();
-        int end = (len > 5) ? 6 : len;
-
-        if (len > 1) {
-            for (int j = 0; j < end - 1; j++) {
-                selectClause.append(searchColumn).append("= '").append(code.substring(0, j + 1).replaceAll("'", "''")).append("' or ");
-            }
-        }
-        char[] chArray = code.toCharArray();
-        chArray[code.length() - 1]++;
-        String nextCode = new String(chArray);
-        selectClause.append(" (").append(searchColumn).append(" >= '").append(code.replaceAll("'", "''")).append("' and ").append(searchColumn).append(" <'").append(nextCode.replaceAll("'", "''")).append("') ");
-        if (DEBUG)
-            Log.i(TAG, "expandBetweenSearchClause() selectClause: " + selectClause);
-        return selectClause.toString();
-    }
 
     /**
      * Preprocesses and remaps input codes based on keyboard type.
      * 
-     * <p>This method handles keyboard-specific code remapping:
-     * <ul>
-     *   <li>Physical keyboard remapping (e.g., Milestone, DesireZ, ChaCha)</li>
-     *   <li>Phonetic keyboard remapping (e.g., ETEN, ETEN26, HSU)</li>
-     *   <li>Shifted key remapping (for soft keyboards)</li>
-     * </ul>
-     * 
-     * <p>The remapping is cached in memory for performance. Different remapping
-     * tables are used based on the combination of table name, physical keyboard type,
-     * and phonetic keyboard type.
-     * 
-     * <p>For phonetic keyboards with dual code support (ETEN26, HSU), this method
+     * <p>The standard keys of the typed ones: of 倚天, 倚天 26 and 許氏, and of the soft keys with Shift.
+     *
+     * <p>For phonetic keyboards whose keys have two meanings (ETEN26, HSU), this method
      * handles initial/final remapping where the first character uses initial mapping
      * and subsequent characters use final mapping.
      * 
@@ -2489,71 +1980,34 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (DEBUG)
             Log.i(TAG, "preProcessingRemappingCode(): tableName = " + tableName + " , code=" + code);
         if (code != null) {
-            String keyboardType = mLIMEPref.getPhysicalKeyboardType();
             String phoneticKeyboardType = mLIMEPref.getPhoneticKeyboardType();
             String keyString = "", keyRemapString = "", finalKeyRemapString = null;
             StringBuilder newcode = new StringBuilder(code);
-            String remaptable = tableName;
-
-            // Build cached hashmap remapping table name 
-            if (isPhysicalKeyboardPressed) {
-                if (tableName.equals(LIME.DB_TABLE_PHONETIC))
-                    remaptable = tableName + keyboardType + phoneticKeyboardType;
-                else
-                    remaptable = tableName + keyboardType;
-            } else if (tableName.equals(LIME.DB_TABLE_PHONETIC))
-                remaptable = tableName + phoneticKeyboardType;
-
+            boolean phonetic = tableName.equals(LIME.DB_TABLE_PHONETIC);
+            String remaptable = tableName + (phonetic ? phoneticKeyboardType : "") + (isPhysicalKeyboardPressed ? "|physical" : "");
 
             // Build cached hashmap remapping table if it's not exist
-            if (keysReMap.get(remaptable) == null
-                    || Objects.requireNonNull(keysReMap.get(remaptable)).isEmpty()) {
-
-                if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
+            if (keysReMap.get(remaptable) == null) {
+                if (phonetic && phoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
                     keyString = ETEN26_KEY;
                     keyRemapString = ETEN26_KEY_REMAP_INITIAL;
                     finalKeyRemapString = ETEN26_KEY_REMAP_FINAL;
-                } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
+                } else if (phonetic && phoneticKeyboardType.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
                     keyString = HSU_KEY;
                     keyRemapString = HSU_KEY_REMAP_INITIAL;
                     finalKeyRemapString = HSU_KEY_REMAP_FINAL;
-                } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phoneticKeyboardType.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
+                } else if (phonetic && phoneticKeyboardType.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
                     keyString = ETEN_KEY;
-                    //+ SHIFTED_NUMBERIC_KEY + SHIFTED_SYMBOL_KEY;
                     keyRemapString = ETEN_KEY_REMAP;
-                    //+ SHIFTED_NUMBERIC_ETEN_KEY_REMAP + SHIFTED_SYMBOL_ETEN_KEY_REMAP;
-                } else if (isPhysicalKeyboardPressed
-                        && tableName.equals(LIME.DB_TABLE_PHONETIC) && keyboardType.equals("desireZ")) {
-                    //Desire Z phonetic keyboard
-                    keyString = DESIREZ_KEY;
-                    keyRemapString = DESIREZ_BPMF_KEY_REMAP;
-                } else if (isPhysicalKeyboardPressed
-                        && tableName.equals(LIME.DB_TABLE_PHONETIC) && keyboardType.equals("chacha")) {
-                    //Desire Z phonetic keyboard
-                    keyString = CHACHA_KEY;
-                    keyRemapString = CHACHA_BPMF_KEY_REMAP;
-                } else if (isPhysicalKeyboardPressed
-                        && tableName.equals(LIME.DB_TABLE_PHONETIC) && keyboardType.equals("xperiapro")) {
-                    //XPERIA PRO phonetic keyboard
-                    keyString = XPERIAPRO_KEY;
-                    keyRemapString = XPERIAPRO_BPMF_KEY_REMAP;
-
                 } else if (!isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_DAYI) || tableName.equals("ez")
-                            || tableName.equals(LIME.DB_TABLE_PHONETIC) && phoneticKeyboardType.equals(LIME.DB_TABLE_PHONETIC)) {
+                    if (phonetic || tableName.equals(LIME.DB_TABLE_DAYI) || tableName.equals(LIME.DB_TABLE_EZ)) {
                         keyString = SHIFTED_NUMBERIC_KEY + SHIFTED_SYMBOL_KEY;
                         keyRemapString = SHIFTED_NUMBERIC_KEY_REMAP + SHIFTED_SYMBOL_KEY_REMAP;
                     } else if (tableName.equals(LIME.DB_TABLE_ARRAY)) {
                         keyString = SHIFTED_SYMBOL_KEY;
                         keyRemapString = SHIFTED_SYMBOL_KEY_REMAP;
                     }
-
                 }
-
-                if (DEBUG)
-                    Log.i(TAG, "preProcessingRemappingCode(): keyString=\"" + keyString + "\";keyRemapString=\"" + keyRemapString + "\"");
-
-
                 if (!keyString.isEmpty()) {
                     HashMap<String, String> reMap = new HashMap<>();
                     HashMap<String, String> finalReMap = null;
@@ -2565,9 +2019,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         if (finalReMap != null)
                             finalReMap.put(keyString.substring(i, i + 1), finalKeyRemapString.substring(i, i + 1));
                     }
-                    keysReMap.put(remaptable, reMap);
                     if (finalReMap != null)
                         keysReMap.put("final_" + remaptable, finalReMap);
+                    keysReMap.put(remaptable, reMap);
                 }
             }
 
@@ -2645,756 +2099,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
-     * Preprocesses code to build extra query conditions for dual code mapping.
-     * 
-     * <p>This method handles dual code mapping for physical keyboards where a single key
-     * can map to multiple characters. It:
-     * <ul>
-     *   <li>Builds dual key mapping tables based on keyboard type (Milestone, DesireZ, etc.)</li>
-     *   <li>Checks if the code contains dual-mapped characters</li>
-     *   <li>Expands dual codes if needed (e.g., for phonetic codes with tone symbols in the middle)</li>
-     *   <li>Returns additional SQL WHERE clause conditions for querying dual code variants</li>
-     * </ul>
-     * 
-     * <p>Dual code mapping is used to support physical keyboards where certain keys can
-     * produce different characters. For example, on a Milestone keyboard, the "q" key
-     * might map to both "q" and "1" depending on context.
-     * 
-     * <p>The method returns a Pair containing:
-     * <ul>
-     *   <li>First element: Additional SELECT clause conditions (OR conditions for dual codes)</li>
-     *   <li>Second element: Additional exact match conditions for dual codes</li>
-     * </ul>
-     * 
-     * <p>If no dual code expansion is needed (code doesn't contain dual-mapped characters
-     * and doesn't match expansion criteria), returns null.
-     * 
-     * <p>Special handling for phonetic table:
-     * <ul>
-     *   <li>If code has tone symbols in the middle (e.g., "a3b4"), expands dual codes</li>
-     *   <li>Supports different phonetic keyboard types (ETEN, ETEN26, HSU)</li>
-     * </ul>
-     * 
-     * <p>The dual code mapping tables are cached in memory for performance.
-     * 
-     * @param code The input code to process (already remapped by preProcessingRemappingCode)
-     * @return Pair containing (SELECT clause, exact match clause) for dual codes, or null if no expansion needed
-     */
-    private Pair<String, String> preProcessingForExtraQueryConditions(String code) {
-        if (DEBUG)
-            Log.i(TAG, "preProcessingForExtraQueryConditions(): code = '" + code
-                    + "', isPhysicalKeyboardPressed=" + isPhysicalKeyboardPressed);
-
-        if (code != null) {
-            String keyboardtype = mLIMEPref.getPhysicalKeyboardType();
-            String phonetickeyboardtype = mLIMEPref.getPhoneticKeyboardType();
-            StringBuilder dualcode;
-            String dualKey = "";
-            String dualKeyRemap = "";
-            String remaptable = tableName;
-            if (isPhysicalKeyboardPressed) {
-                if (tableName.equals(LIME.DB_TABLE_PHONETIC))
-                    remaptable = tableName + keyboardtype + phonetickeyboardtype;
-                else
-                    remaptable = tableName + keyboardtype;
-            } else if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-                remaptable = tableName + phonetickeyboardtype;
-            }
-
-
-            if (keysDualMap.get(remaptable) == null
-                    || Objects.requireNonNull(keysDualMap.get(remaptable)).isEmpty()) {
-                if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN26)) {
-                    dualKey = ETEN26_DUALKEY;
-                    dualKeyRemap = ETEN26_DUALKEY_REMAP;
-                } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.startsWith(LIME.IM_PHONETIC_KEYBOARD_HSU)) {
-                    dualKey = HSU_DUALKEY;
-                    dualKeyRemap = HSU_DUALKEY_REMAP;
-                } else if (keyboardtype.equals(MILESTONE) && isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = MILESTONE_ETEN_DUALKEY;
-                        dualKeyRemap = MILESTONE_ETEN_DUALKEY_REMAP;
-                    } else {
-                        dualKey = MILESTONE_DUALKEY;
-                        dualKeyRemap = MILESTONE_DUALKEY_REMAP;
-                    }
-                } else if (keyboardtype.equals(MILESTONE2) && isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = MILESTONE2_ETEN_DUALKEY;
-                        dualKeyRemap = MILESTONE2_ETEN_DUALKEY_REMAP;
-                    } else {
-                        dualKey = MILESTONE2_DUALKEY;
-                        dualKeyRemap = MILESTONE2_DUALKEY_REMAP;
-                    }
-                } else if (keyboardtype.equals(MILESTONE3) && isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = MILESTONE3_ETEN_DUALKEY;
-                        dualKeyRemap = MILESTONE3_ETEN_DUALKEY_REMAP;
-                    } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.DB_TABLE_PHONETIC)) {
-                        dualKey = MILESTONE3_BPMF_DUALKEY;
-                        dualKeyRemap = MILESTONE3_BPMF_DUALKEY_REMAP;
-                    } else {
-                        dualKey = MILESTONE3_DUALKEY;
-                        dualKeyRemap = MILESTONE3_DUALKEY_REMAP;
-                    }
-                } else if (keyboardtype.equals("desireZ") && isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = DESIREZ_ETEN_DUALKEY;
-                        dualKeyRemap = DESIREZ_ETEN_DUALKEY_REMAP;
-                    } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.DB_TABLE_PHONETIC)) {
-                        dualKey = DESIREZ_BPMF_DUALKEY;
-                        dualKeyRemap = DESIREZ_BPMF_DUALKEY_REMAP;
-                    } else {
-                        dualKey = DESIREZ_DUALKEY;
-                        dualKeyRemap = DESIREZ_DUALKEY_REMAP;
-                    }
-                } else if (keyboardtype.equals("chacha") && isPhysicalKeyboardPressed) {
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = CHACHA_ETEN_DUALKEY;
-                        dualKeyRemap = CHACHA_ETEN_DUALKEY_REMAP;
-                    } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.DB_TABLE_PHONETIC)) {
-                        dualKey = CHACHA_BPMF_DUALKEY;
-                        dualKeyRemap = CHACHA_BPMF_DUALKEY_REMAP;
-                    } else {
-                        dualKey = CHACHA_DUALKEY;
-                        dualKeyRemap = CHACHA_DUALKEY_REMAP;
-                    }
-                } else if (keyboardtype.equals("xperiapro") && isPhysicalKeyboardPressed) {  //Jeremy '12,4,1
-                    if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) {
-                        dualKey = XPERIAPRO_ETEN_DUALKEY;
-                        dualKeyRemap = XPERIAPRO_ETEN_DUALKEY_REMAP;
-                    } else if (tableName.equals(LIME.DB_TABLE_PHONETIC) && phonetickeyboardtype.equals(LIME.DB_TABLE_PHONETIC)) {
-                        // no dual key here
-                        dualKey = "";
-                        dualKeyRemap = "";
-                    } else {
-                        dualKey = XPERIAPRO_DUALKEY;
-                        dualKeyRemap = XPERIAPRO_DUALKEY_REMAP;
-                    }
-                } else if (tableName.equals("ez") && !isPhysicalKeyboardPressed) { //jeremy '12,7,5 remap \ to `.
-                    dualKey = "\\";
-                    dualKeyRemap = "`";
-                }
-
-                HashMap<String, String> reMap = new HashMap<>();
-                if (DEBUG)
-                    Log.i(TAG, "preProcessingForExtraQueryConditions(): dualKey=" + dualKey + " dualKeyRemap=" + dualKeyRemap);
-                for (int i = 0; i < dualKey.length(); i++) {
-                    String key = dualKey.substring(i, i + 1);
-                    String value = dualKeyRemap.substring(i, i + 1);
-                    reMap.put(key, value);
-                    reMap.put(value, value);
-                }
-                keysDualMap.put(remaptable, reMap);
-            }
-            // do real precessing now
-            if (keysDualMap.get(remaptable) == null
-                    || Objects.requireNonNull(keysDualMap.get(remaptable)).isEmpty()) {
-                codeDualMapped = false;
-                dualcode = new StringBuilder(code);
-            } else {
-                codeDualMapped = true;
-                HashMap<String, String> reMap = keysDualMap.get(remaptable);
-                dualcode = new StringBuilder();
-                // testing if code contains dual mapped characters. 
-                for (int i = 0; i < code.length(); i++) {
-                    assert reMap != null;
-                    String c = reMap.get(code.substring(i, i + 1));
-                    if (c != null) dualcode.append(c);
-                }
-                if (DEBUG)
-                    Log.i(TAG, "preProcessingForExtraQueryConditions(): dualcode=" + dualcode);
-
-
-            }
-            //Jeremy '11,8,12 if phonetic has tone symbol in the middle do the expanddualcode
-            if (!dualcode.toString().equalsIgnoreCase(code)
-                    || !code.equalsIgnoreCase(lastCode) // '11,8,18 Jeremy
-                    || (tableName.equals(LIME.DB_TABLE_PHONETIC) && code.matches(".+[ 3467].+"))
-                    ) {
-                return expandDualCode(code, remaptable);
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Builds a tree structure of all possible dual code variants for a given code.
-     * 
-     * <p>This method uses a tree-building algorithm to generate all possible code combinations
-     * when dual key mapping is enabled. It processes the code character by character, creating
-     * new variants at each level by replacing characters with their dual mappings.
-     * 
-     * <p>Algorithm:
-     * <ol>
-     *   <li>Starts with the original code at level 0</li>
-     *   <li>For each character position (level i), checks if that character has a dual mapping</li>
-     *   <li>If dual mapping exists, creates new code variants by replacing the character</li>
-     *   <li>Builds variants level by level, checking blacklist cache to skip invalid codes</li>
-     *   <li>Stops when no more dual mappings are found or codes are blacklisted</li>
-     * </ol>
-     * 
-     * <p>Example: For code "qwe" with dual mapping q→1, w→2:
-     * <ul>
-     *   <li>Level 0: ["qwe"]</li>
-     *   <li>Level 1: ["qwe", "1we"] (q can map to 1)</li>
-     *   <li>Level 2: ["qwe", "1we", "q2e", "12e"] (w can map to 2)</li>
-     *   <li>Level 3: ["qwe", "1we", "q2e", "12e"] (e has no dual mapping)</li>
-     * </ul>
-     * 
-     * <p>Blacklist checking:
-     * <ul>
-     *   <li>Checks if codes are in the blacklist cache (invalid codes that return no results)</li>
-     *   <li>Checks prefixes with wildcard (e.g., "ab%") to avoid expanding invalid code prefixes</li>
-     *   <li>Skips codes shorter than DUALCODE_NO_CHECK_LIMIT without blacklist check</li>
-     * </ul>
-     * 
-     * <p>Special handling for phonetic table:
-     * <ul>
-     *   <li>If a code has tone symbols in the middle (e.g., "a3b4"), also adds a no-tone variant</li>
-     *   <li>No-tone variants are checked against blacklist before adding</li>
-     * </ul>
-     * 
-     * <p>The resulting set contains all valid code variants that can be queried to find
-     * mappings. This enables finding words even when the user types using different
-     * key combinations on physical keyboards.
-     * 
-     * @param code The input code to build dual code variants for
-     * @param keytablename The key table name used to look up dual mapping configuration
-     * @return HashSet containing all valid dual code variants, including the original code
-     */
-    private HashSet<String> buildDualCodeList(String code, String keytablename) {
-
-        if (DEBUG)
-            Log.i(TAG, "buildDualCodeList(): code:" + code + ", keytablename=" + keytablename);
-
-        HashMap<String, String> codeDualMap = keysDualMap.get(keytablename);
-        HashSet<String> treeDualCodeList = new HashSet<>();
-
-        if (codeDualMap != null && !codeDualMap.isEmpty()) {
-
-            //Jeremy '12,6,4 
-            SparseArray<List<String>> treemap = new SparseArray<>();
-            for (int i = 0; i < code.length(); i++) {
-                if (DEBUG)
-                    Log.i(TAG, "buildDualCodeList() level : " + i);
-
-
-                List<String> levelnMap = new LinkedList<>();
-                List<String> lastLevelMap;
-                if (i == 0) {
-                    lastLevelMap = new LinkedList<>();
-                    lastLevelMap.add(code);
-                } else
-                    lastLevelMap = treemap.get(i - 1);
-
-                String c;
-                String n;
-
-                if (lastLevelMap == null || (lastLevelMap.isEmpty())) {
-                    if (DEBUG)
-                        Log.i(TAG, "buildDualCodeList() level : " + i + " ended because last level map is empty");
-                    continue;
-                }
-                if (DEBUG)
-                    Log.i(TAG, "buildDualCodeList() level : " + i + " lastlevelmap size = " + lastLevelMap.size());
-                for (String entry : lastLevelMap) {
-                    if (DEBUG)
-                        Log.i(TAG, "buildDualCodeList() level : " + i + ", entry = " + entry);
-
-                    if (entry.length() == 1) c = entry;
-                    else
-                        c = entry.substring(i, i + 1);
-
-
-                    boolean codeMapped = false;
-                    do {
-                        if (DEBUG)
-                            Log.i(TAG, "buildDualCodeList() newCode = '" + entry
-                                    + "' blacklistKey = '" + cacheKey(entry.substring(0, i + 1) + "%")
-                                    + "' blacklistValue = " + blackListCache.get(cacheKey(entry.substring(0, i + 1) + "%")));
-
-                        if (entry.length() == 1 && !levelnMap.contains(entry)) {
-                            if (blackListCache.get(cacheKey(entry)) == null)
-                                treeDualCodeList.add(entry);
-                            levelnMap.add(entry);
-                            if (DEBUG)
-                                Log.i(TAG, "buildDualCodeList() entry.length()==1 new code = '" + entry
-                                        + "' added. treeDualCodeList.size = " + treeDualCodeList.size());
-                            codeMapped = true;
-
-                        } else if ((entry.length() > 1 && !levelnMap.contains(entry))
-                                && blackListCache.get(cacheKey(entry.substring(0, i + 1) + "%")) == null) {
-                            if (blackListCache.get(cacheKey(entry)) == null)
-                                treeDualCodeList.add(entry);
-                            levelnMap.add(entry);
-                            if (DEBUG)
-                                Log.i(TAG, "buildDualCodeList() new code = '" + entry
-                                        + "' added. treeDualCodeList.size = " + treeDualCodeList.size());
-                            codeMapped = true;
-
-
-                        } else if (codeDualMap.get(c) != null && !Objects.equals(codeDualMap.get(c), c)) {
-                            n = codeDualMap.get(c);
-                            String newCode = getNewCode(entry, n, i);
-                            if (DEBUG) {
-                                assert newCode != null;
-                                Log.i(TAG, "buildDualCodeList() newCode = '" + newCode
-                                                + "' blacklistKey = '" + cacheKey(newCode)
-                                                + "' blacklistValue = " + blackListCache.get(cacheKey(newCode))
-                                                + "' blacklistKey = '" + cacheKey(newCode.substring(0, i + 1) + "%")
-                                                + "' blacklistValue = " + blackListCache.get(cacheKey(newCode.substring(0, i + 1) + "%"))
-                                );
-                            }
-
-                            assert newCode != null;
-                            if (newCode.length() == 1 && !levelnMap.contains(newCode)) {
-                                if (blackListCache.get(cacheKey(newCode)) == null)
-                                    treeDualCodeList.add(newCode);
-                                levelnMap.add(newCode);
-                                if (DEBUG)
-                                    Log.i(TAG, "buildDualCodeList() newCode.length()==1 treeDualCodeList new code = '" + newCode
-                                            + "' added. treeDualCodeList.size = " + treeDualCodeList.size());
-                                codeMapped = true;
-                            } else if ((newCode.length() > 1 && !levelnMap.contains(newCode))
-                                    && blackListCache.get(cacheKey(newCode.substring(0, i + 1) + "%")) == null) {
-                                levelnMap.add(newCode);
-
-                                if (blackListCache.get(cacheKey(newCode)) == null)
-                                    treeDualCodeList.add(newCode);
-                                if (DEBUG)
-                                    Log.i(TAG, "buildDualCodeList() treeDualCodeList new code = '" + newCode
-                                            + ", c = " + c
-                                            + ", n = " + n
-                                            + "' added. treeDualCodeList.size = " + treeDualCodeList.size());
-
-                                codeMapped = true;
-
-                            } else if (DEBUG)
-                                Log.i(TAG, "buildDualCodeList()  blacklisted code = '" + newCode.substring(0, i + 1) + "%"
-                                        + "'");
-
-                            c = n;
-                        } else {
-                            if (DEBUG)
-                                Log.i(TAG, "buildDualCodeList() level : " + i
-                                        + " ended. treeDualCodeList.size = " + treeDualCodeList.size());
-                            codeMapped = false;
-                        }
-
-
-                    } while (codeMapped);
-                    treemap.put(i, levelnMap);
-
-
-                }
-            }
-
-
-            //Jeremy '11,8,12 added for continuous typing.  
-            if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-                HashSet<String> tempList = new HashSet<>(treeDualCodeList);
-                for (String iterator_code : tempList) {
-                    if (iterator_code.matches(".+[ 3467].+")) { // regular expression mathes tone in the middle
-                        String newCode = iterator_code.replaceAll("[3467 ]", "");
-                        //Jeremy '12,6,3 look-up the blacklist cache before add to the list.
-                        if (DEBUG)
-                            Log.i(TAG, "buildDualCodeList(): processing no tone code :" + newCode);
-                        if (!newCode.isEmpty()
-                                && !treeDualCodeList.contains(newCode)
-                                && !checkBlackList(cacheKey(newCode))) {
-                            treeDualCodeList.add(newCode);
-                            if (DEBUG)
-                                Log.i(TAG, "buildDualCodeList(): no tone code added:" + newCode);
-
-
-                        }
-                    }
-                }
-            }
-
-        }
-
-
-        if (DEBUG)
-            Log.i(TAG, "buildDualCodeList(): treeDualCodeList.size()=" + treeDualCodeList.size());
-        return treeDualCodeList;
-
-
-    }
-
-    private static String getNewCode(String entry, String n, int i) {
-        String newCode;
-
-        if (entry.length() == 1)
-            newCode = n;
-        else if (i == 0)
-            newCode = n + entry.substring(1);
-        else if (i == entry.length() - 1)
-            newCode = entry.substring(0, entry.length() - 1) + n;
-        else
-            newCode = entry.substring(0, i) + n
-                    + entry.substring(i + 1);
-        return newCode;
-    }
-
-    /**
-     * Jeremy '12,6,4 check black list on code , code + wildcard and reduced code with wildcard
-     *
-     * @param code blacklist query code
-     * @return true if the cod is black listed
-     */
-    private boolean checkBlackList(String code) {
-        boolean isBlacklisted = false;
-        if (code.length() < DUALCODE_NO_CHECK_LIMIT) { //code too short, add anyway
-            if (DEBUG)
-                Log.i(TAG, "buildDualCodeList(): code too short add without check code=" + code);
-        } else if (blackListCache.get(cacheKey(code)) != null) { //the code is blacklisted
-            isBlacklisted = true;
-            if (DEBUG)
-                Log.i(TAG, "buildDualCodeList(): black listed code:" + code);
-		/*}else if(blackListCache.get(cacheKey(code+"%")) != null){ //the code with wildcard is blacklisted
-			if(DEBUG) 
-				Log.i(TAG, "buildDualCodeList(): check black list code:"+ code 
-					+ ", blackListCache.get(cacheKey(codeToCheck+%))="+blackListCache.get(cacheKey(code+"%")));
-			isBlacklisted = true;
-			if(DEBUG) 
-				Log.i(TAG, "buildDualCodeList(): black listed code:"+ code+"%");*/
-        } else {
-            for (int i = DUALCODE_NO_CHECK_LIMIT - 1; i <= code.length(); i++) {
-                String codeToCheck = code.substring(0, i) + "%";
-                if (blackListCache.get(cacheKey(codeToCheck)) != null) {
-                    isBlacklisted = true;
-                    if (DEBUG)
-                        Log.i(TAG, "buildDualCodeList(): black listed code:" + codeToCheck);
-                    break;
-                }
-
-            }
-
-        }
-        return isBlacklisted;
-    }
-
-
-    /**
-     * Jeremy '12,6,4 check black list on code , code + wildcard and reduced code with wildcard
-     */
-    private void removeFromBlackList(String code) {
-        if (blackListCache.get(cacheKey(code)) != null)
-            blackListCache.remove(cacheKey(code));
-
-        for (int i = DUALCODE_NO_CHECK_LIMIT - 1; i <= code.length(); i++) {
-            String codeToCheck = code.substring(0, i) + "%";
-            if (blackListCache.get(cacheKey(codeToCheck)) != null)
-                blackListCache.remove(cacheKey(codeToCheck));
-
-        }
-
-
-    }
-
-
-    private Pair<String, String> expandDualCode(String code, String keytablename) {
-
-        if (DEBUG)
-            Log.i(TAG, "expandDualCode() code=" + code + ", keytablename = " + keytablename);
-
-        HashSet<String> dualCodeList = buildDualCodeList(code, keytablename);
-        StringBuilder selectClause = new StringBuilder();
-        StringBuilder exactMatchClause = new StringBuilder();
-        StringBuilder validDualCodeList = new StringBuilder();
-
-        final boolean NOCheckOnExpand = code.length() < DUALCODE_NO_CHECK_LIMIT;
-        final boolean searchNoToneCode = tableName.equals(LIME.DB_TABLE_PHONETIC);
-
-        for (String dualcode : dualCodeList) {
-            if (DEBUG)
-                Log.i(TAG, "expandDualCode(): processing dual code = '" + dualcode + "'" + ". result = " + selectClause);
-
-
-            String noToneCode = dualcode;
-            String codeCol = FIELD_CODE;
-            String[] col = {codeCol};
-
-            if (tableName.equals(LIME.DB_TABLE_PHONETIC)) {
-                final boolean tonePresent = dualcode.matches(".+[3467 ].*"); // Tone symbols present in any locoation except the first character
-                final boolean toneNotLast = dualcode.matches(".+[3467 ].+"); // Tone symbols present in any locoation except the first and last character
-
-                if (searchNoToneCode) { //noToneCode (phonetic combination without tones) is present
-                    if (tonePresent) {
-                        //LD phrase if tone symbols present but not in last character or in last character but the length > 4 (phonetic combinations never has length >4)
-                        if (toneNotLast || (dualcode.length() > 4))
-                            noToneCode = dualcode.replaceAll("[3467 ]", "");
-
-                    } else { // no tone symbols present, check noToneCode column
-                        codeCol = FIELD_NO_TONE_CODE;
-                    }
-                } else if (tonePresent && (toneNotLast || (dualcode.length() > 4))) //LD phrase and no noToneCode column present
-                    noToneCode = dualcode.replaceAll("[3467 ]", "");
-            }
-            // do escape code for codes
-            String queryCode = dualcode.trim().replaceAll("'", "''");
-            String queryNoToneCode = noToneCode.trim().replaceAll("'", "''");
-
-
-            if (queryCode.isEmpty()) continue;
-
-
-            if (NOCheckOnExpand) {
-                if (!dualcode.equals(code)) {
-                    //result = result + " OR " + codeCol + "= '" + queryCode + "'";
-                    selectClause.append(" or (").append(expandBetweenSearchClause(codeCol, dualcode)).append(") ");
-                    exactMatchClause.append(" or ").append(codeCol).append(" ='").append(queryCode).append("' ");
-                }
-            } else {
-                //Jeremy '11,8, 26 move valid code list building to buildqueryresult to avoid repeat query.
-                try {
-                    String selectValidCodeClause = codeCol + " = '" + queryCode + "'";
-                    if (!dualcode.equals(noToneCode)) { //code with tones. should strip tone symbols and add to the select condition.
-                        selectValidCodeClause = FIELD_CODE + " = '" + queryCode + "' OR " + FIELD_NO_TONE_CODE + " = '" + queryNoToneCode + "'";
-                    }
-
-                    if (DEBUG)
-                        Log.i(TAG, "expandDualCode() selectClause for exactmatch = " + selectValidCodeClause);
-
-                    Cursor cursor = db.query(tableName, col, selectValidCodeClause, null, null, null, null, "1");
-                    if (cursor != null) {
-                        if (cursor.moveToFirst()) { //fist entry exist, the code is valid.
-                            if (DEBUG)
-                                Log.i(TAG, "expandDualCode()  code = '" + dualcode + "' is valid code");
-                            if (validDualCodeList.length() == 0) validDualCodeList = new StringBuilder(dualcode);
-                            else validDualCodeList.append("|").append(dualcode);
-                            if (!dualcode.equals(code)) {
-                                //result = result + " OR " + codeCol + "= '" + queryCode + "'";
-                                selectClause.append(" or (").append(expandBetweenSearchClause(codeCol, dualcode)).append(") ");
-                                exactMatchClause.append(" or (").append(codeCol).append(" ='").append(queryCode).append("') ");
-                            }
-                        } else { //the code is not valid, keep it in the black list cache. Jeremy '12,6,3
-
-                            char[] charray = dualcode.toCharArray();
-                            charray[queryCode.length() - 1]++;
-                            String nextcode = new String(charray);
-                            nextcode = nextcode.replaceAll("'", "''");
-
-                            selectValidCodeClause = codeCol + " > '" + queryCode + "' AND " + codeCol + " < '" + nextcode + "'";
-
-                            if (!dualcode.equals(noToneCode)) { //code with tones. should strip tone symbols and add to the select condition.
-                                charray = queryNoToneCode.toCharArray();
-                                charray[noToneCode.length() - 1]++;
-                                String nextNoToneCode = new String(charray);
-                                nextNoToneCode = nextNoToneCode.replaceAll("'", "''");
-                                selectValidCodeClause = "(" + codeCol + " > '" + queryCode + "' AND " + codeCol + " < '" + nextcode + "') "
-                                        + "OR (" + codeCol + " > '" + queryNoToneCode + "' AND " + codeCol + " < '" + nextNoToneCode + "')";
-
-                            }
-                            cursor.close();
-                            if (DEBUG)
-                                Log.i(TAG, "expandDualCode() dualcode = '" + dualcode + "' noToneCode = '"
-                                        + noToneCode + "' selectValidCodeClause for no exact match = " + selectValidCodeClause);
-
-
-                            cursor = db.query(tableName, col, selectValidCodeClause,
-                                    null, null, null, null, "1");
-
-
-                            if (cursor == null || !cursor.moveToFirst()) { //code* returns no valid records add the code with wildcard to blacklist
-                                blackListCache.put(cacheKey(dualcode + "%"), true);
-                                // if (DEBUG)
-                                Log.i(TAG, " expandDualCode() blackList wildcard code added, code = " + dualcode + "%"
-                                        + ", cachekey = :" + cacheKey(dualcode + "%")
-                                        + ", black list size = " + blackListCache.size()
-                                        + ", blackListCache.get() = " + blackListCache.get(cacheKey(dualcode + "%")));
-
-                            } else { //only add the code to black list
-                                blackListCache.put(cacheKey(dualcode), true);
-                                cursor.close();
-                                if (DEBUG)
-                                    Log.i(TAG, " expandDualCode() blackList code added, code = " + dualcode);
-                            }
-
-
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "Error in database operation", e);
-                }
-
-            }
-        }
-
-        if (validDualCodeList.toString().isEmpty())
-            lastValidDualCodeList = null;
-        else
-            lastValidDualCodeList = validDualCodeList.toString();
-
-        if (DEBUG)
-            Log.i(TAG, "expandDualCode(): result:" + selectClause + " validDualCodeList:" + validDualCodeList);
-        return new Pair<>(selectClause.toString(), exactMatchClause.toString());
-
-    }
-
-    /**
      * Jeremy '12,6,3 Build unique cache key for black list cache.
      */
-
-    private String cacheKey(String code) {
-
-        return tableName + "_" + code;
-    }
-
-    /**
-     * Process search results
-     */
-    private synchronized List<Mapping> buildQueryResult(String query_code, String codeorig, Cursor cursor, Boolean getAllRecords,
-                                                        boolean codesMatchInput) {
-
-        long startTime =0;
-        if (DEBUG||probePerformance) {
-            startTime = System.currentTimeMillis();
-            Log.i(TAG, "buildQueryResult()");
-        }
-
-
-        List<Mapping> result = new ArrayList<>();
-
-
-        HashSet<String> duplicateCheck = new HashSet<>();
-        HashSet<String> validCodeMap = new HashSet<>();  //Jeremy '11,8,26
-        int rsize = 0;
-        //jeremy '11,8,30 reset lastValidDualCodeList first.
-        // The reading line shows these codes instead of the typed keys. After the tones were
-        // removed for the lookup they are not what the user typed.
-        final boolean buildValidCodeList = codesMatchInput && lastValidDualCodeList == null;
-
-        boolean searchNoToneColumn = tableName.equals(LIME.DB_TABLE_PHONETIC)
-                && !query_code.matches(".+[3467 ].*");
-        if (DEBUG) Log.i(TAG, "buildQueryResutl(): cursor.getCount()=" + cursor.getCount()
-                + ". lastValidDualCodeList = " + lastValidDualCodeList);
-        if (cursor.moveToFirst()) {
-            int sLimit = mLIMEPref.getSimilarCodeCandidates();
-            int sCount=0;
-            if(DEBUG)
-                Log.i(TAG,"buildQueryResult(): code=" + query_code + ", similar code limit=" + sLimit );
-
-            do {
-                String word = getCursorString(cursor,FIELD_WORD);
-                //skip if word is null
-                if (word == null || word.trim().isEmpty())
-                    continue;
-                String code = getCursorString(cursor,FIELD_CODE);
-                Mapping m = new Mapping();
-                m.setCode(code);
-                m.setCodeorig(codeorig);
-                m.setWord(word);
-                m.setId(getCursorString(cursor, FIELD_ID));
-                m.setScore(getCursorInt(cursor, FIELD_SCORE));
-                m.setBasescore(getCursorInt(cursor, FIELD_BASESCORE));
-
-                //String relatedlist = (betweenSearch)?null: cursor.getString(relatedColumn);
-
-                boolean exactMatch = getCursorString(cursor, FILE_EXACT_MATCH).equals("1"); //Jeremy '15,6,3 new exact match virtual column built in query time.
-                //m.setHighLighted((betweenSearch) && !exactMatch);//Jeremy '12,5,30 exact match, not from related list
-
-                //Jeremy 15,6,3 new exact or partial record type
-                if (exactMatch)
-                    m.setExactMatchToCodeRecord();
-                else
-                    m.setPartialMatchToCodeRecord();
-
-                //Jeremy '11,8,26 build valid code map
-                //jeremy '11,8,30 add limit for valid code words for composing display
-                if (buildValidCodeList) {
-                    String noToneCode = getCursorString(cursor,FIELD_NO_TONE_CODE);
-                    if (searchNoToneColumn && noToneCode != null
-                            && noToneCode.trim().length() == query_code.replaceAll("[3467 ]", "").trim().length()
-                            && validCodeMap.size() < DUALCODE_COMPOSING_LIMIT)
-                        validCodeMap.add(noToneCode);
-                    else if (code != null && code.length() == query_code.length())
-                        validCodeMap.add(code);
-                }
-
-
-                // 06/Aug/2011 by Art: ignore the result when word == keyToKeyname(code)
-                // Only apply to Array IM
-                try {
-                    if (code != null && code.length() == 1 && tableName.equals(LIME.DB_TABLE_ARRAY)) {
-                        if (keyToKeyName(code, tableName, false).equals(m.getWord())) {
-                            continue;
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "Error checking keyToKeyname", e);
-                }
-
-                if (duplicateCheck.add(m.getWord())) {
-                    if(m.isPartialMatchToCodeRecord()) {
-                        if(sCount >= sLimit) break;
-                        sCount ++;
-                    }
-
-                    result.add(m);
-                }
-                rsize++;
-                if(DEBUG)
-                    Log.i(TAG,"buildQueryResult():  current code = " + m.getCode() + ", current word =" + m.getWord() +", similar code count=" + sCount + ", record counts" + rsize);
-            } while (cursor.moveToNext());
-
-
-            //Jeremy '11,8,26 build valid code map
-            if (buildValidCodeList && !validCodeMap.isEmpty()) {
-                StringBuilder sb = new StringBuilder();
-                boolean first = true;
-                for (String validCode : validCodeMap) {
-                    if (DEBUG)
-                        Log.i(TAG, "buildQueryResult(): buildValidCodeList: valicode=" + validCode);
-                    if (first) {
-                        sb.append(validCode);
-                        first = false;
-                    } else {
-                        sb.append("|").append(validCode);
-                    }
-                }
-                lastValidDualCodeList = sb.toString();
-            }
-
-        }
-
-
-        // Add full shaped punctuation symbol to the third place  , and .
-        if (query_code.length() == 1) {
-
-            if ((query_code.equals(",") || query_code.equals("<")) && duplicateCheck.add("，")) {
-                Mapping temp = new Mapping();
-                temp.setCode(query_code);
-                temp.setWord("，");
-                temp.setChinesePunctuationSymbolRecord();
-                if (result.size() > 3)
-                    result.add(3, temp);
-                else
-                    result.add(temp);
-            }
-            if ((query_code.equals(".") || query_code.equals(">")) && duplicateCheck.add("。")) {
-                Mapping temp = new Mapping();
-                temp.setCode(query_code);
-                temp.setWord("。");
-                temp.setChinesePunctuationSymbolRecord();
-                if (result.size() > 3)
-                    result.add(3, temp);
-                else
-                    result.add(temp);
-            }
-        }
-
-
-        if (!getAllRecords && rsize == Integer.parseInt(INITIAL_RESULT_LIMIT))
-            result.add(hasMoreRecordsMark());
-
-        if (DEBUG||probePerformance)
-            Log.i(TAG, "buildQueryResult():query_code:" + query_code + " query_code.length:" + query_code.length()
-                    + " result.size=" + result.size() + " query size:" + rsize + ", time elapsed = " + (System.currentTimeMillis()-startTime));
-        return result;
-    }
 
     /*
      * @return Cursor for
@@ -3416,6 +2122,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * <p>If pword length > 1, it searches for phrases matching both the full
      * word and the last character, sorted by word length (longer first).
+     * A word that follows both is listed once, in its first place. That is the pair of the full word.
      * 
      * <p>Results are sorted by userscore and basescore descending, and limited
      * based on the getAllRecords parameter.
@@ -3443,9 +2150,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //Jeremy '12,12,21 Add limitClause to limit candidates in only 1 page first.
                 //					to do 2 stage query.
                 //Jeremy '14,12,38 Add query on word length > 1 to include last character into query
-                String limitClause;
-
-                limitClause = (getAllRecords) ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT;
+                // The limit counts different words, so it is not in the query.
+                int limit = Integer.parseInt(getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
 
                 int pwordCodePointLength = pword.codePointCount(0, pword.length());
                 if (pwordCodePointLength > 1) {
@@ -3455,13 +2161,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     String selectString =
                             "SELECT " + FIELD_ID + ", " + FIELD_DIC_pword + ", " + FIELD_DIC_cword + ", "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + ", " + LIME.DB_RELATED_COLUMN_USERSCORE
-                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where "
-                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?"
+                                    + ", length(" + FIELD_DIC_pword + ") as len FROM " + LIME.DB_TABLE_RELATED + " where ("
+                                    + FIELD_DIC_pword + " = ? or " + FIELD_DIC_pword + " = ?)"
                                     + " and " + FIELD_DIC_cword + " is not null"
                                     + " order by len desc, " + LIME.DB_RELATED_COLUMN_USERSCORE + " desc, "
                                     + LIME.DB_RELATED_COLUMN_BASESCORE + " desc ";
-
-                    selectString = selectString + " limit " + limitClause;
 
                     if (DEBUG)
                         Log.i(TAG, "getRelatedPhrase() selectString = " + selectString);
@@ -3480,31 +2184,32 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     cursor = db.query(LIME.DB_TABLE_RELATED, null,
                             FIELD_DIC_pword + " = ? and " + FIELD_DIC_cword + " is not null ",
                             new String[]{pword}, null, null, LIME.DB_RELATED_COLUMN_USERSCORE + " DESC, "
-                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC", limitClause);
+                            + LIME.DB_RELATED_COLUMN_BASESCORE + " DESC");
                 }
                 if (cursor != null) {
 
                     if (cursor.moveToFirst()) {
 
-                        int rsize = 0;
+                        Set<String> words = new HashSet<>();
                         do {
+                            String word = getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD);
+                            if (word == null || word.isEmpty() || !words.add(word)) continue;
                             Mapping munit = new Mapping();
 
                             munit.setId(getCursorString(cursor, LIME.DB_RELATED_COLUMN_ID));
                             munit.setPword(getCursorString(cursor, LIME.DB_RELATED_COLUMN_PWORD));
-                            munit.setWord(getCursorString(cursor, LIME.DB_RELATED_COLUMN_CWORD));
+                            munit.setWord(word);
                             munit.setScore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_USERSCORE));
                             munit.setBasescore(getCursorInt(cursor, LIME.DB_RELATED_COLUMN_BASESCORE));
                             munit.setCode("");  munit.setRelatedPhraseRecord();
                             result.add(munit);
-                            rsize++;
-                        } while (cursor.moveToNext());
+                        } while (words.size() < limit && cursor.moveToNext());
                         Mapping temp = new Mapping();
                         temp.setCode("has_more_records");
                         temp.setWord("...");
                         temp.setHasMoreRecordsMarkRecord();
 
-                        if ((!getAllRecords && rsize == Integer.parseInt(INITIAL_RESULT_LIMIT)))
+                        if (!getAllRecords && words.size() == limit)
                             result.add(temp);
                     }
                     cursor.close();
@@ -3528,12 +2233,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param targetFile The target database file to write backup to
      * @param tableNames List of table names to backup (null or empty for none)
      * @param includeRelated If true, also backup the related phrase table
+     * @return true if the file has all rows. It waits if the database is being replaced.
      */
-    public void prepareBackup(File targetFile, List<String> tableNames, boolean includeRelated) {
-        if (checkDBConnection()) return;
+    public boolean prepareBackup(File targetFile, List<String> tableNames, boolean includeRelated) {
+        return write(false, () -> copyInto(targetFile, tableNames, includeRelated));
+    }
+
+    private boolean copyInto(File targetFile, List<String> tableNames, boolean includeRelated) {
+        if (checkDBConnection()) return false;
         if (targetFile == null) {
             Log.e(TAG, "prepareBackup(): targetFile is null");
-            return;
+            return false;
         }
 
         // Validate all table names
@@ -3541,7 +2251,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             for (String tableName : tableNames) {
                 if (!isValidTableName(tableName)) {
                     Log.e(TAG, "prepareBackup(): Invalid table name: " + tableName);
-                    return;
+                    return false;
                 }
             }
         }
@@ -3551,10 +2261,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (parentDir != null && !parentDir.exists()) {
             if (!parentDir.mkdirs()) {
                 Log.e(TAG, "prepareBackup(): Failed to create parent directory: " + parentDir.getAbsolutePath());
-                return;
+                return false;
             }
         }
 
+        List<LimePairs.Pair> pairs = includeRelated && keepsPairsInCore() ? pairsOfUser() : null;
         holdDBConnection();
         try {
             db.execSQL("attach database '" + targetFile.getAbsolutePath() + "' as sourceDB");
@@ -3563,14 +2274,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             if (tableNames != null && !tableNames.isEmpty()) {
                 for (String tableName : tableNames) {
                     // Copy table data to sourceDB.custom (backup format)
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_CUSTOM + " select * from " + tableName);
+                    copyRowsToAttachedTarget(tableName, LIME.DB_TABLE_CUSTOM, "");
                 }
                 
                 // Copy IM information for all tables
                 if (tableNames.size() == 1) {
                     // Single table: copy specific IM info
                     String tableName = tableNames.get(0);
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_IM + " select * from " + LIME.DB_TABLE_IM + " WHERE " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
+                    copyRowsToAttachedTarget(LIME.DB_TABLE_IM, LIME.DB_TABLE_IM, " WHERE " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
                     db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
                 } else {
                     // Multiple tables: copy all IM info for these tables
@@ -3580,16 +2291,22 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         whereClause.append("'").append(tableNames.get(i)).append("'");
                     }
                     whereClause.append(")");
-                    db.execSQL("insert into sourceDB." + LIME.DB_TABLE_IM + " select * from " + LIME.DB_TABLE_IM + " WHERE " + whereClause);
+                    copyRowsToAttachedTarget(LIME.DB_TABLE_IM, LIME.DB_TABLE_IM, " WHERE " + whereClause);
                 }
             }
 
             // Backup related table if requested
             if (includeRelated) {
-                db.execSQL("insert into sourceDB." + LIME.DB_TABLE_RELATED + " select * from " + LIME.DB_TABLE_RELATED);
+                if (pairs == null) {
+                    copyRowsToAttachedTarget(LIME.DB_TABLE_RELATED, LIME.DB_TABLE_RELATED, "");
+                    RelatedList.copyToSource(db);
+                } else {
+                    copyPairsToAttachedTarget(pairs);
+                }
             }
 
             db.execSQL("detach database sourceDB");
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "prepareBackup(): Error during backup", e);
             try {
@@ -3597,6 +2314,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             } catch (Exception e2) {
                 // Ignore detach errors
             }
+            return false;
         } finally {
             unHoldDBConnection();
         }
@@ -3639,6 +2357,36 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
+     * Copies rows into the attached export file by the names of the columns. Their order is not the same
+     * in every database: a restored iOS backup has the two scores of {@code related} the other way round.
+     */
+    private void copyRowsToAttachedTarget(String source, String target, String where) {
+        Set<String> columns = LimeDatabaseFile.columns(db, "sourceDB", target);
+        columns.retainAll(LimeDatabaseFile.columns(db, source));
+        columns.remove(FIELD_ID);
+        List<String> names = new ArrayList<>(columns), values = new ArrayList<>(columns);
+        // Another phone has only this file, so the picks of the user go into the score.
+        if (target.equals(LIME.DB_TABLE_CUSTOM)) values.replaceAll(name -> name.equals(LIME.DB_COLUMN_SCORE) ? LearnedWords.usesToKeep(db, source) : name);
+        db.execSQL("insert into sourceDB." + target + " (" + joinSqlList(names) + ") select " + joinSqlList(values) + " from main." + source + where);
+    }
+
+    /** The file has the form of LIME 6, so each version of LIME can import it. */
+    private void copyPairsToAttachedTarget(List<LimePairs.Pair> pairs) {
+        db.beginTransaction();
+        try (SQLiteStatement insert = db.compileStatement("INSERT INTO sourceDB.related(pword,cword,score,basescore) VALUES(?,?,?,0)")) {
+            for (LimePairs.Pair pair : pairs) {
+                insert.bindString(1, pair.first);
+                insert.bindString(2, pair.second);
+                insert.bindLong(3, pair.uses);
+                insert.executeInsert();
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /**
      * Imports database tables from a backup database file.
      * 
      * <p>This is the unified method for importing database backups. It can import:
@@ -3654,16 +2402,34 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * @param sourceFile The backup database file to import from
      * @param tableNames List of table names to import (null or empty for none)
-     * @param includeRelated If true, also import the related phrase table
-     * @param overwriteExisting If true, delete existing data before importing
+     * @param includeRelated If true, also import the related phrase table. Pairs that the user learned or
+     *                       added always stay.
+     * @param overwriteExisting If true, the new data replaces the existing data
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDb(File sourceFile, List<String> tableNames, boolean includeRelated, boolean overwriteExisting) {
-        if (checkDBConnection()) return;
-        if (sourceFile == null || !sourceFile.exists()) {
-            Log.e(TAG, "importDb(): sourceFile is null or doesn't exist");
-            return;
-        }
+        importDb(sourceFile, tableNames, includeRelated, overwriteExisting, !overwriteExisting, false);
+    }
 
+    /**
+     * Replaces one mapping table by the table of a database file.
+     *
+     * @param keepLearned If true, the words that the user learned are in the new table too, also those that
+     *                    were saved when the table was removed. If they cannot be kept, nothing is imported.
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
+     */
+    public void importTable(File sourceFile, String tableName, boolean keepLearned) {
+        importDb(sourceFile, Collections.singletonList(tableName), false, true, false, keepLearned);
+    }
+
+    /** The installed table is an older one of LIME, and the download list has a new one: a number of {@link SharedTables}. */
+    public int updateOf(String table) {
+        Integer update = readNow((db, signal) -> SharedTables.updateOf(db, table));
+        return update == null ? SharedTables.NONE : update;
+    }
+
+    private void importDb(File sourceFile, List<String> tableNames, boolean includeRelated,
+                          boolean overwriteExisting, boolean keepUnusedRelated, boolean keepLearned) {
         // Validate table names and filter out invalid ones
         List<String> validTableNames = new ArrayList<>();
         if (tableNames != null) {
@@ -3675,116 +2441,218 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 }
             }
         }
-
-        // If no valid table names and not including related, nothing to import
-        if ((validTableNames.isEmpty()) && !includeRelated) {
-            Log.w(TAG, "importDb(): No valid tables to import");
-            return;
+        if (validTableNames.isEmpty() && !includeRelated) {
+            throw new LimeFileException(R.string.error_import_db, "no valid table to import");
         }
 
-        // Delete existing data if overwrite requested
-        if (overwriteExisting) {
-            if (!validTableNames.isEmpty()) {
-                for (String tableName : validTableNames) {
-                    clearTable(tableName);
-                }
-                // Delete IM info for these tables
-                if (validTableNames.size() == 1) {
-                    String tableName = validTableNames.get(0);
-                    db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
-                } else if (validTableNames.size() > 1) {
-                    StringBuilder whereClause = new StringBuilder(LIME.DB_IM_COLUMN_CODE + " IN (");
-                    for (int i = 0; i < validTableNames.size(); i++) {
-                        if (i > 0) whereClause.append(",");
-                        whereClause.append("'").append(validTableNames.get(i)).append("'");
-                    }
-                    whereClause.append(")");
-                    db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + whereClause);
-                }
-            }
-            if (includeRelated) {
-                clearTable(LIME.DB_TABLE_RELATED);
-            }
+        // Nothing is deleted before the file is known to be good. See LimeDatabaseFile for the reason
+        // why this must happen before ATTACH.
+        LimeDatabaseFile.checkImport(sourceFile, validTableNames, includeRelated);
+        if (checkDBConnection()) {
+            throw new LimeFileException(R.string.error_import_db, "the database is not available");
         }
+        waitForTextImport();
+        boolean forget = overwriteExisting && !keepLearned;
+        if (forget) LD_SEARCH.finishWriting(); // A pick from before must not count for the new table.
 
+        List<LimePairs.Pair> back = new ArrayList<>();
+        List<LimePairs.Pair> removed = includeRelated ? removedPairs() : back;
         holdDBConnection();
+        boolean attached = false;
         try {
-            db.execSQL("attach database '" + sourceFile.getAbsolutePath() + "' as sourceDB");
-
-            // Import mapping tables
-            if (!validTableNames.isEmpty()) {
-               for (String tableName : validTableNames) {
-                   // Check if backup-format table exists in the attached source DB
-                   Cursor customCheck = null;
-                   boolean hasCustom = false;
-                   try {
-                       customCheck = db.rawQuery(
-                           "SELECT name FROM sourceDB.sqlite_master WHERE type='table' AND name=?",
-                           new String[]{LIME.DB_TABLE_CUSTOM}
-                       );
-                       hasCustom = customCheck != null && customCheck.getCount() > 0;
-                   } catch (Exception ignored) {
-                       // Safe to ignore; we'll fallback to direct format below
-                   } finally {
-                       if (customCheck != null) customCheck.close();
-                   }
-
-                   if (hasCustom) {
-                       importMappingRowsFromAttachedSource(db, tableName, LIME.DB_TABLE_CUSTOM);
-                   } else {
-                       Log.d(TAG, "importDb(): sourceDB.custom not found, using sourceDB." + tableName);
-                       importMappingRowsFromAttachedSource(db, tableName, tableName);
-                   }
-               }
-
-                // Import and update IM information
-                // For single table, update all IM records to use that table's code
-                // For multiple tables, we can't update all to one code, so just import as-is
-                assert tableNames != null;
-                if (tableNames.size() == 1) {
-                    String tableName = tableNames.get(0);
-                    db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "='" + tableName + "'");
-                }
-                // Remove existing IM rows for incoming codes to avoid PK conflicts
-                db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + " in (select " + LIME.DB_IM_COLUMN_CODE + " from sourceDB." + LIME.DB_TABLE_IM + ")");
-                // Enumerate columns explicitly and omit `_id` so SQLite assigns fresh
-                // AUTOINCREMENT ids; copying source `_id` values risks PK collisions on
-                // a heavily-used lime.db (caught silently by the outer try/catch).
-                // Mirrors the iOS importFromAttachedDB im-merge column list.
-                db.execSQL("insert into " + LIME.DB_TABLE_IM
-                    + " (code, title, desc, keyboard, disable, selkey, endkey, spacestyle) "
-                    + "select code, title, desc, keyboard, disable, selkey, endkey, spacestyle "
-                    + "from sourceDB." + LIME.DB_TABLE_IM);
-                for (String tableName : validTableNames) {
-                    db.execSQL("insert into " + LIME.DB_TABLE_IM
-                        + " (code, title, desc) "
-                        + "select ?, ?, ? where not exists (select 1 from " + LIME.DB_TABLE_IM
-                        + " where code=? and title=?)",
-                        new Object[]{
-                            tableName,
-                            LIME.IM_FULL_NAME,
-                            defaultImFullName(tableName, tableName),
-                            tableName,
-                            LIME.IM_FULL_NAME
-                        });
-                }
-            }
-
-            // Import related table if requested
-            if (includeRelated) {
-                db.execSQL("insert into " + LIME.DB_TABLE_RELATED + " select * from sourceDB." + LIME.DB_TABLE_RELATED);
-            }
-
-            db.execSQL("detach database sourceDB");
-        } catch (Exception e) {
-            Log.e(TAG, "importDb(): Error during import", e);
+            db.execSQL("attach database ? as sourceDB", new Object[]{sourceFile.getAbsolutePath()});
+            attached = true;
+            // The old rows go and the new rows come together, or nothing changes.
+            db.beginTransaction();
             try {
-                db.execSQL("detach database sourceDB");
-            } catch (Exception e2) {
-                // Ignore detach errors
+                List<SharedTables.Kept> ofUser = new ArrayList<>();
+                for (String tableName : validTableNames) {
+                    boolean hasCustom = !LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_CUSTOM).isEmpty();
+                    String source = hasCustom ? LIME.DB_TABLE_CUSTOM : tableName;
+                    SharedTables.Kept kept = overwriteExisting ? SharedTables.Kept.of(db, tableName, source, keepLearned) : null;
+                    if (keepLearned) LearnedWords.save(db, tableName);
+                    if (overwriteExisting) {
+                        db.delete(tableName, null, null);
+                        db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{tableName});
+                    }
+                    if (forget) LearnedWords.forget(db, tableName);
+                    importMappingRowsFromAttachedSource(db, tableName, source);
+                    if (keepLearned) LearnedWords.putBack(db, tableName);
+                    if (kept != null) {
+                        kept.putRowsBack(db);
+                        ofUser.add(kept);
+                    }
+                }
+                if (!validTableNames.isEmpty()) {
+                    importImRowsFromAttachedSource(validTableNames);
+                }
+                for (SharedTables.Kept kept : ofUser) kept.putSettingsBack(db);
+                if (validTableNames.contains(LIME.DB_TABLE_PHONETIC)) fitPhoneticLayoutToType();
+                if (includeRelated) {
+                    keepIfInTable(removed, back, "sourceDB.related");
+                    RelatedImport.run(db, mContext, keepUnusedRelated);
+                    RelatedList.takeFromSource(db);
+                }
+                FirstStart.runAgain(db);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
             }
+        } catch (IOException | RuntimeException e) {
+            throw new LimeFileException(R.string.error_import_db, "the import failed", e);
         } finally {
+            if (attached) {
+                try {
+                    db.execSQL("detach database sourceDB");
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "importDb(): Error detaching the source", e);
+                }
+            }
             unHoldDBConnection();
+        }
+        allow(back);
+        createCodeIndexes(validTableNames);
+
+        if (validTableNames.contains(LIME.DB_TABLE_PHONETIC)) {
+            repairPhoneticKeyboardType(); // The file can name the layout of 倚天 or 許氏.
+            mLIMEPref.resetStartupConfigVersion();
+        }
+        org.limeime.SearchServer.resetCache(true);
+    }
+
+    /**
+     * Creates the index for a search by code if the table has none. The order of the candidates does not depend on it:
+     * every search ends its order with _id. The tables have indexes with different names, so this looks at the columns.
+     */
+    private static void ensureCodeIndex(SQLiteDatabase database, String table) {
+        if (LIME.DB_TABLE_RELATED.equals(table)) return;
+        try (Cursor indexes = database.rawQuery("PRAGMA main.index_list(\"" + table + "\")", null)) {
+            while (indexes.moveToNext()) {
+                String index = indexes.getString(indexes.getColumnIndexOrThrow("name"));
+                try (Cursor columns = database.rawQuery("PRAGMA main.index_info(\"" + index + "\")", null)) {
+                    if (columns.moveToFirst() && FIELD_CODE.equals(columns.getString(columns.getColumnIndexOrThrow("name")))) return;
+                }
+            }
+        }
+        database.execSQL("CREATE INDEX IF NOT EXISTS main.\"" + table + "_idx_code\" ON \"" + table + "\" (" + FIELD_CODE + ")");
+    }
+
+    /**
+     * For databases that exist already: the shipped one has these tables without an index, so every search read all
+     * their rows. It writes, so the keyboard must not call it when it opens.
+     */
+    public void createMissingCodeIndexes() {
+        if (checkDBConnection()) return;
+        createCodeIndexes(Arrays.asList(LIME.DB_TABLE_CJ5, LIME.DB_TABLE_ECJ, LIME.DB_TABLE_WB));
+    }
+
+    /**
+     * An import calls this after its rows are saved, never in its transaction: if the storage has no room for the index,
+     * SQLite takes back the whole transaction. A search works without the index too, so an error is only logged.
+     * No row and no order changes, so the search of lime-core keeps what it knows.
+     */
+    private void createCodeIndexes(List<String> tables) {
+        for (String table : tables) {
+            Runnable create = () -> {
+                try {
+                    ensureCodeIndex(db, table);
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "Creating the index of " + table + " failed", e);
+                }
+            };
+            // All who close the file wait for the end of a text import. It must not wait for them.
+            if (Thread.currentThread() == importThread) create.run();
+            else write(create, Change.NONE);
+        }
+    }
+
+    /**
+     * Every released table of 注音 names the layout of 標準. The keys must show what the type of the user reads.
+     * Another layout in the file is there on purpose and stays. Uses db itself, because the import holds it.
+     */
+    private void fitPhoneticLayoutToType() {
+        String layout = null;
+        String where = " where code=? and title=?";
+        String[] row = {LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD};
+        try (Cursor cursor = db.rawQuery("select keyboard from " + LIME.DB_TABLE_IM + where, row)) {
+            if (cursor.moveToFirst()) layout = cursor.getString(0);
+        }
+        String fitting = resolvePhoneticKeyboardCode();
+        boolean named = layout != null && !layout.isEmpty() && !layout.equals(LIME.DB_TABLE_PHONETIC);
+        if (named || fitting.equals(layout)) return;
+        db.execSQL("delete from " + LIME.DB_TABLE_IM + where, row);
+        db.execSQL("insert into " + LIME.DB_TABLE_IM + " (code, title, desc, keyboard) values (?, ?, ifnull((select desc from main."
+                + LIME.DB_TABLE_KEYBOARD + " where code=?), ?), ?)", new Object[]{row[0], row[1], fitting, fitting, fitting});
+    }
+
+    /**
+     * After the restore of an iPhone backup. LIME 6.1.38 on the iPhone saved the type that the user had picked with an older
+     * layout, mostly the one of 標準. Another layout stays.
+     */
+    public void fitRestoredPhoneticLayout() {
+        if (checkDBConnection()) return;
+        try {
+            List<ImConfig> rows = getImConfigList(LIME.DB_TABLE_PHONETIC, LIME.DB_KEYBOARD);
+            if (rows == null || rows.isEmpty() || !LIME.DB_TABLE_PHONETIC.equals(rows.get(0).getKeyboard())) return;
+            db.beginTransaction();
+            try {
+                fitPhoneticLayoutToType();
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            mLIMEPref.resetStartupConfigVersion();
+        } catch (org.sqlite.database.SQLException e) {
+            Log.e(TAG, "Cannot store the layout of the phonetic keyboard", e);
+        }
+    }
+
+    private void importImRowsFromAttachedSource(List<String> tableNames) {
+        Set<String> sourceColumns = LimeDatabaseFile.columns(db, "sourceDB", LIME.DB_TABLE_IM);
+        if (sourceColumns.contains(LIME.DB_IM_COLUMN_CODE)) {
+            // For a single table, all IM records of the file are about it. For multiple tables, import them as-is.
+            if (tableNames.size() == 1) {
+                db.execSQL("update sourceDB." + LIME.DB_TABLE_IM + " set " + LIME.DB_IM_COLUMN_CODE + "=?",
+                        new Object[]{tableNames.get(0)});
+            }
+            // Remove existing IM rows for incoming codes to avoid PK conflicts
+            db.execSQL("delete from " + LIME.DB_TABLE_IM + " where " + LIME.DB_IM_COLUMN_CODE + " in (select "
+                    + LIME.DB_IM_COLUMN_CODE + " from sourceDB." + LIME.DB_TABLE_IM + ")");
+            // Enumerate columns explicitly and omit `_id` so SQLite assigns fresh
+            // AUTOINCREMENT ids; copying source `_id` values risks PK collisions on
+            // a heavily-used lime.db.
+            // Mirrors the iOS importFromAttachedDB im-merge column list.
+            List<String> columns = new ArrayList<>();
+            for (String column : new String[]{"code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"}) {
+                if (sourceColumns.contains(column)) columns.add(column);
+            }
+            String list = joinSqlList(columns);
+            db.execSQL("insert into " + LIME.DB_TABLE_IM + " (" + list + ") select " + list
+                    + " from sourceDB." + LIME.DB_TABLE_IM);
+        }
+        for (String tableName : tableNames) {
+            db.execSQL("insert into " + LIME.DB_TABLE_IM
+                + " (code, title, desc) "
+                + "select ?, ?, ? where not exists (select 1 from " + LIME.DB_TABLE_IM
+                + " where code=? and title=?)",
+                new Object[]{
+                    tableName,
+                    LIME.IM_FULL_NAME,
+                    defaultImFullName(tableName, tableName),
+                    tableName,
+                    LIME.IM_FULL_NAME
+                });
+        }
+    }
+
+    /** Stops a running text import. Its transaction is then rolled back. */
+    private void waitForTextImport() {
+        // An export has the same flag, and it would then end too early.
+        if (importThread == null || !importThread.isAlive()) return;
+        threadAborted = true;
+        while (importThread.isAlive()) {
+            Log.d(TAG, "waiting for loadingMappingThread stopped...");
+            SystemClock.sleep(SLEEP_DELAY_100_MS);
         }
     }
 
@@ -3806,8 +2674,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 LIME.DB_COLUMN_SCORE, "COALESCE(" + LIME.DB_COLUMN_SCORE + ", 0)", "0");
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_BASESCORE, "COALESCE(" + LIME.DB_COLUMN_BASESCORE + ", 0)", "0");
-        addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
-                FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        if (targetTable.equals(LIME.DB_TABLE_PHONETIC) && targetColumns.contains(FIELD_NO_TONE_CODE)) {
+            // The file can have no toneless code, or an old one after an edit.
+            insertColumns.add(FIELD_NO_TONE_CODE);
+            selectExpressions.add("replace(replace(replace(replace(replace(code,'3',''),'4',''),'6',''),'7',''),' ','')");
+        } else {
+            addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
+                    FIELD_NO_TONE_CODE, FIELD_NO_TONE_CODE, null);
+        }
         addMappingImportColumn(insertColumns, selectExpressions, targetColumns, sourceColumns,
                 LIME.DB_COLUMN_RELATED, LIME.DB_COLUMN_RELATED, null);
 
@@ -3851,24 +2725,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     /**
-     * Imports related phrase data from a backup database file.
-     * 
-     * <p>This method:
-     * <ul>
-     *   <li>Deletes all existing related phrase records</li>
-     *   <li>Attaches the backup database</li>
-     *   <li>Copies all records from the backup</li>
-     *   <li>Detaches the backup database</li>
-     * </ul>
-     * 
-     * <p>The database connection is held during the operation.
-     * 
-     * @param sourcedbfile The backup database file to import from
-     * <p>This is a convenience wrapper for {@link #importDb(File, List, boolean, boolean)}
-     * with includeRelated=true and overwriteExisting=true.
+     * Imports the default related words into the present ones. Every present pair stays. A pair that is in
+     * both gets the number of the file and keeps its learned score.
+     *
+     * @param sourcedbfile A database with the default related words
+     * @throws LimeFileException if nothing was imported. The existing data is then unchanged.
      */
     public void importDbRelated(File sourcedbfile) {
-        importDb(sourcedbfile, null, true, true);
+        importDb(sourcedbfile, null, true, true, true, false);
     }
 
 
@@ -3878,63 +2742,36 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * <p>This method creates a backup table (table + "_user") containing all
      * records from the specified table that have a score > 0. The backup table
      * can be used to restore user data after reloading a mapping file.
-     * 
-     * <p>The backup table is created as a copy of the query results, sorted
-     * by score descending.
-     * 
+     *
+     * <p>If an older backup was not restored yet, its records stay in the backup.
+     *
      * @param table The table name to backup user records from
+     * @throws RuntimeException if the records were not saved. The table must then not be cleared.
      */
     public void backupUserRecords(final String table) {
-        if(DEBUG)
-            Log.i(TAG, "backupUserRecords");
-        if (checkDBConnection()) return;
-        String backupTableName = table + "_user";
-
-        String selectString = "select * from " + table +
-                " where " + FIELD_WORD + " is not null and " +
-                FIELD_SCORE + " >0 order by " + FIELD_SCORE + " desc";
-        Cursor cursor = db.rawQuery(selectString, null);
-        boolean hasUserData = cursor != null && cursor.getCount() > 0;
-        if (cursor != null) {
-            cursor.close();
-        }
-
-        // Always drop existing backup table so stale data does not leak between backups
-        Cursor tableCheck = db.rawQuery(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            new String[]{backupTableName});
-        boolean tableExists = tableCheck != null && tableCheck.getCount() > 0;
-        if (tableCheck != null) {
-            tableCheck.close();
-        }
-        if (tableExists) {
-            try {
-                db.execSQL("drop table " + backupTableName);
-            } catch (Exception e) {
-                Log.e(TAG, "Error removing table " + backupTableName, e);
-            }
-        }
-
-        if (hasUserData) {
-            db.execSQL("create table " + backupTableName + " as " + selectString);
-        }
-
-        // Only count if backup table exists (created above or pre-existing)
-        Cursor backupCheck = db.rawQuery(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            new String[]{backupTableName});
-        boolean backupExists = backupCheck != null && backupCheck.getCount() > 0;
-        if (backupCheck != null) {
-            backupCheck.close();
-        }
-        if (backupExists) {
-            countRecords(backupTableName, null, null);
-        } else {
-            Log.w(TAG, "backupUserRecords(): Backup table not created (no records) for " + table);
-        }
+        boolean saved = write(false, () -> {
+            saveLearnedWords(table);
+            return true;
+        });
+        if (!saved) throw new SQLiteException("the database file is in use");
     }
 
-
+    private void saveLearnedWords(String table) {
+        if (checkDBConnection()) {
+            throw new SQLiteException("the database is not available");
+        }
+        if (!isValidTableName(table)) {
+            Log.e(TAG, "backupUserRecords(): Invalid table name: " + table);
+            return;
+        }
+        db.beginTransaction();
+        try {
+            LearnedWords.save(db, table);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
 
     /**
      * Checks if a backup table exists and has records.
@@ -3997,6 +2834,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return true if table was dropped or didn't exist, false if error
      */
     public boolean dropBackupTable(String table) {
+        return write(false, () -> dropSavedWords(table));
+    }
+
+    private boolean dropSavedWords(String table) {
         if (checkDBConnection()) return false;
         
         if (table == null || table.isEmpty()) {
@@ -4069,7 +2910,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      *                        Can be null if progress reporting is not needed.
      * @throws IllegalStateException if filename is not set via setFilename()
      */
-    public synchronized void importTxtTable(final String table, final LIMEProgressListener progressListener) {
+    public void importTxtTable(final String table, final LIMEProgressListener progressListener) {
+        importTxtTable(table, false, progressListener);
+    }
+
+    /**
+     * Like {@link #importTxtTable(String, LIMEProgressListener)}.
+     *
+     * @param keepLearned See {@link #importTable(File, String, boolean)}
+     */
+    public synchronized void importTxtTable(final String table, final boolean keepLearned,
+                                            final LIMEProgressListener progressListener) {
 
         if (DEBUG)
             Log.i(TAG, "importTxtTable()");
@@ -4114,37 +2965,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     Log.i(TAG, "importTxtTable loadingMappingThread starting...");
 
 
-                try {
-                    if (countRecords(table, null, null) > 0) db.delete(table, null, null);
-
-                    if (table.equals(LIME.DB_TABLE_PHONETIC)) {
-                        if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
-                        // Drop existing index before creating to avoid "index already exists" error
-                        try {
-                            db.execSQL("DROP INDEX IF EXISTS phonetic_idx_code3r");
-                        } catch (Exception e) {
-                            Log.d(TAG, "Index might not exist, continuing...");
-                        }
-                        mLIMEPref.setParameter("checkLDPhonetic", "doneV2");
-                        db.execSQL("CREATE INDEX phonetic_idx_code3r ON phonetic(code3r)");
-
-                    }
-                } catch (Exception e1) {
-                    Log.e(TAG, "Error in database operation", e1);
-
-                }
-
-
-                resetImConfig(table);
                 boolean isCinFormat = false;
                 boolean isRelatedTable = table.equals(LIME.DB_TABLE_RELATED);
 
-                // Check if filename is null
-                if (filename == null) {
-                    Log.e(TAG, "importTxtTable: filename is null");
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file is not specified.");
-                    }
+                if (filename == null || !filename.isFile()) {
+                    failTextImport(progressListener, "no source file", null);
                     return;
                 }
 
@@ -4169,9 +2994,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                 // Base on first 100 line to identify the Delimiter
                 try {
+                    int wrongLine = firstLineThatIsNotUtf8(filename);
+                    if (wrongLine > 0) {
+                        Log.e(TAG, "importTxtTable(): line " + wrongLine + " is not UTF-8");
+                        if (progressListener != null) {
+                            progressListener.onError(-1, mContext.getString(R.string.error_import_not_utf8, wrongLine));
+                        }
+                        return;
+                    }
                     // Prepare Source File
-                    FileReader fr = new FileReader(filename);
-                    BufferedReader buf = new BufferedReader(fr);
+                    BufferedReader buf = openText(filename);
                     int i = 0;
                     final int maxLinesToProcess = 100; // Maximum lines to process in a batch
                     List<String> templist = new ArrayList<>();
@@ -4190,21 +3022,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     delimiter_symbol = identifyDelimiter(templist);
                     templist.clear();
                     buf.close();
-                    fr.close();
                 } catch (Exception e) {
-                    Log.e(TAG, "Source file reading error", e);
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file reading error.");
-                    }
-                }
-
-                // Check if file exists before proceeding
-                if (filename == null || !filename.exists()) {
-                    Log.e(TAG, "importTxtTable(): File does not exist: " + (filename != null ? filename.getAbsolutePath() : "null"));
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Source file does not exist.");
-                    }
-                    // Don't hold database connection if file doesn't exist
+                    failTextImport(progressListener, "source file reading error", e);
                     return;
                 }
 
@@ -4215,19 +3034,39 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //Jeremy '12,4,10 db will locked after beginTransaction();
 
                 //Jeremy '15,5,23 new database on hold mechanism.
+                Exception failure = null;
+                List<LimePairs.Pair> back = new ArrayList<>();
+                List<LimePairs.Pair> removed = isRelatedTable ? removedPairs() : back;
+                if (!keepLearned) LD_SEARCH.finishWriting(); // A pick from before must not count for the new table.
                 holdDBConnection();
                 db.beginTransaction();
 
                 try {
+                    boolean keep = keepLearned && !isRelatedTable;
+                    if (keep) LearnedWords.save(db, table);
+                    // The old words go in the same transaction as the new ones come.
+                    db.delete(table, null, null);
+                    if (isRelatedTable) RelatedList.empty(db);
+                    else if (!keep) LearnedWords.forget(db, table);
+                    FirstStart.runAgain(db);
+                    if (table.equals(LIME.DB_TABLE_PHONETIC)) {
+                        if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
+                        db.execSQL("DROP INDEX IF EXISTS phonetic_idx_code3r");
+                        mLIMEPref.setParameter("checkLDPhonetic", "doneV2");
+                        db.execSQL("CREATE INDEX phonetic_idx_code3r ON phonetic(code3r)");
+                    }
+                    // No synchronized method of this class from here on: another thread can hold the lock
+                    // of this object while it waits for this transaction.
+                    db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{table});
+
                     // Prepare Source File
                     progressStatus = mContext.getString(R.string.l3_database_loading);
                     long fileLength = filename.length();
                     long processedLength = 0;
-                    FileReader fr = new FileReader(filename);
-                    BufferedReader buf = new BufferedReader(fr);
-                    boolean firstline = true;
+                    BufferedReader buf = openText(filename);
                     boolean inChardefBlock = false;
                     boolean inKeynameBlock = false;
+                    ImportScores importScores = new ImportScores();
                     //String precode = "";
 
                     while ((line = buf.readLine()) != null && !threadAborted) {
@@ -4308,20 +3147,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             }
                         }
 
-                        // Check if file contain BOM MARK at file header
-                        if (firstline) {
-                            byte[] srcstring = line.getBytes();
-                            if (srcstring.length > 3) {
-                                if (srcstring[0] == -17 && srcstring[1] == -69
-                                        && srcstring[2] == -65) {
-                                    byte[] tempstring = new byte[srcstring.length - 3];
-                                    //int a = 0;
-                                    System.arraycopy(srcstring, 3, tempstring, 0, srcstring.length - 3);
-                                    line = new String(tempstring);
-                                }
-                            }
-                            firstline = false;
-                        } else if (line.trim().isEmpty()) {
+                        if (line.trim().isEmpty()) {
                             continue;
                         }
                         if (!isCinFormat && line.trim().startsWith("#")) {
@@ -4396,7 +3222,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
                                             cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, basescore);
                                             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, userscore);
-                                            long insertResult = db.insert(table, null, cv);
+                                            long insertResult = db.insertOrThrow(table, null, cv);
                                             if (insertResult != -1) {
                                                 count++;
                                             } else {
@@ -4445,7 +3271,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
                                             cv.put(LIME.DB_RELATED_COLUMN_BASESCORE, basescore);
                                             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, userscore);
-                                            long insertResult = db.insert(table, null, cv);
+                                            long insertResult = db.insertOrThrow(table, null, cv);
                                             if (insertResult != -1) {
                                                 count++;
                                             } else {
@@ -4454,6 +3280,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                         }
                                         continue; // Skip regular parsing for related table
                                     }
+                                } catch (SQLiteException e) {
+                                    throw e; // for example a full disk, not a wrong line
                                 } catch (Exception e) {
                                     if (DEBUG) Log.e(TAG, "Error parsing related table line: " + line, e);
                                     continue;
@@ -4573,8 +3401,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                                 if (!hasBaseScoreField) {
                                     source_basescore = getBaseScore(word);
                                 }
-                                cv.put(FIELD_BASESCORE, source_basescore);
-                                db.insert(table, null, cv);
+                                cv.put(FIELD_BASESCORE,
+                                        importScores.next(code, word, hasBaseScoreField, source_basescore));
+                                db.insertOrThrow(table, null, cv);
                             }
 
                         } catch (StringIndexOutOfBoundsException e) {
@@ -4583,43 +3412,29 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     }
 
                     buf.close();
-                    fr.close();
 
-                    db.setTransactionSuccessful();
-                } catch (Exception e) {
-                    setImConfig(table, "amount", "0");
-                    setImConfig(table, "source", "Failed!!!");
-                    Log.e(TAG, "Error in database operation", e);
-                    if (progressListener != null) {
-                        progressListener.onError(-1, "Table file import failed!");
-                    }
-                } finally {
-                    if (DEBUG) Log.i(TAG, "loadfile(): main import loop final section");
-                    db.endTransaction();
-                    //mLIMEPref.holdDatabaseCoonection(false); // Jeremy '12,4,10 reset mapping_loading status
-                    unHoldDBConnection();
+                    if (threadAborted) throw new IllegalStateException("the import was stopped");
+                    if (count == 0) throw new IllegalStateException("no words in the file");
 
-                }
-
-                // Fill IM information into the IM Table
-                if (!threadAborted && filename != null) {
+                    // Fill IM information into the IM Table
                     progressPercentageDone = LIME.PROGRESS_COMPLETE_PERCENT;
                     finish = true;
 
                     mLIMEPref.setParameter("_table", "");
 
-                    setImConfig(table, "source", filename.getName());
+                    writeStandardIMKeyRow(db, table, "source", filename.getName());
                     if (version.isEmpty()) {
                         version = filename.getName();
                     }
-                    setImConfig(table, "version", version);
+                    version = ownVersion(version);
+                    writeStandardIMKeyRow(db, table, "version", version);
                     if (imname.isEmpty()) {
-                        setImConfig(table, "name", defaultImFullName(table, filename.getName()));
+                        writeStandardIMKeyRow(db, table, "name", defaultImFullName(table, filename.getName()));
                     } else {
-                        setImConfig(table, "name", imname);
+                        writeStandardIMKeyRow(db, table, "name", imname);
                     }
-                    setImConfig(table, "amount", String.valueOf(count));
-                    setImConfig(table, "import", new Date().toString()); //Jeremy '12,4,21 toLocaleString() is deprecated
+                    writeStandardIMKeyRow(db, table, "amount", String.valueOf(count));
+                    writeStandardIMKeyRow(db, table, "import", new Date().toString()); //Jeremy '12,4,21 toLocaleString() is deprecated
 
                     if (DEBUG)
                         Log.i("limedb:loadfile()", "Fianlly section: source:"
@@ -4627,24 +3442,24 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
                     // Fill standard IM defaults by destination table, not by source filename.
                     // Imported metadata/keyname blocks always win. Defaults only fill missing fields.
-                    if (!selkey.isEmpty()) setImConfig(table, "selkey", selkey);
-                    if (!endkey.isEmpty()) setImConfig(table, "endkey", endkey);
-                    if (!limeendkey.isEmpty()) setImConfig(table, LIME.IM_LIME_ENDKEY, limeendkey);
-                    if (!spacestyle.isEmpty()) setImConfig(table, "spacestyle", spacestyle);
+                    if (!selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", selkey);
+                    if (!endkey.isEmpty()) writeStandardIMKeyRow(db, table, "endkey", endkey);
+                    if (!limeendkey.isEmpty()) writeStandardIMKeyRow(db, table, LIME.IM_LIME_ENDKEY, limeendkey);
+                    if (!spacestyle.isEmpty()) writeStandardIMKeyRow(db, table, "spacestyle", spacestyle);
 
                     boolean hasImportedImkeys = !imkeysHeader.isEmpty() || !imkeys.toString().isEmpty();
                     boolean hasImportedImkeynames = !imkeynamesHeader.isEmpty() || !imkeynames.toString().isEmpty();
 
-                    if (!imkeysHeader.isEmpty()) setImConfig(table, "imkeys", imkeysHeader);
-                    else if (!imkeys.toString().isEmpty()) setImConfig(table, "imkeys", imkeys.toString());
-                    if (!imkeynamesHeader.isEmpty()) setImConfig(table, "imkeynames", imkeynamesHeader);
-                    else if (!imkeynames.toString().isEmpty()) setImConfig(table, "imkeynames", imkeynames.toString());
+                    if (!imkeysHeader.isEmpty()) writeStandardIMKeyRow(db, table, "imkeys", imkeysHeader);
+                    else if (!imkeys.toString().isEmpty()) writeStandardIMKeyRow(db, table, "imkeys", imkeys.toString());
+                    if (!imkeynamesHeader.isEmpty()) writeStandardIMKeyRow(db, table, "imkeynames", imkeynamesHeader);
+                    else if (!imkeynames.toString().isEmpty()) writeStandardIMKeyRow(db, table, "imkeynames", imkeynames.toString());
 
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
-                        if (selkey.isEmpty()) setImConfig(table, "selkey", "123456789");
-                        if (endkey.isEmpty()) setImConfig(table, "endkey", "3467'[]\\=<>?:\"{}|~!@#$%^&*()_+");
+                        if (selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", "123456789");
+                        if (endkey.isEmpty()) writeStandardIMKeyRow(db, table, "endkey", "3467'[]\\=<>?:\"{}|~!@#$%^&*()_+");
                     } else if (table.equals(LIME.DB_TABLE_ARRAY)) {
-                        if (selkey.isEmpty()) setImConfig(table, "selkey", "1234567890");
+                        if (selkey.isEmpty()) writeStandardIMKeyRow(db, table, "selkey", "1234567890");
                     }
                     // LIME DB 105 goal 1: imkeys/imkeynames defaults extracted into
                     // applyStandardIMKeyDefaults so the restore-backfill ensure path
@@ -4663,8 +3478,42 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         kConfig = getKeyboardConfig("lime");
                     }
                     if (kConfig != null) {
-                        setIMConfigKeyboard(table, kConfig.getDescription(), kConfig.getCode());
+                        ContentValues keyboard = new ContentValues();
+                        keyboard.put(LIME.DB_IM_COLUMN_CODE, table);
+                        keyboard.put(LIME.DB_IM_COLUMN_TITLE, LIME.DB_KEYBOARD);
+                        keyboard.put(LIME.DB_IM_COLUMN_DESC, kConfig.getDescription());
+                        keyboard.put(LIME.DB_IM_COLUMN_KEYBOARD, kConfig.getCode());
+                        db.insertOrThrow(LIME.DB_TABLE_IM, null, keyboard);
                     }
+                    if (keep) {
+                        progressStatus = mContext.getString(R.string.setup_im_restore_learning_data);
+                        LearnedWords.putBack(db, table);
+                    }
+                    keepIfInTable(removed, back, LIME.DB_TABLE_RELATED);
+                    db.setTransactionSuccessful();
+                } catch (Exception e) {
+                    failure = e;
+                } finally {
+                    if (DEBUG) Log.i(TAG, "loadfile(): main import loop final section");
+                    closeScores();
+                    try {
+                        db.endTransaction();
+                    } catch (RuntimeException e) {
+                        failure = e; // for example a full disk
+                    }
+                    //mLIMEPref.holdDatabaseCoonection(false); // Jeremy '12,4,10 reset mapping_loading status
+                    unHoldDBConnection();
+                }
+
+                // Only now the transaction is really written or taken back.
+                if (failure == null) {
+                    allow(back);
+                    createCodeIndexes(Collections.singletonList(table));
+                    importSucceeded = true;
+                    mLIMEPref.resetStartupConfigVersion();
+                } else {
+                    count = 0;
+                    failTextImport(progressListener, "the old table stays", failure);
                 }
 
                 //finishing
@@ -4689,7 +3538,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     progressListener.onProgress(progressPercentageDone, 0, progressStatus);
                 }
                 progressPercentageDone = 100;
-                progressListener.onPostExecute(true, null, 0);
+                progressListener.onPostExecute(importSucceeded, null, 0);
 
             }
 
@@ -4697,8 +3546,49 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
 
         threadAborted = false;
+        importSucceeded = false;
         importThread.start();
         reportProgressThread.start();
+    }
+
+
+    /**
+     * The number of the first line that is not UTF-8 or contains a NUL, or 0 if the file is good. A reader would put
+     * another character there without an error, and a wrong table would replace the good one. The lines of UTF-16
+     * can be valid UTF-8 by chance, but they contain NUL.
+     */
+    private static int firstLineThatIsNotUtf8(File file) throws IOException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder(); // Reports wrong bytes.
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        try (InputStream input = new BufferedInputStream(new FileInputStream(file))) {
+            for (int number = 1; ; number++) {
+                line.reset();
+                int next;
+                while ((next = input.read()) != -1 && next != '\n') {
+                    if (next == 0) return number;
+                    line.write(next);
+                }
+                try {
+                    decoder.decode(ByteBuffer.wrap(line.toByteArray()));
+                } catch (CharacterCodingException e) {
+                    return number;
+                }
+                if (next == -1) return 0;
+            }
+        }
+    }
+
+    /** Opens a UTF-8 text after its BOM, if it has one. */
+    private static BufferedReader openText(File file) throws IOException {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
+        reader.mark(1);
+        if (reader.read() != 0xFEFF) reader.reset();
+        return reader;
+    }
+
+    private void failTextImport(LIMEProgressListener listener, String detail, Exception cause) {
+        Log.e(TAG, "importTxtTable(): " + detail, cause);
+        if (listener != null) listener.onError(-1, mContext.getString(R.string.error_import_db));
     }
 
 
@@ -4902,15 +3792,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
 
             Cursor cursor;
-            // Process the escape characters of query
-            code = code.replaceAll("'", "''");
             if (word == null || word.trim().isEmpty()) {
-                cursor = db.query(table, null, FIELD_CODE + " = '"
-                        + code + "'", null, null, null, null, null);
+                cursor = db.query(table, null, FIELD_CODE + " = ?", new String[]{code}, null, null, null, null);
             } else {
-                cursor = db.query(table, null, FIELD_CODE + " = '"
-                        + code + "'" + " AND " + FIELD_WORD + " = '"
-                        + word + "'", null, null, null, null, null);
+                cursor = db.query(table, null, FIELD_CODE + " = ? AND " + FIELD_WORD + " = ?", new String[]{code, word},
+                        null, null, null, null);
             }
             if (cursor != null) {
                 if (cursor.moveToFirst()) {
@@ -4958,7 +3844,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public Mapping isRelatedPhraseExist(String pword, String cword) {
 
         long startTime=0;
-        if (DEBUG||probePerformance) {
+        if (DEBUG) {
             startTime = System.currentTimeMillis();
             Log.i(TAG,"isRelatedPhraseExist(): pword='" + pword + ", cword=" + cword );
         }
@@ -4974,7 +3860,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             Log.e(TAG, "Error in database operation", e);
         }
 
-        if (DEBUG||probePerformance) {
+        if (DEBUG) {
 
             Log.i(TAG,"isRelatedPhraseExist(): time elapsed = " + (System.currentTimeMillis() - startTime) );
         }
@@ -5026,7 +3912,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * @param im The IM code to reset (e.g., LIME.DB_TABLE_PHONETIC, LIME.DB_TABLE_DAYI, "custom")
      */
-    public synchronized void resetImConfig(String im) {
+    public void resetImConfig(String im) {
+        write(() -> resetImConfigNow(im));
+    }
+
+    private synchronized void resetImConfigNow(String im) {
         //Jeremy '12,5,1
         if (checkDBConnection()) return;
         //String removeString = "DELETE FROM im WHERE code='" + im + "'";
@@ -5116,7 +4006,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param imCode The IM code
      * @param field The field name to remove
      */
-    public synchronized void removeImConfig(String imCode, String field) {
+    public void removeImConfig(String imCode, String field) {
+        write(() -> removeImConfigNow(imCode, field));
+    }
+
+    private synchronized void removeImConfigNow(String imCode, String field) {
         if (DEBUG)
             Log.i(TAG, "removeImConfig()");
         if (checkDBConnection()) return;
@@ -5138,10 +4032,24 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param field The field name to set
      * @param value The value to store
      */
-    public synchronized void setImConfig(String imCode, String field, String value) {
+    public void setImConfig(String imCode, String field, String value) {
+        write(() -> setImConfigNow(imCode, field, value));
+    }
+
+    /** Only a table that lime-core made has such a version, because lime-core then trusts its content. */
+    @VisibleForTesting
+    public static String ownVersion(String text) {
+        String own = text.trim();
+        while (own.startsWith("lime-core-")) own = own.substring("lime-core-".length()).trim();
+        return own;
+    }
+
+    private synchronized void setImConfigNow(String imCode, String field, String value) {
         //Jeremy '12,4,17 !checkDBConnection() when db is restoring or replaced.
         if (checkDBConnection()) return;
 
+        // The user can save the page of a supplied table without a change.
+        if ("version".equals(field) && value != null && !value.equals(getImConfig(imCode, field))) value = ownVersion(value);
         ContentValues cv = new ContentValues();
         cv.put("code", imCode);
         cv.put("title", field);
@@ -5322,7 +4230,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param desc The keyboardCode description/name
      * @param keyboardCode The keyboardCode code
      */
-    public synchronized void setIMConfigKeyboard(String imCode, String desc, String keyboardCode) {
+    public void setIMConfigKeyboard(String imCode, String desc, String keyboardCode) {
+        write(() -> setImConfigKeyboardNow(imCode, desc, keyboardCode));
+    }
+
+    private synchronized void setImConfigKeyboardNow(String imCode, String desc, String keyboardCode) {
         if (DEBUG)
             Log.i(TAG, "setIMKeyboard() imCode=" + imCode + " desc= " + desc + " keyboardCode= " + keyboardCode);
         if (checkDBConnection()) return;
@@ -5366,7 +4278,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (checkDBConnection()) return null;
 
         // Lazy guard: make sure the scored dictionary is present/current even in a session
-        // that never opened settings (mirrors emoji's checkEmojiDB()).
+        // that never opened settings.
         refreshDictionaryDataIfNeeded();
 
         List<String> result = new ArrayList<>();
@@ -5404,6 +4316,17 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return result;
     }
 
+    /** True if the dictionary has exactly this word. It is written in small letters there. */
+    public boolean isEnglishWord(String word) {
+        if (word == null || word.isEmpty() || checkDBConnection()) return false;
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM " + DICTIONARY_TABLE + " WHERE word = ? LIMIT 1", new String[]{word})) {
+            return cursor.moveToFirst();
+        } catch (Exception e) {
+            Log.e(TAG, "Error looking for an English word", e);
+            return false;
+        }
+    }
+
     /**
      * Half-open upper bound for a prefix range scan: the prefix with its final code point
      * incremented ("sal" -> "sam"). If the prefix ends at the maximum code point, drop it
@@ -5428,7 +4351,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * Converts text to emoji suggestions.
      * 
      * <p>This method keeps the legacy public entry point while routing lookups
-     * through the integrated emoji tables in the main LIME database.
+     * through lime-core.
      * 
      * @param source The source text to convert
      * @param emoji The emoji mode (e.g., LIME.EMOJI_EN for English emoji)
@@ -5444,116 +4367,93 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return new LinkedList<>();
     }
 
+    /** The emoji of the whole word come first, always. Those of its first character fill the rest. */
     public List<Mapping> findEmojiForCandidate(String candidate, EmojiLocale locale, int limit) {
-        return queryEmojiFts(candidate, buildEmojiCandidateQuery(candidate), limit);
+        LimeEmoji core = coreEmoji();
+        return core == null || candidate == null ? new LinkedList<>()
+                : emojiMappings(candidate, core.candidates(candidate, limit > 0 ? limit : 8));
     }
 
     public List<Mapping> searchEmoji(String queryText, EmojiLocale locale, int limit) {
-        return queryEmojiFts(queryText, buildEmojiPanelSearchQuery(queryText), limit);
+        LimeEmoji core = coreEmoji();
+        return core == null || queryText == null ? new LinkedList<>()
+                : emojiMappings(queryText, core.panel(queryText, limit > 0 ? limit : 8));
+    }
+
+    /** lime-core with the present uses, or null if it does not work. Then LIME shows no emoji. */
+    private LimeEmoji coreEmoji() {
+        LimeEmoji core = LimeEmoji.get(mContext);
+        // Without the database, the search goes on with the uses that lime-core has.
+        if (core == null || knownEmojiChanges == EMOJI_CHANGES.get() || checkDBConnection()) return core;
+        synchronized (EMOJI_USES) {
+            // A use that comes during this reading has a later number, so the next search reads again.
+            int changes = EMOJI_CHANGES.get();
+            if (knownEmojiChanges == changes) return core;
+            List<String> emoji = new ArrayList<>();
+            List<Long> times = new ArrayList<>();
+            try (Cursor cursor = db.rawQuery("SELECT value, last_used FROM " + EMOJI_TABLE_USER
+                    + " WHERE last_used IS NOT NULL AND value NOT LIKE '%' || char(10) || '%'", null)) {
+                while (cursor.moveToNext()) {
+                    emoji.add(cursor.getString(0));
+                    times.add(cursor.getLong(1));
+                }
+            } catch (RuntimeException e) {
+                // For example, an old database has no such table before the first use.
+                Log.w(TAG, "No recent emoji", e);
+            }
+            long[] lastUsed = new long[times.size()];
+            for (int i = 0; i < lastUsed.length; i++) lastUsed[i] = times.get(i);
+            core.setUsed(emoji, lastUsed);
+            knownEmojiChanges = changes;
+        }
+        return core;
+    }
+
+    /** For the fixed emoji of the panel, which do not come from a search */
+    public static boolean canShowEmoji(String emoji) {
+        return LimeEmoji.canShow(emoji);
+    }
+
+    private static List<Mapping> emojiMappings(String code, List<String> emoji) {
+        List<Mapping> output = new LinkedList<>();
+        for (String value : emoji) {
+            Mapping mapping = new Mapping();
+            mapping.setCode(code);
+            mapping.setWord(value);
+            mapping.setEmojiRecord();
+            output.add(mapping);
+        }
+        return output;
     }
 
     public List<Mapping> loadRecentEmoji(int limit) {
-        List<Mapping> output = new LinkedList<>();
-        if (checkDBConnection()) {
-            return output;
-        }
-        checkEmojiDB();
-        int safeLimit = limit > 0 ? limit : 32;
-        String sql = "SELECT d.value FROM " + EMOJI_TABLE_USER + " u " +
-                "JOIN " + EMOJI_TABLE_DATA + " d ON d.value = u.value " +
-                "WHERE u.last_used IS NOT NULL " +
-                "ORDER BY u.last_used DESC, u.use_count DESC, d.sort_order ASC LIMIT ?";
-        try (Cursor cursor = db.rawQuery(sql, new String[]{String.valueOf(safeLimit)})) {
-            while (cursor != null && cursor.moveToNext()) {
-                String word = cursor.getString(0);
-                if (word != null && !word.isEmpty()) {
-                    Mapping mapping = new Mapping();
-                    mapping.setCode("");
-                    mapping.setWord(word);
-                    mapping.setEmojiRecord();
-                    output.add(mapping);
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error loading recent emoji", e);
-        }
-        return output;
+        LimeEmoji core = coreEmoji();
+        return core == null ? new LinkedList<>() : emojiMappings("", core.recent(limit > 0 ? limit : 32));
     }
 
     public List<List<String>> loadEmojiCategoryPages() {
         List<List<String>> pages = new ArrayList<>();
-        String[] groupOrder = new String[]{
-                "Smileys & Emotion",
-                "People & Body",
-                "Animals & Nature",
-                "Food & Drink",
-                "Travel & Places",
-                "Activities",
-                "Objects",
-                "Symbols",
-                "Flags"
-        };
-        if (checkDBConnection()) {
-            return pages;
-        }
-        checkEmojiDB();
-        String sql = "SELECT value FROM " + EMOJI_TABLE_DATA +
-                " WHERE group_name = ? ORDER BY sort_order ASC";
-        for (String group : groupOrder) {
-            List<String> values = new ArrayList<>();
-            try (Cursor cursor = db.rawQuery(sql, new String[]{group})) {
-                while (cursor != null && cursor.moveToNext()) {
-                    String value = cursor.getString(0);
-                    if (value != null && !value.isEmpty()) {
-                        values.add(value);
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error loading emoji category: " + group, e);
-            }
-            pages.add(values);
-        }
+        LimeEmoji core = LimeEmoji.get(mContext);
+        for (int group = 0; core != null && group < LimeEmoji.GROUPS; group++) pages.add(core.group(group));
         return pages;
     }
 
-    private List<Mapping> queryEmojiFts(String sourceCode, String query, int limit) {
-        List<Mapping> output = new LinkedList<>();
-        if (query.isEmpty()) {
-            return output;
-        }
-        if (checkDBConnection()) {
-            return output;
-        }
-        checkEmojiDB();
-        int safeLimit = limit > 0 ? limit : 8;
-        String sql = "SELECT d.value FROM " + EMOJI_TABLE_FTS + " f " +
-                "JOIN " + EMOJI_TABLE_DATA + " d ON d.rowid = f.rowid " +
-                "LEFT JOIN " + EMOJI_TABLE_USER + " u ON u.value = d.value " +
-                "WHERE " + EMOJI_TABLE_FTS + " MATCH ? " +
-                "ORDER BY (u.last_used IS NULL), u.last_used DESC, d.sort_order ASC LIMIT ?";
-        try (Cursor cursor = db.rawQuery(sql, new String[]{query, String.valueOf(safeLimit)})) {
-            while (cursor != null && cursor.moveToNext()) {
-                String word = cursor.getString(0);
-                if (word != null && !word.isEmpty()) {
-                    Mapping mapping = new Mapping();
-                    mapping.setCode(sourceCode == null ? "" : sourceCode);
-                    mapping.setWord(word);
-                    mapping.setEmojiRecord();
-                    output.add(mapping);
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error querying emoji FTS", e);
-        }
-        return output;
+    public void recordEmojiUsage(String value, long timestampSeconds) {
+        recordEmojiUsage(value, timestampSeconds, () -> { });
     }
 
-    public void recordEmojiUsage(String value, long timestampSeconds) {
+    /** @param after runs after the write, on the same thread. Then the caches of the search are old. */
+    public void recordEmojiUsage(String value, long timestampSeconds, Runnable after) {
+        learnInOrder(() -> learnEmoji(value, timestampSeconds), after);
+    }
+
+    private void learnEmoji(String value, long timestampSeconds) {
         if (value == null || value.isEmpty() || checkDBConnection()) {
             return;
         }
-        ensureEmojiTables();
         try {
+            // The other tables are only for a return to LIME 6, which fills them itself.
+            createEmojiUserTable(db);
             ContentValues cv = new ContentValues();
             cv.put("last_used", timestampSeconds);
             int updated = db.update(EMOJI_TABLE_USER, cv, "value=?", new String[]{value});
@@ -5567,32 +4467,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             db.insertWithOnConflict(EMOJI_TABLE_USER, null, cv, SQLiteDatabase.CONFLICT_IGNORE);
         } catch (Exception e) {
             Log.e(TAG, "Error recording emoji usage", e);
-        }
-    }
-
-    public void createEmojiTablesForTest(boolean forceRecreate) {
-        if (checkDBConnection()) {
-            return;
-        }
-        createEmojiTables(db, forceRecreate);
-    }
-
-    public void replaceEmojiDataForTest(List<EmojiDataRow> rows, String emojiVersion) {
-        if (checkDBConnection()) {
-            return;
-        }
-        ensureEmojiTables();
-        db.beginTransaction();
-        try {
-            clearEmojiBaseData(db);
-            insertEmojiRows(db, rows);
-            rebuildEmojiFts(db);
-            db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{"emoji"});
-            insertEmojiMetadata(db, emojiVersion, rows.size());
-            db.execSQL("DELETE FROM " + EMOJI_TABLE_USER + " WHERE value NOT IN (SELECT value FROM " + EMOJI_TABLE_DATA + ")");
-            db.setTransactionSuccessful();
         } finally {
-            db.endTransaction();
+            EMOJI_CHANGES.incrementAndGet();
         }
     }
 
@@ -5610,104 +4486,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return 0;
     }
 
-    private void ensureEmojiTables() {
-        createEmojiTables(db, false);
-    }
-
-    private void refreshEmojiDataIfNeeded() {
-        if (checkDBConnection()) {
-            return;
-        }
-        ensureEmojiTables();
-        if (isEmojiDataCurrent()) {
-            return;
-        }
-
-        File importFile = new File(mContext.getCacheDir(), "emoji_import.db");
-        try (InputStream inputStream = mContext.getResources().openRawResource(R.raw.emoji)) {
-            LIMEUtilities.copyRAWFile(inputStream, importFile);
-            if (!tableExists(importFile.getAbsolutePath(), EMOJI_TABLE_DATA)) {
-                Log.w(TAG, "Bundled emoji.db does not contain emoji_data; keeping existing emoji data");
-                return;
-            }
-            importEmojiData(importFile);
-        } catch (Exception e) {
-            Log.e(TAG, "Error refreshing emoji data", e);
-        } finally {
-            if (importFile.exists() && !importFile.delete()) {
-                Log.w(TAG, "Failed to delete temporary emoji import database");
-            }
-            File legacyEmojiDb = mContext.getDatabasePath("emoji.db");
-            if (legacyEmojiDb.exists() && !legacyEmojiDb.delete()) {
-                Log.w(TAG, "Failed to delete legacy standalone emoji database");
-            }
-        }
-    }
-
-    private boolean isEmojiDataCurrent() {
-        if (!hasEmojiDataRows()) {
-            return false;
-        }
-        try (Cursor cursor = db.rawQuery(
-                "SELECT desc FROM " + LIME.DB_TABLE_IM + " WHERE code=? AND title=?",
-                new String[]{"emoji", "version"})) {
-            return cursor != null && cursor.moveToFirst() && EMOJI_DATA_VERSION.equals(cursor.getString(0));
-        } catch (Exception e) {
-            Log.e(TAG, "Error checking emoji data version", e);
-            return false;
-        }
-    }
-
-    private boolean hasEmojiDataRows() {
-        return hasEmojiDataRows(db);
-    }
-
-    private static boolean hasEmojiDataRows(SQLiteDatabase targetDb) {
-        try (Cursor cursor = targetDb.rawQuery("SELECT COUNT(*) FROM " + EMOJI_TABLE_DATA, null)) {
-            return cursor != null && cursor.moveToFirst() && cursor.getInt(0) > 0;
-        } catch (Exception e) {
-            Log.e(TAG, "Error checking emoji data row count", e);
-            return false;
-        }
-    }
-
-    private void importEmojiData(File importFile) {
-        String attachedPath = quoteSqlString(importFile.getAbsolutePath());
-        db.execSQL("ATTACH DATABASE " + attachedPath + " AS emoji_src");
-        try {
-            db.beginTransaction();
-            try {
-                clearEmojiBaseData(db);
-                db.execSQL("INSERT INTO " + EMOJI_TABLE_DATA + " " +
-                        "(value, cp, group_name, subgroup, sort_order, name_en, name_tw, tags_en, tags_tw, version) " +
-                        "SELECT value, cp, group_name, subgroup, sort_order, name_en, name_tw, tags_en, tags_tw, version " +
-                        "FROM emoji_src." + EMOJI_TABLE_DATA);
-                rebuildEmojiFts(db);
-                db.execSQL("INSERT INTO " + LIME.DB_TABLE_IM + " " +
-                        "(code, title, desc, keyboard, disable, selkey, endkey, spacestyle) " +
-                        "SELECT code, title, desc, keyboard, disable, selkey, endkey, spacestyle " +
-                        "FROM emoji_src." + LIME.DB_TABLE_IM + " WHERE code='emoji'");
-                db.execSQL("DELETE FROM " + EMOJI_TABLE_USER + " WHERE value NOT IN (SELECT value FROM " + EMOJI_TABLE_DATA + ")");
-                db.setTransactionSuccessful();
-            } finally {
-                db.endTransaction();
-            }
-        } finally {
-            try {
-                db.execSQL("DETACH DATABASE emoji_src");
-            } catch (Exception e) {
-                Log.w(TAG, "Error detaching emoji import database", e);
-            }
-        }
-    }
-
     // ---------------------------------------------------------------------------------
     // Scored English dictionary (docs/ENG_AUTO_COMPLETION.md "Scored Dictionary (Android)")
     //
     // Replaces the legacy fts3(word) dictionary with a plain indexed scored table
     // dictionary(word, basescore, score). Self-versioned via im(code='dictionary',
     // title='version') — checked on every open in ensureCurrentDatabase(), NOT via
-    // lime.db user_version (which stays 104). Mirrors the emoji payload mechanism above.
+    // lime.db user_version (which stays 104).
     // ---------------------------------------------------------------------------------
 
     /**
@@ -5920,9 +4705,14 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /**
      * Learn a picked English word by incrementing its score (+1). UPDATE-only: a picked word
      * is always already in the dictionary, so a missing row is a stale pick and is ignored.
-     * Safe to call from any thread; guarded by checkDBConnection() like other writes.
+     * Safe to call from any thread; guarded by checkDBConnection() like other writes. On the main
+     * thread it does not wait for the write, see {@link #learnInOrder}.
      */
-    public synchronized void recordEnglishUsage(String word) {
+    public void recordEnglishUsage(String word) {
+        learnInOrder(() -> learnEnglish(word), () -> { });
+    }
+
+    private synchronized void learnEnglish(String word) {
         if (word == null || word.trim().isEmpty()) return;
         if (checkDBConnection()) return;
         try {
@@ -5933,37 +4723,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
     }
 
-    private static void createEmojiTables(SQLiteDatabase targetDb, boolean forceRecreate) {
-        if (forceRecreate) {
-            dropEmojiFtsTable(targetDb);
-            targetDb.execSQL("DROP TABLE IF EXISTS " + EMOJI_TABLE_USER);
-            targetDb.execSQL("DROP TABLE IF EXISTS " + EMOJI_TABLE_DATA);
-        }
-        targetDb.execSQL("CREATE TABLE IF NOT EXISTS " + EMOJI_TABLE_DATA + " (" +
-                "value TEXT PRIMARY KEY, " +
-                "cp TEXT NOT NULL, " +
-                "group_name TEXT NOT NULL, " +
-                "subgroup TEXT NOT NULL, " +
-                "sort_order INTEGER NOT NULL, " +
-                "name_en TEXT, " +
-                "name_tw TEXT, " +
-                "tags_en TEXT, " +
-                "tags_tw TEXT, " +
-                "version REAL NOT NULL)");
-        targetDb.execSQL("CREATE INDEX IF NOT EXISTS idx_emoji_group ON " + EMOJI_TABLE_DATA + "(group_name, sort_order)");
-        boolean recreatedEmojiFts = false;
-        if (!tableExists(targetDb, EMOJI_TABLE_FTS) || !isEmojiFtsTableUsable(targetDb)) {
-            dropEmojiFtsTable(targetDb);
-            createEmojiFtsTable(targetDb);
-            recreatedEmojiFts = true;
-        }
+    private static void createEmojiUserTable(SQLiteDatabase targetDb) {
         targetDb.execSQL("CREATE TABLE IF NOT EXISTS " + EMOJI_TABLE_USER + " (" +
                 "value TEXT PRIMARY KEY REFERENCES " + EMOJI_TABLE_DATA + "(value), " +
                 "last_used INTEGER, " +
                 "use_count INTEGER NOT NULL DEFAULT 0)");
-        if (recreatedEmojiFts && hasEmojiDataRows(targetDb)) {
-            rebuildEmojiFts(targetDb);
-        }
     }
 
     /**
@@ -6081,7 +4845,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * Host-app only by construction — never call this from the keyboard service hot path.
      * Mirrors iOS {@code LimeDB.ensureStandardIMKeyMetadata(forTable:)}.
      */
-    public synchronized void ensureStandardIMKeyMetadata(String table) {
+    public void ensureStandardIMKeyMetadata(String table) {
+        write(() -> ensureStandardIMKeyMetadataNow(table));
+    }
+
+    private synchronized void ensureStandardIMKeyMetadataNow(String table) {
         if (checkDBConnection()) return;
         if (db == null || !db.isOpen()) return;
         ensureStandardIMKeyMetadata(db, table);
@@ -6268,65 +5036,6 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
     }
 
-    private static boolean isEmojiFtsTableUsable(SQLiteDatabase targetDb) {
-        try (Cursor cursor = targetDb.rawQuery("SELECT rowid FROM " + EMOJI_TABLE_FTS + " LIMIT 0", null)) {
-            return cursor != null;
-        } catch (SQLiteException e) {
-            Log.w(TAG, "Existing emoji FTS table is unusable; recreating", e);
-            return false;
-        }
-    }
-
-    private static void createEmojiFtsTable(SQLiteDatabase targetDb) {
-        createEmojiFts4Table(targetDb);
-    }
-
-    private static void createEmojiFts4Table(SQLiteDatabase targetDb) {
-        try {
-            targetDb.execSQL("CREATE VIRTUAL TABLE " + EMOJI_TABLE_FTS + " USING fts4(" +
-                    "name_en, name_tw, tags_en, tags_tw, " +
-                    "tokenize=unicode61 \"remove_diacritics=1\", " +
-                    "content=" + EMOJI_TABLE_DATA + ")");
-        } catch (SQLiteException fts4Error) {
-            String message = fts4Error.getMessage();
-            if (message == null || !message.contains("already exists")) {
-                throw fts4Error;
-            }
-            Log.w(TAG, "Removing residual emoji FTS schema before retrying FTS4 fallback", fts4Error);
-            dropEmojiFtsSchemaRows(targetDb);
-            targetDb.execSQL("CREATE VIRTUAL TABLE " + EMOJI_TABLE_FTS + " USING fts4(" +
-                    "name_en, name_tw, tags_en, tags_tw, " +
-                    "tokenize=unicode61 \"remove_diacritics=1\", " +
-                    "content=" + EMOJI_TABLE_DATA + ")");
-        }
-    }
-
-    private static void dropEmojiFtsTable(SQLiteDatabase targetDb) {
-        SQLiteException dropError = null;
-        try {
-            targetDb.execSQL("DROP TABLE IF EXISTS " + EMOJI_TABLE_FTS);
-        } catch (SQLiteException e) {
-            dropError = e;
-            Log.w(TAG, "DROP TABLE failed while cleaning emoji FTS", e);
-        }
-        if (!emojiFtsSchemaRowsExist(targetDb)) {
-            if (dropError != null) {
-                throw dropError;
-            }
-            return;
-        }
-        Log.w(TAG, "Removing residual emoji FTS schema before recreating FTS4 table");
-        dropEmojiFtsSchemaRows(targetDb);
-    }
-
-    private static boolean emojiFtsSchemaRowsExist(SQLiteDatabase targetDb) {
-        try (Cursor cursor = targetDb.rawQuery(
-                "SELECT 1 FROM sqlite_master WHERE name = ? OR tbl_name = ? OR name LIKE ? LIMIT 1",
-                new String[]{EMOJI_TABLE_FTS, EMOJI_TABLE_FTS, EMOJI_TABLE_FTS + "_%"})) {
-            return cursor != null && cursor.moveToFirst();
-        }
-    }
-
     private static void dropEmojiFtsSchemaRows(SQLiteDatabase targetDb) {
         targetDb.execSQL("PRAGMA writable_schema=ON");
         try {
@@ -6340,15 +5049,19 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
     public static void sanitizeRestoredEmojiFts(File databaseFile) {
-        try (SQLiteDatabase restoredDb = SQLiteDatabase.openDatabase(
-                databaseFile.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
-             Cursor cursor = restoredDb.rawQuery(
-                     "SELECT sql FROM sqlite_master WHERE name = ?", new String[]{EMOJI_TABLE_FTS})) {
-            if (cursor.moveToFirst() && cursor.getString(0) != null
-                    && cursor.getString(0).toLowerCase(Locale.ROOT).contains("using fts5")) {
-                dropEmojiFtsSchemaRows(restoredDb);
-            }
+        try (SQLiteDatabase restoredDb = LimeDatabaseFile.open(databaseFile)) {
+            removeEmojiFts5(restoredDb);
         }
+    }
+
+    /** Also a broken one, which SQLite cannot drop. @return false if there is none */
+    static boolean removeEmojiFts5(SQLiteDatabase db) {
+        try (Cursor cursor = db.rawQuery("SELECT sql FROM sqlite_master WHERE name = ?", new String[]{EMOJI_TABLE_FTS})) {
+            if (!cursor.moveToFirst() || cursor.getString(0) == null
+                    || !cursor.getString(0).toLowerCase(Locale.ROOT).contains("using fts5")) return false;
+        }
+        dropEmojiFtsSchemaRows(db);
+        return true;
     }
 
     private static void bumpSchemaVersion(SQLiteDatabase targetDb) {
@@ -6361,141 +5074,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         targetDb.execSQL("PRAGMA schema_version = " + (schemaVersion + 1));
     }
 
-    private static void clearEmojiBaseData(SQLiteDatabase targetDb) {
-        targetDb.delete(EMOJI_TABLE_DATA, null, null);
-        targetDb.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{"emoji"});
-    }
-
-    private static void insertEmojiRows(SQLiteDatabase targetDb, List<EmojiDataRow> rows) {
-        for (EmojiDataRow row : rows) {
-            ContentValues cv = new ContentValues();
-            cv.put("value", row.value);
-            cv.put("cp", row.cp);
-            cv.put("group_name", row.groupName);
-            cv.put("subgroup", row.subgroup);
-            cv.put("sort_order", row.sortOrder);
-            cv.put("name_en", row.nameEn);
-            cv.put("name_tw", row.nameTw);
-            cv.put("tags_en", row.tagsEn);
-            cv.put("tags_tw", row.tagsTw);
-            cv.put("version", row.version);
-            targetDb.insertWithOnConflict(EMOJI_TABLE_DATA, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        }
-    }
-
-    private static void rebuildEmojiFts(SQLiteDatabase targetDb) {
-        targetDb.execSQL("INSERT INTO " + EMOJI_TABLE_FTS + "(" + EMOJI_TABLE_FTS + ") VALUES('rebuild')");
-    }
-
-    private static void insertEmojiMetadata(SQLiteDatabase targetDb, String emojiVersion, int amount) {
-        insertEmojiMetadataRow(targetDb, "version", emojiVersion);
-        insertEmojiMetadataRow(targetDb, "name", "Emoji " + emojiVersion + " Dataset");
-        insertEmojiMetadataRow(targetDb, "source", "emoji.db");
-        insertEmojiMetadataRow(targetDb, "amount", String.valueOf(amount));
-        insertEmojiMetadataRow(targetDb, "import", String.valueOf(System.currentTimeMillis() / 1000L));
-    }
-
-    private static void insertEmojiMetadataRow(SQLiteDatabase targetDb, String title, String desc) {
-        ContentValues cv = new ContentValues();
-        cv.put("code", "emoji");
-        cv.put("title", title);
-        cv.put("desc", desc);
-        cv.put("keyboard", "");
-        cv.put("disable", "");
-        cv.put("selkey", "");
-        cv.put("endkey", "");
-        cv.put("spacestyle", "");
-        targetDb.insert(LIME.DB_TABLE_IM, null, cv);
-    }
-
-    private static String buildEmojiPanelSearchQuery(String input) {
-        List<String> tokens = sanitizedEmojiTokens(input);
-        StringBuilder builder = new StringBuilder();
-        for (String token : tokens) {
-            if (builder.length() > 0) {
-                builder.append(' ');
-            }
-            builder.append(token).append('*');
-        }
-        return builder.toString();
-    }
-
-    private static String buildEmojiCandidateQuery(String input) {
-        List<String> tokens = sanitizedEmojiTokens(input);
-        StringBuilder builder = new StringBuilder();
-        for (String token : tokens) {
-            if (isSingleAsciiAlphabeticToken(token)) {
-                continue;
-            }
-            appendEmojiQueryTerm(builder, token + "*");
-            String firstCjk = firstCjkCharacter(token);
-            if (firstCjk != null && !firstCjk.equals(token)) {
-                appendEmojiQueryTerm(builder, firstCjk + "*");
-            }
-        }
-        return builder.toString();
-    }
-
-    private static List<String> sanitizedEmojiTokens(String input) {
-        List<String> tokens = new ArrayList<>();
-        String trimmed = input == null ? "" : input.trim();
-        if (trimmed.isEmpty()) {
-            return tokens;
-        }
-        for (String rawPart : trimmed.split("\\s+")) {
-            String token = rawPart.replaceAll("[^\\p{L}\\p{N}_]+", "");
-            if (token.isEmpty()) {
-                continue;
-            }
-            tokens.add(token);
-        }
-        return tokens;
-    }
-
-    private static void appendEmojiQueryTerm(StringBuilder builder, String term) {
-        if (builder.length() > 0) {
-            builder.append(" OR ");
-        }
-        builder.append(term);
-    }
-
-    public static String buildEmojiPanelSearchQueryForTest(String input) {
-        return buildEmojiPanelSearchQuery(input);
-    }
-
-    public static String buildEmojiCandidateQueryForTest(String input) {
-        return buildEmojiCandidateQuery(input);
-    }
-
     private static boolean isSingleAsciiAlphabeticToken(String token) {
         if (token.length() != 1) {
             return false;
         }
         char value = token.charAt(0);
         return (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z');
-    }
-
-    private static String firstCjkCharacter(String token) {
-        if (token == null || token.isEmpty()) {
-            return null;
-        }
-        int codePoint = token.codePointAt(0);
-        if (!isCjkCodePoint(codePoint)) {
-            return null;
-        }
-        return new String(Character.toChars(codePoint));
-    }
-
-    private static boolean isCjkCodePoint(int codePoint) {
-        return (codePoint >= 0x3400 && codePoint <= 0x4DBF)
-                || (codePoint >= 0x4E00 && codePoint <= 0x9FFF)
-                || (codePoint >= 0xF900 && codePoint <= 0xFAFF)
-                || (codePoint >= 0x20000 && codePoint <= 0x2A6DF)
-                || (codePoint >= 0x2A700 && codePoint <= 0x2B73F)
-                || (codePoint >= 0x2B740 && codePoint <= 0x2B81F)
-                || (codePoint >= 0x2B820 && codePoint <= 0x2CEAF)
-                || (codePoint >= 0x2CEB0 && codePoint <= 0x2EBEF)
-                || (codePoint >= 0x30000 && codePoint <= 0x3134F);
     }
 
     private static String quoteSqlString(String value) {
@@ -6505,66 +5089,46 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /**
      * Converts between Traditional and Simplified Chinese.
      * 
-     * <p>This method uses the han converter database to perform conversion
-     * based on the specified option. The han database is automatically
-     * initialized if needed.
+     * <p>lime-core converts whole words, the same on iOS.
      * 
      * @param input The Chinese text to convert
      * @param hanOption The conversion option (see LIME constants for options)
      * @return The converted text
      */
     public String hanConvert(String input, int hanOption) {
-        checkHanDB();
-        return hanConverter.convert(input, hanOption);
+        return LimeText.convert(input, hanOption);
     }
 
     /**
-     * Gets the base frequency score for a word from the han converter database.
-     * 
-     * <p>This score represents the frequency of the word in the han converter
-     * database and is used as a basescore when loading mapping files.
-     * 
-     * @param input The word to get the base score for
-     * @return The base score, or 0 if not found
+     * A number for a word that a .cin or .lime file has without one: how often the language model has seen the character. A word of several
+     * characters gets 1. Without a model, a character gets 0. Only the thread of an import calls it, and then {@link #closeScores}.
      */
+    @WorkerThread
     public int getBaseScore(String input) {
-        checkHanDB();
-        return hanConverter.getBaseScore(input);
-
-    }
-
-    private void checkEmojiDB() {
-        refreshEmojiDataIfNeeded();
-    }
-
-    private void checkHanDB() {
-        if (hanConverter == null) {
-
-            //Jeremy '11,9,8 update handconverdb to v2 with base score in TCSC table
-            File hanDBFile = LIMEUtilities.isFileExist(
-                    mContext.getDatabasePath("hanconvert.db").getAbsolutePath());
-            if (hanDBFile != null &&
-                !hanDBFile.delete())
-                    Log.w(TAG,"hanconvert.db file delete failed");
-            File hanDBV2File = LIMEUtilities.isFileNotExist(
-                    mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-
-            if (DEBUG) Log.i(TAG, "LimeDB: checkHanDB(): hanDBV2Filepaht:" +
-                    mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-
-            if (hanDBV2File != null)
-                LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDBV2File);
-            else { // Jeremy '11,9,14 copy the db file if it's newer.
-                hanDBV2File = LIMEUtilities.isFileExist(
-                        mContext.getDatabasePath("hanconvertv2.db").getAbsolutePath());
-                if (hanDBV2File != null && mLIMEPref.getParameterLong("hanDBDate") != hanDBV2File.lastModified())
-                    LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDBV2File);
+        if (input == null || input.isEmpty()) return 0;
+        if (input.codePointCount(0, input.length()) > 1) return 1;
+        synchronized (scoresLock) {
+            if (!scoresOpened && FirstStart.enabled) {
+                scoresOpened = true; // Also after an error, because the next row would have the same one.
+                try {
+                    // The live database has no model before the first start.
+                    scores = new LimeScores(SuppliedDatabase.file(mContext));
+                } catch (IOException e) {
+                    Log.e(TAG, "The import gets no scores of characters", e);
+                }
             }
-
-            hanConverter = new LimeHanConverter(mContext);
+            return scores == null ? 0 : scores.score(input);
         }
     }
 
+    /** At the end of an import. The scores need memory. */
+    private void closeScores() {
+        synchronized (scoresLock) {
+            if (scores != null) scores.close();
+            scores = null;
+            scoresOpened = false;
+        }
+    }
 
     /**
      * Renames a table in the database.
@@ -6576,6 +5140,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param target The new table name
      */
     public void renameTableName(String source, String target) {
+        write(() -> renameTableNow(source, target));
+    }
+
+    private void renameTableNow(String source, String target) {
         if (checkDBConnection()) return;
 
         try {
@@ -6616,6 +5184,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return true if export successful, false otherwise
      */
     public boolean exportTxtTable(String table, File targetFile, List<ImConfig> imConfig, LIMEProgressListener progressListener) {
+        // The thread of the export reads the database only while this one waits for its end.
+        return write(false, () -> exportText(table, targetFile, imConfig, progressListener));
+    }
+
+    private boolean exportText(String table, File targetFile, List<ImConfig> imConfig, LIMEProgressListener progressListener) {
         if (checkDBConnection()) return false;
         if (targetFile == null) {
             Log.e(TAG, "exportTxtTable(): targetFile is null");
@@ -6717,7 +5290,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             fout.newLine();
                         } else {
                             // Export regular table format: code|word|score|basescore
-                            List<Record> records = getRecordList(table, null, false, 0, 0);
+                            List<Record> records = getRecordsInTableOrder(table);
                             if (records.isEmpty()) {
                                 Log.w(TAG, "exportTxtTable(): No records to export");
                                 if (progressListener != null) {
@@ -6844,7 +5417,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                             progressStatus = mContext.getString(R.string.l3_database_exporting_complete);
                         }
                     }
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException e) {
+                    exportSuccess[0] = false; // The last rows go into the file only when it is closed.
                     Log.e(TAG, "exportTxtTable(): Error writing to file", e);
                     if (progressListener != null) {
                         progressListener.onError(-1, "Error writing to file");
@@ -6887,7 +5461,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             Log.e(TAG, "exportTxtTable(): Thread interrupted", e);
             return false;
         }
-        
+
+        // A file without words would look like a good one.
+        if (!exportSuccess[0] && targetFile.exists() && !targetFile.delete()) {
+            Log.w(TAG, "exportTxtTable(): the incomplete file is still there");
+        }
         return exportSuccess[0];
     }
     
@@ -6906,13 +5484,18 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return The row ID of the newly inserted row, or -1 if error
      */
     public long addRecord(String table, ContentValues values) {
+        return write(-1L, () -> addRecordNow(table, values));
+    }
+
+    private long addRecordNow(String table, ContentValues values) {
         if (checkDBConnection()) return -1;
         if (!isValidTableName(table)) {
             Log.e(TAG, "addRecord(): Invalid table name: " + table);
             return -1;
         }
         try {
-            return db.insert(table, null, values);
+            long row = db.insert(table, null, values);
+            return row;
         } catch (Exception e) {
             Log.e(TAG, "Error inserting record into table: " + table, e);
             return -1;
@@ -6932,6 +5515,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return The number of rows deleted, or -1 if error
      */
     public int deleteRecord(String table, String whereClause, String[] whereArgs) {
+        return write(-1, () -> deleteRecordNow(table, whereClause, whereArgs));
+    }
+
+    private int deleteRecordNow(String table, String whereClause, String[] whereArgs) {
         if (checkDBConnection()) return -1;
         
         if (!isValidTableName(table)) {
@@ -6963,6 +5550,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return The number of rows updated, or -1 if error
      */
     public int updateRecord(String table, android.content.ContentValues values, String whereClause, String[] whereArgs) {
+        return write(-1, () -> updateRecordNow(table, values, whereClause, whereArgs));
+    }
+
+    private int updateRecordNow(String table, ContentValues values, String whereClause, String[] whereArgs) {
         if (checkDBConnection()) return -1;
         
         if (!isValidTableName(table)) {
@@ -6971,6 +5562,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         
         try {
+            if (table.equals(LIME.DB_TABLE_PHONETIC) && values.containsKey(FIELD_CODE)) {
+                // Input without tones is searched with this code.
+                values = new ContentValues(values);
+                values.put(FIELD_NO_TONE_CODE, values.getAsString(FIELD_CODE).replaceAll("[3467 ]", ""));
+            }
             return db.update(table, values, whereClause, whereArgs);
         } catch (Exception e) {
             Log.e(TAG, "Error updating record in table: " + table, e);
@@ -6978,10 +5574,115 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
     }
 
+    // ---------------------------------------------------------------- The pairs of the user
 
+    private interface PairWork {
+        void run(File live) throws LimeLd.Failure;
+    }
 
     /**
-     * Gets IM records filtered by code and/or configEntry.
+     * lime-core has the pairs of the user: their uses in {@code ngram} and the decisions of the user in {@code pair_decision}. The table
+     * {@code related} then has only what LIME 6 or an import wrote, and the first start brings it to lime-core.
+     */
+    public boolean keepsPairsInCore() {
+        return givesNextWords() && !checkDBConnection() && FirstStart.canSearch(db);
+    }
+
+    /** The pairs that the user used or added. The largest number of uses is first. */
+    private static List<LimePairs.Pair> pairsOfUser() {
+        List<LimePairs.Pair> pairs = new ArrayList<>();
+        for (LimePairs.Pair pair : allPairs()) if (pair.state != LimePairs.REMOVED) pairs.add(pair);
+        Collections.sort(pairs, (one, other) -> Integer.compare(other.uses, one.uses));
+        return pairs;
+    }
+
+    private static List<LimePairs.Pair> allPairs() {
+        try {
+            return LimePairs.list(new File(db.getPath()));
+        } catch (LimeLd.Failure e) {
+            Log.e(TAG, "The pairs of the user cannot be read", e);
+            return Collections.emptyList();
+        }
+    }
+
+    /** One page for the management. {@code start} is the start of the first text or of both texts, or empty. */
+    private static List<Related> page(String start, int maximum, int offset) {
+        String wanted = start == null ? "" : start.trim();
+        List<Related> found = new ArrayList<>();
+        for (LimePairs.Pair pair : pairsOfUser()) {
+            if (!(pair.first + pair.second).startsWith(wanted)) continue;
+            Related one = new Related();
+            one.setId(found.size() + 1);
+            one.setPword(pair.first);
+            one.setCword(pair.second);
+            one.setUserscore(pair.uses);
+            one.setBasescore(pair.uses); // the number that the page shows
+            found.add(one);
+        }
+        return maximum <= 0 ? found : found.subList(Math.min(offset, found.size()), Math.min(offset + maximum, found.size()));
+    }
+
+    /** The user adds a pair. It is in the next words also without a use. */
+    public boolean addPair(String first, String second) {
+        return changePair(live -> LimePairs.allow(live, first, second, true));
+    }
+
+    /** The user deletes a pair, also one of the language model. */
+    public boolean removePair(String first, String second) {
+        return changePair(live -> LimePairs.remove(live, first, second));
+    }
+
+    /** The user corrects a pair: the new one gets its uses, and the old one is deleted. */
+    public boolean movePair(String oldFirst, String oldSecond, String first, String second) {
+        return changePair(live -> LimeLearn.move(live, "", oldFirst, oldSecond, first, second));
+    }
+
+    private boolean changePair(PairWork work) {
+        return write(false, () -> {
+            if (checkDBConnection()) return false;
+            try {
+                work.run(new File(db.getPath()));
+                return true;
+            } catch (LimeLd.Failure e) {
+                Log.e(TAG, "The pair is not changed", e);
+                return false;
+            }
+        }, Change.NONE);
+    }
+
+    /** What the user deleted. An import of a file with such a pair brings it back, see {@link #keepIfInTable}. */
+    private List<LimePairs.Pair> removedPairs() {
+        List<LimePairs.Pair> removed = new ArrayList<>();
+        if (keepsPairsInCore()) for (LimePairs.Pair pair : allPairs()) if (pair.state == LimePairs.REMOVED) removed.add(pair);
+        return removed;
+    }
+
+    private static void keepIfInTable(List<LimePairs.Pair> pairs, List<LimePairs.Pair> found, String table) {
+        for (LimePairs.Pair pair : pairs) {
+            try (Cursor row = db.rawQuery("SELECT 1 FROM " + table + " WHERE pword=? AND cword=? LIMIT 1", new String[]{pair.first, pair.second})) {
+                if (row.moveToFirst()) found.add(pair);
+            }
+        }
+    }
+
+    private void allow(List<LimePairs.Pair> pairs) {
+        for (LimePairs.Pair pair : pairs) changePair(live -> LimePairs.allow(live, pair.first, pair.second, false));
+    }
+
+    /** The number of uses, or 0. lime-core has no function for one pair, and its complete list is too long for each commit. */
+    private static int usesOf(String first, String second) {
+        try (Cursor row = db.rawQuery("SELECT userscore FROM ngram WHERE context=? AND word=?", new String[]{first, second})) {
+            return row.moveToFirst() ? row.getInt(0) : 0;
+        }
+    }
+
+    /** Only the desktop programs use these tables of the common schema. The file of DIME has them in {@code im} too. */
+    static final Set<String> DESKTOP_TABLES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("array40", "array_ext_b", "array_ext_cd",
+            "array_ext_ej", "array_phrase", "array_shortcode", "array_special", "phonetic_symbol")));
+
+    /**
+     * Gets IM records filtered by code and/or configEntry. Without a code, the {@link #DESKTOP_TABLES} are not in the list, because
+     * they are no input methods. Their rows stay in the file.
      * 
      * <p>Retrieves IM information records matching the specified code and configEntry.
      * Either parameter can be null/empty to match all values.
@@ -7016,6 +5717,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 //result.add(ImConfig.get(cursor));
                 ImConfig record = getImConfigFromCursor(cursor);
                 cursor.moveToNext();
+                if ((code == null || code.length() <= 1) && DESKTOP_TABLES.contains(record.getCode())) continue;
                 result.add(record);
             }
             cursor.close();
@@ -7139,7 +5841,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
 
         cursor = db.query(code,
-                null, query,
+                columnsWithUses(code), query,
                 null, null, null, order);
 
         cursor.moveToFirst();
@@ -7150,6 +5852,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         cursor.close();
 
+        return result;
+    }
+
+    /** All records for the text export. The order of rows with equal scores is the order of the candidates. */
+    private List<Record> getRecordsInTableOrder(String table) {
+        List<Record> result = new ArrayList<>();
+        try (Cursor cursor = db.query(table, new String[]{table + ".*", LearnedWords.usesToKeep(db, table) + " AS " + FIELD_USES}, "ifnull(" + LIME.DB_COLUMN_WORD + ", '') <> ''",
+                null, null, null, LIME.DB_COLUMN_ID + " ASC")) {
+            while (cursor.moveToNext()) result.add(recordFromCursor(cursor));
+        }
         return result;
     }
 
@@ -7168,7 +5880,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         String query = LIME.DB_COLUMN_ID + " = '" + id + "' ";
 
         cursor = db.query(code,
-                null, query,
+                columnsWithUses(code), query,
                 null, null, null, null);
 
         if (cursor != null && cursor.moveToFirst()) {
@@ -7185,7 +5897,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * 
      * <p>This method stores the keyboard configuration in the im table,
      * replacing any existing keyboard assignment for the IM.
-     * 
+     *
+     * <p>For 注音 it also stores the type that belongs to the layout, see {@link PhoneticKeyboardType}.
+     *
      * @param imCode The IM imCode
      * @param keyboard The Keyboard object containing keyboard information
      */
@@ -7194,6 +5908,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         //removeImConfig(imCode, LIME.IM_KEYBOARD);
         setIMConfigKeyboard(imCode,keyboard.getDesc(), keyboard.getCode());
+        if (LIME.DB_TABLE_PHONETIC.equals(imCode)) {
+            String present = mLIMEPref.getPhoneticKeyboardType();
+            setPhoneticKeyboardType(present, PhoneticKeyboardType.withLayout(present, keyboard.getCode()));
+        }
         // Use ContentValues instead of raw SQL for better security
 //        ContentValues cv = new ContentValues();
 //        cv.put(LIME.DB_IM_COLUMN_CODE, imCode);
@@ -7224,6 +5942,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
         List<Related> result = new ArrayList<>();
         if (checkDBConnection()) return result;
+        if (keepsPairsInCore()) return page(pword, maximum, offset);
 
         Cursor cursor;
 
@@ -7283,6 +6002,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public List<Related> searchRelatedForManagement(String query, int maximum, int offset) {
         List<Related> result = new ArrayList<>();
         if (checkDBConnection()) return result;
+        if (keepsPairsInCore()) return page(query, maximum, offset);
 
         String order = LIME.DB_RELATED_COLUMN_USERSCORE + " desc," +
                 LIME.DB_RELATED_COLUMN_BASESCORE + " desc";
@@ -7306,6 +6026,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     public int countRelatedForManagement(String query) {
         if (checkDBConnection()) return 0;
+        if (keepsPairsInCore()) return page(query, 0, 0).size();
         return countRecords(LIME.DB_TABLE_RELATED, relatedManagementWhere(query),
                 relatedManagementArgs(query));
     }
@@ -7372,6 +6093,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      */
     public void holdDBConnection() {
         databaseOnHold = true;
+        stopReads();
     }
 
     /**
@@ -7381,6 +6103,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      */
     public void unHoldDBConnection() {
         databaseOnHold = false;
+        LD_SEARCH.tableChanged();
     }
 
     /**
@@ -7436,108 +6159,35 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     /**
      * Restores user-learned records from a backup table to the main table.
      * 
-     * <p>This method retrieves all records from a backup table (typically named
-     * "{tableName}_user") and restores them to the main mapping table by calling
-     * {@link #addOrUpdateMappingRecord(String, String, String, int)} for each record.
-     * 
-     * <p>This method is used when restoring user preferences from backup tables
-     * during database import operations. The backup table must exist and contain
-     * records for the restoration to proceed.
-     * 
-     * <p>The method performs the following operations:
-     * <ul>
-     *   <li>Validates the table name</li>
-     *   <li>Constructs the backup table name (table + "_user")</li>
-     *   <li>Counts records in the backup table</li>
-     *   <li>If records exist, retrieves all records from the backup table</li>
-     *   <li>Restores each record to the main table using addOrUpdateMappingRecord</li>
-     * </ul>
-     * 
+     * <p>All records of the backup table ("{tableName}_user") come back in one transaction, and then the
+     * backup table is deleted. If that fails, the table and the backup are unchanged.
+     *
      * @param table The base table name to restore records to (e.g., "cj", "phonetic")
      * @return The number of records restored, or 0 if no records to restore or error
      */
     public int restoreUserRecords(String table) {
-        if(DEBUG)
-            Log.i(TAG, "restoreUserRecords");
+        return write(0, () -> putLearnedWordsBack(table));
+    }
+
+    private int putLearnedWordsBack(String table) {
         if (checkDBConnection()) return 0;
-        
-        if (table == null || table.isEmpty()) {
-            Log.e(TAG, "restoreUserRecords(): Table name cannot be null or empty");
-            return 0;
-        }
-        
-        if (!isValidTableName(table)) {
+        if (table == null || table.isEmpty() || !isValidTableName(table)) {
             Log.e(TAG, "restoreUserRecords(): Invalid table name: " + table);
             return 0;
         }
-        
-        String backupTableName = table + "_user";
-        
+        db.beginTransaction();
         try {
-            // Check if backup table exists before counting records
-            Cursor tableCheck = db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                new String[]{backupTableName});
-            boolean tableExists = tableCheck != null && tableCheck.getCount() > 0;
-            if (tableCheck != null) {
-                tableCheck.close();
-            }
-            
-            if (!tableExists) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): Backup table does not exist: " + backupTableName);
-                }
-                return 0;
-            }
-            
-            // Count records in backup table
-            int userRecordsCount = countRecords(backupTableName, null, null);
-            if (userRecordsCount == 0) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): No records to restore from " + backupTableName);
-                }
-                return 0;
-            }
-            
-            // Get all records from backup table
-            Cursor cursorbackup = getBackupTableRecords(backupTableName);
-            if (cursorbackup == null) {
-                Log.e(TAG, "restoreUserRecords(): Failed to get backup table records from " + backupTableName);
-                return 0;
-            }
-            
-            // Convert cursor to list of records (cursor closed by recordListFromCursor)
-            List<Record> backuplist = recordListFromCursor(cursorbackup);
-
-            
-            if (backuplist.isEmpty()) {
-                if (DEBUG) {
-                    Log.i(TAG, "restoreUserRecords(): Backup list is empty");
-                }
-                return 0;
-            }
-            
-            // Restore each record
-            int restoredCount = 0;
-            for (Record w : backuplist) {
-                if (w != null && w.getCode() != null && w.getWord() != null) {
-                    addOrUpdateMappingRecord(table, w.getCode(), w.getWord(), w.getScore());
-                    restoredCount++;
-                }
-            }
-            
-            if (DEBUG) {
-                Log.i(TAG, "restoreUserRecords(): Restored " + restoredCount + " records from " + backupTableName + " to " + table);
-            }
-            
-            return restoredCount;
-        } catch (Exception e) {
-            Log.e(TAG, "restoreUserRecords(): Error restoring user records from " + backupTableName, e);
+            int count = LearnedWords.putBack(db, table);
+            FirstStart.runAgain(db);
+            db.setTransactionSuccessful();
+            return count;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "restoreUserRecords(): Error restoring user records of " + table, e);
             return 0;
+        } finally {
+            db.endTransaction();
         }
     }
-
-
 
 //    /**
 //     * Builds a parameterized WHERE clause from a map of conditions.
@@ -7683,13 +6333,576 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 //    }
 
     /**
+     * Replaces the whole database with a restored file. The file is checked first and brought to the
+     * present version. It must be in the folder of the database, and it is gone afterwards.
+     *
+     * @throws LimeFileException if the file cannot be used. The present database is then untouched. Only with
+     *                           {@code error_restore_not_opened}, the new file is in place already.
+     * @throws IOException if the file cannot be put in place. The present database is then still complete.
+     */
+    public void restoreFrom(File copy) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.N_MR1) {
+            try {
+                sanitizeRestoredEmojiFts(copy);
+            } catch (RuntimeException e) {
+                throw new LimeFileException(R.string.error_restore_file, "not a usable database", e);
+            }
+        }
+        LimeDatabaseFile.prepareRestore(copy, DATABASE_VERSION, this::onUpgrade);
+        if (FirstStart.enabled) FirstStart.prepareCopy(copy, mContext.getDatabasePath(LIME.DATABASE_NAME));
+        replaceDatabase(live -> LimeDatabaseFile.replace(copy, live));
+    }
+
+    /**
+     * Writes the database for a backup: the tables and all that the user learned. The supplied rows of the language model stay out, because
+     * each LIME 7 has them, and {@link #runFirstStart} adds them after a restore. The user can type.
+     *
+     * @param target does not exist
+     */
+    public void writeBackup(File target) throws IOException {
+        SQLiteDatabase present = checkDBConnection() ? null : db;
+        if (!FirstStart.enabled || present == null || LimeDatabaseFile.columns(present, "ngram").isEmpty()) {
+            whileClosed(live -> {
+                try (FileInputStream input = new FileInputStream(live); FileOutputStream output = new FileOutputStream(target)) {
+                    LimeDatabaseFile.copy(input, output);
+                }
+            });
+            return;
+        }
+        waitForTextImport();
+        File file = new File(target.getPath() + ".limedb");
+        FILE_LOCK.readLock().lock(); // Nobody can replace the file.
+        try {
+            LimeCore.writePackage(mContext.getDatabasePath(LIME.DATABASE_NAME), null, file, null).orThrow();
+            try (ZipFile zip = new ZipFile(file); InputStream input = zip.getInputStream(zip.getEntry("databases/" + LIME.DATABASE_NAME));
+                 FileOutputStream output = new FileOutputStream(target)) {
+                LimeDatabaseFile.copy(input, output);
+            }
+        } finally {
+            FILE_LOCK.readLock().unlock();
+            LimeDatabaseFile.delete(file);
+        }
+    }
+
+    public interface FileWork {
+        void run(File live) throws IOException;
+    }
+
+    /**
+     * Runs the work while {@code lime.db} is closed. A write that has started ends first, and a later one waits. So no
+     * learned word goes into the old file after the work. The database is open again afterwards in every case.
+     */
+    public void whileClosed(FileWork work) throws IOException {
+        waitForTextImport();
+        CLOSINGS.incrementAndGet(); // The first start then stops at once and lets the lock go.
+        try {
+            FILE_LOCK.writeLock().lock();
+        } finally {
+            CLOSINGS.decrementAndGet();
+        }
+        try {
+            // The hold stays until the new file is open, so that the keyboard does not open it in between.
+            boolean opened = false;
+            holdDBConnection();
+            try {
+                LD_SEARCH.close();
+                close();
+                settle(mContext.getDatabasePath(LIME.DATABASE_NAME));
+                work.run(mContext.getDatabasePath(LIME.DATABASE_NAME));
+            } finally {
+                try {
+                    opened = openDBConnection(true);
+                } finally {
+                    unHoldDBConnection();
+                }
+            }
+            if (!opened) throw new LimeFileException(R.string.error_restore_not_opened, "cannot open the new database");
+        } finally {
+            FILE_LOCK.writeLock().unlock();
+        }
+    }
+
+    /**
+     * For the emoji and English words that the user picks on the main thread. The keyboard does not wait, and the write waits as long as the file is in
+     * use, so nothing is lost if that takes more than {@link #MAIN_THREAD_WAIT_SECONDS}. One thread keeps the order.
+     */
+    private void learnInOrder(Runnable work, Runnable after) {
+        Runnable all = () -> {
+            write(work, Change.NONE);
+            after.run();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) PICKS.execute(all);
+        else all.run();
+    }
+
+    private void write(Runnable work) {
+        write(work, Change.ROWS);
+    }
+
+    private void write(Runnable work, Change change) {
+        write(null, () -> {
+            work.run();
+            return null;
+        }, change);
+    }
+
+    private <T> T write(T otherwise, Supplier<T> work) {
+        return write(otherwise, work, Change.ROWS);
+    }
+
+    /**
+     * For all work that the end of the file would break, also for an export.
+     *
+     * @param otherwise the result if the main thread would have to wait too long
+     */
+    private <T> T write(T otherwise, Supplier<T> work, Change change) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            boolean locked = false;
+            try {
+                locked = FILE_LOCK.readLock().tryLock(MAIN_THREAD_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (!locked) {
+                Log.e(TAG, "write(): the database file is in use, nothing is written");
+                return otherwise;
+            }
+        } else {
+            FILE_LOCK.readLock().lock();
+        }
+        if (change == Change.ROWS) {
+            LONG_WRITES.incrementAndGet();
+            stopReads();
+        }
+        try {
+            return work.get();
+        } finally {
+            if (change == Change.ROWS) LONG_WRITES.decrementAndGet();
+            FILE_LOCK.readLock().unlock();
+            if (change == Change.ROWS) LD_SEARCH.tableChanged();
+            else LD_SEARCH.lookAgain();
+        }
+    }
+
+    // ---------------------------------------------------------------- The search of LIME 7
+
+    /**
+     * For a query that must not wait for a restore, an import, an export or the like. Unlike {@link #checkDBConnection}, it
+     * returns null at once, also if the work starts during the query.
+     */
+    private static <T> T readNow(BiFunction<SQLiteDatabase, CancellationSignal, T> query) {
+        if (!FILE_LOCK.readLock().tryLock()) {
+            Log.w(TAG, "readNow(): not possible now, the file is in use");
+            return null;
+        }
+        CancellationSignal signal = new CancellationSignal();
+        // Before the check, so that the work finds it if the check does not find the work.
+        READS.add(signal);
+        try {
+            SQLiteDatabase present = db;
+            if (databaseOnHold || LONG_WRITES.get() > 0 || present == null || !present.isOpen()) {
+                Log.w(TAG, "readNow(): not possible now, hold " + databaseOnHold + ", writes " + LONG_WRITES.get());
+                return null;
+            }
+            return query.apply(present, signal);
+        } catch (OperationCanceledException e) {
+            return null;
+        } finally {
+            READS.remove(signal);
+            FILE_LOCK.readLock().unlock();
+        }
+    }
+
+    private static void stopReads() {
+        for (CancellationSignal signal : READS) signal.cancel();
+    }
+
+    /**
+     * The search of lime-core, for each input method.
+     *
+     * @param build the setting 智慧組詞
+     * @param turn  from {@link #newLdSearch}
+     * @param getAllRecords for a longer list, and again for the same keys for a still longer one. A mark at the end says that there is more.
+     * @return the results without the typed code. Null: there is none, or the database is not ready. Empty: a newer key is there, or the input
+     * ended, so nobody needs a list.
+     */
+    public List<Mapping> searchLd(String typed, boolean softKeyboard, boolean build, boolean getAllRecords, int turn) {
+        List<Mapping> found = resultsOfLimeCore(typed, softKeyboard, build, getAllRecords, turn);
+        Mapping mark = found != null && found.isEmpty() ? null : fullWidthMark(typed);
+        if (mark == null) return found;
+        List<Mapping> list = found == null ? new LinkedList<>() : found;
+        for (Mapping one : list) if (mark.getWord().equals(one.getWord())) return list;
+        list.add(Math.min(3, list.size()), mark);
+        return list;
+    }
+
+    /** ， or 。 for its key alone, if this key is no other key of the layout. */
+    private Mapping fullWidthMark(String typed) {
+        if (typed.length() != 1) return null;
+        String key = preProcessingRemappingCode(typed);
+        String word = key.equals(",") || key.equals("<") ? "，" : key.equals(".") || key.equals(">") ? "。" : null;
+        if (word == null) return null;
+        Mapping mark = new Mapping();
+        mark.setCode(typed);
+        mark.setWord(word);
+        mark.setChinesePunctuationSymbolRecord();
+        return mark;
+    }
+
+    private List<Mapping> resultsOfLimeCore(String typed, boolean softKeyboard, boolean build, boolean getAllRecords, int turn) {
+        String table = tableName;
+        int keyboard = keyboardOf(table, softKeyboard);
+        isPhysicalKeyboardPressed = !softKeyboard;
+        lastReading = null;
+        if (!learnsWithLimeCore() || !isValidTableName(table) || Looper.myLooper() == Looper.getMainLooper()) return null;
+
+        boolean phonetic = LIME.DB_TABLE_PHONETIC.equals(table);
+        boolean sort = softKeyboard ? mLIMEPref.getSortSuggestions() : mLIMEPref.getPhysicalKeyboardSortSuggestions();
+        LdSearch.Options options = new LdSearch.Options(table, keyboard, build, sort, mLIMEPref.getSimilarCodeCandidates() > 0);
+        int most = !getAllRecords ? SHORT_LIST : typed.equals(longKeys) ? 4 * longMost : LONG_LIST;
+        List<LimeLd.Found> list = LD_SEARCH.search(typed, options, turn, most);
+        if (list == null) return null;
+        if (list.isEmpty()) return Collections.emptyList();
+
+        lastCode = typed;
+        // A key of 許氏 and 倚天 26 keys has two meanings. The user sees the reading of the first result.
+        LimeLd.Found best = list.get(0);
+        lastReading = keyboard != LimeLd.KEYS_HSU && keyboard != LimeLd.KEYS_ETEN26 ? null
+                : best.code + preProcessingRemappingCode(typed.substring(best.keys));
+        List<Mapping> result = new LinkedList<>();
+        for (LimeLd.Found found : list) {
+            boolean unfinished = (found.flags & LimeLd.UNFINISHED) != 0;
+            Mapping mapping = new Mapping();
+            mapping.setWord(found.text);
+            mapping.setCode(found.code);
+            mapping.setCodeorig(typed);
+            mapping.setFound(found);
+            // One key of 快拼 is no reading. The learning then takes the first row of each character.
+            int[] cuts = (found.flags & LimeLd.SHORT_CODE) != 0 ? new int[0] : found.cuts;
+            // Without tones, an unfinished result has the complete code of its row.
+            mapping.setReadings(PhraseLearning.readings(found.text, found.code, cuts, phonetic, phonetic && unfinished));
+            if (found.keys == typed.length() && !unfinished) mapping.setExactMatchToCodeRecord();
+            else mapping.setPartialMatchToCodeRecord();
+            result.add(mapping);
+        }
+        boolean hasMore = list.size() == most;
+        longKeys = getAllRecords && hasMore ? typed : "";
+        longMost = most;
+        if (hasMore) result.add(moreRecords());
+        return result;
+    }
+
+    /** @return one of the keyboards of {@link LimeLd} */
+    private int keyboardOf(String table, boolean softKeyboard) {
+        if (LIME.DB_TABLE_PHONETIC.equals(table)) {
+            String type = mLIMEPref.getPhoneticKeyboardType();
+            if (type.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN)) return LimeLd.KEYS_ETEN;
+            return twoMeaningsOf(type); // or the standard keyboard, which is 0
+        }
+        if (!softKeyboard) return LimeLd.KEYS_PLAIN;
+        if (LIME.DB_TABLE_ARRAY.equals(table)) return LimeLd.KEYS_SYMBOLS;
+        return LIME.DB_TABLE_DAYI.equals(table) || LIME.DB_TABLE_EZ.equals(table) ? LimeLd.KEYS_STANDARD : LimeLd.KEYS_PLAIN;
+    }
+
+    /** These typed keys are a code of the present table, or a longer code begins with them. It never waits. */
+    public boolean beginsCode(String typed) {
+        String table = tableName, keys = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
+        if (keys.isEmpty() || !isValidTableName(table)) return false;
+        String next = keys.substring(0, keys.length() - 1) + (char) (keys.charAt(keys.length() - 1) + 1);
+        Boolean found = readNow((db, signal) -> {
+            try (Cursor row = db.rawQuery("SELECT 1 FROM " + table + " WHERE code>=? AND code<? LIMIT 1", new String[]{keys, next}, signal)) {
+                return row.moveToFirst();
+            }
+        });
+        return found == null || found;
+    }
+
+    @VisibleForTesting
+    public boolean hasLdSession() {
+        return LD_SEARCH.hasSession();
+    }
+
+    @VisibleForTesting
+    public boolean hasLdQuick() {
+        return LD_SEARCH.hasQuick();
+    }
+
+    /**
+     * The words after a commit, of the language model and of the user. The table {@code related} gives only the pairs of the user.
+     *
+     * @param before the original text before the cursor. It ends with {@code word}. See {@link NextWords#textBefore}.
+     * @param word   the last commit
+     * @return null: use {@link #getRelatedPhrase}
+     */
+    @Nullable
+    public List<Mapping> nextWords(String before, String word, boolean getAllRecords) {
+        if (!givesNextWords() || Looper.myLooper() == Looper.getMainLooper()) return null;
+        if (!mLIMEPref.getSimiliarEnable()) return new LinkedList<>();
+        int limit = Integer.parseInt(getAllRecords ? FINAL_RESULT_LIMIT : INITIAL_RESULT_LIMIT);
+        List<LimeNext.Word> found = LD_SEARCH.nextWords(before, word, limit);
+        if (found == null) return null;
+        List<Mapping> result = new LinkedList<>();
+        for (LimeNext.Word one : found) {
+            Mapping mapping = new Mapping();
+            // A pick counts for the row of these two words, if there is one.
+            mapping.setPword(NextWords.end(before, one.before));
+            mapping.setWord(one.text);
+            mapping.setCode("");
+            mapping.setRelatedPhraseRecord();
+            mapping.setOfUser((one.kind & (LimeNext.LEARNED | LimeNext.OWN)) != 0);
+            mapping.setEnding((one.kind & LimeNext.COMPLETION) != 0 && (one.kind & LimeNext.FOLLOWING) == 0);
+            result.add(mapping);
+        }
+        if (!getAllRecords && found.size() == limit) result.add(moreRecords());
+        return result;
+    }
+
+    /** The last entry of a short list. The candidate view then asks for the complete one. */
+    private static Mapping moreRecords() {
+        Mapping more = new Mapping();
+        more.setCode("has_more_records");
+        more.setWord("...");
+        more.setHasMoreRecordsMarkRecord();
+        return more;
+    }
+
+    /** The words after a commit come from the language model, and not from the supplied rows of {@code related}. */
+    public static boolean givesNextWords() {
+        return nextOfCore && learnsWithLimeCore();
+    }
+
+    // ---------------------------------------------------------------- × and 記住新詞. LimeDB.swift has the same for iOS.
+
+    /** The candidate has a × in the editing mode: only what this user taught. A phrase that LIME only joins now has none. */
+    public static boolean isRemovable(Mapping candidate) {
+        if (candidate.isRelatedPhraseRecord()) return candidate.isOfUser() && candidate.getPword() != null && !candidate.getPword().isEmpty();
+        LimeLd.Found found = candidate.getFound();
+        if (found == null) return false;
+        int length = NextWords.length(found.text);
+        return length >= 2 && (found.sources & LimeLd.LEARNED) != 0 && (found.sources & (LimeLd.TABLE | LimeLd.MODEL)) == 0;
+    }
+
+    /** ×: the phrase or the related word stays away until the user adds it. False: nothing changed. Not in the main thread. */
+    public boolean removeLearned(Mapping candidate) {
+        if (!isRemovable(candidate)) return false;
+        String table = tableName;
+        return decide(live -> {
+            if (candidate.isRelatedPhraseRecord()) LimePairs.remove(live, candidate.getPword(), candidate.getWord());
+            else LimePhrases.block(candidate.getWord(), table, live);
+        });
+    }
+
+    /** 記住新詞: the phrase is stronger than a learned one, and a removed phrase comes back. Not in the main thread. */
+    public boolean remember(List<LimePhrases.Unit> units) {
+        String table = tableName;
+        return decide(live -> LimePhrases.add(units, table, live));
+    }
+
+    /** The user corrected a row of an input table, and its picks go with it. Until the first start is complete, they are in the row itself. */
+    public boolean movePicks(String table, String oldCode, String oldWord, String code, String word) {
+        return decide(live -> LimeLearn.move(live, table, oldCode, oldWord, code, word));
+    }
+
+    /** Writes a decision of the user at once, after the uses that wait. */
+    private boolean decide(PairWork work) {
+        if (!learnsWithLimeCore()) return false;
+        LD_SEARCH.finishWriting();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            // The first start can have the database for a moment.
+            if (attempt > 0) SystemClock.sleep(300);
+            Boolean done = write(null, () -> {
+                if (checkDBConnection() || !FirstStart.canSearch(db)) return false;
+                try {
+                    work.run(new File(db.getPath()));
+                    return true;
+                } catch (LimeLd.Failure e) {
+                    Log.w(TAG, "A decision of the user is not saved", e);
+                    return e.code == LimeCore.DATABASE_BUSY ? null : false;
+                }
+            }, Change.NONE);
+            if (done == null) continue;
+            if (done) LD_SEARCH.tableChanged();
+            return done;
+        }
+        return false;
+    }
+
+    /** The characters of a candidate with the keys that the user typed for each one, "" if they are not known */
+    public static List<LimePhrases.Unit> typedUnits(Mapping candidate) {
+        List<String> characters = LimePhrases.characters(candidate.getWord());
+        LimeLd.Found found = candidate.getFound();
+        String code = candidate.getCode() == null ? "" : candidate.getCode();
+        int[] cuts = characters.size() == 1 ? new int[]{code.length()} : found == null ? new int[0] : found.cuts;
+        int sum = 0;
+        for (int cut : cuts) sum += cut;
+        boolean known = cuts.length == characters.size() && sum <= code.length() && (found == null || (found.flags & LimeLd.SHORT_CODE) == 0);
+        List<LimePhrases.Unit> units = new ArrayList<>();
+        int place = 0;
+        for (int i = 0; i < characters.size(); i++) {
+            units.add(new LimePhrases.Unit(known ? code.substring(place, place + cuts[i]).trim() : "", characters.get(i)));
+            if (known) place += cuts[i];
+        }
+        return units;
+    }
+
+    /**
+     * The complete codes of the present table. Keys without a tone and unknown keys get the code that fits, the most used one first. A
+     * character without a code has the key "". Not in the main thread.
+     */
+    public List<LimePhrases.Unit> completeUnits(List<LimePhrases.Unit> units) {
+        String table = tableName;
+        if (!isValidTableName(table)) return units;
+        List<LimePhrases.Unit> complete = readNow((db, signal) -> {
+            List<LimePhrases.Unit> list = new ArrayList<>();
+            for (LimePhrases.Unit unit : units) {
+                try (Cursor row = db.rawQuery("SELECT code FROM " + table + " WHERE word=? AND ifnull(code,'')<>'' AND instr(code,' ')=0"
+                        + " ORDER BY code=? DESC, substr(code,1,length(?))=? DESC, " + LearnedWords.uses(db, table) + " DESC, basescore DESC, _id LIMIT 1",
+                        new String[]{unit.character, unit.key, unit.key, unit.key}, signal)) {
+                    list.add(new LimePhrases.Unit(row.moveToFirst() ? row.getString(0) : "", unit.character));
+                }
+            }
+            return list;
+        });
+        return complete == null ? units : complete;
+    }
+
+    /** The character itself, and then the others with the same keys, for the correction in 記住新詞. Not in the main thread. */
+    public List<LimePhrases.Unit> charactersLike(LimePhrases.Unit unit) {
+        String table = tableName;
+        List<LimePhrases.Unit> list = new ArrayList<>();
+        list.add(unit);
+        if (!isValidTableName(table) || unit.key.isEmpty()) return list;
+        boolean phonetic = LIME.DB_TABLE_PHONETIC.equals(table);
+        String keys = phonetic ? unit.key.replaceAll("[3467]", "") : unit.key;
+        readNow((db, signal) -> {
+            Set<String> seen = new HashSet<>(Collections.singleton(unit.character));
+            // The right tone first, then the other tones
+            try (Cursor rows = db.rawQuery("SELECT word,code FROM " + table + " WHERE " + (phonetic ? "code3r" : "code") + "=? AND length(word)=1"
+                    + " ORDER BY code=? DESC, " + LearnedWords.uses(db, table) + " DESC, basescore DESC, _id LIMIT 60", new String[]{keys, unit.key}, signal)) {
+                while (rows.moveToNext()) {
+                    if (seen.add(rows.getString(0))) list.add(new LimePhrases.Unit(rows.getString(1), rows.getString(0)));
+                }
+            }
+            return null;
+        });
+        return list;
+    }
+
+    /** See {@link LdSearch#newSearch}. */
+    public int newLdSearch(String keys) {
+        return learnsWithLimeCore() ? LD_SEARCH.newSearch(keys) : 0;
+    }
+
+    /** The input ended: a commit, a cancel, or the last Backspace. It never waits. */
+    public void endLdInput() {
+        if (learnsWithLimeCore()) LD_SEARCH.endInput(learningSwitches());
+    }
+
+    /** For a candidate of typed keys, of each table. See {@link LdSearch#commit}. */
+    public void commitLd(Mapping picked, boolean isFirst, Runnable commitText) {
+        if (learnsWithLimeCore()) LD_SEARCH.commit(picked.getWord(), picked.getFound(), isFirst, commitText);
+        else commitText.run();
+    }
+
+    /** See {@link LdSearch#learn}. It never waits. */
+    public void learnLdPhrases(List<String> phrases, boolean picked) {
+        if (learnsWithLimeCore()) LD_SEARCH.learn(phrases, picked, learningSwitches());
+    }
+
+    /** What the user switched off, for lime-core. The order has one switch for each kind of keyboard. */
+    private int learningSwitches() {
+        boolean order = isPhysicalKeyboardPressed ? mLIMEPref.getPhysicalKeyboardSortSuggestions() : mLIMEPref.getSortSuggestions();
+        return (mLIMEPref.getLearnPhrase() ? 0 : LimeLearn.KNOWN_ONLY) | (mLIMEPref.getLearnRelatedWord() ? 0 : LimeLearn.NO_PAIRS)
+                | (order ? 0 : LimeLearn.NO_ORDER);
+    }
+
+    private static boolean learnsWithLimeCore() {
+        return FirstStart.enabled;
+    }
+
+    /** Replaces the whole database. The learned words of the old one are gone. */
+    private void replaceDatabase(FileWork replacement) throws IOException {
+        whileClosed(live -> {
+            replacement.run(live);
+            FirstStart.endPause(live);
+            LD_SEARCH.forgetPhrases();
+        });
+        ensureCurrentDatabase();
+    }
+
+    // ---------------------------------------------------------------- LIME 7
+
+    /**
+     * After an update of LIME, it looks which language model the new one has. Before it, {@link #needsFirstStart} does not know. It also
+     * deletes the model file of the first test builds of LIME 7. Their learning.db stays, because it can have words of the user.
+     */
+    public void prepareModel() throws IOException {
+        SuppliedDatabase.prepare(mContext);
+        LimeDatabaseFile.delete(new File(mContext.getNoBackupFilesDir(), "ld_model_1.db"));
+        if (!needsFirstStart()) SuppliedDatabase.deleteCopy(mContext);
+    }
+
+    /** @return true if {@link #runFirstStart} has something to do, also after a restore or an import */
+    public boolean needsFirstStart() {
+        return FirstStart.enabled && !checkDBConnection() && FirstStart.isNeeded(db);
+    }
+
+    /** @return true if lime-core refused this database less than a day ago. Then LIME does not try it again by itself. */
+    public boolean isFirstStartPaused() {
+        return FirstStart.isPaused(mContext.getDatabasePath(LIME.DATABASE_NAME));
+    }
+
+    /**
+     * Brings this database to LIME 7, while the user types. No import and no restore may run at the same time. {@link #whileClosed} stops it.
+     *
+     * @return false if it was stopped. Then try again later.
+     * @throws IOException if it is not possible now. The database is still complete.
+     */
+    public boolean runFirstStart() throws IOException {
+        waitForTextImport();
+        boolean done;
+        FILE_LOCK.readLock().lock(); // Nobody can replace the file.
+        try {
+            done = FirstStart.run(mContext, mContext.getDatabasePath(LIME.DATABASE_NAME), () -> CLOSINGS.get() > 0);
+        } finally {
+            FILE_LOCK.readLock().unlock();
+        }
+        if (done) {
+            SuppliedDatabase.deleteCopy(mContext);
+            LD_SEARCH.modelChanged();
+            org.limeime.SearchServer.resetCache(true);
+        }
+        return done;
+    }
+
+    /** Brings all changes into the one file, after the close of the own connection. A damaged file can still be replaced. */
+    private static void settle(File live) throws IOException {
+        LimeCore.Result result = LimeCore.settle(live);
+        if (result.code == LimeCore.DATABASE_BUSY) throw new IOException(live.getName() + " is still in use");
+        if (result.code != LimeCore.OK && result.code != LimeCore.NO_DATABASE) Log.w(TAG, "settle(): " + result);
+    }
+
+    /** True if LIME had to start with the default database, and the user has not seen that yet. */
+    public static boolean hasDamageNotice(Context context) {
+        return LimeDatabaseFile.damageNotice(context).exists();
+    }
+
+    /** The message about it, or 0. */
+    public static int damageNoticeText(Context context) {
+        return LimeDatabaseFile.damageNoticeText(context);
+    }
+
+    /** The user has seen it. */
+    public static void clearDamageNotice(Context context) {
+        LimeDatabaseFile.clearDamageNotice(context);
+    }
+
+    /**
      * Resets all LIME settings to factory defaults.
      * 
      * <p>This method:
      * <ul>
-     *   <li>Closes and deletes the main database, then restores from raw resource</li>
-     *   <li>Refreshes integrated emoji tables from raw resource</li>
-     *   <li>Closes and deletes the han converter database, then restores from raw resource</li>
+     *   <li>Replaces the main database with the one from the raw resource</li>
      *   <li>Reopens database connections</li>
      * </ul>
      * 
@@ -7700,26 +6913,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if(DEBUG)
             Log.i(TAG,"restoredToDefault");
 
-        if(db != null)
-            db.close();
-
-        File dbFile= mContext.getDatabasePath(LIME.DATABASE_NAME);
-        if(dbFile.exists() && !dbFile.delete()) Log.w(TAG, "Failed to delete database file");
-        LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.lime), dbFile);
-        openDBConnection(true);
-        ensureCurrentDatabase();
-
-        if(hanConverter != null)
-            hanConverter.close();
-
-        hanConverter = null;
-        File hanDBFile = mContext.getDatabasePath( "hanconvert.db");
-             hanDBFile.deleteOnExit();
-        File hanDB2File = mContext.getDatabasePath("hanconvertv2.db");
-             hanDB2File.deleteOnExit();
-
-        LIMEUtilities.copyRAWFile(mContext.getResources().openRawResource(R.raw.hanconvertv2), hanDB2File);
-        hanConverter = new LimeHanConverter(mContext);
-
+        try {
+            replaceDatabase(live -> LimeDatabaseFile.installDefault(mContext, live));
+        } catch (IOException e) {
+            throw new LimeFileException(R.string.error_restore_failed, "cannot install the default database", e);
+        }
     }
 }
