@@ -964,6 +964,73 @@ final class DataSafetyTest: XCTestCase {
         try assertUserDataComplete()
     }
 
+    // MARK: - Two controllers of the keyboard take over a restore at the same time
+
+    /// The keyboard of the other app and the one that LIME opens after a restore are two controllers of one process.
+    func testTwoTakeoversAtTheSameTime() throws {
+        try execute("""
+            INSERT INTO custom (code, word, score)
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+            SELECT 'many' || i, '多', 0 FROM n
+            """, in: coldURL)
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        let hotServer = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        try engine(hotServer).scanAndApply(hasFullAccess: false)
+
+        var errors: [String] = [], twice = 0, inOldFile = 0
+        for round in 0..<60 {
+            _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+            try server.publishColdSnapshot()
+            let result = NSLock()
+            var applied = 0
+            DispatchQueue.concurrentPerform(iterations: 2) { second in
+                // The second one comes a little later in each round, so that it meets every step of the first.
+                usleep(useconds_t(second * round * 1000))
+                let one = Result { try self.engine(hotServer).scanAndApply(hasFullAccess: false) }
+                result.lock()
+                defer { result.unlock() }
+                switch one {
+                case .success(let changed): applied += changed ? 1 : 0
+                case .failure(let error): errors.append("round \(round): \(error)")
+                }
+            }
+            if applied > 1 { twice += 1 }
+            // The user picks a word now.
+            try XCTUnwrap(hotServer._datasourceForTesting).addOrUpdateMappingRecord("custom", "pick\(round)", "新", 1)
+            do {
+                if try strings("SELECT word FROM custom WHERE code = 'pick\(round)'", in: hotURL).isEmpty { inOldFile += 1 }
+            } catch {
+                errors.append("round \(round), read: \(error)")
+            }
+        }
+
+        XCTAssertEqual(errors, [], "\(errors.count) takeovers failed")
+        XCTAssertEqual(twice, 0, "the second takeover removes what was learned after the first")
+        XCTAssertEqual(inOldFile, 0, "the open file must be the present file")
+        let left = try FileManager.default.contentsOfDirectory(atPath: hotDir.path).filter { $0.contains("_tmp") }
+        XCTAssertEqual(left, [])
+    }
+
+    /// The second controller has nothing to take over, but it still has the old list of input methods.
+    func testEveryControllerSeesATakeoverOfAnotherOne() throws {
+        let hotServer = try makeHotCopy()
+        let before = hotServer.contentNumber
+        XCTAssertFalse(try engine(hotServer).scanAndApply(hasFullAccess: false))
+        hotServer.reopenIfReplaced()
+        XCTAssertEqual(hotServer.contentNumber, before, "nothing changed")
+
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        XCTAssertTrue(try engine(hotServer).scanAndApply(hasFullAccess: false))
+        let restored = hotServer.contentNumber
+        XCTAssertGreaterThan(restored, before)
+
+        try server.markTableChangedAndPublish("custom")
+        XCTAssertTrue(try engine(hotServer).scanAndApply(hasFullAccess: false))
+        XCTAssertGreaterThan(hotServer.contentNumber, restored)
+    }
+
     // MARK: - The database of the keyboard is damaged or busy
 
     func testBusyKeyboardDatabaseIsNotReplaced() throws {
