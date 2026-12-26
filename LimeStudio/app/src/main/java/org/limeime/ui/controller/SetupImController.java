@@ -99,7 +99,7 @@ public class SetupImController extends BaseController implements ImportDialog.On
     }
 
     private File copyChosenFile(Uri uri, String name) {
-        String plainName = name == null ? "" : new File(name).getName();
+        String plainName = LIMEUtilities.plainFileName(name);
         File copy = new File(importFolder(), plainName.isEmpty() ? "tmpfile" : plainName);
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
             if (input == null) throw new IOException("no content");
