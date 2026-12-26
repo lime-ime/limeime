@@ -126,6 +126,8 @@ android {
         versionCode 202661380
         versionName 'v6.1.38'
         buildConfigField 'boolean', 'LIME7', "${lime7Model != null}"
+        // The branch of the repository with the tables to download
+        buildConfigField 'String', 'TABLE_BRANCH', '"master"'
 
         //multiDexEnabled = true
 
@@ -158,6 +160,7 @@ android {
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
             buildConfigField 'boolean', 'LIME7', 'true'
+            buildConfigField 'String', 'TABLE_BRANCH', '"lime7"' // master does not have Database/lime7 yet.
             ndk {
                 abiFilters.addAll(lime7TestAbis)
             }

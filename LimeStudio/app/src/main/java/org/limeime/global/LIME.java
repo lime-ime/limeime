@@ -26,6 +26,8 @@ package org.limeime.global;
 import android.os.Environment;
 import android.util.Log;
 
+import org.limeime.BuildConfig;
+
 import java.text.DecimalFormat;
 
 /**
@@ -50,7 +52,7 @@ public class LIME {
 	
 	// Jeremy '25/12/20 Open Foundry service is closed.
 	//public static final String DATABASE_OPENFOUNDRY_URL_BASED = "https://www.openfoundry.org/websvn/filedetails.php?repname=limeime&path=%2F";
-	public static final String DATABASE_CLOUD_URL_BASED = "https://github.com/lime-ime/limeime/raw/master/Database/";
+	public static final String DATABASE_CLOUD_URL_BASED = "https://github.com/lime-ime/limeime/raw/" + BuildConfig.TABLE_BRANCH + "/Database/";
 
 	// Database Cloud URLs
 
