@@ -33,6 +33,35 @@ The owner decided that a removed input method is removed on all devices, with on
 - **大易:** the 大易 of LIME is in the bridge and syncs between LIME devices, with the codes that the user added. The 大易 of Windows never enters the bridge. DIME does not take the 大易 of LIME. It passes that table through unchanged, so a Windows run never removes it from the bridge **[to build]**.
 - `lime_package_write` leaves out the supplied rows of the language model and keeps the 行列 and 注音 tables, also the supplied ones (`copy_of_user` in `lime_files.rs`; `remove_supplied` in `common.rs` runs only for a DIME backup on Windows) **[exists]**. The merge still skips supplied 行列 and 注音 tables (shared document).
 
+### The daily run: check before a download **[to build]**
+
+The owner asks that a device does not download and unzip the bridge each day when nothing changed.
+
+1. Read only the date, the size and, where the service gives one, the version of the file, **without a download**. If they are the same as after our last complete run, and the change counter in `lime.db` is the same, **stop**.
+2. Else get the file and read only its **sync ID**, without unpacking the rest. If the ID is the one of our last complete run, the bridge has nothing new: stop, or write only our changes.
+3. Else unpack and merge.
+
+| Device | Read in step 1 |
+|---|---|
+| iPhone | Resource values of the picked file; `NSMetadata` items for iCloud Drive |
+| Android | `COLUMN_LAST_MODIFIED` and `COLUMN_SIZE` of the document |
+| macOS | Attributes of the file, without waking a file that is only in the cloud |
+
+- If a service gives no usable date, go to step 2.
+- **At least once in seven days the run does the full merge** (proposed by dime), whatever step 1 and 2 say.
+- **Remember the date and size also after our own write.** Else each device downloads its own file the next day. A run that fails remembers nothing.
+- The change counter and the sync ID do not exist today. Each write of the bridge gives it a new ID.
+- With a password, step 2 needs the password to read the ID **[open for lime-core]**.
+
+What each service reports, and if a read of it starts a download, is **[not tested]**:
+
+| Service | iPhone | Android | macOS |
+|---|---|---|---|
+| iCloud Drive | [not tested] | — | [not tested] |
+| OneDrive | [not tested] | [not tested] | [not tested] |
+| Google Drive | [not tested] | [not tested] | [not tested] |
+| Local folder | [not tested] | [not tested] | [not tested] |
+
 ### Backup password **[to build]**
 
 The owner decided: the user can set a ZIP password for backup, restore and sync. It is off by default. The file rules (AES-256 in a standard ZIP, one result for "password needed" and one for "wrong password or damaged file", because the core cannot always tell the two apart) belong to the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md).
@@ -247,6 +276,13 @@ Removal and restore:
 | 還原, then wait a day | No sync until the user turns it on |
 | Many daily runs after 還原 | The user's backups are all there |
 | The bridge changes between download and write | Both changes are in the result |
+| Daily run, nothing changed here or in the bridge | No download |
+| Another device wrote the bridge | Downloaded and merged |
+| Date or size changed, same sync ID | Nothing is unpacked; only our changes are written |
+| The run after our own write | No download |
+| A service without a usable date | The sync ID decides |
+| Same date and size, but other content, for seven days | The full merge finds it |
+| A failed run, then the next one | It does the work again |
 
 Backup password:
 
