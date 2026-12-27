@@ -34,7 +34,7 @@ The owner decided that a removed input method is removed on all devices, with on
 
 ### Backup password **[to build]**
 
-The owner decided: the user can set a ZIP password for backup, restore and sync. It is off by default. The file rules (AES-256 in a standard ZIP, separate results for "password needed" and "wrong password") belong to the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md).
+The owner decided: the user can set a ZIP password for backup, restore and sync. It is off by default. The file rules (AES-256 in a standard ZIP, one result for "password needed" and one for "wrong password or damaged file", because the core cannot always tell the two apart) belong to the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md).
 
 - 備份 can set a password. 還原 and 合併 ask for one only for a protected file.
 - Before a password is set, a warning says that a forgotten password cannot be recovered.
@@ -91,6 +91,62 @@ A sync backup from before a removal is kept until three newer removals came, not
 The owner decided that the sync also carries the settings, as Settings Sync of VS Code does, but only phone to phone (LIME on Android and iPhone) and desktop to desktop (DIME and LIME for macOS). The later change wins for each single setting. The other group passes through unchanged. A manual 合併 keeps the present settings.
 
 The rules are in the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md). Where it still says that the sync carries no settings, this decision counts. No platform keeps a change time for a setting today.
+
+## New device **[to build]**
+
+The owner decided: a user with a new device picks the bridge file, and the device is set up from it, like a restore. It is the same action as joining the sync (選擇同步檔, proposed). No separate backup file is needed.
+
+### The action
+
+1. Pick the bridge file. Enter the password if it has one.
+2. Read and check the whole file in a private folder. **If this fails, nothing is written**, to the device or to the file, and the sync stays off.
+3. Make the safety backup, and merge. An empty device and a device with data use this same step, so the user never chooses between restore and merge.
+4. Turn the daily sync on. This is not 還原, so nothing is paused.
+
+The device gets each input table that it can use, learned words, phrases, removal records and the settings of its own group. The language model comes with the app. A setting with no change time takes the value of the bridge. If the bridge has no settings of this group, the defaults stay. No platform keeps change times today, so on a device that already has LIME, a setting made before they are built also takes the value of the bridge.
+
+### What lime-core must still do
+
+| Needed | Today |
+|---|---|
+| Take the supplied 注音 and 行列 tables, their `im` rows and the user's rows when the target lacks them | The merge skips them |
+| Take the removal records, so that a removed method does not come back | The merge does not read `removed_tables` |
+| Read and write the settings | A merge reads no settings |
+| Keep the bridge complete at each write | `lime_package_write` writes only the database of this device **[exists]**. What a device does not take (other desktop tables, layouts, Windows 大易, the other settings group) must stay in the file. |
+
+Until the last row is built, a new device must not write to the bridge: it could remove data, although it removed nothing on purpose.
+
+### Enabled methods and keyboards
+
+The on or off state and the keyboard of each method are `im` rows. A table that is empty on the device, as on a new phone, takes them with its rows **[exists]**. So the user does not install or enable methods again. If a row names no keyboard, or one that this device does not have, LIME sets the normal keyboard of the table **[to build]**. The current method is not synced, so the first enabled one is used.
+
+### Android
+
+- **Today:** the 設定 tab has the steps to enable and select LIME and, with no method, 尚未安裝任何輸入法 and 安裝輸入法 (`SetupFragment`).
+- **First setup:** the new action stands beside 安裝輸入法. The same action is on the 同步 page.
+- After the merge and swap (section 3), the app writes the settings to the default `SharedPreferences`, and the keyboard reads `im` again. The user still enables and selects LIME in the system.
+
+### iPhone
+
+- **Today:** the 設定 tab shows the steps for 允許完整取用 and, with no method, 尚未安裝任何輸入法 and 安裝輸入法 (`SetupTabView`). The supplied `lime.db` has empty input tables.
+- **First setup:** the new action stands beside 安裝輸入法. The same action is on the 同步 page.
+- **App:** merges into cold (section 4.2), writes the settings to the App Group, and publishes. Use the merge, not the restore path: a restore gives a new epoch, and the keyboard would replace its database and lose words that it has not sent.
+
+| At the next open of the keyboard | Full Access on and off | State |
+|---|---|---|
+| Tables | Copied from the published cold | The copy exists for changed tables **[exists]**; marking each table of a merge is **[to build]** |
+| Learned words and phrases | `lime_learn_take` | **[exists]** |
+| Enabled methods and keyboards | Read from `im.json` | **[exists]** |
+| Settings | Read from the App Group | **[exists]** for most |
+| 漢字轉換, 字根反查 | The keyboard has its own values; the app must send them (`PrefInbox`, as after a restore) | **[to build]** for sync |
+
+Without Full Access all of these still arrive, by the code **[not tested]**. Words that the keyboard learns stay on the phone. Without Full Access the app cannot see them, and a later merge must keep them in the tables that it replaces **[to build]**.
+
+### macOS
+
+- **Today** (working copy of LIME for macOS, not in this repository): there is no first setup. `Install.command` installs, the user adds LIME in System Settings, and the first start copies the supplied `lime.db`. The only window is 設定.
+- **First setup:** proposed: after the first start, the 設定 window opens one time with the new action. The same window has the 同步 part.
+- 行列, 倉頡, 注音 and 大易 are in their own places. Their supplied rows stay, and the user's rows of the bridge are added **[to build]**. Other tables are used through 自建 **[to build]**. The desktop settings go to `UserDefaults`. The input menu keeps its own choice of method.
 
 ## 3. Android **[to build]**
 
@@ -191,9 +247,22 @@ Backup password:
 |---|---|
 | 備份 with a password, then 還原 and 合併 on each platform | Each asks for it; the data is complete |
 | A file without a password | No question |
-| No password, or a wrong one | Two different results; no data changes |
+| No password; a wrong one; a damaged file | "password needed"; "wrong password or damaged file" for the other two; no data changes |
 | Sync on a second device | Asks once, then runs without a question |
 | Background run on a locked iPhone, after the first unlock | The app reads the password and the sync runs |
 | The same before the first unlock after a restart | No run, no data change; a later run works |
 | The password changes on one device | The others pause and ask |
 | Look in `lime.db`, synced settings, logs and safety backups | No password; safety backups open without one |
+
+New device:
+
+| Test | Expected |
+|---|---|
+| New Android, iPhone, macOS and Windows device, each from a bridge made by each other kind | Usable tables, learned words, phrases, removals and the settings of its group arrive; typing works at once |
+| Bridge made only by the other group | Data arrives; settings stay at the defaults |
+| Phone without 注音 and 行列 joins | It gets both |
+| The same with a password | Asked once; then the same result |
+| File that cannot be read, wrong password, or a stop during the read | Nothing changes on the device or in the file; sync stays off |
+| Empty device joins, then compare the bridge data before and after | Nothing is removed or weaker, also data that this device cannot use |
+| Device with its own tables and learned words joins | Nothing is lost; both sides have the union |
+| iPhone joins with Full Access off, then on | Keyboard has tables, settings and words both times; words learned before are kept |
