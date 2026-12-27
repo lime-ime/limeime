@@ -174,13 +174,24 @@ The version codes of the packages are in their manifests and in the index. The c
 
 **Today [exists]:** for 倉頡, 注音 and 行列, LIME 7 shows 有新版字根 and 更新, and downloads the whole table. The versions are built into the app. The code: `SetupImController.updateTable` and `SharedTables.java` (Android), `IMStoreView.update` and `IMOlderTable` in `IMCatalog.swift` (iPhone). Learned words and the user's settings stay.
 
+**[owner]** The user can turn on automatic upgrade for each input method. LIME then checks and updates when it does the daily sync.
+
+- One switch for each input method, **off by default**. Its label is not approved.
+- Without the switch, the daily run only checks, and 更新碼表 shows that an upgrade is there. The update then runs on a tap.
+- 更新碼表 is on the page of the input method and in the download list, with 有新版字根 when the index offers a package.
+- **The keyboard never checks and never downloads.**
+
 **[proposed]**
 
-- The action is 更新碼表, on the page of the input method and in the download list, with 有新版字根 when the index offers a package.
-- The app reads the index when the user opens these pages, at most once a day. **The keyboard never checks.**
-- The update runs only on a tap, in one transaction. It uses the present download, learning and settings steps. If it fails, the old table stays.
-- On the iPhone the app marks the table as replaced, so that the keyboard gets it.
-- LIME without a network shows no offer and no error.
+- **The daily run upgrades the tables first and then syncs**, so that the bridge gets the new version.
+- If the sync is off but a switch is on, the same daily run still does the table check.
+- **A failed upgrade never stops the sync.** The old table stays, and the next run tries again.
+- The switch is a synced setting of the phone group. The same switch on the desktop is not decided.
+- An upgrade runs in one transaction. It uses the present download, learning and settings steps.
+- **A table is not changed while the user composes with it.** The change waits until the composition ends.
+- **iPhone:** the app downloads and upgrades its database, never the keyboard. Then it marks the table as replaced (`DBServer.markTableReplaced`) and publishes (`ColdPublisher`). The keyboard copies the table when it opens (`TableSyncEngine.applyFencedTable`) **[exists]**. That copy keeps waiting row learning of `related` only, so it must keep it for input tables too **[to build]**. iOS does not promise a daily run.
+- **Android:** the daily job of the sync does the run. The keyboard reads the new table after its caches are cleared.
+- Without a network there is no offer and no error.
 
 ## 10. Sync and DIME **[proposed]**
 
@@ -208,11 +219,19 @@ First 三碼 and 行列.
 | Table of the user with the same name | Not touched |
 | Sync of an old and a new version | The new official rows, the user's rows of both |
 | LIME 6 download | Works as today |
+| Switch off, upgrade offered, daily run | No table changes; 更新碼表 shows the upgrade |
+| Switch on for one input method | Only that one is upgraded |
+| Sync on and switch on | Upgrade first, then sync; the bridge has the new version |
+| Sync off, switch on | The table is still upgraded |
+| Download or upgrade fails in the daily run | The old table stays; the sync completes |
+| Daily run while the user composes | The table changes after the composition ends |
+| iPhone, Full Access on and off, after the app upgraded | The keyboard has the new table at its next open; waiting learning stays |
+| Switch synced to a second phone | It has the same switch for that input method |
 
 ## Open points for the owner
 
 1. Should 大易 get the version code once, as section 7 proposes?
 2. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
-3. Should an update always need a tap, also a forced one?
+3. With the sync off and each switch off there is no daily run, so should LIME check when the user opens the page of an input method?
 4. Should the diffs start from the tables in `Database/lime7/` for 倉頡, 注音 and 行列, after `lime7` is on `master`?
 5. Is a diff too big when it passes half the size of the full table?
