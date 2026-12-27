@@ -29,7 +29,17 @@ Two devices can have different app versions, and so different shipped `lime.db` 
 - A merge of learned values matches the same two texts (`merge.rs:161-164`, `173-177`), and table rows match by `code` and `word` (`merge.rs:623`).
 - All merge rules use names, codes and words, never `_id`. The one exception is the number of supplied `related` rows of the DIME seed (`merge.rs:1-4`).
 
-So a learned word goes onto the model that the receiving device has, whatever its version. The limit: a bridge from a newer database schema is refused (`check.rs:16-30`), so the older app must be updated before it syncs again. Line numbers are of lime-core `393f5ce`. A sync between two app versions is **[not tested]**.
+So a learned word goes onto the model that the receiving device has, whatever its version. The limit is a newer database version, below. Line numbers are of lime-core `393f5ce`. A sync between two app versions is **[not tested]**.
+
+### Older and newer database versions
+
+**Owner:** LIME uses the database upgrade that it has today. No other one is designed. It is `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`; `ngram_schema` and the common schema number in `metadata`) **[exists]**.
+
+- **Older bridge or backup:** it is upgraded on the private copy with this upgrade, then merged **[to build]**.
+- **A new record**, such as the one for the rows of the user, comes with a normal database upgrade **[to build]**.
+- **Newer version:** the app cannot upgrade it. lime-core refuses it (`check.rs:16-30`) **[exists]**. The file stays unchanged, typing and learning go on, and the page says that LIME needs an update **[to build]**. The text is not approved.
+
+**What the merge does today:** `lime_merge_files` does not upgrade an older source, and does not refuse it. `merge` in `lime_files.rs` unpacks a private copy, refuses only a newer one (`:392`, `:412`, `:450`), and merges from that copy without an upgrade (`:406-416`). `converter::convert` runs on the target only (`:422`). The merge takes the columns that both databases have (`merge.rs:130-134`). Restore does upgrade its copy (`dbserver.rs:760-766`, `upgrade_private`). That function needs the shipped database, and `lime_merge_files` has no argument for it (`lime_files.rs:675-685`). It adds only the common tables; the steps of `onUpgrade` and `upgradeIfNeeded` are in the apps.
 
 ## 1. Today
 
@@ -285,6 +295,7 @@ In addition to the shared tests:
 | macOS | Input method not running for days. A table that 自建 reads. |
 | Each | Each storage service: write the same file, in the background, and offline. |
 | Pairs | Android and iPhone, Android and macOS, iPhone and macOS, each with DIME |
+| Versions | A bridge and a backup of an older version: upgraded on the copy, then merged. A newer one: refused, the file unchanged, typing and learning go on |
 
 Removal and restore:
 
