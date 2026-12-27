@@ -8,7 +8,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - **[owner]** The base is the full table on `master`, with one upgrade package that is a diff against it.
 - **[owner]** The model is the firmware update of Zigbee. A package has two version codes:
   - **Offer code:** decides if a table gets the package. `0xFFFFFFFF` means all versions.
-  - **Table version:** what the table reports after the update. It can differ from the offer code. It is always a real number, never `0xFFFFFFFF`. It is in `manifest.json` of the package, and LIME writes it into `lime.db` in the same transaction as the rows.
+  - **Table version:** what the table reports after the update. It can differ from the offer code. It is always a real number, never `0xFFFFFFFF`. A diff package has it in its `manifest.json`; a full table package has it in its database (**Before the LIME 7 release**). LIME writes it into `lime.db` in the same transaction as the rows.
 - **[owner]** A table without a valid version code is legacy and is always upgraded. If its data did not change, this first upgrade can be only the schema or the version code.
 - **[owner]** 大易 never changes, so it gets no data updates.
 - **[owner]** The user's own words, edits, deletions and learning stay.
@@ -67,9 +67,9 @@ None of these is a valid code, so **each installed table is legacy at first**. N
 | `cj.limedb` | `lime-core-cj-5-41ff4f3dcd-ec759057` |
 | `phonetic.limedb` | `lime-core-phonetic-35b041c2a1da9ff2` |
 
-## 3. The package and the manifest
+## 3. The diff package and its manifest
 
-**[proposed]** An upgrade package is a `.limedb` ZIP file with `manifest.json` and `diff.db`. It extends the manifest of the backup package of lime-core (`package.rs`, format 2) **[exists]**: a new `kind`, and new fields for each table. The present `version` of a table is a text, so the codes get their own names.
+**[proposed]** A diff package is a `.limedb` ZIP file with `manifest.json` and `diff.db`. It extends the manifest of the backup package of lime-core (`package.rs`, format 2) **[exists]**: a new `kind`, and new fields for each table. The present `version` of a table is a text, so the codes get their own names.
 
 ```json
 {
@@ -96,7 +96,7 @@ None of these is a valid code, so **each installed table is legacy at first**. N
 }
 ```
 
-**[proposed]** `rows_sha256` is the SHA-256 of the lines of code, word and `basescore` of the official rows, code by code, with the rows of each code **in the order that the user sees** (the supplied order, without the user's picks). A package has the license files that its table needs, as files only; license text is in no other place. **[proposed]** `tables` has one entry, because a package upgrades one input method. An older LIME refuses this `kind`.
+**[proposed]** `rows_sha256` is the SHA-256 of the lines of code, word and `basescore` of the official rows, code by code, with the rows of each code **in the order that the user sees** (the supplied order, without the user's picks). A diff package has the license files that its table needs, as files only. **A full table package never has them, or a `manifest.json`:** see **Before the LIME 7 release**. **[proposed]** `tables` has one entry, because a package upgrades one input method. An older LIME refuses this `kind`.
 
 ## 4. Diff or full table **[proposed]**
 
@@ -108,7 +108,7 @@ The diff is only the short way. The full table and the diff are two ways of the 
 | Is legacy, and its checksum is that of the base | The diff |
 | Any other | The full table with `old_rows` |
 
-The owner's rule stays: a table without a valid code is always upgraded. For the full table the codes come from the index.
+The owner's rule stays: a table without a valid code is always upgraded. A full table has its table version in its database and in the index; its offer code is in the index.
 
 - There is one diff for each table, always from the full table on `master`.
 - **The unit of the diff is one code.** For each code that any release since that full table changed, the package has the complete ordered list of its official rows. An empty list removes the code's official rows. So no rule for `_id` is needed, the diff works from each version since the base, and a second application changes nothing.
@@ -187,12 +187,12 @@ The branch is `master`, and `lime7` for the LIME 7 test build (`build.gradle`, `
 
 - `<name>.update.limedb`: the diff package, for example `Database/tricode.update.limedb` or `Database/lime7/array.update.limedb`. Each full-table file has its own, also each 倉頡 variant.
 - `<name>.update.previous.limedb`: the diff before it.
-- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. A full table that has `old_rows` must still load in LIME 6; this is checked before publication. LIME decides from it without a download of the packages. If it differs from the manifest, the manifest counts.
+- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. A full table that has `old_rows` must still load in LIME 6; this is checked before publication. LIME decides from it without a download of the packages. If it differs from the manifest of a diff package, the manifest counts.
 - The full tables keep their places and names, so **the links of LIME 6 do not change**.
 
-The version codes of the packages are in their manifests and in the index. The code of an installed table is only in `lime.db`.
+The version codes are in the manifest of a diff package, in the database of a full table (table version), and in the index. The code of an installed table is only in `lime.db`.
 
-**Checks before publication [proposed]:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a package whose manifest differs from the index is refused**. The check also lists **each existing candidate that changes its place**. The owner approves this list before publication.
+**Checks before publication [proposed]:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a diff package whose manifest differs from the index, or a full table whose `tableversion` differs from it, is refused**. A full table package has exactly one file. The check also lists **each existing candidate that changes its place**. The owner approves this list before publication.
 
 **Way back [proposed]:** to go back, publish the rows of the previous diff again with a higher code.
 
@@ -251,7 +251,8 @@ First 三碼 and 行列.
 | Own word, edited row, deleted row, learned word, then update | All stay |
 | Forced package, twice | Applied once |
 | Forced package with a table version below the installed code | Not applied |
-| A package without the license files that its table needs | Refused before publication |
+| A diff package without the license files that its table needs | Refused before publication |
+| A full table package with a second file | Refused before publication |
 | Import, download, update or merge | No record is made |
 | Add, edit or remove one row | A record with place and time; the later one wins, a removal at equal times |
 | Remove an input method, install it again | No old row records; with 還原已學習記錄 the saved learning returns |
@@ -275,6 +276,81 @@ First 三碼 and 行列.
 | iPhone, Full Access on and off, after the app upgraded | The keyboard has the new table at its next open; waiting learning stays |
 | Switch synced to a second phone | It has the same switch for that input method |
 
-## Open point for the owner
+## Before the LIME 7 release
+
+**[owner]** "We may need to update all im packages on master before the lime7 release. The new format has to be compatible with lime6."
+
+### The new editions
+
+- **[proposed]** Each table package on `master` (36 `.zip` and `.limedb` files) gets a new edition with the first valid version code. **File names and addresses do not change.** LIME 6 installs each one as today.
+- **A full table package has exactly one file, the database.** LIME 6 on Android refuses a ZIP with a second file (`DBServer.java:468-480`). So it never has a `manifest.json`, a license file or anything else.
+- The code is one row of the table `im`: `code` is that of the other rows of the file, `title` is `tableversion`, `desc` is the number. It is also in `Database/update-index.json`.
+- **Licenses stay as today:** each package names its sources and licenses in the `im` row `source`, and `Database/TABLES_NOTICE.txt` is beside the packages. No package has a license file.
+- `lime.zip` is not the table of one input method (it has the old related words and dictionary, and no `im` rows). **Proposed:** it gets no code and stays as it is.
+
+### What a LIME 6 import does
+
+Read in `v6.1.39`, the last release. None of this was run.
+
+| In a package | Android | iPhone |
+|---|---|---|
+| A second file in the ZIP | **Refused** (`DBServer.java:468-480`) | One `.db` or `.limedb` file counts, others are ignored; a preference file makes it a backup and it is refused (`DBServer.swift:1956-1964`) |
+| Extra `im` rows | Copied; `code` becomes the table name (`LimeDB.java:3957-3984`) | Copied if `code` is the table name or `custom`, **else dropped** (`LimeDB.swift`, `readStagedTablePayload`, about 1140-1165; written at 1011-1026) |
+| Extra table `old_rows` | Ignored: only the word table and `im` are read (`LimeDB.java:3835-3845`) | Ignored (`readStagedTablePayload`) |
+| Extra columns | Ignored: the columns are listed one by one (`LimeDB.java:3973-3981`, `4005-4048`) | Ignored (`readStagedTablePayload`) |
+| A table `custom` | **Used instead of the table with the method's name** (`LimeDB.java:3839-3840`; `LimeDatabaseFile.java:60-62`) | **The same** (`LimeDB.swift`, about 1128-1133; `SetupImController.swift`, `validateImportDatabaseSource`) |
+| Journal and page format | The file must pass `PRAGMA quick_check` (`LimeDatabaseFile.java:297-309`) | The same check, on a read-only connection |
+| Size | No limit found in the import | A download must be over 100,000 bytes (`IMStoreView.swift:133`); no ratio limit on a table import |
+
+So a new edition **adds only `im` rows** (and `old_rows` where needed). It keeps the table names (`custom` or the method), the columns, the page size (1024 or 4096 today) and the rollback journal. A file in WAL mode was not checked and must not be published.
+
+### A table from LIME 6 when LIME 7 opens it
+
+- Both phones copy the `im` rows, so a user who installs a new edition with LIME 6 has a valid code in LIME 7.
+- A clear or a new text import in LIME 6 removes the `im` rows (`LimeDB.java:1179`), so the table is legacy again.
+- **An edit in LIME 6 keeps the code, but the rows differ and there is no record.** So LIME 7 must not trust a code alone. **[proposed]** Before the first update or sync of a table, LIME 7 compares its rows with `rows_sha256` of that version. If they differ, it removes `tableversion`: the table is legacy, and the full table with `old_rows` keeps the user's added rows. A row that the user deleted comes back (open point).
+- For this, the index keeps `rows_sha256` of each published version. The comparison ignores scores, and takes an empty `basescore` as 0, as the LIME 6 import does.
+- **[not checked]** that the first start of LIME 7 changes no `basescore` before this comparison.
+
+### Who loads each file
+
+Names in the code of each version.
+
+| Files | Loaded by |
+|---|---|
+| `array.limedb`, `cj.limedb`, `cjbig5.limedb`, `cjhk.limedb`, `phonetic.limedb`, `phoneticbig5.zip`, `phoneticcomplete.zip`, `phoneticcompletebig5.zip` (8) | LIME 6.1.39, Android and iPhone. LIME 7 takes its own files in `Database/lime7/` for 行列, 倉頡 and 注音 |
+| `array10.limedb`, `cj5.limedb`, `scj.limedb`, `hahacj.limedb`, `tricode.limedb`, `ez.limedb`, `dayi.zip`, `dayiuni.zip`, `dayiunip.zip`, `ecj.zip`, `ecjhk.zip`, `hs.zip`, `hs1.zip`, `hs2.zip`, `hs3.zip`, `pinyin.zip`, `pinyingb.zip`, `wb.zip` (18) | LIME 6.1.39, Android and iPhone, and LIME 7 |
+| `cj.zip`, `cj5.zip`, `cjbig5.zip`, `cjhk.zip`, `phonetic.zip` (5) | No present version. Older versions up to 6.1.38 |
+| `ez.zip`, `scj.zip`, `lime.zip` (3) | No present version. Older versions up to 6.1.23 (`ez.zip`: the 6.0 versions) |
+| `array.zip`, `array10.zip` (2) | No version from 6.0.0 on |
+
+All 36 stay.
+
+### Order of work
+
+1. dime gives the common tables of 行列, 倉頡 and 注音.
+2. One script builds all editions, and a check reads each one back: one file, the same word rows, only the new `im` rows, the same names, columns, page size and journal mode. 大易 gets only the code.
+3. Each package is tested in the released LIME 6 on Android and iPhone.
+4. Then the editions go to `master`, with the index.
+5. Then LIME 7.
+
+### Test plan
+
+The released LIME 6 downloads only from `master`, so before the publication each new edition is imported **as a local file**. That the local import takes the same code path as the download is **[not checked]**.
+
+| Test, on Android and iPhone | Expected |
+|---|---|
+| LIME 6.1.39: import each of the 36 new editions (`lime.zip` only if it changes) | The same success, name, keyboard and number of rows as the present edition |
+| Type ten codes of each | The same candidates in the same order |
+| Look in `lime.db` | `tableversion` is there, under the table name |
+| Install over an installed table with learned words | The learned words stay, as today |
+| LIME 6.1.38 with the `.zip` editions it loads | As today |
+| Upgrade the app to LIME 7 | The code is valid; no update is offered for the current edition |
+| The same after a row was added, edited or removed in LIME 6 | The code is removed, the table is legacy, the added and edited rows stay |
+| Export in LIME 6, import on another device | As today |
+| After the publication: download each file that LIME 6 offers | Success |
+
+## Open points for the owner
 
 1. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
+2. Do the new editions of 行列, 倉頡 and 注音 on `master` keep their present rows and get only the code (proposed), or take the common rows of dime, which changes what LIME 6 users type?
