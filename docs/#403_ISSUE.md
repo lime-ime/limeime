@@ -17,3 +17,11 @@ The parser checked the form of named entries and counted methods for whole-class
 - Resolve the full Android selection and confirm discovery of all 351 required methods, including the candidate test and both PR #383 tests.
 
 [Issue #403](https://github.com/lime-ime/limeime/issues/403) · [Failed run](https://github.com/lime-ime/limeime/actions/runs/52098334234) · [PR #383](https://github.com/lime-ime/limeime/pull/383)
+
+## Android validation after selector resolution
+
+Once the selector ran, the standard Android job exposed model-dependent failures and skips. Prepare the pinned public inputs with the built-in read-only job token, verify both digests and all 603,758 model rows, and pass the prepared model to the existing Android gate. The required manifest and report enforcement stay in place.
+
+The constrained-index fixture separately failed before the row commit on one runner and at its freelist sizing assertion on another. Measure the difference in compacted page counts with and without the index. Keep the existing cap, distinct committed payload checks, SQLite full checks and unrestricted recovery assertions.
+
+The isolated Ubuntu validation at `8946e1c` passed all 20 unit, 295 search and 36 host requirements, including the constrained import. Scope and aggregate also passed. The full pull request gate still runs its normal platform jobs. [Ubuntu validation](https://github.com/lime-ime/limeime/actions/runs/52117865341)
