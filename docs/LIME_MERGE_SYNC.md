@@ -46,6 +46,13 @@ Nothing on this page is built. With the design as proposed:
 - **Proposed:** a warning before it is set; a changed password pauses the sync and the app asks again; safety backups have none.
 - **Proposed:** the iPhone and the Mac keep the sync password in the Keychain (on the iPhone for the app only, readable after the first unlock), Android protects it with the Keystore. It is never in `lime.db`, synced settings or logs.
 
+## 3.1 Daily check and safety backups
+
+All **Proposed**. The steps are in the shared design.
+
+- The date and size of the shared file, without a download: `COLUMN_LAST_MODIFIED` and `COLUMN_SIZE` on Android, resource values of the picked file on the iPhone, file attributes on the Mac. **Not tested** for any storage service; a service without a usable date needs the download.
+- LIME keeps three safety backups. A copy of the database with the model rows is about 40 MB before ZIP (figure of DIME); a package without them is smaller.
+
 ## 4. Downloads **[to build]**
 
 - **Decided:** input tables come from GitHub, as in `LIME_TABLE_UPDATE.md` (branch `jrywu/docs-table-update`).
