@@ -164,7 +164,7 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 - The sync uses the same record for rows.
 - An update never changes a row against this record.
 - A removed or installed input method has its own record, `table_decision` (lime-core `e4d7cc9`). It stays separate.
-- An explicit removal of an input method ends its older row records. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
+- An explicit removal of an input method ends the row records that are older than its time in `table_decision`. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
 ## 7. 大易
 
@@ -228,7 +228,7 @@ With the sync (`docs/LIME_MERGE_SYNC.md`, branch `jrywu/docs-merge-sync`):
 - The official rows, `tableversion` and `tablepackage` of the higher code travel together, in one transaction. The user's rows and the records of both sides are kept. Today a LIME target keeps its own `im` rows, so lime-core must change this.
 - The 大易 of Windows stays out of the sync.
 
-**DIME** uses the same format, but not in DIME 2.0. LIME and DIME have different versions of 行列, 倉頡 and 注音 today, so one common version must be published first. DIME needs that an older installer never replaces a newer table.
+**DIME** uses the same format, but not in DIME 2.0. LIME and DIME have different versions of 行列, 倉頡 and 注音 today. DIME compared DIME 2 with LIME 7: 行列 and 注音 have equal rows in the same order; 倉頡 of DIME has two more rows (`viyuz` U+221D6, `yzylm` U+23952); some `basescore` values differ a little. DIME makes the common version from one build of the language model, and LIME publishes these three with the first valid version code. DIME needs that an older installer never replaces a newer table.
 
 The rules for the diff, the codes, the checksums and the user's rows are in lime-core, for both. Each product has its own download and pages.
 
