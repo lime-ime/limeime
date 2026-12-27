@@ -81,6 +81,33 @@ class GateTest(unittest.TestCase):
         self.list.write_text("android-unit A/one\nandroid-unit A/* 2\nandroid-unit B/one\n")
         self.assertEqual(gate.selection("android-unit", self.list, self.folder), ["A", "B/one"])
 
+    def test_candidate_view_selector_uses_its_declared_package(self):
+        selector = "CandidateViewTest/theOpenListShowsEveryResult"
+        self.assertIn(selector, gate.selection("android-search"))
+        self.assertEqual(gate.java_class("android", selector),
+                         "org.limeime.candidate." + selector)
+        self.list.write_text(f"android-search {selector}\n")
+        result = '<testcase classname="org.limeime.candidate.CandidateViewTest" name="theOpenListShowsEveryResult"/>'
+        self.check(self.junit(result), suite="android-search")
+        with self.assertRaisesRegex(gate.GateError, "CandidateViewTest/theOpenListShowsEveryResult: not run"):
+            self.check(self.junit(self.ONE), suite="android-search")
+
+    def test_java_selector_requires_one_source_with_a_package(self):
+        folder = self.folder / gate.FOLDERS["android"]
+        source = folder / "A.java"
+        folder.mkdir(parents=True)
+        with mock.patch.object(gate, "ROOT", self.folder):
+            with self.assertRaisesRegex(gate.GateError, "A/one matches 0 Java sources"):
+                gate.java_class("android", "A/one")
+            source.write_text("class A {}")
+            with self.assertRaisesRegex(gate.GateError, "A/one has no Java package"):
+                gate.java_class("android", "A/one")
+            nested = folder / "other"
+            nested.mkdir()
+            (nested / source.name).write_text("package org.other;")
+            with self.assertRaisesRegex(gate.GateError, "A/one matches 2 Java sources"):
+                gate.java_class("android", "A/one")
+
     def start(self, *answers, services="77\t0\tUIKitApplication:org.limeime[ab][rb-legacy]", hangs=()):
         """Runs start_app. An answer is the output of one `simctl launch`, or None if it takes too long."""
         answers, hangs, self.steps = list(answers), list(hangs), []
