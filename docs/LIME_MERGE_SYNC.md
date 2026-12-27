@@ -4,6 +4,8 @@ The shared design is in [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_M
 
 Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
+The owner decided that a removed input method is removed on all devices. Where the shared document says that a removal is local, this decision counts.
+
 ## 1. Today
 
 - The submodule pin is `0b8545a`. The design needs lime-core `393f5ce` or later.
@@ -13,9 +15,60 @@ Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
 ## 2. All three platforms **[to build]**
 
-- 合併 (proposed label) beside 備份 and 還原.
+- 合併 beside 備份 and 還原, with these texts (approved by the owner):
+
+| Place | Text |
+|---|---|
+| Button | 合併 |
+| Card | 合併另一部裝置的備份檔 / 保留目前的資料，並加入備份檔的詞語和學習紀錄 |
+| Question | 合併會將備份檔的詞語、學習紀錄和碼表加入目前的個人詞庫。目前的資料和設定會保留。LIME 會先自動備份目前的資料。確定要合併嗎？ |
+| Result | 合併完成。 |
+| Failure | 無法合併，目前的資料沒有變更。 |
+
 - 備份, the safety backup and the bridge file are the package of `lime_package_write`, from the app database, with the settings.
 - A 同步 page (proposed): off at first, 建立同步檔 and 選擇同步檔 (proposed), 立即同步, 上次同步, the last error, and the privacy text.
+
+- **Before the write of the bridge**, read the bridge file again. If it changed since the download, merge the new one and build the package again. If it keeps changing, stop and try at the next run. This makes the time for two writers short, but it does not close it.
+- **Private copy and swap** of the database (sections 3 to 5) are only for LIME. DIME merges inside its live database.
+- **Encryption** of the bridge file is **[open]**. If it comes, it is a separate outer layer around the package: decryption gives the ordinary package, and no other rule on this page depends on it.
+- `lime_package_write` leaves out the supplied rows of the language model and keeps the 行列 and 注音 tables, also the supplied ones (`copy_of_user` in `lime_files.rs`; `remove_supplied` in `common.rs` runs only for a DIME backup on Windows) **[exists]**. The merge still skips supplied 行列 and 注音 tables (shared document).
+
+## 2.1 Removal, 清除學習 and 還原 **[to build]**
+
+### A removed input method
+
+- A removal **travels to all devices**. lime-core owns a dated removal record in `lime.db`.
+- A record comes only from an explicit removal by the user. **A missing or empty table in a package is never a removal.**
+- A later install or import of the same input method wins over an older removal.
+- Before a removal from another device is applied, LIME makes a safety backup. If it cannot, it does not apply the removal and shows why.
+- To undo, the user restores that backup. Proposed: this restore counts as a new install with its own date, so the method stays and returns to the other devices when their sync runs.
+- **Phone:** the method leaves the list and the keyboard. After the run, the app says which method was removed because of another device, and offers the backup. The texts are not written yet.
+- **Mac:** the method leaves its place, or 自建. The running input method shows the same message one time.
+- **The active method is removed:** the keyboard changes to the first enabled method, as `syncIMActivatedState` (iPhone) and `ensureActiveIMInActivatedList` (Android) do today. With none left, the iPhone types English only **[exists]**; Android and macOS **[not tested]**. The message names the new active method.
+- **Supplied table on macOS:** a newer seed or a start of LIME must not bring it back. The name stays in `removed_tables`, which the upgrade of lime-core reads today **[exists]**; the Mac app must also not copy the rows from its own seed. Only an install by the user ends this.
+- **Tables with own places in DIME** (行列, 注音 and others): how the merge handles them is **[open]** on the DIME side. The record travels through DIME unchanged.
+
+### 清除學習 **[open]**
+
+Proposal only; the owner has not answered. The proposal: a dated record, and 清除學習 clears all synced devices. A count has no date, so a device that sees a newer record would clear all its learning, also words that it learned after that date and before its sync. Today the sync brings cleared learning back from the other devices. LIME has no own button for it; on the iPhone 還原預設資料庫 calls `lime_learning_reset`.
+
+### 還原
+
+- 還原, also 還原預設資料庫, **pauses the daily sync** on this device until the user turns it on again. The page says that it is paused and why.
+- A restore removes nothing on other devices.
+
+### Safety backups
+
+Today LIME keeps **none**, on Android and on the iPhone: a restore renames the new file over the live one (`LimeDB.restoreFrom`, `LimeDatabaseFile.replace`; `DBServer.replaceLiveDatabase`). The iPhone keeps only a copy of a damaged file.
+
+There are two separate sets, so that the daily sync never pushes out a backup from the user's own action:
+
+| Set | Made before | Proposed number |
+|---|---|---|
+| User | 還原 and 合併 | 3 |
+| Sync | A sync run that changes the database | 3 |
+
+A sync backup from before a removal is kept until three newer removals came, not until three newer runs.
 
 ## 3. Android **[to build]**
 
@@ -23,6 +76,7 @@ Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 - The bridge is a document from the system picker, with a persisted read and write permission.
 - Merge: copy the live file with the SQLite of lime-core only, merge the copy, and swap it under `FILE_LOCK` of `LimeDB`. The swap is like `restoreFrom`, but without `lime_learning_restored`.
 - **Learning during a merge:** from the copy to the swap, the keyboard reads the live file and keeps all its writes (learned batches and score changes) in memory. It writes them after the swap. A batch stays valid after a merge. **If Android ends the process in this time, those uses are lost.**
+- The safety backup comes first.
 - After the swap: clear the caches. `buildActivatedIMList` in `LIMEService` reads `im`, so a new table appears with the `disable` value of its source.
 
 ## 4. iPhone
@@ -46,7 +100,7 @@ The background identifiers and modes are not in the `Info.plist` files today **[
 
 ### 4.2 The merge into cold **[to build]**
 
-1. Take `keyboard.flush.lock` (`KeyboardFlushLock`) and hold the database of the app (`DBServer.alone`).
+1. Make the safety backup. Take `keyboard.flush.lock` (`KeyboardFlushLock`) and hold the database of the app (`DBServer.alone`).
 2. Copy cold, merge the copy, check it.
 3. Swap it in with the existing `replaceLiveDatabase` and `isOtherData: false`. Do not use `installRestoredDatabase`: it gives a new epoch, and the keyboard would replace its database as after a restore.
 4. Release the lock, then publish (`ColdPublisher`).
@@ -69,6 +123,7 @@ This repository has no LIME for macOS yet. lime-core has the C functions ([DESIG
 
 - One database, no hot and cold. A timer in the running input method does the daily run. If the input method does not run, no sync runs.
 - Learning during a merge: as on Android.
+- Rows that a merge adds to a table go **after the present rows of the same code**, so that no candidate moves. The desktop order is `basescore` and then `_id` ([DESIGN_MACOS_DESKTOP.md](../native/lime-core/docs/DESIGN_MACOS_DESKTOP.md)), and an added row keeps its `basescore`, so this needs work in lime-core **[to build]**. The phones follow the rule in the shared document.
 - 行列, 倉頡, 注音 and 大易 have their own places and use the tables of macOS. Each other table is used through 自建 (decided). The synced table keeps its own name in `lime.db`; 自建 must be able to read it. With several such tables, how the user picks one is **[open]**.
 
 ## 6. Storage services
@@ -91,3 +146,17 @@ In addition to the shared tests:
 | macOS | Input method not running for days. A table that 自建 reads. |
 | Each | Each storage service: write the same file, in the background, and offline. |
 | Pairs | Android and iPhone, Android and macOS, iPhone and macOS, each with DIME |
+
+Removal and restore:
+
+| Test | Expected |
+|---|---|
+| Remove a method on A, sync all | Gone on all; each made a safety backup first |
+| Remove on A, install or import later on B | It stays, on all |
+| A package with a missing or empty table | No removal |
+| Remove the active method | Another one is active, with the message |
+| Remove a supplied table on the Mac, then a newer seed and a restart | Stays removed |
+| Undo from the safety backup, sync on again | The method is on all devices |
+| 還原, then wait a day | No sync until the user turns it on |
+| Many daily runs after 還原 | The user's backups are all there |
+| The bridge changes between download and write | Both changes are in the result |
