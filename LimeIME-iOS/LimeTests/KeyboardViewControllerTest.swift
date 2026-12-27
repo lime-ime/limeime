@@ -23,6 +23,8 @@
 
 import XCTest
 import AVFoundation
+import CryptoKit
+import Darwin
 import GRDB
 import UIKit
 @testable import LimeIME
@@ -1796,23 +1798,115 @@ final class KeyboardViewControllerTest: XCTestCase {
     }
 
     /// The database of LIME 7 after its first start, with a table that LIME ships, and Apple's word list.
-    private func shippedTable(_ table: String) throws -> (LimeDB, SearchServer) {
+    private func shippedTable(_ table: String, verifyTeardown: Bool = false) throws -> (LimeDB, SearchServer) {
         try XCTSkipUnless(SuppliedDatabase.hasModel, "only for a build with the language model")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("lime.db")
+        var database: LimeDB?
+        var search: SearchServer?
+        addTeardownBlock {
+            guard FileManager.default.fileExists(atPath: folder.path) else { return }
+            if let searchServer = search {
+                let finished = XCTestExpectation(description: "fixture learning flushed")
+                searchServer.postFinishInput { finished.fulfill() }
+                guard XCTWaiter.wait(for: [finished], timeout: 10) == .completed else {
+                    throw FixtureTeardownError.learningTimeout
+                }
+            }
+            weak var pendingSearch = search
+            search = nil
+            let deadline = Date().addingTimeInterval(10)
+            while pendingSearch != nil, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard pendingSearch == nil else { throw FixtureTeardownError.searchTimeout }
+
+            if let database {
+                let beforeClose = verifyTeardown ? Self.fixtureDescriptors(folder) : []
+                let nativeSession = database._hasLdSessionForTesting
+                let before = verifyTeardown ? try Self.fixtureContents(file, table: table) : nil
+                try database.closeForReplacement()
+
+                if let before {
+                    let afterClose = Self.fixtureDescriptors(folder)
+                    print("Keyboard fixture \(folder.lastPathComponent) native session before close: \(nativeSession), descriptors before: \(beforeClose), after: \(afterClose)")
+                    XCTAssertFalse(database._hasLdSessionForTesting)
+                    guard afterClose.isEmpty else { throw FixtureTeardownError.openDescriptors(afterClose) }
+                    let after = try Self.fixtureContents(file, table: table)
+                    XCTAssertEqual(after, before)
+                    let afterRead = Self.fixtureDescriptors(folder)
+                    guard afterRead.isEmpty else { throw FixtureTeardownError.openDescriptors(afterRead) }
+                }
+            }
+
+            try FileManager.default.removeItem(at: folder)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+            if verifyTeardown {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + suffix))
+                }
+                print("Keyboard fixture \(folder.lastPathComponent) removed")
+            }
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: try XCTUnwrap(SuppliedDatabase.url), to: folder.appendingPathComponent("lime.db"))
+        try FileManager.default.copyItem(at: try XCTUnwrap(SuppliedDatabase.url), to: file)
         let server = DBServer(_testDatabaseDirectory: folder)
+        let db = try XCTUnwrap(server._datasourceForTesting)
+        database = db
         server.importZippedDb(sourceDbFile: projectFileURL("../Database").appendingPathComponent(table + ".zip"), tableName: table)
         XCTAssertTrue(try server.runFirstStart())
-        let db = try XCTUnwrap(server._datasourceForTesting)
         XCTAssertGreaterThan(db.countRecords(table, nil, nil), 10_000)
+        if verifyTeardown {
+            let writer = try DatabaseQueue(path: file.path)
+            try writer.write { db in
+                try db.execute(sql: "INSERT INTO ngram(context, word, userscore) VALUES ('@keyboard-teardown-fixture', 'fixture', 7)")
+            }
+            try writer.close()
+            print("Keyboard fixture \(folder.lastPathComponent) before search: \(Self.fixtureDescriptors(folder))")
+        }
         let searchServer = SearchServer(db: db)
+        search = searchServer
         searchServer.initialCache()
         searchServer.setTableName(table)
         searchServer.learnPhrasePref = false
         KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer)
         return (db, searchServer)
+    }
+
+    private enum FixtureTeardownError: Error {
+        case learningTimeout, searchTimeout, openDescriptors([String])
+    }
+
+    private static func fixtureDescriptors(_ folder: URL) -> [String] {
+        let folderName = folder.lastPathComponent
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return (0..<getdtablesize()).compactMap { fd in
+            guard fcntl(fd, F_GETPATH, &path) == 0 else { return nil }
+            let file = URL(fileURLWithPath: String(cString: path))
+            guard file.deletingLastPathComponent().lastPathComponent == folderName else { return nil }
+            return "\(fd):\(file.lastPathComponent)"
+        }
+    }
+
+    private static func fixtureContents(_ file: URL, table: String) throws -> SHA256.Digest {
+        var configuration = Configuration()
+        configuration.readonly = true
+        let reader = try DatabaseQueue(path: file.path, configuration: configuration)
+        let digest = try reader.read { db in
+            XCTAssertEqual(try String.fetchOne(db, sql: "PRAGMA quick_check"), "ok")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT userscore FROM ngram WHERE context='@keyboard-teardown-fixture' AND word='fixture'"), 7)
+            var hash = SHA256()
+            for sql in ["SELECT * FROM \(table) ORDER BY _id",
+                        "SELECT context, word, basescore, userscore FROM ngram ORDER BY context, word"] {
+                let cursor = try Row.fetchCursor(db, sql: sql)
+                while let row = try cursor.next() {
+                    hash.update(data: Data((row.description + "\n").utf8))
+                }
+            }
+            return hash.finalize()
+        }
+        try reader.close()
+        return digest
     }
 
     /// Types on a new keyboard and waits for the candidates after every key.
@@ -2103,7 +2197,7 @@ final class KeyboardViewControllerTest: XCTestCase {
     /// Space comes before the search for the last key has ended. The typed keys are then the whole input.
     @MainActor
     func testTypedKeysOfAnOlderListAreTheWholeInput() throws {
-        let (_, searchServer) = try shippedTable("array10")
+        let (_, searchServer) = try shippedTable("array10", verifyTeardown: true)
         let (controller, field) = typeKeys("091234567", searchServer, smart: false)
         controller._testDriveKey(56)   // '8'
         controller._testDriveKey(LimeKeyCode.space.rawValue)
