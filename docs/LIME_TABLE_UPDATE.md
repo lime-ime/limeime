@@ -22,7 +22,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - Each input method has its own version code, stored in `lime.db` with its table. There is no copy of it elsewhere on the device.
 - One package upgrades one input method.
 - An upgrade never replaces or upgrades `lime.db` as a whole. It leaves the other input methods, the language model and the learning alone.
-- A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the record of the user's decisions (section 6). It is one new table, which lime-core adds to `lime.db`, not a package.
+- A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the record of the user's decisions (section 6). It is one new table, which comes with a normal database upgrade (section 6), not with a package.
 
 ## 2. Version codes **[proposed]**
 
@@ -166,6 +166,11 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 - A removed or installed input method has its own record, `table_decision` (lime-core `e4d7cc9`). It stays separate.
 - An explicit removal of an input method ends the row records that are older than its time in `table_decision`. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
+**[owner]** The new record comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
+
+- An older bridge or backup is upgraded on the private copy with it, then merged. The merge does not do this today (`LIME_MERGE_SYNC.md`).
+- An app cannot upgrade a newer version. lime-core refuses it (`check.rs:16-30`) **[exists]**. The file stays unchanged, typing and learning go on, and the page says that LIME needs an update.
+
 ## 7. 大易
 
 大易 gets the version code once, with a package that changes no row, also if the table is not that of the base. It takes no full table. After that there is no package for it.
@@ -255,6 +260,8 @@ First 三碼 and 行列.
 | A full table package with a second file | Refused before publication |
 | Import, download, update or merge | No record is made |
 | Add, edit or remove one row | A record with place and time; the later one wins, a removal at equal times |
+| An older bridge or backup | Upgraded on the private copy, then merged |
+| A newer version | Refused, the file unchanged, typing and learning go on |
 | Remove an input method, install it again | No old row records; with 還原已學習記錄 the saved learning returns |
 | Sync where one side is legacy | The present merge rule |
 | Older DIME installer over a newer table | The newer table stays |
