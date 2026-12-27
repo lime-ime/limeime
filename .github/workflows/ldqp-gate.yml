@@ -69,7 +69,7 @@ jobs:
             shared='^(scripts/(.*(ldqp|lime_core)|check_tests\.py)|\.github/workflows/ldqp-gate\.yml$|\.gitmodules$|native/)'
             shared="$shared|^Database/(phonetic|phoneticcomplete|cj)\.zip$|^Database/lime\.db$"
             grep -Eq "$shared|^LimeStudio/" <<<"$files" || android=false
-            grep -Eq "$shared|^LimeIME-iOS/" <<<"$files" || ios=false
+            grep -Eq "$shared|^LimeIME-iOS/|^scripts/(test_)?phone_database\.py$" <<<"$files" || ios=false
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"
@@ -171,10 +171,15 @@ jobs:
           sh -ex "$RUNNER_TEMP/tools.sh"
       - name: Check the script for the lime.db with the language model
         run: python3 scripts/test_phone_database.py
+      # The lime.db with the language model. The build packages it, and the gate compares the app with this file.
+      - name: Make the lime.db with the language model
+        run: |
+          python3 scripts/phone_database.py
+          python3 scripts/phone_database.py --check LimeIME-iOS/Model/lime.db
       # Less than the limit of the job, so that the results are uploaded also when the time runs out.
       - name: Run the gate
         timeout-minutes: 165
-        run: python3 scripts/ldqp_gate.py ios --derived "$RUNNER_TEMP/DerivedData"
+        run: python3 scripts/ldqp_gate.py ios --derived "$RUNNER_TEMP/DerivedData" --xcode "LIME7_MODEL=$GITHUB_WORKSPACE/LimeIME-iOS/Model"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
