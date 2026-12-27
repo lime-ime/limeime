@@ -21,7 +21,11 @@ The issue asks for v.20261031.1 and names https://3code-type.github.io/3code.cin
 
 The attachment of the issue is v.20261031.1, SHA-256 `fdb498dfde2b0701695fc3cf1b78e3aaf5bf5cf2aaf2d80c4c123c0cd1b131fc`.
 
-## What changes in the table
+## Current update: v.20261226.1
+
+The [author’s update](https://github.com/lime-ime/limeime/issues/266#issuecomment-8089510561) supersedes the versions described below. The downloadable archive is rebuilt directly from the official CIN (`Database/tricode-20261226.1.cin`). It contains 23,625 mappings and adds 11 relative to v.20261222.1 without removing any. Both catalogs show 23,625 entries and approximately 371 KB. The all-table order gate and deterministic 三碼 checks pass locally. After publication, existing installations need to remove and download the table again to use this version.
+
+## What changed in the earlier table
 
 | | v.20260816.2 | v.20261031.1 | v.20261222.1 |
 |---|---:|---:|---:|

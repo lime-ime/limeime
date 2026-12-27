@@ -389,7 +389,7 @@ public class ImInstallFragment extends Fragment {
 
         // 三碼
         List<CloudVariant> tricode = new ArrayList<>();
-        tricode.add(new CloudVariant("三碼字元", "23,614", "372 KB",
+        tricode.add(new CloudVariant("三碼字元", "23,625", "371 KB",
                 LIME.DATABASE_CLOUD_IM_TRICODE));
         list.add(new ImFamily(LIME.DB_TABLE_TRICODE, "三碼", tricode, true, false, false,
                 R.drawable.ic_textformat_alt));

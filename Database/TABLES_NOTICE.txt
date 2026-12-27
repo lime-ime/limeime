@@ -227,8 +227,8 @@ SOFTWARE.
 
 Author: 無書自通，改編自王堯世先生創作之象形王碼輸入法
 Source: https://3code-type.github.io/3code.cin
-Version: v.20261222.1, page last changed on 2026-12-21 (UTC)
-SHA-256: ffc9fca855ceceba7d5109c4e9c6d5b77e1b193ce52c7331c16753b3c300257d
+Version: v.20261226.1, page last changed on 2026-12-25 (UTC)
+SHA-256: ba872a5071c3e94904f09e3635221278ed83d4490589f16c2dcd44b8354a7471
 The file says: "授權宣告：CC BY-NC-SA 4.0（免費分享、禁止商用）"
 License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
 In https://github.com/lime-ime/limeime/issues/159 the author also permits LIME to keep, convert, pack, distribute and

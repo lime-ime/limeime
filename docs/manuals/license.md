@@ -42,7 +42,7 @@
 
 | 快速倉頡第六代字根 | 快倉2000／快速倉頡輸入法第六代（SmartCangJie6）來源為 [github.com/scj2000/scj-tables/scj6/scj6.txt](https://github.com/scj2000/scj-tables/blob/master/scj6/scj6.txt)，Copyright (C) 2002-2009 麥志洪與 Quintus Leung，依 GPL version 3 or later 授權。 |
 
-| 三碼字元 | 感謝三碼輸入法作者無書自通（源自王堯世先生象形王碼輸入法二代之改編創作）授權，僅限免費使用，不得作商業用途。碼表來源：[3code-type.github.io](https://3code-type.github.io/)，v.20261222.1，[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，經 LIME 改變檔案格式並加上字頻分數。 |
+| 三碼字元 | 感謝三碼輸入法作者無書自通（源自王堯世先生象形王碼輸入法二代之改編創作）授權，僅限免費使用，不得作商業用途。碼表來源：[3code-type.github.io](https://3code-type.github.io/)，[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，經 LIME 改變檔案格式並加上字頻分數。 |
 
 > 若您是碼表作者或提供者，希望修正致謝文字或提出版權異議，請透過 [GitHub Issue](https://github.com/lime-ime/limeime/issues) 提出，我們會儘快處理。
 

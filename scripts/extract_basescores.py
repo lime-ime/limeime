@@ -27,7 +27,7 @@ def main():
     if args.table == "array":
         rows = array.parse_source(array.DEFAULT_SOURCE)[1]
     else:
-        rows = tricode.parse_cin(ROOT / "Database/tricode-20261222.1.cin")["rows"]
+        rows = tricode.parse_cin(ROOT / "Database/tricode-20261226.1.cin")["rows"]
     scores = tricode.lookup_basescores(rows, args.hanconvert_db)
     digest = hashlib.sha256(args.hanconvert_db.read_bytes()).hexdigest()
     lines = [f"# The scores for the published Database/{args.table}.limedb, before the limit for each code.",
