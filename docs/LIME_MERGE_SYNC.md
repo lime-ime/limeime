@@ -4,6 +4,21 @@ The shared design is [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERG
 
 **Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided. **Code**: a fact read in the source. **To build**: does not exist. Nothing was run or tested.
 
+## Off or limited
+
+Nothing on this page is built. With the design as proposed:
+
+- **iPhone without Full Access:** words learned in the keyboard do not leave it, so they are not in the file.
+- **iPhone:** no guaranteed daily run.
+- **Android:** the system can delay the daily run; a force stop stops it until the app opens. If the process ends during a merge, the uses of that time are lost.
+- **macOS:** no run while the input method does not run.
+- Uses on two devices are not added: the larger count wins.
+- A rejected first result comes back after a sync (a proposed solution is unverified).
+- Rows that the user deleted in a table before the record of edits exists come back on a new device.
+- Without a network, a restore or a new device has no tables until it is online.
+- No clear action travels to other devices.
+- The storage services and a locked iPhone are not tested.
+
 ## 1. Today
 
 - **Code:** `LimeCore.merge` and `LimeCore.writePackage` wrap lime-core (`LimeCore.swift`, `LimeCore.java`). No screen calls a merge.
@@ -16,6 +31,7 @@ The shared design is [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERG
 |---|---|---|
 | 合併 beside 備份 and 還原 | The texts in the shared design | **Decided** (texts) |
 | 同步 page | Off at first; 建立同步檔, 選擇同步檔, 立即同步, 上次同步, the last error, a line that the file has words that the user typed | **Proposed** (labels not approved) |
+| After 還原 | Says that sync is paused and why. Not after the setup of a new device from the shared file | **Proposed** (text not written) |
 | Report | Each table that could not come, by name | **Proposed** |
 | First setup on a new device | Offers the shared file before the other steps | **Proposed** |
 | Removed by another device | Names the input method and offers the safety backup | **Proposed** |
@@ -88,12 +104,23 @@ The restore path sets complete file protection on its files. A run on a locked i
 
 ## 7. macOS **[to build]**
 
-This repository has no LIME for macOS. All **Proposed**.
+LIME for macOS is on the branch `jrywu/lime7-macos` (not in `lime7`, not pushed). The facts were read at `2e59fb9a`.
 
-- One database. A timer in the running input method does the daily run; if it does not run, there is no sync.
-- There is no first setup today. After the first start, the 設定 window opens once and offers the shared file.
-- **Removal:** the Mac keeps its built-in 行列, 注音 and 倉頡 when another device removes them, as DIME does. 大易 is **Open**.
-- 行列, 倉頡, 注音 and 大易 use the tables of macOS; other tables are used through 自建. With several, how the user picks one is **Open**.
+**Code:**
+
+- It is an input method for macOS 13 or later with four methods: 注音, 行列, 倉頡 and 大易 (`Keyboard.swift:4-12`).
+- One database, `~/Library/Application Support/LIME/lime.db`. It comes from the database in the app, and a damaged one is renamed, not deleted (`LimeMacCore/Database.swift`). `Remove.command` keeps it.
+- 大易 comes from a prepared database at build time. **If the user's `lime.db` has no 大易 table, a start adds it again** (`Database.prepare`, `needsDayi`, `addDayi`).
+- A newer model of the app comes into `lime.db` with `lime_model_upgrade`; learning stays.
+- lime-core is built with the `backup` feature, but the app calls no merge or package function. It has no backup, restore, sync, table download, 自建 or first setup.
+- 設定 opens from the input menu or with Control–Backslash.
+
+**Proposed:**
+
+- A timer in the running input method does the daily run. If it does not run, there is no sync.
+- After the first start, the 設定 window opens once and offers the shared file.
+- **Removal:** the Mac keeps its built-in 行列, 注音 and 倉頡 when another device removes them, as DIME does. 大易 is **Open**. If 大易 is to be removed, the start of the app must not add it again.
+- Other tables are used through 自建, which does not exist yet. With several, how the user picks one is **Open**.
 - Rows that 合併 adds go after the present rows of the same code, so that no candidate moves. This needs work in lime-core.
 
 ## 8. File access and App Review
