@@ -166,7 +166,7 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 - The later time wins. For equal times a removal wins.
 - **[proposed]** The backup and sync file carries these records. For edits from before the record exists, deleted rows cannot be found (shared design, section 5).
 - An update never changes a row against this record.
-- A removed or installed input method has its own record, `table_decision`. It stays separate. **Code:** it is in lime-core `9c17584` (`table_decision.rs`, `lime_table_decide`); the daily sync file does not carry it yet, and LIME does not call it. A removal there keeps the learned words and the `@#table/code` places.
+- A removed or installed input method has its own record, `table_decision`. It stays separate. **Code:** it is in lime-core `9c17584` (`table_decision.rs`, `lime_table_decide`); the daily sync file carries it (lime-core `876940c`), and LIME does not call it yet. A removal there keeps the learned words and the `@#table/code` places.
 - **[open]** A new rule that is not in any code: an explicit removal of an input method ends the row records that are older than its time in `table_decision`, so a new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
 **[owner]** The new record comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
