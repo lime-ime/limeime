@@ -116,7 +116,7 @@ The owner's rule stays: a table without a valid code is always upgraded. A full 
 - There is one diff for each table, always from the full table on `master`.
 - **The unit of the diff is one code.** For each code that any release since that full table changed, the package has the complete ordered list of its official rows. An empty list removes the code's official rows. So no rule for `_id` is needed, the diff works from each version since the base, and a second application changes nothing.
 - The user's rows in such a code keep their place.
-- **After each update the official rows are compared with `rows_sha256` in the same transaction.** If they differ, the update is rolled back, and LIME takes the full table.
+- **After each update the official rows are compared with `rows_sha256` in the same transaction.** If they differ, the update is rolled back, and lime-core answers that the full table is needed (section 10).
 - The check leaves the user's record (section 6) out of account. lime-core must define how, above all for an official row that the user removed **[open for lime-core]**.
 - An update keeps the user's scores and the model.
 - When a diff is too big, over half the size of the full table, a new full table goes to `master`.
@@ -195,7 +195,7 @@ The branch is `master`, and `lime7` for the LIME 7 test build (`build.gradle`, `
 
 - `<name>.update.limedb`: the diff package, for example `Database/tricode.update.limedb` or `Database/lime7/array.update.limedb`. Each full-table file has its own, also each 倉頡 variant.
 - `<name>.update.previous.limedb`: the diff before it.
-- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. A full table that has `old_rows` must still load in LIME 6; this is checked before publication. LIME decides from it without a download of the packages. If it differs from the manifest of a diff package, the manifest counts.
+- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. A full table that has `old_rows` must still load in LIME 6; this is checked before publication. lime-core decides from it without a download of the packages (proposed, section 10). If it differs from the manifest of a diff package, the manifest counts.
 - The full tables keep their places and names, so **the links of LIME 6 do not change**.
 
 The version codes are in the manifest of a diff package, in the database of a full table (table version), and in the index. The code of an installed table is only in `lime.db`.
@@ -222,7 +222,7 @@ The version codes are in the manifest of a diff package, in the database of a fu
 - If the sync is off but a switch is on, the same daily run still does the table check.
 - **A failed upgrade never stops the sync.** The old table stays, and the next run tries again.
 - **[proposed]** The switch is a setting of the phone group. Settings sync phone to phone (**[owner]**).
-- An upgrade runs in one transaction. It uses the present download, learning and settings steps.
+- An upgrade runs in one transaction. The app fetches with the present download code; lime-core applies (proposed, section 10). The present learning and settings steps stay.
 - **A table is not changed while the user composes with it.** The change waits until the composition ends.
 - **iPhone:** the app downloads and upgrades its database, never the keyboard. Then it marks the table as replaced (`DBServer.markTableReplaced`) and publishes (`ColdPublisher`). The keyboard copies the table when it opens (`TableSyncEngine.applyFencedTable`) **[exists]**. That copy keeps waiting row learning of `related` only, so it must keep it for input tables too **[to build]**. iOS does not promise a daily run.
 - **Android:** the daily job of the sync does the run. The keyboard reads the new table after its caches are cleared.
@@ -232,9 +232,18 @@ The version codes are in the manifest of a diff package, in the database of a fu
 
 The sync file carries no official row. **[proposed]** It lists each input method with its version code. Each device upgrades its own tables.
 
-**DIME** uses the same format, but not in DIME 2.0. LIME and DIME have different versions of 行列, 倉頡 and 注音 today. DIME compared DIME 2 with LIME 7: 行列 and 注音 have equal rows in the same order; 倉頡 of DIME has two more rows (`viyuz` U+221D6, `yzylm` U+23952); some `basescore` values differ a little. DIME makes the common version from one build of the language model, and LIME publishes these three with the first valid version code. DIME needs that an older installer never replaces a newer table.
+**[owner]** (told by dime, 2026-12-28) **DIME 2.0** gets the download of input tables from GitHub, and its release waits for it. DIME never downloads the Windows 大易 table and does not take the 大易 tables of LIME.
 
-The rules for the diff, the codes, the checksums and the user's rows are in lime-core, for both. Each product has its own download and pages.
+**DIME** uses the same format. LIME and DIME have different versions of 行列, 倉頡 and 注音 today. DIME compared DIME 2 with LIME 7: 行列 and 注音 have equal rows in the same order; 倉頡 of DIME has two more rows (`viyuz` U+221D6, `yzylm` U+23952); some `basescore` values differ a little. DIME makes the common version from one build of the language model, and LIME publishes these three with the first valid version code. DIME needs that an older installer never replaces a newer table.
+
+**[proposed]** (agreed between LIME and dime) How a table is applied, the same for both:
+
+- The app only fetches bytes.
+- lime-core reads the list (`Database/update-index.json`), compares the codes, checks size and checksum, applies the full file or the diff in one transaction, keeps the rows of the user, and writes the code.
+- lime-core returns one of: nothing to do, full file needed, diff needed, done, or the reason of a refusal.
+- **None of this exists in lime-core today.** The present download and apply code is in each app.
+
+**[proposed]** The rules for the diff, the codes, the checksums and the user's rows are in lime-core, for both. Each product has its own download and pages.
 
 ## 11. Tests **[proposed]**
 
@@ -274,7 +283,7 @@ First 三碼 and 行列.
 | Switch on for one input method | Only that one is upgraded |
 | Sync on and switch on | Upgrade first, then sync; the sync file has no table rows |
 | Sync off, switch on | The table is still upgraded |
-| Sync off, all switches off, the page opens | LIME checks and shows the upgrade |
+| Sync off, all switches off, the page opens | lime-core compares the codes; the page shows the upgrade |
 | Download or upgrade fails in the daily run | The old table stays; the sync completes |
 | Daily run while the user composes | The table changes after the composition ends |
 | iPhone, Full Access on and off, after the app upgraded | The keyboard has the new table at its next open; waiting learning stays |
