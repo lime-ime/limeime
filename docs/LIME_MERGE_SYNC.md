@@ -6,6 +6,31 @@ Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
 The owner decided that a removed input method is removed on all devices, with one exception for 大易, 行列, 注音 and 倉頡 on the desktop (section 2.1), and that the sync also carries the settings (section 2.2). Where the shared document says something else, these decisions count.
 
+## The basic idea
+
+**[owner]** The base of the sync is the `lime.db` that is shipped with the installed app, never GitHub. **The bridge is the delta to it:** everything that the user has beyond the shipped `lime.db` (installed input tables, own rows and removals, learned words, phrases, settings). A table that the user downloaded is beyond the shipped `lime.db`, so it is in the bridge.
+
+The shipped files differ: phones have no input tables in them, LIME for macOS and DIME have some. For a table that the device's own shipped `lime.db` has and another device lacks:
+
+| Table | What the device writes |
+|---|---|
+| 行列 and 注音, also the supplied ones | The whole table with its `im` rows. A device that lacks it takes it (**[to build]**: the merge skips supplied ones) |
+| 倉頡 and each other table | The whole table with its `im` rows |
+| 大易 of LIME (the Mac has it supplied) | The whole table; it syncs between LIME devices |
+| 大易 of Windows | Never |
+
+So the delta is exact for the language model and the learning: `lime_package_write` leaves out the supplied rows of the model (`lime_files.rs:555-556`) **[exists]**. Input tables are written whole. Today no record tells the user's rows in them from supplied rows.
+
+### Different app versions
+
+Two devices can have different app versions, and so different shipped `lime.db` files. **The learning is stored by text, not by row number:**
+
+- The key of the model is `(context, word)` (`common.rs:447-448`).
+- A merge of learned values matches the same two texts (`merge.rs:161-164`, `173-177`), and table rows match by `code` and `word` (`merge.rs:623`).
+- All merge rules use names, codes and words, never `_id`. The one exception is the number of supplied `related` rows of the DIME seed (`merge.rs:1-4`).
+
+So a learned word goes onto the model that the receiving device has, whatever its version. The limit: a bridge from a newer database schema is refused (`check.rs:16-30`), so the older app must be updated before it syncs again. Line numbers are of lime-core `393f5ce`. A sync between two app versions is **[not tested]**.
+
 ## 1. Today
 
 - The submodule pin is `0b8545a`. The design needs lime-core `393f5ce` or later.
