@@ -4,7 +4,7 @@ The shared design is in [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_M
 
 Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
-The owner decided that a removed input method is removed on all devices, with one exception for 大易, 行列, 注音 and 倉頡 on the desktop (section 2.1), and that the sync also carries the settings (section 2.2). Where the shared document says something else, these decisions count.
+The owner decided that a removed input method is removed on all devices, with one exception for 行列, 注音 and 倉頡 on the desktop (section 2.1), that the 大易 table is out of the sync (section 2.1), and that the sync also carries the settings (section 2.2). Where the shared document says something else, these decisions count.
 
 ## 1. Today
 
@@ -48,18 +48,31 @@ The owner decided: the user can set a ZIP password for backup, restore and sync.
 
 ### A removed input method
 
-- A removal **travels to all devices** (desktop exception below). lime-core owns a dated removal record in `lime.db`.
+- A removal **travels to all devices** (大易 and the desktop exception below). lime-core owns a dated removal record in `lime.db`.
 - A record comes only from an explicit removal by the user. **A missing or empty table in a package is never a removal.**
 - A later install or import of the same input method wins over an older removal.
 - Before a removal from another device is applied, LIME makes a safety backup. If it cannot, it does not apply the removal and shows why.
 - To undo, the user restores that backup. Proposed: this restore counts as a new install with its own date, so the method stays and returns to the other devices when their sync runs.
 - **Phone:** the method leaves the list and the keyboard. After the run, the app says which method was removed because of another device, and offers the backup. The texts are not written yet.
-- **Desktop exception:** 大易, 行列, 注音 and 倉頡 have their own places on the desktop. When a LIME device removes one of them, **it stays in DIME**, and LIME for macOS does the same. Each other table, such as 輕鬆, is removed there too. The phones remove each method.
-- **A removal on the Mac itself** of one of these four works on that Mac and travels to the phones. Other desktops keep the method.
+- **Desktop exception:** 行列, 注音 and 倉頡 have their own places on the desktop. When a LIME device removes one of them, **it stays in DIME**, and LIME for macOS does the same. Each other table, such as 輕鬆, is removed there too. The phones remove each method.
+- **A removal on the Mac itself** of one of these three works on that Mac and travels to the phones. Other desktops keep the method.
 - **Mac:** a removed method leaves 自建, or its own place if the user removed it on this Mac. The running input method shows the same message one time.
 - **The active method is removed:** the keyboard changes to the first enabled method, as `syncIMActivatedState` (iPhone) and `ensureActiveIMInActivatedList` (Android) do today. With none left, the iPhone types English only **[exists]**; Android and macOS **[not tested]**. The message names the new active method.
 - **Supplied table removed on this Mac:** a newer seed or a start of LIME must not bring it back. The name stays in `removed_tables`, which the upgrade of lime-core reads today **[exists]**; the Mac app must also not copy the rows from its own seed. Only an install by the user ends this.
-- The record travels through DIME and the Mac unchanged, also where they keep the table. How DIME merges the tables of these four is **[open]** on the DIME side.
+- The record travels through DIME and the Mac unchanged, also where they keep the table. How DIME merges the tables of these three is **[open]** on the DIME side.
+
+### 大易 is out of the sync **[to build]**
+
+The owner decided this for each direction and each product. Neither the Windows table nor `dayi3` of OpenVanilla is maintained, so a sync or an upgrade of the table has no use.
+
+- No row of the 大易 table goes into the bridge or comes out of it. Its `im` rows stay with it. A 大易 table in a bridge from an earlier test is ignored, and it is not an error.
+- A removal of 大易 stays on its own device.
+- A phone gets 大易 by download as today, LIME for macOS has it supplied, and DIME uses the one of Windows.
+- Learned words and phrases are in the shared model, so they still sync, also those typed with 大易.
+- **Codes that the user added to 大易 are rows of that table, so they stay on the device too.**
+- 備份 and 還原 on one device keep 大易 as today. So do the safety backups.
+- Today `lime_package_write` puts 大易 into each package. It must leave it out of the bridge and keep it in a backup.
+- **[open]:** if 合併 by hand, with a backup of another device, takes its 大易 table.
 
 ### 還原
 
@@ -106,7 +119,7 @@ The owner decided: a user with a new device picks the bridge file, and the devic
 The device gets each input table that it can use, learned words, phrases, removal records and the settings of its own group. The language model comes with the app.
 
 - **Settings at the first join:** the bridge wins for every setting that it has, also on a device that already has LIME. Settings that the bridge lacks stay on the device and are added to it. Later runs use the change times.
-- **大易:** the 大易 of Windows never enters the bridge. So a new phone gets 大易 only from a LIME device that has it. Else the user downloads it as today.
+- **大易:** the table does not come from the bridge (section 2.1). A new phone gets it by download as today, and a new Mac has it supplied. Its learned words and phrases arrive.
 - **The new bridge is always built from the old bridge plus the data of the device.** So records that the device does not know, and the settings of the other group, stay.
 
 ### What lime-core must still do
@@ -150,7 +163,7 @@ Without Full Access all of these still arrive, by the code **[not tested]**. Wor
 
 - **Today** (working copy of LIME for macOS, not in this repository): there is no first setup. `Install.command` installs, the user adds LIME in System Settings, and the first start copies the supplied `lime.db`. The only window is 設定.
 - **First setup:** proposed: after the first start, the 設定 window opens one time and offers the bridge file first. The same window has the 同步 part.
-- 行列, 倉頡, 注音 and 大易 are in their own places. Their supplied rows stay, and the user's rows of the bridge are added **[to build]**. Other tables are used through 自建 **[to build]**. The desktop settings go to `UserDefaults`. The input menu keeps its own choice of method.
+- 行列, 倉頡, 注音 and 大易 are in their own places. Their supplied rows stay. For the first three, the user's rows of the bridge are added **[to build]**. 大易 takes nothing from the bridge. Other tables are used through 自建 **[to build]**. The desktop settings go to `UserDefaults`. The input menu keeps its own choice of method.
 
 ## 3. Android **[to build]**
 
@@ -206,7 +219,7 @@ This repository has no LIME for macOS yet. lime-core has the C functions ([DESIG
 - One database, no hot and cold. A timer in the running input method does the daily run. If the input method does not run, no sync runs.
 - Learning during a merge: as on Android.
 - Rows that a merge adds to a table go **after the present rows of the same code**, so that no candidate moves. The desktop order is `basescore` and then `_id` ([DESIGN_MACOS_DESKTOP.md](../native/lime-core/docs/DESIGN_MACOS_DESKTOP.md)), and an added row keeps its `basescore`, so this needs work in lime-core **[to build]**. The phones follow the rule in the shared document.
-- 行列, 倉頡, 注音 and 大易 have their own places and use the tables of macOS. A removal from another device does not remove them (section 2.1). Each other table is used through 自建 (decided). The synced table keeps its own name in `lime.db`; 自建 must be able to read it. With several such tables, how the user picks one is **[open]**.
+- 行列, 倉頡, 注音 and 大易 have their own places and use the tables of macOS. A removal from another device does not remove them, and 大易 is not in the sync at all (section 2.1). Each other table is used through 自建 (decided). The synced table keeps its own name in `lime.db`; 自建 must be able to read it. With several such tables, how the user picks one is **[open]**.
 
 ## 6. Storage services
 
@@ -234,12 +247,13 @@ Removal and restore:
 | Test | Expected |
 |---|---|
 | Remove 輕鬆 on a phone, sync all | Gone on all, also DIME and Mac; each made a safety backup first |
-| Remove 大易, 行列, 注音 or 倉頡 on a phone, sync all | Gone on the phones; stays in DIME and on the Mac |
-| Remove one of these four on the Mac | Gone on that Mac and on the phones; stays on other desktops |
+| Remove 行列, 注音 or 倉頡 on a phone, sync all | Gone on the phones; stays in DIME and on the Mac |
+| Remove one of these three on the Mac | Gone on that Mac and on the phones; stays on other desktops |
+| Remove 大易 on any device, sync all | Gone only there; the others keep it |
 | Remove on A, install or import later on B | It stays, on all |
 | A package with a missing or empty table | No removal |
 | Remove the active method | Another one is active, with the message |
-| Remove one of these four on the Mac itself, then a newer seed and a restart | Stays removed on that Mac |
+| Remove one of these three on the Mac itself, then a newer seed and a restart | Stays removed on that Mac |
 | Undo from the safety backup, sync on again | The method is on all devices |
 | 還原, then wait a day | No sync until the user turns it on |
 | Many daily runs after 還原 | The user's backups are all there |
@@ -265,7 +279,10 @@ New device:
 | New Android, iPhone, macOS and Windows device, each from a bridge made by each other kind | Usable tables, learned words, phrases, removals and the settings of its group arrive; typing works at once |
 | Bridge made only by the other group | Data arrives; the settings of the device stay and are added |
 | First join with changed settings on the device | The bridge wins where it has the setting; the others stay and are added |
-| New phone, bridge with Windows devices only, then with a LIME device that has 大易 | No 大易, the download works; then 大易 arrives |
+| New phone, bridge from a device that has 大易 | No 大易 table; learned words and phrases arrive; the download works |
+| Sync after adding a 大易 code, then look in the bridge and on another device | No 大易 rows in the bridge; the code stays on its device; words and phrases typed with 大易 sync |
+| A bridge with a 大易 table from an earlier test | No error; the table is ignored |
+| 備份, then 還原 on the same device | 大易 and the added codes are back |
 | A bridge with unknown records and the other settings group, then a write | Both are still there |
 | Phone without 注音 and 行列 joins | It gets both |
 | The same with a password | Asked once; then the same result |
