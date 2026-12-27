@@ -166,8 +166,8 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 - The later time wins. For equal times a removal wins.
 - **[proposed]** The backup and sync file carries these records. For edits from before the record exists, deleted rows cannot be found (shared design, section 5).
 - An update never changes a row against this record.
-- A removed or installed input method has its own record, `table_decision`. It stays separate. It does not exist in lime-core `393f5ce` yet.
-- An explicit removal of an input method ends the row records that are older than its time in `table_decision`. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
+- A removed or installed input method has its own record, `table_decision`. It stays separate. It is not in lime-core `393f5ce`; DIME reports it in a local commit that is not pushed (`e4d7cc9`, not seen here). A removal there keeps the learned words and the `@#table/code` places.
+- **[open]** A new rule that is not in any code: an explicit removal of an input method ends the row records that are older than its time in `table_decision`, so a new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
 **[owner]** The new record comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
 
@@ -261,7 +261,7 @@ First 三碼 and 行列.
 | Add, edit or remove one row | A record with place and time; the later one wins, a removal at equal times |
 | An older backup | Upgraded on the private copy, then merged |
 | A backup from a newer database | Refused, the file unchanged, typing and learning go on |
-| Remove an input method, install it again | No old row records; with 還原已學習記錄 the saved learning returns |
+| Remove an input method, install it again | **[open]** (section 6): no old row records; with 還原已學習記錄 the saved learning returns |
 | Older DIME installer over a newer table | The newer table stays |
 | Offer code lower, equal and higher than the table version | Only the higher one is applied |
 | Manifest differs from the index, or table version is `0xFFFFFFFF` | Refused before publication |
