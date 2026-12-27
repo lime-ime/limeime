@@ -4,6 +4,8 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 
 ## 1. Decided
 
+- **[owner]** One engine (lime-core) and one `lime.db` format on all platforms.
+- **[owner]** Each device downloads its input tables from GitHub. **The daily sync does not carry them** (`LIME_MERGE_SYNC.md`, branch `jrywu/docs-merge-sync`).
 - **[owner]** Each input table gets incremental updates, not only 三碼 and 行列.
 - **[owner]** The base is the full table on `master`, with one upgrade package that is a diff against it.
 - **[owner]** The model is the firmware update of Zigbee. A package has two version codes:
@@ -161,14 +163,14 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 - Only **a single action on one row** makes a record. An import, a download, an update or a merge makes none.
 - An edit is a removal and an addition. An added or edited row keeps its place in the record.
 - The later time wins. For equal times a removal wins.
-- The sync uses the same record for rows.
+- Whether added words travel in the sync is **[open]** (proposed yes). If they do, the sync uses this record.
 - An update never changes a row against this record.
 - A removed or installed input method has its own record, `table_decision` (lime-core `e4d7cc9`). It stays separate.
 - An explicit removal of an input method ends the row records that are older than its time in `table_decision`. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
 **[owner]** The new record comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
 
-- An older bridge or backup is upgraded on the private copy with it, then merged. The merge does not do this today (`LIME_MERGE_SYNC.md`).
+- An older backup is upgraded on the private copy with it, then merged. The merge does not do this today (`LIME_MERGE_SYNC.md`).
 - An app cannot upgrade a newer version. lime-core refuses it (`check.rs:16-30`) **[exists]**. The file stays unchanged, typing and learning go on, and the page says that LIME needs an update.
 
 ## 7. 大易
@@ -215,10 +217,10 @@ The version codes are in the manifest of a diff package, in the database of a fu
 **[proposed]**
 
 - With the sync off and each switch off there is no daily run. LIME then checks when the user opens the page of an input method or the download list.
-- **The daily run upgrades the tables first and then syncs**, so that the bridge gets the new version.
+- **The daily run upgrades the tables first and then syncs.** The sync file has no table rows.
 - If the sync is off but a switch is on, the same daily run still does the table check.
 - **A failed upgrade never stops the sync.** The old table stays, and the next run tries again.
-- The switch is a synced setting of the phone group. The same switch on the desktop is not decided.
+- The switch travels only if settings travel (**[open]** in `LIME_MERGE_SYNC.md`).
 - An upgrade runs in one transaction. It uses the present download, learning and settings steps.
 - **A table is not changed while the user composes with it.** The change waits until the composition ends.
 - **iPhone:** the app downloads and upgrades its database, never the keyboard. Then it marks the table as replaced (`DBServer.markTableReplaced`) and publishes (`ColdPublisher`). The keyboard copies the table when it opens (`TableSyncEngine.applyFencedTable`) **[exists]**. That copy keeps waiting row learning of `related` only, so it must keep it for input tables too **[to build]**. iOS does not promise a daily run.
@@ -227,11 +229,7 @@ The version codes are in the manifest of a diff package, in the database of a fu
 
 ## 10. Sync and DIME **[proposed]**
 
-With the sync (`docs/LIME_MERGE_SYNC.md`, branch `jrywu/docs-merge-sync`):
-
-- **The newer official version wins only if both sides have a valid code.** If one side is legacy, the present merge rule stays.
-- The official rows, `tableversion` and `tablepackage` of the higher code travel together, in one transaction. The user's rows and the records of both sides are kept. Today a LIME target keeps its own `im` rows, so lime-core must change this.
-- The 大易 of Windows stays out of the sync.
+The sync carries no table, version code or official row. Each device upgrades its own tables.
 
 **DIME** uses the same format, but not in DIME 2.0. LIME and DIME have different versions of 行列, 倉頡 and 注音 today. DIME compared DIME 2 with LIME 7: 行列 and 注音 have equal rows in the same order; 倉頡 of DIME has two more rows (`viyuz` U+221D6, `yzylm` U+23952); some `basescore` values differ a little. DIME makes the common version from one build of the language model, and LIME publishes these three with the first valid version code. DIME needs that an older installer never replaces a newer table.
 
@@ -260,10 +258,9 @@ First 三碼 and 行列.
 | A full table package with a second file | Refused before publication |
 | Import, download, update or merge | No record is made |
 | Add, edit or remove one row | A record with place and time; the later one wins, a removal at equal times |
-| An older bridge or backup | Upgraded on the private copy, then merged |
-| A newer version | Refused, the file unchanged, typing and learning go on |
+| An older backup | Upgraded on the private copy, then merged |
+| A backup from a newer database | Refused, the file unchanged, typing and learning go on |
 | Remove an input method, install it again | No old row records; with 還原已學習記錄 the saved learning returns |
-| Sync where one side is legacy | The present merge rule |
 | Older DIME installer over a newer table | The newer table stays |
 | Offer code lower, equal and higher than the table version | Only the higher one is applied |
 | Manifest differs from the index, or table version is `0xFFFFFFFF` | Refused before publication |
@@ -271,17 +268,16 @@ First 三碼 and 行列.
 | 大易, also a table that is not that of the base | Gets the code once, no row changes, no full table |
 | Upgrade one input method | The other tables, the language model and the learning are unchanged |
 | Table of the user with the same name | Not touched |
-| Sync of an old and a new version | The new official rows, the user's rows of both |
 | LIME 6 download | Works as today |
 | Switch off, upgrade offered, daily run | No table changes; 更新碼表 shows the upgrade |
 | Switch on for one input method | Only that one is upgraded |
-| Sync on and switch on | Upgrade first, then sync; the bridge has the new version |
+| Sync on and switch on | Upgrade first, then sync; the sync file has no table rows |
 | Sync off, switch on | The table is still upgraded |
 | Sync off, all switches off, the page opens | LIME checks and shows the upgrade |
 | Download or upgrade fails in the daily run | The old table stays; the sync completes |
 | Daily run while the user composes | The table changes after the composition ends |
 | iPhone, Full Access on and off, after the app upgraded | The keyboard has the new table at its next open; waiting learning stays |
-| Switch synced to a second phone | It has the same switch for that input method |
+| Settings travel (if decided), a second phone | It has the same switch for that input method |
 
 ## Before the LIME 7 release
 
@@ -315,7 +311,7 @@ So a new edition **adds only `im` rows** (and `old_rows` where needed). It keeps
 
 - Both phones copy the `im` rows, so a user who installs a new edition with LIME 6 has a valid code in LIME 7.
 - A clear or a new text import in LIME 6 removes the `im` rows (`LimeDB.java:1179`), so the table is legacy again.
-- **An edit in LIME 6 keeps the code, but the rows differ and there is no record.** So LIME 7 must not trust a code alone. **[proposed]** Before the first update or sync of a table, LIME 7 compares its rows with `rows_sha256` of that version. If they differ, it removes `tableversion`: the table is legacy, and the full table with `old_rows` keeps the user's added rows. A row that the user deleted comes back (open point).
+- **An edit in LIME 6 keeps the code, but the rows differ and there is no record.** So LIME 7 must not trust a code alone. **[proposed]** Before the first update of a table, LIME 7 compares its rows with `rows_sha256` of that version. If they differ, it removes `tableversion`: the table is legacy, and the full table with `old_rows` keeps the user's added rows. A row that the user deleted comes back (open point).
 - For this, the index keeps `rows_sha256` of each published version. The comparison ignores scores, and takes an empty `basescore` as 0, as the LIME 6 import does.
 - **[not checked]** that the first start of LIME 7 changes no `basescore` before this comparison.
 
@@ -361,3 +357,7 @@ The released LIME 6 downloads only from `master`, so before the publication each
 
 1. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
 2. Do the new editions of 行列, 倉頡 and 注音 on `master` keep their present rows and get only the code (proposed), or take the common rows of dime, which changes what LIME 6 users type?
+3. Tables that the user imported: they have no download. Do they get to another device, and how?
+4. How a new or second device learns which input methods to download (`LIME_MERGE_SYNC.md`).
+
+**Off or limited:** a table that the user made is never updated. 大易 gets no data update. iOS promises no daily run.
