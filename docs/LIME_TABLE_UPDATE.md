@@ -13,6 +13,17 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - **[owner]** 大易 never changes, so it gets no data updates.
 - **[owner]** The user's own words, edits, deletions and learning stay.
 
+## Scope: one input method
+
+**[owner]** The design is about each input method (IM) database inside `lime.db`. The same place and the same download as today's install are used: one file for each input method, on GitHub.
+
+**My reading of the owner's words**, to be confirmed:
+
+- Each input method has its own version code, stored in `lime.db` with its table. There is no copy of it elsewhere on the device.
+- One package upgrades one input method.
+- An upgrade never replaces or upgrades `lime.db` as a whole. It leaves the other input methods, the language model and the learning alone.
+- A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the record of the user's decisions (section 6). It is one new table, which lime-core adds to `lime.db`, not a package.
+
 ## 2. Version codes **[proposed]**
 
 - A valid code is a whole number from 1 to 4294967294, for example `2026122601` (date and a number of that day). It only grows. Anything else is legacy.
@@ -80,7 +91,7 @@ None of these is a valid code, so **each installed table is legacy at first**. N
 }
 ```
 
-`rows_sha256` is the SHA-256 of the sorted lines of code, word and `basescore` of the official rows. **[proposed]** An older LIME refuses this `kind`.
+`rows_sha256` is the SHA-256 of the sorted lines of code, word and `basescore` of the official rows. **[proposed]** `tables` has one entry, because a package upgrades one input method. An older LIME refuses this `kind`.
 
 ## 4. The diff **[proposed]**
 
@@ -133,12 +144,31 @@ Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`,
 
 By the legacy rule, 大易 gets the version code once, with a package that changes no row. After that there is no package for it.
 
-## 8. Storage on GitHub **[proposed]**
+## 8. Storage on GitHub
 
-- `Database/updates/index.json`: for each table its offer code, table version, base, the address, size and SHA-256 of the full table and of the diff, and the previous diff. LIME decides from the index without a download. If it differs from the manifest, the manifest counts.
-- `Database/updates/`: the diffs. The full tables keep their places and names, so **the links of LIME 6 do not change**. The common tables of LIME 7 are in `Database/lime7/`.
-- **Checks before publication:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a package whose manifest differs from the index is refused**.
-- **Way back:** the previous diff is kept. To go back, publish its rows again with a higher code.
+**[owner]** The upgrade uses the same place and download as the present install: the full table of each input method in `Database/` on `master`, with its diff package beside it. No other service.
+
+**Today [exists]:**
+
+| | Address | Code |
+|---|---|---|
+| Android | `https://github.com/lime-ime/limeime/raw/` + `TABLE_BRANCH` + `/Database/<file>` | `DATABASE_CLOUD_URL_BASED` in `LIME.java`; `SetupImController.downloadAndImportZippedDb`; `LIMEUtilities.downloadRemoteFile` |
+| iPhone | `https://github.com/lime-ime/limeime/raw/` + `tableBranch` + `/Database/<file>` | `downloadURL` in `IMCatalog.swift`; `IMStoreView.download` |
+
+The branch is `master`, and `lime7` for the LIME 7 test build (`build.gradle`, `LIME_TABLE_BRANCH`). The LIME 7 files of 倉頡, 注音 and 行列 are in `Database/lime7/`.
+
+**[proposed]** Beside each full table, under the same branch and base address:
+
+- `<name>.update.limedb`: the diff package, for example `Database/tricode.update.limedb` or `Database/lime7/array.update.limedb`. Each full-table file has its own, also each 倉頡 variant.
+- `<name>.update.previous.limedb`: the diff before it.
+- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. LIME decides from it without a download of the packages. If it differs from the manifest, the manifest counts.
+- The full tables keep their places and names, so **the links of LIME 6 do not change**.
+
+The version codes of the packages are in their manifests and in the index. The code of an installed table is only in `lime.db`.
+
+**Checks before publication [proposed]:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a package whose manifest differs from the index is refused**.
+
+**Way back [proposed]:** to go back, publish the rows of the previous diff again with a higher code.
 
 ## 9. The user
 
@@ -174,6 +204,7 @@ First 三碼 and 行列.
 | Manifest differs from the index, or table version is `0xFFFFFFFF` | Refused before publication |
 | Stop during the update; no network | The old table stays |
 | 大易 | Gets the code once, no row changes |
+| Upgrade one input method | The other tables, the language model and the learning are unchanged |
 | Table of the user with the same name | Not touched |
 | Sync of an old and a new version | The new official rows, the user's rows of both |
 | LIME 6 download | Works as today |
