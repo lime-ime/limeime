@@ -37,6 +37,8 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 | Its version is lower than the offer code | Yes |
 | Else | No |
 
+**[proposed]** A forced package is never applied if its table version is lower than the installed code.
+
 The remembered checksum stops a forced package from coming back. If the offer code is not forced, the table version must be at least the offer code, or the same package would be offered again.
 
 A table is updated only if its `source` is one of the supplied tables. A table that the user made is never touched.
@@ -84,27 +86,43 @@ None of these is a valid code, so **each installed table is legacy at first**. N
       "base": { "table_version": 2026120101, "rows": 32851, "rows_sha256": "…" },
       "rows": 32870,
       "rows_sha256": "…",
-      "added": 25, "changed": 4, "removed": 6
+      "codes_changed": 31
     }
   },
-  "files": [ { "path": "diff.db", "role": "database", "size": 4096, "sha256": "…" } ]
+  "files": [
+    { "path": "diff.db", "role": "database", "size": 4096, "sha256": "…" },
+    { "path": "LICENSE.txt", "role": "license", "size": 1200, "sha256": "…" }
+  ]
 }
 ```
 
-`rows_sha256` is the SHA-256 of the sorted lines of code, word and `basescore` of the official rows. **[proposed]** `tables` has one entry, because a package upgrades one input method. An older LIME refuses this `kind`.
+**[proposed]** `rows_sha256` is the SHA-256 of the lines of code, word and `basescore` of the official rows, code by code, with the rows of each code **in the order that the user sees** (the supplied order, without the user's picks). A package has the license files that its table needs, as files only; license text is in no other place. **[proposed]** `tables` has one entry, because a package upgrades one input method. An older LIME refuses this `kind`.
 
-## 4. The diff **[proposed]**
+## 4. Diff or full table **[proposed]**
 
-- There is one diff for each table, always from the full table on `master`. It holds the final state of each row that any release since that full table added, changed or removed.
-- So it works from each version since that full table, and a second application changes nothing.
-- A row that a release added and a later one removed is in the list of removals, although the full table does not have it.
-- An update changes the word list and `basescore`. It keeps the user's scores and the model.
-- When a diff is too big, a new full table goes to `master`, with one last diff from the old one.
-- **Order:** candidates with the same `basescore` follow `_id`. lime-core must place added rows so that the order is that of the full new table.
+The diff is only the short way. The full table and the diff are two ways of the same upgrade action, with the same two codes. The user sees no difference.
+
+| The installed table | Takes |
+|---|---|
+| Has a valid code, not lower than `base.table_version` | The diff |
+| Is legacy, and its checksum is that of the base | The diff |
+| Any other | The full table with `old_rows` |
+
+The owner's rule stays: a table without a valid code is always upgraded. For the full table the codes come from the index.
+
+- There is one diff for each table, always from the full table on `master`.
+- **The unit of the diff is one code.** For each code that any release since that full table changed, the package has the complete ordered list of its official rows. An empty list removes the code's official rows. So no rule for `_id` is needed, the diff works from each version since the base, and a second application changes nothing.
+- The user's rows in such a code keep their place.
+- **After each update the official rows are compared with `rows_sha256` in the same transaction.** If they differ, the update is rolled back, and LIME takes the full table.
+- The check leaves the user's record (section 6) out of account. lime-core must define how, above all for an official row that the user removed **[open for lime-core]**.
+- An update keeps the user's scores and the model.
+- When a diff is too big, over half the size of the full table, a new full table goes to `master`.
 
 ## 5. Legacy tables **[proposed]**
 
-1. If the checksum of the codes and words is that of a known release, no row is the user's. Only the official changes, the schema and the code are applied.
+These rules are for the full table with `old_rows`.
+
+1. If the checksum is that of a known release, no row is the user's. Only the official changes, the schema and the code are applied.
 2. Else each row has one of three kinds:
 
 | The row is | It is | Action |
@@ -138,11 +156,19 @@ Different versions of each file in the git history of `master` and `lime7` (some
 
 Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`, `score` and `basescore`. A row that the user adds gets no `basescore`, but an edit keeps the old one, and a delete leaves no record. `related` has `pair_decision` for this; input tables have nothing.
 
-**[proposed]** lime-core adds a record of the user's decisions for input tables, in the way of `pair_decision`: table, code, word, added or removed, and the time. An edit is a removal and an addition. An update never changes a row against this record. lime-core owns the schema, and dime must agree.
+**[proposed]** lime-core adds a record of the user's decisions for input tables, in the way of `pair_decision`: table, code, word, added or removed, the place, and the time. lime-core owns the schema, and dime must agree.
 
-## 7. 大易 **[proposed]**
+- Only **a single action on one row** makes a record. An import, a download, an update or a merge makes none.
+- An edit is a removal and an addition. An added or edited row keeps its place in the record.
+- The later time wins. For equal times a removal wins.
+- The sync uses the same record for rows.
+- An update never changes a row against this record.
+- A removed or installed input method has its own record, `table_decision` (lime-core `e4d7cc9`). It stays separate.
+- An explicit removal of an input method ends its older row records. A new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
-By the legacy rule, 大易 gets the version code once, with a package that changes no row. After that there is no package for it.
+## 7. 大易
+
+大易 gets the version code once, with a package that changes no row, also if the table is not that of the base. It takes no full table. After that there is no package for it.
 
 ## 8. Storage on GitHub
 
@@ -161,12 +187,12 @@ The branch is `master`, and `lime7` for the LIME 7 test build (`build.gradle`, `
 
 - `<name>.update.limedb`: the diff package, for example `Database/tricode.update.limedb` or `Database/lime7/array.update.limedb`. Each full-table file has its own, also each 倉頡 variant.
 - `<name>.update.previous.limedb`: the diff before it.
-- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. LIME decides from it without a download of the packages. If it differs from the manifest, the manifest counts.
+- `Database/update-index.json`: for each full-table file its offer code, table version, base, and the size and SHA-256 of the full table and the diff. A full table that has `old_rows` must still load in LIME 6; this is checked before publication. LIME decides from it without a download of the packages. If it differs from the manifest, the manifest counts.
 - The full tables keep their places and names, so **the links of LIME 6 do not change**.
 
 The version codes of the packages are in their manifests and in the index. The code of an installed table is only in `lime.db`.
 
-**Checks before publication [proposed]:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a package whose manifest differs from the index is refused**.
+**Checks before publication [proposed]:** the full table plus the diff equals the new table, rows and order; a second application changes nothing; each earlier release can be upgraded; the codes follow section 2; **a package whose manifest differs from the index is refused**. The check also lists **each existing candidate that changes its place**. The owner approves this list before publication.
 
 **Way back [proposed]:** to go back, publish the rows of the previous diff again with a higher code.
 
@@ -183,6 +209,7 @@ The version codes of the packages are in their manifests and in the index. The c
 
 **[proposed]**
 
+- With the sync off and each switch off there is no daily run. LIME then checks when the user opens the page of an input method or the download list.
 - **The daily run upgrades the tables first and then syncs**, so that the bridge gets the new version.
 - If the sync is off but a switch is on, the same daily run still does the table check.
 - **A failed upgrade never stops the sync.** The old table stays, and the next run tries again.
@@ -195,9 +222,15 @@ The version codes of the packages are in their manifests and in the index. The c
 
 ## 10. Sync and DIME **[proposed]**
 
-With the sync (`docs/LIME_MERGE_SYNC.md`, branch `jrywu/docs-merge-sync`): **the newer official version wins**. The official rows and `tableversion` of the higher code are taken together, and the user's rows and decisions of both sides are kept. Today a LIME target keeps its own `im` rows, so lime-core must change this. The 大易 of Windows stays out of the sync.
+With the sync (`docs/LIME_MERGE_SYNC.md`, branch `jrywu/docs-merge-sync`):
 
-The rules for the diff, the codes, the checksums and the user's rows are in lime-core, for LIME and DIME. Each product has its own download and pages.
+- **The newer official version wins only if both sides have a valid code.** If one side is legacy, the present merge rule stays.
+- The official rows, `tableversion` and `tablepackage` of the higher code travel together, in one transaction. The user's rows and the records of both sides are kept. Today a LIME target keeps its own `im` rows, so lime-core must change this.
+- The 大易 of Windows stays out of the sync.
+
+**DIME** uses the same format, but not in DIME 2.0. LIME and DIME have different versions of 行列, 倉頡 and 注音 today, so one common version must be published first. DIME needs that an older installer never replaces a newer table.
+
+The rules for the diff, the codes, the checksums and the user's rows are in lime-core, for both. Each product has its own download and pages.
 
 ## 11. Tests **[proposed]**
 
@@ -206,15 +239,28 @@ First 三碼 and 行列.
 | Test | Expected |
 |---|---|
 | Upgrade from each release in the git history | The official rows equal the new full table, in order |
+| Valid code at or above the base; legacy equal to the base | The diff is used |
+| Valid code below the base; other legacy table | The full table is used, with the same codes and no visible difference |
+| The result of a diff differs from `rows_sha256` | Rolled back, then the full table |
+| Two tables with the same rows in another order in one code | Different `rows_sha256` |
+| A changed code that has a row of the user | The new official list; the user's row keeps its place |
+| An existing candidate changes its place | It is in the list for the owner before publication |
 | Apply the diff twice | No change the second time |
-| A row added in one release and removed in the next | Gone after the upgrade |
+| A row added in one release and removed in the next | Gone after the upgrade, by the diff and by the full table |
 | Legacy table equal to a release | Only the changes and the code |
 | Own word, edited row, deleted row, learned word, then update | All stay |
 | Forced package, twice | Applied once |
+| Forced package with a table version below the installed code | Not applied |
+| A package without the license files that its table needs | Refused before publication |
+| Import, download, update or merge | No record is made |
+| Add, edit or remove one row | A record with place and time; the later one wins, a removal at equal times |
+| Remove an input method, install it again | No old row records; with 還原已學習記錄 the saved learning returns |
+| Sync where one side is legacy | The present merge rule |
+| Older DIME installer over a newer table | The newer table stays |
 | Offer code lower, equal and higher than the table version | Only the higher one is applied |
 | Manifest differs from the index, or table version is `0xFFFFFFFF` | Refused before publication |
 | Stop during the update; no network | The old table stays |
-| 大易 | Gets the code once, no row changes |
+| 大易, also a table that is not that of the base | Gets the code once, no row changes, no full table |
 | Upgrade one input method | The other tables, the language model and the learning are unchanged |
 | Table of the user with the same name | Not touched |
 | Sync of an old and a new version | The new official rows, the user's rows of both |
@@ -223,15 +269,12 @@ First 三碼 and 行列.
 | Switch on for one input method | Only that one is upgraded |
 | Sync on and switch on | Upgrade first, then sync; the bridge has the new version |
 | Sync off, switch on | The table is still upgraded |
+| Sync off, all switches off, the page opens | LIME checks and shows the upgrade |
 | Download or upgrade fails in the daily run | The old table stays; the sync completes |
 | Daily run while the user composes | The table changes after the composition ends |
 | iPhone, Full Access on and off, after the app upgraded | The keyboard has the new table at its next open; waiting learning stays |
 | Switch synced to a second phone | It has the same switch for that input method |
 
-## Open points for the owner
+## Open point for the owner
 
-1. Should 大易 get the version code once, as section 7 proposes?
-2. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
-3. With the sync off and each switch off there is no daily run, so should LIME check when the user opens the page of an input method?
-4. Should the diffs start from the tables in `Database/lime7/` for 倉頡, 注音 and 行列, after `lime7` is on `master`?
-5. Is a diff too big when it passes half the size of the full table?
+1. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
