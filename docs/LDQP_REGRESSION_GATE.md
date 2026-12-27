@@ -3,8 +3,12 @@
 LD saves phrases from continuous typing with front picks. QP finds them by the first key of each
 character. This gate protects the fixes of 23 LD/QP bugs, and of the faults that a review and daily use found later.
 
-- Run: `python3 scripts/ldqp_gate.py ios` (creates and deletes its own simulator, or `--device UDID`)
-  and `python3 scripts/ldqp_gate.py android` (one connected emulator). Android replaces the installed LIME. `--full` adds the complete unit suite.
+- Run on iOS: `python3 scripts/phone_database.py` makes the `lime.db` with the language model in `LimeIME-iOS/Model`. Then
+  `python3 scripts/ldqp_gate.py ios --xcode "LIME7_MODEL=$PWD/LimeIME-iOS/Model"`, from the root of the repository (the folder must be an
+  absolute path). It creates and deletes its own simulator, or takes `--device UDID`. The gate fails without that folder, or if the built
+  app does not have this file as its only database.
+- Run on Android: `python3 scripts/ldqp_gate.py android` (one connected emulator). It replaces the installed LIME.
+- `--full` adds the complete unit suite.
 - Required tests: `scripts/ldqp_required_tests.txt`. A missing, skipped, failed or empty result fails the gate.
 - Since LIME 7 the search is in lime-core, so the tests of the old search are gone (`LDQPDictionaryTest`, `testDictionary...`, the caches). `LdModelTest` runs the same examples.
   It needs a build with the language model (LIME7.md). The table of the faults below still names the old tests, as a record of LIME 6.

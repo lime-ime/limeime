@@ -42,7 +42,6 @@ The complete gate, the UI suites and a device were not run.
 ## Still open
 
 - A hosted run must show that no model case is skipped, that no required test is missing and what remains of the score and keyboard failures.
-- `docs/LDQP_REGRESSION_GATE.md` still shows the iOS command without `--xcode LIME7_MODEL=...`.
 - The Android list has a separate selector defect, [issue #403](https://github.com/lime-ime/limeime/issues/403). The new name check covers iOS only.
 
 [GitHub issue #412](https://github.com/lime-ime/limeime/issues/412)
