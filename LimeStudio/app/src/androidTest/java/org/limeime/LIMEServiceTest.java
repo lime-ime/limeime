@@ -70,6 +70,16 @@ import static org.mockito.Mockito.*;
 @RunWith(AndroidJUnit4.class)
 public class LIMEServiceTest {
 
+    @Test
+    public void composingHintShowsExplicitLabelsForSupplementaryRootTable() {
+        assertTrue(LIMEService.shouldShowComposingKeyNames("az", "AZ", "abé𠀀z"));
+        assertTrue(LIMEService.shouldShowComposingKeyNames("aza", "AZA", "abé𠀀z"));
+        assertFalse(LIMEService.shouldShowComposingKeyNames("az", "AZ", "abz"));
+        assertFalse(LIMEService.shouldShowComposingKeyNames("az", "az", "abé𠀀z"));
+        assertFalse(LIMEService.shouldShowComposingKeyNames("az", "  ", "abé𠀀z"));
+        assertTrue(LIMEService.shouldShowComposingKeyNames("az", "甲乙", "abz"));
+    }
+
     private void setPrivateField(Object target, String fieldName, Object value) throws Exception {
         Class<?> currentClass = target.getClass();
         Field field = null;
