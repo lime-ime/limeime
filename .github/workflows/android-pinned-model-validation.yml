@@ -1,0 +1,124 @@
+name: Android pinned model validation
+
+on:
+  push:
+    branches: [validate/android-pinned-model-403]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    name: LDQP scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            Database
+            scripts
+            LimeIME-iOS/LimeIME.xcodeproj
+            LimeIME-iOS/LimeTests
+            LimeIME-iOS/LimeUITests
+            LimeIME-iOS/Shared/Database
+            LimeStudio/app/src/main/java/org/limeime/limedb
+            LimeStudio/app/src/test
+            LimeStudio/app/src/androidTest
+          persist-credentials: false
+      - name: Test the gate itself
+        run: python3 scripts/test_ldqp_gate.py
+      - name: Check the examples and the build script of lime-core
+        run: |
+          python3 scripts/test_ldqp_examples.py
+          python3 scripts/test_build_lime_core.py
+      # HEAD^1 is the exact base of the validation commit, so nobody can add a line to the list of known weak tests.
+      - name: Refuse the usual forms of tests that cannot fail
+        run: |
+          python3 scripts/test_check_tests.py
+          python3 scripts/check_tests.py --base HEAD^1
+      - name: Check the iOS Hsu remapping of issue 257
+        run: python3 scripts/test_issue_257_ios_hsu_remap.py
+
+  android:
+    name: LDQP Android
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      # The key of that cache is a hash of all Gradle files, and it has no fallback. After a change of one of them the
+      # job had to download everything again, and Maven Central answered 429. An older cache has nearly all files.
+      # A run that passes saves its cache with the new key. Gradle downloads what is missing and checks it as before.
+      - name: Take an older Gradle cache if there is none for these files
+        if: steps.java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.gradle/caches  # exactly the path of setup-java, or its caches are not found
+          key: none
+          restore-keys: setup-java-Linux-x64-gradle-
+      # Cargo builds only what changed since the saved folder.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/lime-core/cargo
+            ~/.cargo/registry
+          key: lime-core-android-${{ hashFiles('native/lime-core/Cargo.lock', 'native/lime-core/src/**', 'scripts/build_lime_core.py') }}
+          restore-keys: lime-core-android-
+      - name: Install the missing tools for lime-core
+        run: |
+          python3 scripts/build_lime_core.py tools android > "$RUNNER_TEMP/tools.sh"
+          sh -ex "$RUNNER_TEMP/tools.sh"
+      # Only this download may be repeated: Maven Central sometimes answers 429. The gate runs once, offline.
+      - name: Download the dependencies
+        run: |
+          for wait in 30 90 180 0; do
+            LimeStudio/gradlew -p LimeStudio --no-daemon -I "$PWD/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources && exit 0
+            sleep "$wait"
+          done
+          exit 1
+      - name: Test pinned input provisioning
+        run: python3 scripts/test_phone_database.py GitHubProvisioning
+      - name: Prepare the shared LIME 7 model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/phone_database.py --gh "$RUNNER_TEMP/lime7-model"
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the gate
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: python3 scripts/ldqp_gate.py android --gradle=--offline "--gradle=-Plime7Model=${{ runner.temp }}/lime7-model"
+
+  gate:
+    name: Android validation gate
+    needs: [scope, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both results
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          echo "scope=$SCOPE android=$ANDROID"
+          [ "$SCOPE" = success ] && [ "$ANDROID" = success ]

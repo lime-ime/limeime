@@ -3,6 +3,7 @@
 
   python3 scripts/phone_database.py                 downloads lime.db of DIME and writes LimeIME-iOS/Model
   python3 scripts/phone_database.py FILE FOLDER     the same from a downloaded lime.db of DIME, into another folder
+  python3 scripts/phone_database.py --gh FOLDER   reads the pinned inputs with gh and writes a model for CI
   python3 scripts/phone_database.py --check FILE    the build asks if the file is complete
 
 It needs only what a Mac with Xcode has, and native/lime-core. The model stays as it is. The index of 快拼 comes from lime-core. The
@@ -14,14 +15,18 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from base64 import b64decode
 from contextlib import closing
 from hashlib import sha256
+from itertools import zip_longest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "native/lime-core"
 MODEL = ROOT / "LimeIME-iOS/Model"
-SOURCE = "https://raw.githubusercontent.com/jrywu/DIME/c21db6d6e91aea43372fd87425cff67cb5082f1e/installer/"
+SOURCE_REPO = "jrywu/DIME"
+SOURCE_REV = "c21db6d6e91aea43372fd87425cff67cb5082f1e"
+SOURCE = f"https://raw.githubusercontent.com/{SOURCE_REPO}/{SOURCE_REV}/installer/"
 # The name there, its SHA-256
 DATABASE = "lime.db", "a404b44eb1b8058a0efcc4899f5e103444a9c2f5090e2644a8fe4d850f7c912e"
 LICENSE = "Phrase-LICENSE.txt", "12ece5cddd6694b8bad75825920880818a7c748e638fedefa2cd4cb2c7633960"
@@ -111,9 +116,48 @@ def download(name: str, digest: str, folder: Path) -> Path:
     result = subprocess.run(["/usr/bin/curl", "--fail", "--location", "--silent", "--show-error", "--retry", "3", "--max-time", "600", "--output", str(file), SOURCE + name])
     if result.returncode:
         raise Problem("the download failed")
+    return checked_download(file, digest)
+
+
+def checked_download(file: Path, digest: str) -> Path:
     if sha256(file.read_bytes()).hexdigest() != digest:
-        raise Problem(f"the downloaded {name} is another file than expected")
+        raise Problem(f"the downloaded {file.name} is another file than expected")
     return file
+
+
+def download_with_gh(name: str, digest: str, folder: Path) -> Path:
+    path = f"repos/{SOURCE_REPO}/contents/installer/{name}?ref={SOURCE_REV}"
+    try:
+        blob = subprocess.check_output(["gh", "api", path, "--jq", ".sha"], timeout=60).decode("ascii").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", blob):
+            raise Problem(f"GitHub CLI returned no blob for {name}")
+        # The JSON blob endpoint can return binary data that the CLI cannot write as a raw response.
+        content = subprocess.check_output(
+            ["gh", "api", f"repos/{SOURCE_REPO}/git/blobs/{blob}", "--jq", ".content"], timeout=600)
+        data = b64decode(content.replace(b"\n", b""), validate=True)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise Problem(f"GitHub CLI could not read the pinned {name}: {error}") from error
+    file = folder / name
+    file.write_bytes(data)
+    checked_download(file, digest)
+    print(f"{name}: SHA-256 {digest} verified at {SOURCE_REV}", flush=True)
+    return file
+
+
+def verify_pinned_model(source: Path, prepared: Path) -> None:
+    query = "SELECT context,word,basescore,userscore,customorder FROM ngram ORDER BY context,word"
+    source_uri = f"{source.resolve().as_uri()}?mode=ro&immutable=1"
+    prepared_uri = f"{prepared.resolve().as_uri()}?mode=ro&immutable=1"
+    with closing(sqlite3.connect(source_uri, uri=True)) as original, closing(sqlite3.connect(prepared_uri, uri=True)) as result:
+        for db in (original, result):
+            versions = dict(db.execute("SELECT key,value FROM metadata"))
+            if (db.execute("PRAGMA user_version").fetchone() != (105,)
+                    or (versions.get("ngram_schema"), versions.get("ngram_data")) != ("3", NUMBER)):
+                raise Problem("the database does not have the pinned common model schema")
+        if any(left != right for left, right in zip_longest(original.execute(query), result.execute(query))):
+            raise Problem("the prepared model rows differ from the pinned source")
+        count = result.execute("SELECT count(*) FROM ngram").fetchone()[0]
+    print(f"All {count:,} ngram rows and scores match the pinned source", flush=True)
 
 
 def write_license(source: Path, target: Path) -> None:
@@ -125,14 +169,20 @@ def write_license(source: Path, target: Path) -> None:
 def main(arguments) -> None:
     if arguments[:1] == ["--check"] and len(arguments) == 2:
         return check(Path(arguments[1]))
+    via_gh = arguments[:1] == ["--gh"]
     if len(arguments) not in (0, 2) or arguments[:1] == ["--check"]:
         raise Problem(__doc__)
     desktop()
+    fetch = download_with_gh if via_gh else download
+    target = Path(arguments[1]) if arguments else MODEL
     with tempfile.TemporaryDirectory() as folder:
-        source = Path(arguments[0]) if arguments else download(*DATABASE, Path(folder))
-        target = Path(arguments[1]) if arguments else MODEL
+        scratch = Path(folder)
+        source = Path(arguments[0]) if arguments and not via_gh else fetch(*DATABASE, scratch)
+        notice = fetch(*LICENSE, scratch)
         make(source, target)
-        write_license(download(*LICENSE, Path(folder)), target)
+        if via_gh:
+            verify_pinned_model(source, target / "lime.db")
+        write_license(notice, target)
     print(f"{target / 'lime.db'}: {(target / 'lime.db').stat().st_size:,} bytes, {ROWS:,} rows of the model")
 
 

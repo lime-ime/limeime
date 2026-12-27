@@ -2,11 +2,14 @@
 """phone_database.py on a made-up lime.db of DIME. It needs native/lime-core. python3 scripts/test_phone_database.py"""
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
+from base64 import b64encode
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import phone_database
 
@@ -88,6 +91,63 @@ class PhoneDatabase(unittest.TestCase):
             (self.root / "x").write_text("other")
             with self.assertRaisesRegex(phone_database.Problem, "another file"):
                 phone_database.download("x", "0" * 64, self.root)
+
+
+class GitHubProvisioning(unittest.TestCase):
+    def test_reads_the_blob_from_the_pinned_commit(self):
+        blob, data = "c" * 40, b"fixture bytes"
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                phone_database.subprocess, "check_output",
+                side_effect=[blob.encode() + b"\n", b64encode(data) + b"\n"]) as gh:
+            file = phone_database.download_with_gh("lime.db", sha256(data).hexdigest(), Path(folder))
+            self.assertEqual(file.read_bytes(), data)
+        gh.assert_has_calls([
+            call(["gh", "api", f"repos/{phone_database.SOURCE_REPO}/contents/installer/lime.db"
+                  f"?ref={phone_database.SOURCE_REV}", "--jq", ".sha"], timeout=60),
+            call(["gh", "api", f"repos/{phone_database.SOURCE_REPO}/git/blobs/{blob}",
+                  "--jq", ".content"], timeout=600),
+        ])
+
+    def test_refuses_missing_malformed_or_wrong_input(self):
+        blob = b"c" * 40
+        for responses, message in [
+            ([subprocess.CalledProcessError(1, "gh")], "GitHub CLI could not read"),
+            ([b"null"], "returned no blob"),
+            ([blob, b"not base64"], "GitHub CLI could not read"),
+            ([blob, b64encode(b"wrong")], "another file"),
+        ]:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as folder, patch.object(
+                    phone_database.subprocess, "check_output", side_effect=responses):
+                with self.assertRaisesRegex(phone_database.Problem, message):
+                    phone_database.download_with_gh("lime.db", "0" * 64, Path(folder))
+
+    def test_checks_both_inputs_before_materializing_a_model(self):
+        with tempfile.TemporaryDirectory() as folder, patch.multiple(
+                phone_database, desktop=lambda: ("", []), make=unittest.mock.DEFAULT,
+                write_license=unittest.mock.DEFAULT) as mocks:
+            target = Path(folder) / "output"
+            with patch.object(phone_database, "download_with_gh",
+                              side_effect=[target / "source.db", phone_database.Problem("missing notice")]):
+                with self.assertRaisesRegex(phone_database.Problem, "missing notice"):
+                    phone_database.main(["--gh", str(target)])
+            mocks["make"].assert_not_called()
+            mocks["write_license"].assert_not_called()
+
+    def test_reuses_the_existing_builder_and_notice_writer(self):
+        with tempfile.TemporaryDirectory() as folder, patch.multiple(
+                phone_database, desktop=lambda: ("", []), make=unittest.mock.DEFAULT,
+                verify_pinned_model=unittest.mock.DEFAULT, write_license=unittest.mock.DEFAULT) as mocks:
+            target = Path(folder) / "output"
+            target.mkdir()
+            (target / "lime.db").touch()
+            database, notice = Path(folder) / "source.db", Path(folder) / "notice.txt"
+            with patch.object(phone_database, "download_with_gh", side_effect=[database, notice]) as fetch:
+                phone_database.main(["--gh", str(target)])
+            self.assertEqual([item.args[:2] for item in fetch.call_args_list],
+                             [phone_database.DATABASE, phone_database.LICENSE])
+            mocks["make"].assert_called_once_with(database, target)
+            mocks["verify_pinned_model"].assert_called_once_with(database, target / "lime.db")
+            mocks["write_license"].assert_called_once_with(notice, target)
 
 
 if __name__ == "__main__":
