@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import GRDB
 import XCTest
 import ZIPFoundation
@@ -17,6 +19,7 @@ final class TableUpdateTest: XCTestCase {
     private var oldSupplied: URL?
     private var server: DBServer!
     private var datasource: LimeDB!
+    private var verifyOlderFixture = false
     private var lime: URL { folder.appendingPathComponent("lime.db") }
 
     override func setUpWithError() throws {
@@ -32,9 +35,25 @@ final class TableUpdateTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        SuppliedDatabase.url = oldSupplied
-        (datasource, server) = (nil, nil)
+        guard verifyOlderFixture else {
+            SuppliedDatabase.url = oldSupplied
+            (datasource, server) = (nil, nil)
+            try FileManager.default.removeItem(at: folder)
+            return
+        }
+        defer {
+            SuppliedDatabase.url = oldSupplied
+            (datasource, server) = (nil, nil)
+        }
+        XCTAssertFalse(try datasource.needsFirstStart())
+        let before = try olderFixtureContents()
+        try datasource.closeForReplacement()
+        try assertNoOlderFixtureDescriptors()
+        XCTAssertEqual(try olderFixtureContents(), before)
+        try assertNoOlderFixtureDescriptors()
         try FileManager.default.removeItem(at: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        print("Older-table fixture \(folder.lastPathComponent) verified and removed")
     }
 
     func testTheListHasOneTableForEachOfTheThree() throws {
@@ -55,15 +74,16 @@ final class TableUpdateTest: XCTestCase {
     }
 
     func testWhichTableIsOlder() throws {
+        verifyOlderFixture = true
         for (file, table) in [("cj.zip", "cj"), ("cjbig5.zip", "cj"), ("cjhk.zip", "cj"), ("cj.limedb", "cj"), ("cjbig5.limedb", "cj"), ("cjhk.limedb", "cj"), ("array.zip", "array"),
                               ("array.limedb", "array"), ("phonetic.zip", "phonetic"), ("phonetic.limedb", "phonetic"), ("phoneticbig5.zip", "phonetic")] {
-            try install(file, table)
+            try stageOlderFixture(file, table)
             XCTAssertTrue(isOlder(table), file)
             server.setImConfig(table, "version", "my own")
             XCTAssertTrue(isOlder(table), "\(file) with a version of the user")
             XCTAssertFalse(server.hasSuppliedPhrases(table), file)
         }
-        try install("phoneticcomplete.zip", "phonetic")
+        try stageOlderFixture("phoneticcomplete.zip", "phonetic")
         XCTAssertTrue(server.hasSuppliedPhrases("phonetic"), "the notice about 連打")
         typealias Older = LimeIME.IMOlderTable
         for (table, version) in [("cj", "lime-core-cj-hkscs-8-41ff4f3dcd-model-36a4ebf5-lime"), ("array", "v2026-1.0-20260329"), ("array", "array30-regular-v2026-1.0"), ("array", "ar30reg-v2026-1.0")] {
@@ -82,6 +102,14 @@ final class TableUpdateTest: XCTestCase {
         }
         wait(for: [done], timeout: 30)
         XCTAssertFalse(isOlder("cj"), "a table of the user")
+
+        // The fixture owns this migration and joins it before tearing down its files.
+        XCTAssertTrue(try datasource.needsFirstStart())
+        XCTAssertTrue(try server.runFirstStart())
+        XCTAssertFalse(try datasource.needsFirstStart())
+        try open { db in
+            try db.execute(sql: "INSERT INTO ngram(context, word, userscore) VALUES ('@older-table-teardown-fixture', 'fixture', 7)")
+        }
     }
 
     func testAnUpdateOfCangjieKeepsWhatTheUserHas() throws {
@@ -196,6 +224,60 @@ final class TableUpdateTest: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Classification uses the same lifecycle mutation without scheduling app publication.
+    /// Separate download and FirstStart tests exercise the app's publication path.
+    private func stageOlderFixture(_ name: String, _ table: String) throws {
+        let source = database.appendingPathComponent(name)
+        let staging = folder.appendingPathComponent("staged.db")
+        let archive = try Archive(url: source, accessMode: .read)
+        let member = try DBServer.singleImportDatabase(in: archive.filter { $0.type == .file }.map(\.path))
+        try archive.extractChecked(try XCTUnwrap(archive[member]), to: staging)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try server.performTableLifecycleMutation(.replaceFromStaging(table: table,
+                                                                     stagingDatabaseURL: staging,
+                                                                     sourceTable: nil,
+                                                                     preserveLearning: true,
+                                                                     publishImmediately: false))
+    }
+
+    private func olderFixtureContents() throws -> SHA256.Digest {
+        var config = Configuration()
+        config.readonly = true
+        let reader = try DatabaseQueue(path: lime.path, configuration: config)
+        let digest = try reader.read { db in
+            XCTAssertEqual(try String.fetchOne(db, sql: "PRAGMA quick_check"), "ok")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT userscore FROM ngram WHERE context='@older-table-teardown-fixture' AND word='fixture'"), 7)
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT word FROM cj WHERE code='a' ORDER BY word"), ["日"])
+            var hash = SHA256()
+            for sql in ["SELECT * FROM cj ORDER BY _id", "SELECT * FROM array ORDER BY _id",
+                        "SELECT * FROM phonetic ORDER BY _id", "SELECT * FROM ngram ORDER BY context, word"] {
+                let cursor = try Row.fetchCursor(db, sql: sql)
+                while let row = try cursor.next() {
+                    hash.update(data: Data((row.description + "\n").utf8))
+                }
+            }
+            return hash.finalize()
+        }
+        try reader.close()
+        return digest
+    }
+
+    private func assertNoOlderFixtureDescriptors() throws {
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let descriptors = (0..<getdtablesize()).compactMap { fd -> String? in
+            guard fcntl(fd, F_GETPATH, &path) == 0 else { return nil }
+            let file = URL(fileURLWithPath: String(cString: path))
+            guard file.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent else { return nil }
+            return "\(fd):\(file.lastPathComponent)"
+        }
+        print("Older-table fixture \(folder.lastPathComponent) open descriptors: \(descriptors)")
+        guard descriptors.isEmpty else { throw OlderFixtureError.openDescriptors(descriptors) }
+    }
+
+    private enum OlderFixtureError: Error {
+        case openDescriptors([String])
+    }
 
     private func install(_ file: String, _ table: String) throws {
         try importDatabaseFile(server: server, url: database.appendingPathComponent(file), tableName: table, restoreLearning: true)
