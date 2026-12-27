@@ -27,6 +27,7 @@
 // Tests for SetupImController: import, backup/restore, seed, sync.
 // Uses real LimeDB temp fixtures and a MockSetupImView.
 
+import Darwin
 import XCTest
 import GRDB
 import ZIPFoundation
@@ -105,21 +106,19 @@ final class SetupImControllerTest: XCTestCase {
         }
     }
 
-    private func makeZippedCustomLimedb() throws -> (dbURL: URL, zipURL: URL) {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString + ".db")
-        let snapshotURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString + ".db")
-        let zipURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString + ".limedb")
+    private func makeZippedCustomLimedb(in directory: URL = FileManager.default.temporaryDirectory) throws -> (dbURL: URL, zipURL: URL) {
+        let dbURL = directory.appendingPathComponent(UUID().uuidString + ".db")
+        let snapshotURL = directory.appendingPathComponent(UUID().uuidString + ".db")
+        let zipURL = directory.appendingPathComponent(UUID().uuidString + ".limedb")
         let sourceDB = try LimeIME.LimeDB(path: dbURL.path)
         _ = sourceDB.openDBConnection(false)
         sourceDB.addOrUpdateMappingRecord("custom", "abc", "測試", 0)
         try sourceDB.exportDB(to: snapshotURL.path)
+        try sourceDB.closeForReplacement()
 
         let archive = try Archive(url: zipURL, accessMode: .create)
         try archive.addEntry(with: "custom.db", fileURL: snapshotURL)
-        try? FileManager.default.removeItem(at: snapshotURL)
+        try FileManager.default.removeItem(at: snapshotURL)
         return (dbURL, zipURL)
     }
 
@@ -281,7 +280,6 @@ final class SetupImControllerTest: XCTestCase {
 
     func testAsyncImportDBFileDismissesProgressOnFailure() async throws {
         let (url, db) = try makeDB()
-        defer { try? FileManager.default.removeItem(at: url) }
         let progress = await LimeIME.ProgressManager()
         let controller = await LimeIME.SetupImController(
             dbServer: LimeIME.DBServer(_testDatasource: db), prefs: makePrefs(),
@@ -297,41 +295,88 @@ final class SetupImControllerTest: XCTestCase {
         await MainActor.run {
             XCTAssertFalse(progress.isVisible, "Async DB import must dismiss progress after failure")
         }
+        try removeFinishedImportFixture(db, at: url)
     }
 
     func testAsyncImportDBFileImportsZippedLimedb() async throws {
-        let (url, db) = try makeDB()
-        let zipped = try makeZippedCustomLimedb()
-        defer {
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.removeItem(at: zipped.dbURL)
-            try? FileManager.default.removeItem(at: zipped.zipURL)
-        }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zip-import-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appendingPathComponent("lime.db")
+        let db = try LimeIME.LimeDB(path: url.path)
+        _ = db.openDBConnection(false)
+        let zipped = try makeZippedCustomLimedb(in: folder)
         let progress = await LimeIME.ProgressManager()
-        let controller = await LimeIME.SetupImController(
-            dbServer: LimeIME.DBServer(_testDatasource: db), prefs: makePrefs(),
-            progress: progress
-        )
-
-        let result = await controller.importDBFile(url: zipped.zipURL, tableName: "custom")
-
-        if case .failure(let error) = result {
-            XCTFail("Expected zipped .limedb import to succeed, got \(error)")
+        do {
+            let controller = await LimeIME.SetupImController(
+                dbServer: LimeIME.DBServer(_testDatasource: db), prefs: makePrefs(),
+                progress: progress
+            )
+            let result = await controller.importDBFile(url: zipped.zipURL, tableName: "custom")
+            if case .failure(let error) = result {
+                XCTFail("Expected zipped .limedb import to succeed, got \(error)")
+            }
         }
         XCTAssertGreaterThan(db.countRecords("custom", nil, nil), 0)
         await MainActor.run {
             XCTAssertFalse(progress.isVisible, "Async DB import must dismiss progress after success")
         }
+        try assertZipImportContents(at: url)
+
+        try db.closeForReplacement()
+        try assertNoZipFixtureDescriptors(in: folder)
+        try assertZipImportContents(at: url)
+        try assertNoZipFixtureDescriptors(in: folder)
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        print("ZIP import fixture \(folder.lastPathComponent) verified and removed")
+    }
+
+    private func assertZipImportContents(at url: URL) throws {
         let meta = try syncMeta(for: url)
         XCTAssertEqual(try meta.revision(forTable: "custom"), 1)
         XCTAssertEqual(try meta.generation(), 1)
+        var config = Configuration()
+        config.readonly = true
+        let reader = try DatabaseQueue(path: url.path, configuration: config)
+        let contents = try reader.read { db in
+            (try String.fetchOne(db, sql: "PRAGMA quick_check"),
+             try String.fetchAll(db, sql: "SELECT word FROM custom WHERE code = 'abc' ORDER BY word"))
+        }
+        try reader.close()
+        XCTAssertEqual(contents.0, "ok")
+        XCTAssertEqual(contents.1, ["測試"])
+    }
+
+    private func assertNoZipFixtureDescriptors(in folder: URL) throws {
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let descriptors = (0..<getdtablesize()).compactMap { fd -> String? in
+            guard fcntl(fd, F_GETPATH, &path) == 0 else { return nil }
+            let file = URL(fileURLWithPath: String(cString: path))
+            guard file.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent else { return nil }
+            return "\(fd):\(file.lastPathComponent)"
+        }
+        print("ZIP import fixture \(folder.lastPathComponent) open descriptors: \(descriptors)")
+        guard descriptors.isEmpty else { throw ZipFixtureError.openDescriptors(descriptors) }
+    }
+
+    private func removeFinishedImportFixture(_ database: LimeIME.LimeDB, at url: URL) throws {
+        let folder = url.deletingLastPathComponent()
+        try database.closeForReplacement()
+        try assertNoZipFixtureDescriptors(in: folder)
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        print("ZIP import companion fixture \(folder.lastPathComponent) removed")
+    }
+
+    private enum ZipFixtureError: Error {
+        case openDescriptors([String])
     }
 
     func testAsyncImportDBFileWritesInstallLifecycleRecord() async throws {
         let (url, db) = try makeDB()
         let zipped = try makeZippedCustomLimedb()
         defer {
-            try? FileManager.default.removeItem(at: url)
             try? FileManager.default.removeItem(at: zipped.dbURL)
             try? FileManager.default.removeItem(at: zipped.zipURL)
         }
@@ -351,6 +396,7 @@ final class SetupImControllerTest: XCTestCase {
         XCTAssertEqual(records[0]["tbl"] as String?, "custom")
         XCTAssertEqual(records[0]["action"] as? String, "install")
         XCTAssertEqual(records[0]["preserve_learning"] as Int?, 1)
+        try removeFinishedImportFixture(db, at: url)
     }
 
     func testAsyncImportDBFileImportsAndroidShapeZippedLimedb() async throws {
