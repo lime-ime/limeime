@@ -398,7 +398,6 @@ ios-unit LimeDBTest/testLimeDBAddOrUpdateRelatedPhraseRecordEdgeCases  only alwa
 ios-unit LimeDBTest/testLimeDBAddRecordDeleteRecordUpdateRecordBranches  also always true
 ios-unit LimeDBTest/testLimeDBAddRecordWithNullContentValues  only always true
 ios-unit LimeDBTest/testLimeDBAddRecordWithValidData  only always true
-ios-unit LimeDBTest/testLimeDBAddScoreBranches  only always true
 ios-unit LimeDBTest/testLimeDBBackupUserRecords  only always true
 ios-unit LimeDBTest/testLimeDBCheckAndUpdateRelatedTable  only always true
 ios-unit LimeDBTest/testLimeDBCheckBackupTable  only always true
