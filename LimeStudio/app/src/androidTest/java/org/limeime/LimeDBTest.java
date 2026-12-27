@@ -1124,12 +1124,13 @@ public class LimeDBTest {
             limeDB.importDb(file, Collections.singletonList("custom"), false, true);
             assertEquals(count, limeDB.countRecords("custom", null, null));
             assertEquals("custom ", codeIndexes(sql, "custom"));
-            long freeWithIndex = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA freelist_count", null);
+            sql.execSQL("VACUUM");
+            long indexedPages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
             sql.execSQL("DROP INDEX custom_idx_code");
-            long indexPages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA freelist_count", null) - freeWithIndex;
-            assertTrue("the fixture needs a substantial index", indexPages > 40);
             sql.execSQL("VACUUM");
             long pages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
+            long indexPages = indexedPages - pages;
+            assertTrue("the fixture needs a substantial index", indexPages > 40);
             long limit = (pages + indexPages / 2) * sql.getPageSize();
             assertEquals("the constrained page limit must take effect", limit, sql.setMaximumSize(limit));
             try (org.sqlite.database.sqlite.SQLiteDatabase source = org.sqlite.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {

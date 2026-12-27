@@ -2,7 +2,7 @@ name: Android pinned model validation
 
 on:
   push:
-    branches: [validate/android-pinned-model-403-index-fixture]
+    branches: [validate/android-pinned-model-403-compacted-index]
 
 permissions:
   contents: read
