@@ -4,7 +4,7 @@ The shared design is in [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_M
 
 Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
-The owner decided that a removed input method is removed on all devices, with one exception for 大易, 行列, 注音 and 倉頡 on the desktop (section 2.1), and that 清除學習 clears all synced devices. Where the shared document says something else, these decisions count.
+The owner decided that a removed input method is removed on all devices, with one exception for 大易, 行列, 注音 and 倉頡 on the desktop (section 2.1), and that the sync also carries the settings (section 2.2). Where the shared document says something else, these decisions count.
 
 ## 1. Today
 
@@ -30,10 +30,21 @@ The owner decided that a removed input method is removed on all devices, with on
 
 - **Before the write of the bridge**, read the bridge file again. If it changed since the download, merge the new one and build the package again. If it keeps changing, stop and try at the next run. This makes the time for two writers short, but it does not close it.
 - **Private copy and swap** of the database (sections 3 to 5) are only for LIME. DIME merges inside its live database.
-- **Encryption** of the bridge file is **[open]**. If it comes, it is a separate outer layer around the package: decryption gives the ordinary package, and no other rule on this page depends on it.
 - `lime_package_write` leaves out the supplied rows of the language model and keeps the 行列 and 注音 tables, also the supplied ones (`copy_of_user` in `lime_files.rs`; `remove_supplied` in `common.rs` runs only for a DIME backup on Windows) **[exists]**. The merge still skips supplied 行列 and 注音 tables (shared document).
 
-## 2.1 Removal, 清除學習 and 還原 **[to build]**
+### Backup password **[to build]**
+
+The owner decided: the user can set a ZIP password for backup, restore and sync. It is off by default. The file rules (AES-256 in a standard ZIP, separate results for "password needed" and "wrong password") belong to the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md).
+
+- 備份 can set a password. 還原 and 合併 ask for one only for a protected file.
+- Before a password is set, a warning says that a forgotten password cannot be recovered.
+- The sync password is entered once on each device. The iPhone and the Mac keep it in the Keychain. On the iPhone only the app can read it, not the keyboard, also in a background run after the first unlock. Android protects it with the Android Keystore.
+- The password is never in `lime.db`, in synced settings or in logs.
+- A changed password pauses the sync, and the app asks for it again.
+- Safety backups have no password.
+- The texts are not written and not approved.
+
+## 2.1 Removal and 還原 **[to build]**
 
 ### A removed input method
 
@@ -50,19 +61,17 @@ The owner decided that a removed input method is removed on all devices, with on
 - **Supplied table removed on this Mac:** a newer seed or a start of LIME must not bring it back. The name stays in `removed_tables`, which the upgrade of lime-core reads today **[exists]**; the Mac app must also not copy the rows from its own seed. Only an install by the user ends this.
 - The record travels through DIME and the Mac unchanged, also where they keep the table. How DIME merges the tables of these four is **[open]** on the DIME side.
 
-### 清除學習
-
-- 清除學習 **clears the learning on all synced devices**, with a dated record in `lime.db` that lime-core owns.
-- LIME needs its own button for it on Android, iPhone and macOS **[to build]**. Today it has none; on the iPhone only 還原預設資料庫 calls `lime_learning_reset`. The button does not restore the default database. On the iPhone the app clears its file, and the keyboard follows (`lime_learn_take`) **[exists]**.
-- **A warning comes before the action.** Its text is not approved. It must say: what is cleared (the learned words and learning records), that this happens on **all synced devices**, not only on this one, and that each device keeps a safety backup. The user can cancel.
-- Before a device applies a clear from another device, it makes a safety backup. If it cannot, it does not apply the clear and shows why.
-- **[open], for lime-core:** words that a device learned after the clear and before its next sync. A count has no date, so the device cannot tell them from older learning, and they would be cleared too.
-- **[open]:** to undo a clear on all devices. A restored backup has older learning, which the record clears again when the sync runs.
-
 ### 還原
 
 - 還原, also 還原預設資料庫, **pauses the daily sync** on this device until the user turns it on again. The page says that it is paused and why.
 - A restore removes nothing on other devices.
+
+### Existing clear actions
+
+They stay unchanged **[exists]**, and no clear travels to other devices.
+
+- 還原預設資料庫 (Android and iPhone) pauses the sync like 還原.
+- 清除關聯字庫 (iPhone, page of 關聯字庫) acts on one device, so the next sync can bring those phrases back.
 
 ### Safety backups
 
@@ -75,7 +84,13 @@ There are two separate sets, so that the daily sync never pushes out a backup fr
 | User | 還原 and 合併 | 3 |
 | Sync | A sync run that changes the database | 3 |
 
-A sync backup from before a removal or a clear is kept until three newer removals or clears came, not until three newer runs.
+A sync backup from before a removal is kept until three newer removals came, not until three newer runs.
+
+## 2.2 Settings **[to build]**
+
+The owner decided that the sync also carries the settings, as Settings Sync of VS Code does, but only phone to phone (LIME on Android and iPhone) and desktop to desktop (DIME and LIME for macOS). The later change wins for each single setting. The other group passes through unchanged. A manual 合併 keeps the present settings.
+
+The rules are in the [shared document](../native/lime-core/docs/DESIGN_MERGE_SYNC.md). Where it still says that the sync carries no settings, this decision counts. No platform keeps a change time for a setting today.
 
 ## 3. Android **[to build]**
 
@@ -165,10 +180,20 @@ Removal and restore:
 | A package with a missing or empty table | No removal |
 | Remove the active method | Another one is active, with the message |
 | Remove one of these four on the Mac itself, then a newer seed and a restart | Stays removed on that Mac |
-| 清除學習 on A, sync all | Warning on A; safety backup on each; learning cleared on all; tables stay |
-| Cancel the warning, or a failed safety backup | Nothing is cleared |
-| Learn on B after the clear and before its sync | Follows the open point for lime-core |
 | Undo from the safety backup, sync on again | The method is on all devices |
 | 還原, then wait a day | No sync until the user turns it on |
 | Many daily runs after 還原 | The user's backups are all there |
 | The bridge changes between download and write | Both changes are in the result |
+
+Backup password:
+
+| Test | Expected |
+|---|---|
+| 備份 with a password, then 還原 and 合併 on each platform | Each asks for it; the data is complete |
+| A file without a password | No question |
+| No password, or a wrong one | Two different results; no data changes |
+| Sync on a second device | Asks once, then runs without a question |
+| Background run on a locked iPhone, after the first unlock | The app reads the password and the sync runs |
+| The same before the first unlock after a restart | No run, no data change; a later run works |
+| The password changes on one device | The others pause and ask |
+| Look in `lime.db`, synced settings, logs and safety backups | No password; safety backups open without one |
