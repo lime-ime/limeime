@@ -87,6 +87,8 @@ There are two separate sets, so that the daily sync never pushes out a backup fr
 
 A sync backup from before a removal is kept until three newer removals came, not until three newer runs.
 
+The daily run can also upgrade input tables before the sync: see `LIME_TABLE_UPDATE.md` on branch `jrywu/docs-table-update`.
+
 ## 2.2 Settings **[to build]**
 
 The owner decided that the sync also carries the settings, as Settings Sync of VS Code does, but only phone to phone (LIME on Android and iPhone) and desktop to desktop (DIME and LIME for macOS). The later change wins for each single setting. The other group passes through unchanged. A manual 合併 keeps the present settings.
