@@ -4,7 +4,7 @@ The shared design is in [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_M
 
 Marks: **[exists]**, **[to build]**, **[not tested]**, **[open]**.
 
-The owner decided that a removed input method is removed on all devices. Where the shared document says that a removal is local, this decision counts.
+The owner decided that a removed input method is removed on all devices, with one exception for 大易, 行列, 注音 and 倉頡 on the desktop (section 2.1), and that 清除學習 clears all synced devices. Where the shared document says something else, these decisions count.
 
 ## 1. Today
 
@@ -37,20 +37,27 @@ The owner decided that a removed input method is removed on all devices. Where t
 
 ### A removed input method
 
-- A removal **travels to all devices**. lime-core owns a dated removal record in `lime.db`.
+- A removal **travels to all devices** (desktop exception below). lime-core owns a dated removal record in `lime.db`.
 - A record comes only from an explicit removal by the user. **A missing or empty table in a package is never a removal.**
 - A later install or import of the same input method wins over an older removal.
 - Before a removal from another device is applied, LIME makes a safety backup. If it cannot, it does not apply the removal and shows why.
 - To undo, the user restores that backup. Proposed: this restore counts as a new install with its own date, so the method stays and returns to the other devices when their sync runs.
 - **Phone:** the method leaves the list and the keyboard. After the run, the app says which method was removed because of another device, and offers the backup. The texts are not written yet.
-- **Mac:** the method leaves its place, or 自建. The running input method shows the same message one time.
+- **Desktop exception:** 大易, 行列, 注音 and 倉頡 have their own places on the desktop. When a LIME device removes one of them, **it stays in DIME**, and LIME for macOS does the same. Each other table, such as 輕鬆, is removed there too. The phones remove each method.
+- **A removal on the Mac itself** of one of these four works on that Mac and travels to the phones. Other desktops keep the method.
+- **Mac:** a removed method leaves 自建, or its own place if the user removed it on this Mac. The running input method shows the same message one time.
 - **The active method is removed:** the keyboard changes to the first enabled method, as `syncIMActivatedState` (iPhone) and `ensureActiveIMInActivatedList` (Android) do today. With none left, the iPhone types English only **[exists]**; Android and macOS **[not tested]**. The message names the new active method.
-- **Supplied table on macOS:** a newer seed or a start of LIME must not bring it back. The name stays in `removed_tables`, which the upgrade of lime-core reads today **[exists]**; the Mac app must also not copy the rows from its own seed. Only an install by the user ends this.
-- **Tables with own places in DIME** (行列, 注音 and others): how the merge handles them is **[open]** on the DIME side. The record travels through DIME unchanged.
+- **Supplied table removed on this Mac:** a newer seed or a start of LIME must not bring it back. The name stays in `removed_tables`, which the upgrade of lime-core reads today **[exists]**; the Mac app must also not copy the rows from its own seed. Only an install by the user ends this.
+- The record travels through DIME and the Mac unchanged, also where they keep the table. How DIME merges the tables of these four is **[open]** on the DIME side.
 
-### 清除學習 **[open]**
+### 清除學習
 
-Proposal only; the owner has not answered. The proposal: a dated record, and 清除學習 clears all synced devices. A count has no date, so a device that sees a newer record would clear all its learning, also words that it learned after that date and before its sync. Today the sync brings cleared learning back from the other devices. LIME has no own button for it; on the iPhone 還原預設資料庫 calls `lime_learning_reset`.
+- 清除學習 **clears the learning on all synced devices**, with a dated record in `lime.db` that lime-core owns.
+- LIME needs its own button for it on Android, iPhone and macOS **[to build]**. Today it has none; on the iPhone only 還原預設資料庫 calls `lime_learning_reset`. The button does not restore the default database. On the iPhone the app clears its file, and the keyboard follows (`lime_learn_take`) **[exists]**.
+- **A warning comes before the action.** Its text is not approved. It must say: what is cleared (the learned words and learning records), that this happens on **all synced devices**, not only on this one, and that each device keeps a safety backup. The user can cancel.
+- Before a device applies a clear from another device, it makes a safety backup. If it cannot, it does not apply the clear and shows why.
+- **[open], for lime-core:** words that a device learned after the clear and before its next sync. A count has no date, so the device cannot tell them from older learning, and they would be cleared too.
+- **[open]:** to undo a clear on all devices. A restored backup has older learning, which the record clears again when the sync runs.
 
 ### 還原
 
@@ -68,7 +75,7 @@ There are two separate sets, so that the daily sync never pushes out a backup fr
 | User | 還原 and 合併 | 3 |
 | Sync | A sync run that changes the database | 3 |
 
-A sync backup from before a removal is kept until three newer removals came, not until three newer runs.
+A sync backup from before a removal or a clear is kept until three newer removals or clears came, not until three newer runs.
 
 ## 3. Android **[to build]**
 
@@ -124,7 +131,7 @@ This repository has no LIME for macOS yet. lime-core has the C functions ([DESIG
 - One database, no hot and cold. A timer in the running input method does the daily run. If the input method does not run, no sync runs.
 - Learning during a merge: as on Android.
 - Rows that a merge adds to a table go **after the present rows of the same code**, so that no candidate moves. The desktop order is `basescore` and then `_id` ([DESIGN_MACOS_DESKTOP.md](../native/lime-core/docs/DESIGN_MACOS_DESKTOP.md)), and an added row keeps its `basescore`, so this needs work in lime-core **[to build]**. The phones follow the rule in the shared document.
-- 行列, 倉頡, 注音 and 大易 have their own places and use the tables of macOS. Each other table is used through 自建 (decided). The synced table keeps its own name in `lime.db`; 自建 must be able to read it. With several such tables, how the user picks one is **[open]**.
+- 行列, 倉頡, 注音 and 大易 have their own places and use the tables of macOS. A removal from another device does not remove them (section 2.1). Each other table is used through 自建 (decided). The synced table keeps its own name in `lime.db`; 自建 must be able to read it. With several such tables, how the user picks one is **[open]**.
 
 ## 6. Storage services
 
@@ -151,11 +158,16 @@ Removal and restore:
 
 | Test | Expected |
 |---|---|
-| Remove a method on A, sync all | Gone on all; each made a safety backup first |
+| Remove 輕鬆 on a phone, sync all | Gone on all, also DIME and Mac; each made a safety backup first |
+| Remove 大易, 行列, 注音 or 倉頡 on a phone, sync all | Gone on the phones; stays in DIME and on the Mac |
+| Remove one of these four on the Mac | Gone on that Mac and on the phones; stays on other desktops |
 | Remove on A, install or import later on B | It stays, on all |
 | A package with a missing or empty table | No removal |
 | Remove the active method | Another one is active, with the message |
-| Remove a supplied table on the Mac, then a newer seed and a restart | Stays removed |
+| Remove one of these four on the Mac itself, then a newer seed and a restart | Stays removed on that Mac |
+| 清除學習 on A, sync all | Warning on A; safety backup on each; learning cleared on all; tables stay |
+| Cancel the warning, or a failed safety backup | Nothing is cleared |
+| Learn on B after the clear and before its sync | Follows the open point for lime-core |
 | Undo from the safety backup, sync on again | The method is on all devices |
 | 還原, then wait a day | No sync until the user turns it on |
 | Many daily runs after 還原 | The user's backups are all there |
