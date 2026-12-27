@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "Database" / "tricode-20261222.1.cin"
+SOURCE = ROOT / "Database" / "tricode-20261226.1.cin"
 ARCHIVE = ROOT / "Database" / "tricode.limedb"
 HANCONVERT = ROOT / "LimeStudio/app/src/main/res/raw/hanconvertv2.db"
 # The published archive keeps the scores of the hanconvertv2.db that it was built from. A newer hanconvertv2.db changes the
@@ -34,7 +34,7 @@ ANDROID_CATALOG = (
 IOS_CATALOG = ROOT / "LimeIME-iOS/LimeSettings/IMCatalog.swift"
 LICENSE_PATH = ROOT / "LICENSE.md"
 NOTICE_PATH = ROOT / "Database/TABLES_NOTICE.txt"
-SOURCE_SHA256 = "ffc9fca855ceceba7d5109c4e9c6d5b77e1b193ce52c7331c16753b3c300257d"
+SOURCE_SHA256 = "ba872a5071c3e94904f09e3635221278ed83d4490589f16c2dcd44b8354a7471"
 
 
 def load_builder():
@@ -101,10 +101,10 @@ class TricodeSourceTest(unittest.TestCase):
         self.assertEqual(SOURCE_SHA256, hashlib.sha256(SOURCE.read_bytes()).hexdigest())
 
         parsed = load_builder().parse_cin(SOURCE)
-        self.assertEqual("v.20261222.1", parsed["version"])
+        self.assertEqual("v.20261226.1", parsed["version"])
         self.assertEqual("1234567890", parsed["selkey"])
         self.assertEqual(31, len(parsed["keynames"]))
-        self.assertEqual(23_614, len(parsed["rows"]))
+        self.assertEqual(23_625, len(parsed["rows"]))
         self.assertEqual(len(parsed["rows"]), len(set(parsed["rows"])))
 
     def test_order_gate_matches_builder_normalization(self):
@@ -194,7 +194,7 @@ class TricodeBuildTest(unittest.TestCase):
                     ).fetchall()
                 )
             self.assertEqual(load_builder().parse_cin(SOURCE)["rows"], rows)
-            self.assertEqual("v.20261222.1", metadata.get("version"))
+            self.assertEqual("v.20261226.1", metadata.get("version"))
 
             # A new build takes the scores of today, not those of the published archive.
             with contextlib.closing(sqlite3.connect(HANCONVERT)) as connection:
@@ -261,8 +261,8 @@ class TricodeBuildTest(unittest.TestCase):
                         "SELECT title, desc FROM im WHERE code = 'tricode'"
                     ).fetchall()
                 )
-                self.assertEqual("v.20261222.1", metadata.get("version"))
-                self.assertEqual("23614", metadata.get("amount"))
+                self.assertEqual("v.20261226.1", metadata.get("version"))
+                self.assertEqual("23625", metadata.get("amount"))
                 self.assertIn("無書自通 (CC BY-NC-SA 4.0), https://3code-type.github.io/3code.cin", metadata.get("source"))
                 self.assertIn("DIME 智慧選字詞庫 (CC BY 4.0)", metadata.get("source"))
                 self.assertEqual("1234567890", metadata.get("selkey"))
@@ -272,7 +272,7 @@ class TricodeWorkflowTest(unittest.TestCase):
     def test_android_catalog_matches_committed_archive(self):
         catalog = ANDROID_CATALOG.read_text(encoding="utf-8")
         self.assertIn(
-            'new CloudVariant("三碼字元", "23,614", "372 KB",',
+            'new CloudVariant("三碼字元", "23,625", "371 KB",',
             catalog,
         )
 
@@ -290,14 +290,16 @@ class TricodeWorkflowTest(unittest.TestCase):
     def test_ios_catalog_matches_committed_archive(self):
         catalog = IOS_CATALOG.read_text(encoding="utf-8")
         self.assertIn('name: "三碼字元"', catalog)
-        self.assertIn("recordCount: 23_614, compressedKB: 372", catalog)
+        self.assertIn("recordCount: 23_625, compressedKB: 371", catalog)
 
     def test_credit_names_the_present_source(self):
         text = LICENSE_PATH.read_text(encoding="utf-8")
         row = next(line for line in text.splitlines() if "三碼輸入法 table (`tricode`)" in line)
-        for part in ("https://3code-type.github.io/3code.cin", "v.20261222.1", SOURCE_SHA256, "CC BY-NC-SA 4.0", "#159"):
+        for part in ("https://3code-type.github.io/3code.cin", "CC BY-NC-SA 4.0", "#159", "Database/TABLES_NOTICE.txt"):
             self.assertIn(part, row)
-        self.assertIn(SOURCE_SHA256, NOTICE_PATH.read_text(encoding="utf-8"))
+        notice = NOTICE_PATH.read_text(encoding="utf-8")
+        self.assertIn(SOURCE_SHA256, notice)
+        self.assertIn("Version: v.20261226.1", notice)
 
     def test_pr_and_release_workflows_run_tricode_gate(self):
         command = "python3 scripts/test_tricode_limedb.py"
