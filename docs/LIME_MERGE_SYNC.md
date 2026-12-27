@@ -17,6 +17,8 @@ Nothing on this page is built. With the design as proposed:
 - Rows that the user deleted in a table before the record of edits exists come back on a new device.
 - Without a network, a restore or a new device has no tables until it is online.
 - No clear action travels to other devices.
+- The learning that a user clears with a table (import or removal without 還原已學習記錄) comes back with the sync on: no record of it travels.
+- A removal of an input method does not travel by the daily sync yet: the sync file of lime-core has no `table_decision`.
 - The storage services and a locked iPhone are not tested.
 
 ## 1. Today
@@ -126,7 +128,7 @@ LIME for macOS is on the branch `jrywu/lime7-macos` (not in `lime7`, not pushed)
 
 - A timer in the running input method does the daily run. If it does not run, there is no sync.
 - After the first start, the 設定 window opens once and offers the shared file.
-- **Removal:** the Mac keeps its built-in 行列, 注音 and 倉頡 when another device removes them, as DIME does. 大易 is **Open**. If 大易 is to be removed, the start of the app must not add it again.
+- **Removal:** the Mac keeps its built-in 行列, 注音 and 倉頡 when another device removes them, as DIME does. (**Code:** lime-core `9c17584` keeps only 大易 on a Mac, `table_decision.rs:44-54`.) 大易 is **Open**. If 大易 is to be removed, the start of the app must not add it again.
 - Other tables are used through 自建, which does not exist yet. With several, how the user picks one is **Open**.
 - Rows that 合併 adds go after the present rows of the same code, so that no candidate moves. This needs work in lime-core.
 
@@ -149,3 +151,11 @@ Added to the tests of the shared design. All **to build**.
 | Each | Each storage service: write the same file, in the background, and offline |
 | Each | A new device from the file: with and without a network, and with a password |
 | Pairs | Android and iPhone, Android and macOS, iPhone and macOS, each with DIME |
+
+## 10. Other work in LIME for this lime-core **[to build]**
+
+The submodule of LIME has an older lime-core, so it must move first.
+
+- **Cleared learning of a table.** **Code:** LIME runs its own SQL, the statements of `lime_learn.h`, in the transaction that replaces or empties the table (`LimeLearn.swift:111-112`, `LearnedWords.java:100-101`). They do not raise the change counter of the sync. LIME calls `lime_learning_forget_table` in place of them, or `lime_data_changed` after the commit. The function opens the file itself, so it cannot run inside that transaction (`lime_learn.h:199`). Where the two must be one transaction, LIME keeps its statements and either calls `lime_data_changed` or runs the counter statement of `lime_files.h:251-255` in the same transaction, which is safer against a stop.
+- **A next word with a line break** is shown with a visible sign and committed unchanged.
+
