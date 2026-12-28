@@ -1094,9 +1094,28 @@ final class LimeDB {
                                       preserveLearning: Bool,
                                       db: Database) throws {
         guard isValidMappingEditorTable(table) else { throw LimeDBError.invalidTableName(table) }
+        let revision = try bumpTableRevision(table, db: db)
+        if preserveLearning {
+            // The clear supersedes the row fences. Keep their last values for the keyboard
+            // that has not seen them yet, even if a reinstall arrives in the same snapshot.
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS im_removal_edit (
+                    tbl TEXT NOT NULL, code TEXT NOT NULL, word TEXT NOT NULL,
+                    edit_rev INTEGER NOT NULL, removal_rev INTEGER NOT NULL, score INTEGER,
+                    PRIMARY KEY (tbl, code, word)
+                ) WITHOUT ROWID
+                """)
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO im_removal_edit (tbl, code, word, edit_rev, removal_rev, score)
+                SELECT f.tbl, f.k1, f.k2, f.revision, ?, MAX(m.score)
+                FROM editor_fence f LEFT JOIN \(table) m
+                  ON f.action = 'upsert' AND m.code = f.k1 AND m.word = f.k2
+                WHERE f.tbl = ?
+                GROUP BY f.k1, f.k2
+                """, arguments: [revision, table])
+        }
         try db.execute(sql: "DELETE FROM \(table)")
         try db.execute(sql: "DELETE FROM im WHERE code = ?", arguments: [table])
-        let revision = try bumpTableRevision(table, db: db)
         try writeLifecycleIntent(table: table, revision: revision,
                                  action: .delete, preserveLearning: preserveLearning, db: db)
         try writeTableFence(table: table, action: .clear, revision: revision, db: db)

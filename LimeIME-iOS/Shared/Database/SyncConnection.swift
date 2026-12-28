@@ -594,6 +594,7 @@ enum SyncDatabaseBootstrap {
         defer { DatabaseFile.discard(copy) }
         try copySQLiteFiles(from: source, to: copy)
         try markBootstrappedHotDatabase(copy)
+        try TableSyncEngine.prepareCopiedRemovalEdits(at: copy)
         try DatabaseFile.replace(hotDatabaseURL, with: copy)
     }
 

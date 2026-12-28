@@ -463,6 +463,7 @@ final class DBServer {
         defer { DatabaseFile.discard(tempURL) }
         try fm.copyItem(at: snapshotURL, to: tempURL)
         try DatabaseFile.checkIntact(tempURL)
+        try TableSyncEngine.prepareCopiedRemovalEdits(at: tempURL)
         try replaceLiveDatabase(dbURL, with: tempURL)
     }
 
@@ -872,7 +873,7 @@ final class DBServer {
     private static func isSafeEditorTableName(_ table: String) -> Bool {
         guard ![
             "im", "keyboard", "sync_meta", "learn_outbox", "editor_fence",
-            "editor_table_fence", "im_lifecycle_intent",
+            "editor_table_fence", "im_lifecycle_intent", "im_removal_edit",
         ].contains(table), !table.hasPrefix("sqlite_") else {
             return false
         }
