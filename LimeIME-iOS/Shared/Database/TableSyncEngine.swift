@@ -28,6 +28,7 @@ final class TableSyncEngine {
     private let appGroupBaseURL: URL
     private let hotDatabaseURL: URL
     private let dbServer: DBServer
+    var beforeIncrementalAttachForTest: (() throws -> Void)?
     private let beforeColdFlushWriteForTest: (() throws -> Void)?
     private let afterColdFlushCommitForTest: (() throws -> Void)?
     private let beforeHotRebuildInstallForTest: (() throws -> Void)?
@@ -55,6 +56,8 @@ final class TableSyncEngine {
 
     private struct ColdSyncState {
         let marker: Bool
+        let epochUUID: String?
+        let generation: Int
         let revisions: [String: Int]
         let rowFences: [String: [RowFence]]
         let tableFences: [String: TableFence]
@@ -132,6 +135,10 @@ final class TableSyncEngine {
     }
 
     private func applyColdChanges(hasFullAccess: Bool) throws -> Bool {
+        try applyColdChanges(hasFullAccess: hasFullAccess, retrySnapshotChange: true)
+    }
+
+    private func applyColdChanges(hasFullAccess: Bool, retrySnapshotChange: Bool) throws -> Bool {
         let rebuiltHot = try ensureHotDatabaseUsable(hasFullAccess: hasFullAccess)
         guard try hotDatabaseState() == .usable else { return false }
 
@@ -163,7 +170,17 @@ final class TableSyncEngine {
         let hotEpoch = try hotMeta.epochUUID()
         let appliedGeneration = try hotMeta.appliedGeneration()
         let epochApplied = coldEpoch == appliedEpoch || coldEpoch == hotEpoch
-        let transitioned = epochApplied ? try runLegacyTransitionIfNeeded(from: coldSnapshotURL) : false
+        let transitioned: Bool
+        do {
+            transitioned = epochApplied
+                ? try runLegacyTransitionIfNeeded(from: coldSnapshotURL,
+                                                  expectedEpoch: coldEpoch,
+                                                  expectedGeneration: coldGeneration)
+                : false
+        } catch TableSyncEngineError.coldSnapshotChanged {
+            guard retrySnapshotChange else { throw TableSyncEngineError.coldSnapshotChanged }
+            return try applyColdChanges(hasFullAccess: hasFullAccess, retrySnapshotChange: false)
+        }
 
         if epochApplied, coldGeneration == appliedGeneration {
             if hasFullAccess {
@@ -180,8 +197,12 @@ final class TableSyncEngine {
             // re-applies here; a completed copy matches above via hot.epoch_uuid — no re-copy.
             try dbServer.replaceDatabaseFromSnapshot(coldSnapshotURL)
             let refreshedHotMeta = try SyncMetaStore(databaseURL: hotDatabaseURL)
-            try Self.stampAppliedEpoch(coldEpoch, on: refreshedHotMeta)
-            try refreshedHotMeta.setAppliedGeneration(coldGeneration)
+            // The snapshot path can change while the whole-file copy is being prepared.
+            // Mark exactly the lineage and generation carried by the installed copy.
+            let copiedEpoch = try refreshedHotMeta.epochUUID()
+            let copiedGeneration = try refreshedHotMeta.generation()
+            try Self.stampAppliedEpoch(copiedEpoch, on: refreshedHotMeta)
+            try refreshedHotMeta.setAppliedGeneration(copiedGeneration)
             try markLegacyTransitionDone(in: hotDatabaseURL)
             // `im` is not synced into hot; the keyboard reads it from `im.json` (§1.5), which
             // the app republishes on restore. Hot's own `im` table rides along in the whole-file
@@ -194,7 +215,14 @@ final class TableSyncEngine {
 
         // Same lineage (applied), generation moved → per-table incremental reconcile.
         // (`im` is not synced here — it is read from `im.json`, §1.5.)
-        try applyIncremental(from: coldSnapshotURL)
+        do {
+            try applyIncremental(from: coldSnapshotURL,
+                                 expectedEpoch: coldEpoch,
+                                 expectedGeneration: coldGeneration)
+        } catch TableSyncEngineError.coldSnapshotChanged {
+            guard retrySnapshotChange else { throw TableSyncEngineError.coldSnapshotChanged }
+            return try applyColdChanges(hasFullAccess: hasFullAccess, retrySnapshotChange: false)
+        }
         try Self.stampAppliedEpoch(coldEpoch, on: hotMeta)
         try hotMeta.setAppliedGeneration(coldGeneration)
         if hasFullAccess {
@@ -263,6 +291,7 @@ final class TableSyncEngine {
                 try tempMeta.setAppliedGeneration(capturedGeneration)
             }
             try initializeRecoveredHotMetadata(tempURL)
+            try Self.prepareCopiedRemovalEdits(at: tempURL)
 
             try beforeHotRebuildInstallForTest?()
             let liveEpoch = try SyncMetaStore(databaseURL: liveColdURL).epochUUID()
@@ -394,12 +423,10 @@ final class TableSyncEngine {
         }
     }
 
-    private func runLegacyTransitionIfNeeded(from coldSnapshotURL: URL) throws -> Bool {
+    private func runLegacyTransitionIfNeeded(from coldSnapshotURL: URL,
+                                             expectedEpoch: String?,
+                                             expectedGeneration: Int) throws -> Bool {
         guard try !hotLegacyTransitionDone() else { return false }
-        let coldState = try readColdSyncState(from: coldSnapshotURL)
-        let coldRevisions = coldState.revisions
-        let hotRevisions = try revisions(in: hotDatabaseURL)
-        let tables = Set(coldRevisions.keys).union(hotRevisions.keys).sorted()
         let connection = try SyncDatabaseConnection(databaseURL: hotDatabaseURL)
         try connection.writeWithoutTransaction { db in
             try db.execute(sql: "ATTACH DATABASE ? AS cold_snapshot",
@@ -415,6 +442,14 @@ final class TableSyncEngine {
             }
         }
 
+        let coldState = try readColdSyncState(attachedTo: connection)
+        guard coldState.epochUUID == expectedEpoch,
+              coldState.generation == expectedGeneration else {
+            throw TableSyncEngineError.coldSnapshotChanged
+        }
+        let coldRevisions = coldState.revisions
+        let hotRevisions = try revisions(in: hotDatabaseURL)
+        let tables = Set(coldRevisions.keys).union(hotRevisions.keys).sorted()
         var changedHotData = false
         try connection.write { db in
             try Self.ensureSyncMeta(in: db)
@@ -450,17 +485,16 @@ final class TableSyncEngine {
         return changedHotData
     }
 
-    private func applyIncremental(from coldSnapshotURL: URL) throws {
-        let coldState = try readColdSyncState(from: coldSnapshotURL)
-        let coldRevisions = coldState.revisions
-        let hotRevisions = try revisions(in: hotDatabaseURL)
-        let tables = Set(coldRevisions.keys).union(hotRevisions.keys).sorted()
+    private func applyIncremental(from coldSnapshotURL: URL,
+                                  expectedEpoch: String?,
+                                  expectedGeneration: Int) throws {
         // An empty `tables` set (a metadata-only edit bumps `generation`, not any per-table
         // `rev`) just no-ops the loop below; the caller still stamps `applied_generation` and
         // returns true, so the keyboard rebuilds and re-reads `im.json` (§1.5).
 
         let connection = try SyncDatabaseConnection(databaseURL: hotDatabaseURL)
 
+        try beforeIncrementalAttachForTest?()
         // Attach the cold snapshot ONCE for the whole loop. Per-table ATTACH/DETACH on
         // the shared connection is unsafe: a DETACH issued inside GRDB's write
         // transaction fails silently, leaving `cold_snapshot` attached, so the NEXT
@@ -477,6 +511,14 @@ final class TableSyncEngine {
             }
         }
 
+        let coldState = try readColdSyncState(attachedTo: connection)
+        guard coldState.epochUUID == expectedEpoch,
+              coldState.generation == expectedGeneration else {
+            throw TableSyncEngineError.coldSnapshotChanged
+        }
+        let coldRevisions = coldState.revisions
+        let hotRevisions = try revisions(in: hotDatabaseURL)
+        let tables = Set(coldRevisions.keys).union(hotRevisions.keys).sorted()
         var firstError: Error?
         for table in tables where Self.isSafeTableName(table) {
             if coldState.marker {
@@ -542,13 +584,21 @@ final class TableSyncEngine {
         // fresh `im.json`. The old wholesale hot `im` mirror is gone.
     }
 
-    private func readColdSyncState(from coldSnapshotURL: URL) throws -> ColdSyncState {
-        let connection = try SyncDatabaseConnection(databaseURL: coldSnapshotURL)
-        return try connection.read { db in
+    // Publication replaces the file by rename. Fences and rows must come
+    // from the same attachment even if a new snapshot arrives in between.
+    private func readColdSyncState(attachedTo connection: SyncDatabaseConnection) throws -> ColdSyncState {
+        try connection.read { db in
             let marker = try String.fetchOne(db,
-                                             sql: "SELECT value FROM sync_meta WHERE key = 'editor_fence_protocol'") == "1"
+                                             sql: "SELECT value FROM cold_snapshot.sync_meta WHERE key = 'editor_fence_protocol'") == "1"
+            let epochUUID = try String.fetchOne(db,
+                                                sql: "SELECT value FROM cold_snapshot.sync_meta WHERE key = ?",
+                                                arguments: [SyncMetaStore.epochUUIDKey])
+            let generationRaw = try String.fetchOne(db,
+                                                    sql: "SELECT value FROM cold_snapshot.sync_meta WHERE key = ?",
+                                                    arguments: [SyncMetaStore.generationKey])
+            let generation = generationRaw.flatMap(Int.init) ?? 0
             let revisionRows = try Row.fetchAll(db, sql: """
-                SELECT key, value FROM sync_meta WHERE key LIKE 'rev:%'
+                SELECT key, value FROM cold_snapshot.sync_meta WHERE key LIKE 'rev:%'
                 """)
             var revisions: [String: Int] = [:]
             for row in revisionRows {
@@ -559,9 +609,9 @@ final class TableSyncEngine {
             }
 
             var rowFences: [String: [RowFence]] = [:]
-            if try Self.tableExists("editor_fence", in: db) {
+            if try Self.tableExists("editor_fence", schema: "cold_snapshot", in: db) {
                 for row in try Row.fetchAll(db, sql: """
-                    SELECT tbl, k1, k2, action, revision FROM editor_fence
+                    SELECT tbl, k1, k2, action, revision FROM cold_snapshot.editor_fence
                     ORDER BY revision, tbl, k1, k2
                     """) {
                     guard let table = row["tbl"] as String?,
@@ -580,9 +630,9 @@ final class TableSyncEngine {
             }
 
             var tableFences: [String: TableFence] = [:]
-            if try Self.tableExists("editor_table_fence", in: db) {
+            if try Self.tableExists("editor_table_fence", schema: "cold_snapshot", in: db) {
                 for row in try Row.fetchAll(db, sql: """
-                    SELECT tbl, action, revision FROM editor_table_fence
+                    SELECT tbl, action, revision FROM cold_snapshot.editor_table_fence
                     """) {
                     guard let table = row["tbl"] as String?,
                           let actionRaw = row["action"] as String?,
@@ -596,10 +646,10 @@ final class TableSyncEngine {
             }
 
             var lifecycleIntents: [String: [LifecycleIntent]] = [:]
-            if try Self.tableExists("im_lifecycle_intent", in: db) {
+            if try Self.tableExists("im_lifecycle_intent", schema: "cold_snapshot", in: db) {
                 for row in try Row.fetchAll(db, sql: """
                     SELECT tbl, revision, action, preserve_learning
-                    FROM im_lifecycle_intent
+                    FROM cold_snapshot.im_lifecycle_intent
                     ORDER BY revision, tbl
                     """) {
                     guard let table = row["tbl"] as String?,
@@ -615,6 +665,8 @@ final class TableSyncEngine {
                 }
             }
             return ColdSyncState(marker: marker,
+                                 epochUUID: epochUUID,
+                                 generation: generation,
                                  revisions: revisions,
                                  rowFences: rowFences,
                                  tableFences: tableFences,
@@ -652,8 +704,12 @@ final class TableSyncEngine {
         }
 
         try connection.write { db in
-            for intent in lifecycleIntents where intent.action == .delete && intent.preserveLearning {
-                try Self.addUserRecordsToBackup(table, in: db)
+            if let removal = lifecycleIntents.last(where: { $0.action == .delete && $0.preserveLearning }) {
+                // Even after several removals there is only one keyboard table to save.
+                // A later opt-in cannot save a keyboard table discarded by the first change.
+                let keepHot = lifecycleIntents.first?.preserveLearning == true
+                try Self.backupForRemoval(table, after: hotRevision, through: removal.revision,
+                                          keepHot: keepHot, in: db)
             }
             // An import over an installed table comes without a delete. The app's table has no learned
             // scores any more, so they are only here.
@@ -669,12 +725,15 @@ final class TableSyncEngine {
                 tableFloor = tableFence.revision
             }
 
-            for fence in rowFences where fence.revision > tableFloor {
-                try apply(fence, in: db)
+            // A later clear must leave the backup intact. Edits made after the
+            // reinstall take precedence over whatever the backup brought back.
+            for intent in lifecycleIntents where intent.action == .install && intent.preserveLearning
+                && intent.revision >= tableFloor {
+                try Self.restoreUserRecords(table, observedRevision: intent.revision, in: db)
             }
 
-            for intent in lifecycleIntents where intent.action == .install && intent.preserveLearning {
-                try Self.restoreUserRecords(table, observedRevision: intent.revision, in: db)
+            for fence in rowFences where fence.revision > tableFloor {
+                try apply(fence, in: db)
             }
 
             if let coldRevision {
@@ -981,6 +1040,88 @@ final class TableSyncEngine {
             """)
     }
 
+    /// #396: only edits the keyboard missed override its learning. A delete or a score
+    /// reduced to zero removes the old key without adding it back to the backup.
+    private static func backupForRemoval(_ table: String, after hotRevision: Int,
+                                         through removal: Int, keepHot: Bool, in db: Database) throws {
+        guard try tableExists("im_removal_edit", schema: "cold_snapshot", in: db) else {
+            if keepHot { try addUserRecordsToBackup(table, in: db) }
+            return
+        }
+        let backup = quotedIdentifier(table + "_user")
+        let arguments: StatementArguments = [table, hotRevision, removal]
+        // Deletions and zeroes may leave no learning item to acknowledge.
+        // Commit a revision-only receipt with the backup and the clear.
+        try upsertMeta("removed:\(table)", value: String(removal), in: db)
+        // Even an edit already received by the keyboard supersedes an older,
+        // unconsumed backup of that key. Leave unrelated saved words alone.
+        if try tableExists(table + "_user", in: db) {
+            try db.execute(sql: """
+                DELETE FROM \(backup) WHERE (code, word) IN (
+                    SELECT code, word FROM cold_snapshot.im_removal_edit
+                    WHERE tbl = ? AND removal_rev > ? AND removal_rev <= ?
+                )
+                """, arguments: arguments)
+        }
+        if keepHot { try addUserRecordsToBackup(table, in: db) }
+        let edits = """
+            FROM cold_snapshot.im_removal_edit
+            WHERE tbl = ? AND edit_rev > ? AND removal_rev <= ?
+            """
+        // A new table may have been installed and removed before the keyboard first saw it.
+        if try !tableExists(table + "_user", in: db) {
+            try db.execute(sql: """
+                CREATE TABLE \(backup) AS SELECT * FROM cold_snapshot.\(quotedIdentifier(table)) WHERE 0
+                """)
+        }
+        try db.execute(sql: """
+            DELETE FROM \(backup) WHERE (code, word) IN (SELECT code, word \(edits))
+            """, arguments: arguments)
+        try db.execute(sql: """
+            INSERT INTO \(backup) (code, word, score)
+            SELECT code, word, score \(edits) AND score > 0
+            """, arguments: arguments)
+    }
+
+    // A first launch or a rebuild takes the app's whole file, including its revision.
+    // Finish pending removals on the private temporary copy before making it current.
+    static func prepareCopiedRemovalEdits(at url: URL) throws {
+        let connection = try SyncDatabaseConnection(databaseURL: url)
+        try connection.write { db in
+            guard try tableExists("im_removal_edit", in: db) else { return }
+            for table in try String.fetchAll(db, sql: "SELECT DISTINCT tbl FROM im_removal_edit") {
+                guard isSafeTableName(table), try tableExists(table, in: db),
+                      let last = try Row.fetchOne(db, sql: """
+                          SELECT revision, action, preserve_learning FROM im_lifecycle_intent
+                          WHERE tbl = ? ORDER BY revision DESC LIMIT 1
+                          """, arguments: [table]) else { continue }
+                let revision: Int = last["revision"]
+                try upsertMeta("removed:\(table)", value: String(revision), in: db)
+                let backup = quotedIdentifier(table + "_user")
+                try db.execute(sql: """
+                    CREATE TABLE IF NOT EXISTS \(backup) AS SELECT * FROM \(quotedIdentifier(table)) WHERE 0
+                    """)
+                try db.execute(sql: """
+                    DELETE FROM \(backup) WHERE (code, word) IN
+                        (SELECT code, word FROM im_removal_edit WHERE tbl = ?)
+                    """, arguments: [table])
+                // A later manual edit (including a deletion) wins over a saved value.
+                try db.execute(sql: """
+                    INSERT INTO \(backup) (code, word, score)
+                    SELECT e.code, e.word, e.score FROM im_removal_edit e
+                    WHERE e.tbl = ? AND e.score > 0 AND NOT EXISTS (
+                        SELECT 1 FROM editor_fence f WHERE f.tbl = e.tbl AND f.k1 = e.code
+                        AND f.k2 = e.word AND f.revision > e.removal_rev
+                    )
+                    """, arguments: [table])
+                if last["action"] as String == "install", last["preserve_learning"] as Int == 1 {
+                    try restoreUserRecords(table, observedRevision: revision, in: db)
+                }
+            }
+            try db.execute(sql: "DELETE FROM im_removal_edit")
+        }
+    }
+
     private static func restoreUserRecords(_ table: String,
                                            observedRevision: Int,
                                            in db: Database) throws {
@@ -1160,7 +1301,7 @@ final class TableSyncEngine {
         }
 
         let snapshot = try capturePendingLearning()
-        guard !snapshot.items.isEmpty else { return false }
+        guard !snapshot.items.isEmpty || !snapshot.removals.isEmpty else { return false }
         try beforeColdFlushWriteForTest?()
 
         var acknowledged: [LearningItem] = []
@@ -1193,12 +1334,38 @@ final class TableSyncEngine {
                     guard try Self.applyLearning(item, in: db) else { continue }
                     acknowledged.append(item)
                 }
+                // A learning write from a later revision confirms that the keyboard
+                // has already processed the removal. Retire only those saved edits.
+                if try Self.tableExists("im_removal_edit", in: db) {
+                    for (table, revision) in snapshot.removals {
+                        try db.execute(sql: """
+                            DELETE FROM im_removal_edit WHERE tbl = ? AND removal_rev <= ?
+                            AND IFNULL(score, 0) <= 0
+                            """, arguments: [table, revision])
+                    }
+                    var received: [String: Int] = [:]
+                    for item in acknowledged {
+                        received[item.table] = max(received[item.table] ?? 0, item.observedRevision)
+                    }
+                    for (table, revision) in received {
+                        try db.execute(sql: "DELETE FROM im_removal_edit WHERE tbl = ? AND removal_rev <= ?",
+                                       arguments: [table, revision])
+                    }
+                }
             }
         } catch FlushAbort.markerOrEpochRejected {
             NSLog("TableSyncEngine: learning flush rejected by protocol marker or epoch")
             return false
         }
 
+        if !snapshot.removals.isEmpty {
+            try orphanSweepConnection.write { db in
+                for (table, revision) in snapshot.removals {
+                    try db.execute(sql: "DELETE FROM sync_meta WHERE key = ? AND value = ?",
+                                   arguments: ["removed:\(table)", String(revision)])
+                }
+            }
+        }
         try afterColdFlushCommitForTest?()
         guard !acknowledged.isEmpty else { return false }
         try acknowledge(acknowledged)
@@ -1215,7 +1382,7 @@ final class TableSyncEngine {
         }
     }
 
-    private func capturePendingLearning() throws -> (appliedEpoch: String?, hotEpoch: String?, items: [LearningItem]) {
+    private func capturePendingLearning() throws -> (appliedEpoch: String?, hotEpoch: String?, items: [LearningItem], removals: [String: Int]) {
         let connection = try SyncDatabaseConnection(databaseURL: hotDatabaseURL)
         return try connection.read { db in
             // Both values are captured RAW — the flush's cold-transaction guard applies
@@ -1227,8 +1394,13 @@ final class TableSyncEngine {
             let hotEpoch = try String.fetchOne(db,
                                                sql: "SELECT value FROM sync_meta WHERE key = ?",
                                                arguments: [SyncMetaStore.epochUUIDKey])
+            var removals: [String: Int] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT key, value FROM sync_meta WHERE key GLOB 'removed:*'") {
+                let key: String = row["key"]
+                removals[String(key.dropFirst("removed:".count))] = Int(row["value"] as String)
+            }
             guard try Self.tableExists("learn_outbox", in: db) else {
-                return (appliedEpoch, hotEpoch, [])
+                return (appliedEpoch, hotEpoch, [], removals)
             }
             let outbox = try Row.fetchAll(db, sql: """
                 SELECT tbl, k1, k2, observed_rev, version
@@ -1268,7 +1440,7 @@ final class TableSyncEngine {
                                           code3r: hotRow["code3r"] as String?,
                                           isRelated: table == "related"))
             }
-            return (appliedEpoch, hotEpoch, items)
+            return (appliedEpoch, hotEpoch, items, removals)
         }
     }
 
@@ -1468,12 +1640,15 @@ final class TableSyncEngine {
 
 private enum TableSyncEngineError: LocalizedError {
     case hotRebuildEpochChanged
+    case coldSnapshotChanged
     case markedUnfencedRevisionGap(String)
 
     var errorDescription: String? {
         switch self {
         case .hotRebuildEpochChanged:
             return "Hot rebuild epoch changed before install"
+        case .coldSnapshotChanged:
+            return "Cold snapshot changed during synchronization; retry the scan"
         case .markedUnfencedRevisionGap(let table):
             return "Marked cold revision advanced without a fence for table: \(table)"
         }

@@ -1856,6 +1856,497 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "zzq|測試|7"])
     }
 
+    // MARK: - #396: remove with edits still on the way to the keyboard
+
+    func testRemovalImmediatelyAfterEditing() throws {
+        try checkRemovalAfterEditing(received: false)
+    }
+
+    func testRemovalAfterKeyboardReceivedEdits() throws {
+        try checkRemovalAfterEditing(received: true)
+    }
+
+    private func checkRemovalAfterEditing(received: Bool) throws {
+        let hot = try makeHotCopy()
+        let keyboard = try XCTUnwrap(hot._datasourceForTesting)
+        keyboard.addOrUpdateMappingRecord("custom", "emx", "霰", 1)
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzz", word: "私測", score: 0))
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzy", word: "測試", score: 1))
+        try server.publishPendingEditorChanges()
+        if received { try engine(hot).scanAndApply(hasFullAccess: false) }
+        XCTAssertEqual(try tableRows(hotURL), ["emx|霰|1"] + userTable + (received ? ["zzy|測試|1", "zzz|私測|0"] : []))
+
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        let learned = ["emx|霰|1", "zzq|測試|7", "zzy|測試|1"]
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try savedMappings(), learned)
+
+        try importMappings(into: "custom", restoreLearning: true)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"] + learned)
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"] + learned)
+        XCTAssertEqual(try strings("SELECT name FROM sqlite_master WHERE name = 'custom_user'", in: hotURL), [])
+    }
+
+    private func savedMappings() throws -> [String] {
+        try strings("SELECT code || '|' || word || '|' || score FROM custom_user ORDER BY code, word", in: hotURL)
+    }
+
+    func testRemovalRespectsPendingChangesAndNewerKeyboardLearning() throws {
+        let hot = try makeHotCopy()
+        for code in ["a", "b", "c", "d", "e"] {
+            _ = try server.performEditorMutation(.addMapping(table: "custom", code: code, word: "詞", score: 7))
+        }
+        try server.publishPendingEditorChanges()
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        try execute("UPDATE custom SET score = 9 WHERE code = 'e'", in: hotURL)
+        for (code, newCode, score) in [("a", "a", 0), ("b", "b", 2), ("c", "x", 3)] {
+            let old = LimeIME.LimeRecord(id: "0", code: code, word: "詞", score: 7)
+            _ = try server.performEditorMutation(.updateMapping(table: "custom", id: old.id, old: old,
+                                                              code: newCode, word: old.word, score: score))
+        }
+        let deleted = LimeIME.LimeRecord(id: "0", code: "d", word: "詞", score: 7)
+        _ = try server.performEditorMutation(.deleteMapping(table: "custom", id: deleted.id, old: deleted))
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        let learned = ["b|詞|2", "e|詞|9", "x|詞|3"] + userTable
+        XCTAssertEqual(try savedMappings(), learned)
+        try importMappings(into: "custom", restoreLearning: true)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"] + learned)
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"] + learned)
+    }
+
+    func testRemovalReplacesAnOlderBackupOfTheEditedKeys() throws {
+        let hot = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "abc", word: "新", score: 5))
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        let remove = LimeIME.TableLifecycleMutation.delete(table: "custom", preserveLearning: true, publishImmediately: true)
+        try server.performTableLifecycleMutation(remove)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try savedMappings(), ["abc|新|5"] + userTable)
+        try importMappings(into: "custom", restoreLearning: false)
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzq", word: "測試", score: 2))
+        let old = LimeIME.LimeRecord(id: "0", code: "abc", word: "新", score: 0)
+        _ = try server.performEditorMutation(.deleteMapping(table: "custom", id: old.id, old: old))
+        try server.publishPendingEditorChanges()
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["zzq|測試|2"])
+        try server.performTableLifecycleMutation(remove)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try savedMappings(), ["zzq|測試|2"])
+    }
+
+    func testRemovalTwiceAndReinstallBeforeKeyboardChecks() throws {
+        let hot = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "abc", word: "新", score: 2))
+        for _ in 0..<2 {
+            try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        }
+        try importMappings(into: "custom", restoreLearning: true)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|2"] + userTable)
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|2"] + userTable)
+    }
+
+    func testRemovalDoesNotRestoreIntoAnAlreadyRemovedInstall() throws {
+        let hot = try makeHotCopy()
+        try importMappings(into: "custom", restoreLearning: true)
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzy", word: "測試", score: 1))
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try savedMappings(), userTable + ["zzy|測試|1"])
+    }
+
+    func testRemovalOptOutDoesNotSavePendingEdits() throws {
+        let hot = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzy", word: "測試", score: 1))
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: false, publishImmediately: true))
+        try importMappings(into: "custom", restoreLearning: true)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"])
+    }
+
+    func testRemovalRollbackOnRestoreAndLaterEditWins() throws {
+        let hot = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "abc", word: "新", score: 6))
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: true, publishImmediately: true))
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        try importMappings(into: "custom", restoreLearning: true)
+        try execute("CREATE TRIGGER refuse BEFORE UPDATE ON custom BEGIN SELECT RAISE(ABORT, 'refused'); END", in: hotURL)
+        XCTAssertThrowsError(try engine(hot).scanAndApply(hasFullAccess: false))
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try savedMappings(), ["abc|新|6"] + userTable)
+        try execute("DROP TRIGGER refuse", in: hotURL)
+        let old = LimeIME.LimeRecord(id: "0", code: "abc", word: "新", score: 0)
+        _ = try server.performEditorMutation(.updateMapping(table: "custom", id: old.id, old: old,
+                                                          code: old.code, word: old.word, score: 3))
+        try server.publishPendingEditorChanges()
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|3"] + userTable)
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|3"] + userTable)
+        XCTAssertEqual(try strings("SELECT code FROM im_removal_edit", in: coldURL), [])
+    }
+
+    func testRemovalRollbackKeepsEditsForRetry() throws {
+        let hot = try makeHotCopy()
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: "zzy", word: "測試", score: 1))
+        let before = try numbersOfTables(coldURL)
+        let refuse = "CREATE TRIGGER refuse BEFORE DELETE ON custom BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        try execute(refuse, in: coldURL)
+        let remove = LimeIME.TableLifecycleMutation.delete(table: "custom", preserveLearning: true, publishImmediately: true)
+        XCTAssertThrowsError(try server.performTableLifecycleMutation(remove))
+        XCTAssertEqual(try numbersOfTables(coldURL), before)
+        XCTAssertEqual(try tableRows(coldURL), userTable + ["zzy|測試|1"])
+        try execute("DROP TRIGGER refuse", in: coldURL)
+        try server.performTableLifecycleMutation(remove)
+
+        let hotBefore = try numbersOfTables(hotURL)
+        try execute(refuse, in: hotURL)
+        XCTAssertThrowsError(try engine(hot).scanAndApply(hasFullAccess: false))
+        XCTAssertEqual(try numbersOfTables(hotURL), hotBefore)
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        XCTAssertEqual(try strings("SELECT name FROM sqlite_master WHERE name = 'custom_user'", in: hotURL), [])
+        try execute("DROP TRIGGER refuse", in: hotURL)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try savedMappings(), userTable + ["zzy|測試|1"])
+    }
+
+    // Tests of the LIME 6 iOS sync protocol. All databases are test-local.
+    private func edgeRemove(_ keep: Bool) throws {
+        try server.performTableLifecycleMutation(.delete(table: "custom", preserveLearning: keep, publishImmediately: true))
+    }
+
+    private func edgeInstall(_ restore: Bool) throws {
+        try importMappings(into: "custom", restoreLearning: restore)
+    }
+
+    private func edgeAdd(_ code: String, _ word: String, _ score: Int) throws {
+        _ = try server.performEditorMutation(.addMapping(table: "custom", code: code, word: word, score: score))
+    }
+
+    private func edgeDelete(_ code: String, _ word: String, _ score: Int) throws {
+        let old = LimeIME.LimeRecord(id: "0", code: code, word: word, score: score)
+        _ = try server.performEditorMutation(.deleteMapping(table: "custom", id: old.id, old: old))
+    }
+
+    private func edgeSaved() throws -> [String] {
+        guard try !strings("SELECT name FROM sqlite_master WHERE name='custom_user'", in: hotURL).isEmpty else { return [] }
+        return try strings("SELECT code || '|' || word || '|' || score FROM custom_user ORDER BY code, word", in: hotURL)
+    }
+
+    private func edgeRevision(_ url: URL) throws -> [String] {
+        try strings("SELECT value FROM sync_meta WHERE key='rev:custom'", in: url)
+    }
+
+    private func edgeKeyboard() throws -> DBServer {
+        let hot = try makeHotCopy()
+        try edgeInstall(false)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+        try XCTUnwrap(hot._datasourceForTesting).addOrUpdateMappingRecord("custom", "emx", "霰", 1)
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "emx|霰|1"])
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"])
+        return hot
+    }
+
+    private func edgeEdits() throws {
+        try edgeAdd("zzz", "私測", 0)
+        try edgeAdd("zzy", "測試", 1)
+        try server.publishPendingEditorChanges()
+    }
+
+    private func edgeRestored(_ hot: DBServer, _ learned: [String]) throws {
+        try engine(hot).scanAndApply()
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"] + learned)
+        XCTAssertEqual(try tableRows(coldURL), ["abc|新|0"] + learned)
+        XCTAssertEqual(try edgeSaved(), [])
+        XCTAssertEqual(try engine(hot).pendingLearningCount(), 0)
+    }
+
+    private func edgeFreshRemoval(keep: Bool = true) throws {
+        try edgeInstall(false)
+        try edgeAdd("d", "刪", 4)
+        try edgeDelete("d", "刪", 4)
+        try edgeEdits()
+        try edgeRemove(keep)
+        XCTAssertEqual(try tableRows(coldURL), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hotURL.path))
+    }
+
+    func testEdgePublicationBetweenStateReadAndAttach() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        let snapshot = SyncPaths.coldDB(coldDir)
+        let editRevision = try edgeRevision(snapshot)
+        let sync = engine(hot)
+        var published = false
+        sync.beforeIncrementalAttachForTest = {
+            XCTAssertFalse(published)
+            published = true
+            sync.beforeIncrementalAttachForTest = nil
+            try self.edgeRemove(true)
+            XCTAssertNotEqual(try self.edgeRevision(snapshot), editRevision)
+            XCTAssertEqual(try self.tableRows(snapshot), [])
+        }
+        try sync.scanAndApply(hasFullAccess: false)
+        XCTAssertTrue(published)
+        // A receipt for the edited revision must imply that its rows arrived.
+        if try edgeRevision(hotURL) == editRevision {
+            XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "emx|霰|1", "zzy|測試|1", "zzz|私測|0"])
+        }
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["emx|霰|1", "zzy|測試|1"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["emx|霰|1", "zzy|測試|1"])
+    }
+
+    func testEdgeEpochReplacementBetweenMetadataReadAndAttach() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        try XCTUnwrap(hot._datasourceForTesting).addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+        let initialEpoch = try XCTUnwrap(SyncMetaStore(databaseURL: coldURL).epochUUID())
+        let sync = engine(hot)
+        var replacementEpoch: String?
+        sync.beforeIncrementalAttachForTest = {
+            XCTAssertNil(replacementEpoch)
+            replacementEpoch = try SyncMetaStore(databaseURL: self.coldURL).replaceEpochUUID()
+            try self.server.publishColdSnapshot()
+            XCTAssertNotEqual(replacementEpoch, initialEpoch)
+        }
+
+        try sync.scanAndApply(hasFullAccess: false)
+
+        XCTAssertNotNil(replacementEpoch)
+        XCTAssertEqual(try SyncMetaStore(databaseURL: hotURL).appliedEpoch(), replacementEpoch)
+        XCTAssertEqual(try tableRows(hotURL), try tableRows(coldURL))
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "zzy|測試|1", "zzz|私測|0"])
+    }
+
+    func testEdgePublicationWithoutInterleaving() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "emx|霰|1", "zzy|測試|1", "zzz|私測|0"])
+        try XCTUnwrap(hot._datasourceForTesting).addOrUpdateMappingRecord("custom", "zzy", "測試", 9)
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "emx|霰|1", "zzy|測試|9", "zzz|私測|0"])
+        try edgeRemove(true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try edgeSaved(), ["emx|霰|1", "zzy|測試|9"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["emx|霰|1", "zzy|測試|9"])
+    }
+
+    private func edgeAdopt() throws -> DBServer {
+        let result = try LimeIME.SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
+            hotDatabaseURL: hotURL, legacyDatabaseURL: coldURL,
+            bundledDefaultURL: file("default.db", otherLimeDatabase()))
+        XCTAssertEqual(result, .adoptedLegacy)
+        let hot = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        try engine(hot).scanAndApply()
+        return hot
+    }
+
+    func testEdgeFirstLaunchBetweenRemovalAndInstall() throws {
+        try edgeFreshRemoval()
+        let hot = try edgeAdopt()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzy|測試|1"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    func testEdgeFirstLaunchAfterInstall() throws {
+        try edgeFreshRemoval()
+        try edgeInstall(true)
+        let hot = try edgeAdopt()
+        try edgeRestored(hot, ["zzy|測試|1"])
+        try XCTUnwrap(hot._datasourceForTesting).addOrUpdateMappingRecord("custom", "zzy", "測試", 8)
+        try server.publishColdSnapshot()
+        try edgeRestored(hot, ["zzy|測試|8"])
+    }
+
+    func testEdgeFirstLaunchAfterDecliningRestore() throws {
+        try edgeFreshRemoval()
+        try edgeInstall(false)
+        let hot = try edgeAdopt()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+        XCTAssertEqual(try edgeSaved(), ["zzy|測試|1"])
+        try edgeRemove(true)
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    func testEdgeFirstLaunchAfterDecliningBackup() throws {
+        try edgeFreshRemoval(keep: false)
+        try edgeInstall(true)
+        try edgeRestored(edgeAdopt(), [])
+    }
+
+    func testEdgeMissingHotRebuildAfterInstall() throws {
+        try edgeFreshRemoval()
+        try edgeInstall(true)
+        let hot = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hotURL.path))
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    func testEdgeDamagedHotRebuildBeforeInstallAndRetry() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        try edgeRemove(true)
+        try hot._datasourceForTesting?.closeForReplacement()
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: hotURL.path + suffix) }
+        let damage = noise(20_000)
+        try damage.write(to: hotURL)
+        let failure = TableSyncEngine(appGroupBaseURL: coldDir, hotDatabaseURL: hotURL, dbServer: hot,
+                                      beforeHotRebuildInstallForTest: { throw POSIXError(.ENOSPC) })
+        XCTAssertThrowsError(try failure.scanAndApply())
+        XCTAssertEqual(try Data(contentsOf: hotURL), damage)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzy|測試|1"])
+        try edgeInstall(true)
+        // The corrupted hot-only word cannot be reconstructed. The app-side edit can.
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    func testEdgeFullEpochReplacementAfterInstall() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        try edgeRemove(true)
+        try edgeInstall(true)
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        // The replacement must not import learning from the previous keyboard epoch.
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    func testEdgeFullEpochReplacementFromBackupArchive() throws {
+        let hot = try edgeKeyboard()
+        try edgeEdits()
+        try edgeRemove(true)
+        let backup = root.appendingPathComponent("removal-epoch-\(UUID().uuidString).zip")
+        try server.backupDatabase(uri: backup)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backup.path))
+        let archivedEpoch = try SyncMetaStore(databaseURL: coldURL).epochUUID()
+
+        try server.restoreDatabase(srcFilePath: backup.path)
+        let restoredEpoch = try SyncMetaStore(databaseURL: coldURL).epochUUID()
+        XCTAssertNotEqual(restoredEpoch, archivedEpoch)
+        try server.publishColdSnapshot()
+
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzy|測試|1"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzy|測試|1"])
+    }
+
+    private func edgeMixedChoices(syncBetween: Bool, editSecond: Bool) throws {
+        let hot = try edgeKeyboard()
+        try edgeRemove(false)
+        if syncBetween { try engine(hot).scanAndApply(hasFullAccess: false) }
+        try edgeInstall(false)
+        if syncBetween { try engine(hot).scanAndApply(hasFullAccess: false) }
+        if editSecond { try edgeEdits() }
+        try edgeRemove(true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        let expected = editSecond ? ["zzy|測試|1"] : []
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), expected)
+        try edgeInstall(true)
+        try edgeRestored(hot, expected)
+    }
+
+    func testEdgeMixedChoicesSkipped() throws {
+        try edgeMixedChoices(syncBetween: false, editSecond: false)
+    }
+
+    func testEdgeMixedChoicesWithReceipt() throws {
+        try edgeMixedChoices(syncBetween: true, editSecond: false)
+    }
+
+    func testEdgeMixedChoicesWithNewEdits() throws {
+        try edgeMixedChoices(syncBetween: false, editSecond: true)
+    }
+
+    func testEdgeMixedChoicesWithReceiptAndNewEdits() throws {
+        try edgeMixedChoices(syncBetween: true, editSecond: true)
+    }
+
+    private func edgePendingKeys(_ url: URL) throws -> [String] {
+        guard try !strings("SELECT name FROM sqlite_master WHERE name='im_removal_edit'", in: url).isEmpty else { return [] }
+        return try strings("SELECT word FROM im_removal_edit WHERE tbl='custom' ORDER BY code", in: url)
+    }
+
+    func testEdgeRetireZeroAndDeleteWithoutLearningWrite() throws {
+        let hot = try makeHotCopy()
+        try edgeInstall(false)
+        try engine(hot).scanAndApply()
+        try edgeAdd("z", "歸零", 6)
+        try edgeAdd("d", "刪", 8)
+        try server.publishPendingEditorChanges()
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0", "d|刪|8", "z|歸零|6"])
+        try edgeDelete("d", "刪", 8)
+        let old = LimeIME.LimeRecord(id: "0", code: "z", word: "歸零", score: 6)
+        _ = try server.performEditorMutation(.updateMapping(table: "custom", id: old.id, old: old,
+                                                           code: old.code, word: old.word, score: 0))
+        try edgeRemove(true)
+        try execute("CREATE TRIGGER refuse BEFORE DELETE ON custom BEGIN SELECT RAISE(ABORT, 'refused'); END", in: hotURL)
+        let keys = try edgePendingKeys(coldURL)
+        XCTAssertThrowsError(try engine(hot).scanAndApply())
+        XCTAssertEqual(try edgePendingKeys(coldURL), keys)
+        try execute("DROP TRIGGER refuse", in: hotURL)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try edgeSaved(), [])
+        XCTAssertEqual(try edgePendingKeys(coldURL), keys, "no app writes without Full Access")
+        try edgeInstall(true)
+        try edgeRestored(hot, [])
+        try server.publishColdSnapshot()
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try edgePendingKeys(coldURL), [])
+        XCTAssertEqual(try edgePendingKeys(SyncPaths.coldDB(coldDir)), [])
+        XCTAssertEqual(try tableRows(hotURL), ["abc|新|0"])
+    }
+
+    func testEdgeFreshReceiptRetiresOnlyTombstones() throws {
+        try edgeFreshRemoval()
+        let hot = try edgeAdopt()
+        XCTAssertEqual(try edgeSaved(), ["zzy|測試|1"])
+        XCTAssertEqual(try edgePendingKeys(coldURL), ["測試"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzy|測試|1"])
+        XCTAssertEqual(try edgePendingKeys(coldURL), [])
+    }
+
+    func testEdgeFirstLaunchAfterNewerChanges() throws {
+        try edgeFreshRemoval()
+        try edgeInstall(true)
+        try edgeAdd("zzy", "測試", 6)
+        try server.publishPendingEditorChanges()
+        try edgeRestored(edgeAdopt(), ["zzy|測試|6"])
+    }
+
+    func testEdgeFailedFirstAdoptionDoesNotInstallAPartialCopy() throws {
+        try edgeFreshRemoval()
+        try edgeInstall(true)
+        try execute("CREATE TRIGGER refuse BEFORE INSERT ON custom BEGIN SELECT RAISE(ABORT, 'refused'); END", in: coldURL)
+        let source = try file("fallback.db", otherLimeDatabase())
+        XCTAssertThrowsError(try LimeIME.SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
+            hotDatabaseURL: hotURL, legacyDatabaseURL: coldURL, bundledDefaultURL: source))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hotURL.path))
+        XCTAssertEqual(try edgePendingKeys(coldURL), ["刪", "測試", "私測"])
+        try execute("DROP TRIGGER refuse", in: coldURL)
+        try edgeRestored(edgeAdopt(), ["zzy|測試|1"])
+    }
+
     // MARK: - The app has an older database than the one that the keyboard took over last
 
     func testKeyboardFollowsAnAppWhoseNumbersWentBack() throws {
