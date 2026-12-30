@@ -1950,6 +1950,49 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller._testComposing, "")
     }
 
+    /// Issue 235, iPhone: with 自動中文標點模式 on, the punctuation that follows a word without related words
+    /// must not stay in charge of Space when the next input has its own candidates.
+    @MainActor
+    func testSpaceAfterChinesePunctuationStripSendsTheCandidate() throws {
+        let stored = try XCTUnwrap(UserDefaults(suiteName: LIMEPreferenceManager.suiteName))
+        let setting = "auto_chinese_symbol", saved = stored.object(forKey: setting)
+        defer { stored.set(saved, forKey: setting) }
+        stored.set(true, forKey: setting)
+        let (_, searchServer) = try shippedTable("array10")
+
+        // Control: 387833 typed directly on a new keyboard.
+        let (direct, directField) = typeKeys("387833", searchServer, smart: true)
+        direct._testLoadSettings()
+        direct._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(directField.text, "測")
+
+        // Control: 12345 is written as typed. No word is related to it, so the punctuation follows.
+        let (controller, field) = typeKeys("12345", searchServer, smart: true)
+        controller._testLoadSettings()
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(field.text, "12345")
+        var end = Date() + longestWait
+        while Date() < end, controller._testCandidates.first?.isChinesePunctuationRecord != true {
+            RunLoop.current.run(until: Date() + 0.005)
+        }
+        XCTAssertEqual(controller._testCandidates.first?.isChinesePunctuationRecord, true, "no punctuation strip")
+
+        let delete = LimeKeyCode.delete.rawValue
+        for key in "387833123".utf8.map({ Int($0) }) + [delete, delete, delete] {
+            controller._testDriveKey(key)
+            end = Date() + longestWait
+            while Date() < end, controller._testCandidates.first?.word != controller._testComposing {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            XCTAssertEqual(controller._testCandidates.first?.word, controller._testComposing)
+        }
+        XCTAssertEqual(controller._testComposing, "387833")
+        XCTAssertEqual(controller._testSelectedCandidateWord, "測")
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(field.text, "12345測")
+        XCTAssertEqual(controller._testComposing, "")
+    }
+
     /// Without an English dictionary Apple's check finds no fault in anything.
     func testNoEnglishDictionaryMeansNoEnglishWord() {
         let searchServer = SearchServer(db: SpyLimeDB())

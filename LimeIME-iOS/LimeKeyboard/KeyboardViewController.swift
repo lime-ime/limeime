@@ -2844,6 +2844,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         mCandidateList     = list
         hasCandidatesShown = !list.isEmpty
         isShowingRelatedPhrases = false
+        hasChineseSymbolCandidatesShown = false   // This list replaces the punctuation, as on Android (issue 235).
 
         // Normal-candidate selection seed (mirrors Android CandidateView.setSuggestions,
         // CandidateView.java:1182–1196). Associated lists (related phrases, punctuation,
