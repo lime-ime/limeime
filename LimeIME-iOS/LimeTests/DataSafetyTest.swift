@@ -59,6 +59,7 @@ final class DataSafetyTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         ColdPublisher.testHook = nil
         server = nil
         // The first start can still make files in the background.
@@ -1897,7 +1898,30 @@ final class DataSafetyTest: XCTestCase {
 
     // MARK: - The app has an older database than the one that the keyboard took over last
 
+    func testALearnedPairOfTheKeyboardReachesAnAppWhoseNumbersWentBackAfterTheFirstStart() throws {
+        let hotServer = try makeKeyboardAhead()
+        waitForFirstStarts()
+        _ = try hotServer.runFirstStart()
+        let keyboard = try XCTUnwrap(hotServer._datasourceForTesting)
+        XCTAssertFalse(try keyboard.needsFirstStart())
+        XCTAssertGreaterThan(keyboard.addOrUpdateRelatedPhraseRecord("丙", "丁"), 0)
+        try publishSomethingNew()
+        waitForFirstStarts()
+        try requestBackup()
+
+        // As the keyboard: the app's tables can need the first start again, and until it ends the pair waits in the keyboard.
+        try engine(hotServer).scanAndApply()
+        _ = try hotServer.runFirstStart()
+        try engine(hotServer).scanAndApply()
+
+        for url in [hotURL, coldURL] {
+            XCTAssertEqual(try strings("SELECT word FROM ngram WHERE context = '丙' AND userscore <> 0", in: url), ["丁"],
+                           "a learned pair is lost: \(url.path)")
+        }
+    }
+
     func testKeyboardFollowsAnAppWhoseNumbersWentBack() throws {
+        try useNoModel() // The pairs are in `related`. The next test has them in `ngram`.
         let hotServer = try makeKeyboardAhead {
             _ = try self.server.performEditorMutation(.addRelated(parentWord: "萊", childWord: "塢"))
         }

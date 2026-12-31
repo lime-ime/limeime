@@ -52,6 +52,7 @@ final class ManageRelatedControllerTest: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() {
+        waitForFirstStarts()
         for dir in tempDirs {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -228,22 +229,42 @@ final class ManageRelatedControllerTest: XCTestCase {
 
     /// The page has no number. A new pair has no uses, and a changed pair keeps its own.
     func testAChangedPairKeepsItsUses() async throws {
+        // A change asks for the first start, which moves the pairs to `ngram` and gives them other ids. The next test has them there.
+        // With `LimeIME.`: the test bundle has its own copy of the type.
+        let supplied = LimeIME.SuppliedDatabase.url
+        LimeIME.SuppliedDatabase.url = RepositoryFiles.url("Database/lime.db")
+        defer { LimeIME.SuppliedDatabase.url = supplied }
+        try await changedPairKeepsItsUses(afterTheFirstStart: false)
+    }
+
+    func testAChangedPairKeepsItsUsesAfterTheFirstStart() async throws {
+        try await changedPairKeepsItsUses(afterTheFirstStart: true)
+    }
+
+    private func changedPairKeepsItsUses(afterTheFirstStart: Bool) async throws {
         let (url, db) = try makeDB()
         defer { try? FileManager.default.removeItem(at: url) }
-        let controller = await LimeIME.ManageRelatedController(dbServer: LimeIME.DBServer(_testDatasource: db))
+        let server = LimeIME.DBServer(_testDatasource: db)
+        let controller = await LimeIME.ManageRelatedController(dbServer: server)
         func pairs() -> [String] { db.getRelated(nil, 10, 0).map { "\($0.parentWord)\($0.childWord)\($0.score)" }.sorted() }
 
         XCTAssertGreaterThan(db.addRecord("related", ["pword": "分數", "cword": "編輯", "score": 7]), 0)
         XCTAssertGreaterThan(db.addRecord("related", ["pword": "分數", "cword": "合併", "score": 9]), 0)
+        if afterTheFirstStart { // As after an update: the pairs of the user move to `ngram`.
+            waitForFirstStarts()
+            _ = try server.runFirstStart()
+            XCTAssertTrue(db.keepsPairsInCore)
+        }
         guard case .success = await controller.addRelated(parentWord: "分數", childWord: "新增") else { return XCTFail("no new pair") }
         XCTAssertEqual(pairs(), ["分數合併9", "分數新增0", "分數編輯7"].sorted())
         let old = try XCTUnwrap(db.getRelated(nil, 10, 0).first { $0.childWord == "編輯" })
         guard case .success = await controller.updateRelated(id: old.id, old: old, parentWord: "分數", childWord: "更新") else { return XCTFail("not changed") }
         XCTAssertEqual(pairs(), ["分數合併9", "分數新增0", "分數更新7"].sorted())
-        // The pair is there already, so both become one. It has the larger number.
+        // The pair is there already, so both become one. In `related` it has the larger number. In `ngram` the uses of both count
+        // together, see lime_learning_move in lime_learn.h.
         let changed = try XCTUnwrap(db.getRelated(nil, 10, 0).first { $0.childWord == "更新" })
         guard case .success = await controller.updateRelated(id: changed.id, old: changed, parentWord: "分數", childWord: "合併") else { return XCTFail("not merged") }
-        XCTAssertEqual(pairs(), ["分數合併9", "分數新增0"].sorted())
+        XCTAssertEqual(pairs(), [afterTheFirstStart ? "分數合併16" : "分數合併9", "分數新增0"].sorted())
     }
 
     func testUpdateRelatedEmptyWordReportsError() async throws {

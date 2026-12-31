@@ -53,6 +53,7 @@ final class SetupImControllerTest: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() {
+        waitForFirstStarts()
         for dir in tempDirs {
             try? FileManager.default.removeItem(at: dir)
         }

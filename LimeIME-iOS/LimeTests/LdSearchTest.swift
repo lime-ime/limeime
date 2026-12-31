@@ -51,6 +51,7 @@ final class LdSearchTest: XCTestCase {
     private var supplied: URL { folder.appendingPathComponent("supplied.db") }
 
     override func setUpWithError() throws {
+        waitForFirstStarts()
         XCTAssertFalse(LdSearch.quick, "快拼 is off")
         oldSupplied = SuppliedDatabase.url
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("ld-search-𠮷-\(UUID().uuidString)")
@@ -66,6 +67,7 @@ final class LdSearchTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         LdSearch.quick = false
         SuppliedDatabase.url = oldSupplied
         datasource = nil

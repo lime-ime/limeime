@@ -136,6 +136,7 @@ final class ImportPageKeyboardTest: XCTestCase {
     }
 
     override func tearDown() async throws {
+        waitForFirstStarts()
         if let token { NotificationCenter.default.removeObserver(token) }
         window?.endEditing(true)
         window?.isHidden = true

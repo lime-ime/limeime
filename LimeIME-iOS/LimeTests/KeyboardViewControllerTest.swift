@@ -28,6 +28,16 @@ import UIKit
 @testable import LimeIME
 
 final class KeyboardViewControllerTest: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        waitForFirstStarts()
+    }
+
+    override func tearDown() {
+        waitForFirstStarts()
+        super.tearDown()
+    }
+
 
     @MainActor
     func testCandidateScrollViewKeepsGlyphsClearOfSystemEdgeEffects() {
@@ -2140,10 +2150,9 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
         let (controller, _) = typeKeys("12345", searchServer, smart: true)
         controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
-        let end = Date() + 5
-        while db.countRecords("array10", "code = ? AND word = ?", ["12345", "㔿十石"]) == 0, Date() < end {
-            RunLoop.current.run(until: Date() + 0.02)
-        }
+        let learned = expectation(description: "the learning has ended")
+        searchServer.postFinishInput { learned.fulfill() }
+        wait(for: [learned], timeout: 10)
         for smart in [true, false] {
             let (next, field) = typeKeys("12345", searchServer, smart: smart)
             next._testDriveKey(LimeKeyCode.space.rawValue)

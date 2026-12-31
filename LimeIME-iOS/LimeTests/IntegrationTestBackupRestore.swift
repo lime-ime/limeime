@@ -54,6 +54,7 @@ final class IntegrationTestBackupRestore: XCTestCase {
     }
 
     override func tearDown() {
+        waitForFirstStarts()
         try? FileManager.default.removeItem(at: tempDir)
         super.tearDown()
     }

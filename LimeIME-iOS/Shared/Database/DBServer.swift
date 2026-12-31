@@ -537,12 +537,23 @@ final class DBServer {
     /// has no `ProcessLock` for the first start.
     private static let appFirstStart = NSLock()
 
+    /// Not empty while a first start that `startFirstStart` asked for can still run. Tests wait for it before they delete or
+    /// replace the files of a database.
+    static let askedFirstStarts = DispatchGroup()
+
+    /// In `askedFirstStarts` until iOS releases the work, which it can call two times or only to say that there is no time.
+    private final class AskedFirstStart {
+        init() { DBServer.askedFirstStarts.enter() }
+        deinit { DBServer.askedFirstStarts.leave() }
+    }
+
     /// For the app, each time the user comes to it, and after each restore and import. iOS gives it some time if the user
     /// leaves the app. After that it stops, and it starts again when the user comes back.
     func startFirstStart() {
         guard SuppliedDatabase.hasModel, !database.tracksHotLearning else { return }
-        let stop = FirstStart.Stop()
+        let stop = FirstStart.Stop(), asked = AskedFirstStart()
         ProcessInfo.processInfo.performExpiringActivity(withReason: "first start of LIME 7") { [weak self] expired in
+            _ = asked
             guard !expired else { return stop.set() }
             guard let self else { return }
             Self.firstStartQueue.sync {

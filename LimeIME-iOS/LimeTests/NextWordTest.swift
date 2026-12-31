@@ -47,6 +47,7 @@ final class NextWordTest: XCTestCase {
     private var supplied: URL { folder.appendingPathComponent("supplied.db") }
 
     override func setUpWithError() throws {
+        waitForFirstStarts()
         oldSupplied = SuppliedDatabase.url
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("next-word-𠮷-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -73,6 +74,7 @@ final class NextWordTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         SuppliedDatabase.url = oldSupplied
         search = nil
         datasource = nil

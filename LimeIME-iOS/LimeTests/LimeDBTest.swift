@@ -69,6 +69,7 @@ final class LimeDBTest: XCTestCase {
     }
 
     override func tearDown() {
+        waitForFirstStarts()
         try? FileManager.default.removeItem(at: tempURL)
         super.tearDown()
     }

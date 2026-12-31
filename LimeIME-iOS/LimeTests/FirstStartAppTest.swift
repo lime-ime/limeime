@@ -55,6 +55,7 @@ final class FirstStartAppTest: XCTestCase {
     // MARK: Set up
 
     override func setUpWithError() throws {
+        waitForFirstStarts()
         oldSupplied = SuppliedDatabase.url
         SuppliedDatabase.url = shipped
         root = FileManager.default.temporaryDirectory.appendingPathComponent("first-start-app-\(UUID().uuidString)")
@@ -71,6 +72,7 @@ final class FirstStartAppTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         SuppliedDatabase.url = oldSupplied
         app = nil
         try FileManager.default.removeItem(at: root)

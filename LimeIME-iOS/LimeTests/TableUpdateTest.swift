@@ -32,6 +32,7 @@ final class TableUpdateTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         SuppliedDatabase.url = oldSupplied
         (datasource, server) = (nil, nil)
         try FileManager.default.removeItem(at: folder)
@@ -207,6 +208,7 @@ final class TableUpdateTest: XCTestCase {
 
     /// An import runs it again, and the app may do it at the same time.
     private func firstStart() throws {
+        waitForFirstStarts()
         let end = Date().addingTimeInterval(60)
         while try isNeeded(), try !server.runFirstStart(), Date() < end { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertFalse(try isNeeded())

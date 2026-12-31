@@ -57,6 +57,7 @@ func isPublished(_ database: URL) throws -> Bool {
 /// The folder of the app as LIME 6 left it: with a copy of the published database, and without the notes of LIME 7.
 @discardableResult
 func leaveSnapshotOfLime6(_ database: URL) throws -> URL {
+    waitForFirstStarts() // LIME 6 has none, and its publication discards this copy.
     let snapshot = SyncPaths.oldSnapshot(database.deletingLastPathComponent())
     DatabaseFile.discard(snapshot)
     let queue = try DatabaseQueue(path: database.path)
@@ -87,6 +88,7 @@ final class FirstStartTest: XCTestCase {
 
     /// lime.db of a user of LIME 6.1.38
     override func setUpWithError() throws {
+        waitForFirstStarts()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("first-start-𠮷-\(UUID().uuidString)")
         folder = root.appendingPathComponent("live")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -110,6 +112,7 @@ final class FirstStartTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         SuppliedDatabase.url = oldSupplied
         try FileManager.default.removeItem(at: root)
     }

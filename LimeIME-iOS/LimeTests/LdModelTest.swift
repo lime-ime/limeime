@@ -67,6 +67,7 @@ final class LdModelTest: XCTestCase {
     private var wrong: [String] = []
 
     override func setUpWithError() throws {
+        waitForFirstStarts()
         try XCTSkipUnless(SuppliedDatabase.hasModel, "only for a build with the language model")
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ld-model-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -74,6 +75,7 @@ final class LdModelTest: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         datasource = nil
         server = nil
         if let root { try FileManager.default.removeItem(at: root) }

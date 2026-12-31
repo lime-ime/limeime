@@ -80,6 +80,7 @@ final class DBServerTest: XCTestCase {
     }
 
     override func tearDown() {
+        waitForFirstStarts()
         try? FileManager.default.removeItem(at: tempDir)
         tempDir = nil
         tempURL = nil

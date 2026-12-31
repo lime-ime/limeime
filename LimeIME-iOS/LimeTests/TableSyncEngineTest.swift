@@ -29,6 +29,7 @@ import XCTest
 
 final class TableSyncEngineTest: XCTestCase {
     override func tearDown() {
+        waitForFirstStarts()
         KeyboardFlushLock._testResetSharedDescriptors()
         super.tearDown()
     }

@@ -14,6 +14,9 @@ Run 70 of the Xcode Cloud workflow built and signed the app on `lime7` (`ce7e39e
 2. **The tests opened files of the source checkout.** Xcode Cloud runs them without the checkout, so paths made from `#filePath` do not exist. Some older tests already used copies in the test bundle.
 3. **The version was still 6.1.38.** 6.1.39 is released, so App Store Connect accepts no new build of 6.1.38. This is the likely reason of the archive failure. Only a new run can confirm it.
 4. **Tests deleted their database while it was still in use.** All instances of `LdSearch` write on one queue. A use that waits for a deleted database was tried three times with two pauses of 0.1 s, each time again, and each try ended with `disk I/O error`. These pauses added up in front of the work of later tests.
+5. **A first start ran in the background after its test had ended.** With the model in the test host, `startFirstStart` now does its work after each publication, restore and import, for about 6 seconds. It wrote, published and deleted files while the same test or a later one used or removed them, and it held the lock of the first start. This gave `disk I/O error` at `VACUUM INTO`, `database is locked`, a `false` from `runFirstStart`, a missing table `ngram` and waits of 10 seconds. `LimeTests` compiles some app sources a second time, so there are two such queues.
+6. **Tests of learned pairs depended on the time of the first start.** Before it, a pair is in `related`. After it, the pair is in `ngram`. A change of a pair also gets another id then. No pair was lost.
+7. **One test waited 5 seconds for a row that LIME 7 does not write.** `testLearnedPhraseStaysFirst` polled the table of the input method.
 
 ## `testLDPickNeverLowersSavedScore`
 
@@ -37,6 +40,7 @@ The model only changed how long the work before the test took.
 - The tests ran on Macs that have the checkout.
 - The GitHub gate builds Debug for a simulator and never prepares an upload, so the old version did not matter there.
 - The waiting work shows only when many tests run in one process.
+- Without the model, `startFirstStart` returns at once, so no work ran behind a test.
 
 ## Correction
 
@@ -47,6 +51,10 @@ The model only changed how long the work before the test took.
 - `testGetAllImConfigsLabelPrefersNameRow` and `testImportFromZipMergesImTable` use `Database/pinyin.zip` instead of a download.
 - The version is 7.0.0.
 - `LdSearch` does not try to write while `lime.db` is not there. What waits stays, as before. LIME replaces the file in one step, so the keyboard does not meet this state.
+
+- `DBServer.askedFirstStarts` counts the first starts that were asked for and have not ended. Tests wait for it before they delete or replace database files. The app does not read it.
+- The tests of learned pairs have one case before the first start and one after it. The second case does what the keyboard does: it runs the first start after it took the tables of the app, and then exchanges the learned rows again.
+- `testLearnedPhraseStaysFirst` waits for the end of the learning.
 
 ## Checks that find it now
 
@@ -61,9 +69,14 @@ Complete test plan on a Mac, set up as in Xcode Cloud (the exported source folde
 | Run | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
 | First, before the change of `LdSearch` | 1,474 | 5 | 2 |
-| Second, with all changes | 1,478 | 2 | 2 |
+| Second, with the change of `LdSearch` | 1,478 | 2 | 2 |
+| Last, with the waits for the first start | 1,481 | 1 | 2 |
 
-The two failures of the second run are `OrderAsLime6Test.testEachListHasTheOrderOfLime6` and `KeyboardHapticLifecycleTests.testNormalReleaseStopsRepeatAndHaptics`. Both passed in the first run, and none of the five failures of the first run came back. Their causes are not proven yet.
+The one failure of the last run was in a new test case, `testAChangedPairKeepsItsUsesAfterTheFirstStart`. After the first start, two pairs that become one have the uses of both, as `lime_learning_move` says, and not the larger number. After the correction of the test, `ManageRelatedControllerTest` passed six times. `testImportWorksWhileTheFirstStartAfterAnUpdateCompares`, which failed from time to time without the waits, passed ten times. The two skipped tests of `LdModelTest` need private files.
+
+`KeyboardHapticLifecycleTests.testNormalReleaseStopsRepeatAndHaptics` failed once, on a very busy Mac, with one repeat where the test waits for three. It passed in the last run and was not changed. The load is the likely cause, but this is not proven.
+
+The unsigned Release archive has one database, `lime.db`, which passes `phone_database.py --check`, with version 7.0.0, ID `org.limeime` and name 萊姆輸入法. The same build without the model stops with the message.
 
 ## A `lime.db` without `ngram`
 

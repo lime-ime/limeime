@@ -102,6 +102,7 @@ final class EngineLatencyBenchmark: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        waitForFirstStarts()
         server = nil
         limeDB = nil
         try? FileManager.default.removeItem(at: tempURL)

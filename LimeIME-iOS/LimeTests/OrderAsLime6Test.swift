@@ -41,8 +41,14 @@ final class OrderAsLime6Test: XCTestCase {
     private var table = ""
     private var lime: URL { folder.appendingPathComponent("lime.db") }
 
-    override func setUp() { oldSupplied = SuppliedDatabase.url }
-    override func tearDown() { SuppliedDatabase.url = oldSupplied }
+    override func setUp() {
+        waitForFirstStarts()
+        oldSupplied = SuppliedDatabase.url
+    }
+    override func tearDown() {
+        waitForFirstStarts()
+        SuppliedDatabase.url = oldSupplied
+    }
 
     func testEachListHasTheOrderOfLime6() throws {
         let file = root.appendingPathComponent("LimeStudio/app/src/androidTest/resources/order_as_lime6.json")
