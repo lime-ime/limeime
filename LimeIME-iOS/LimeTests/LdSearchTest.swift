@@ -682,21 +682,22 @@ final class LdSearchTest: XCTestCase {
         XCTAssertEqual(try uses("妮號"), 0, "one pick with a rest is no use")
     }
 
-    /// A supplied phrase and a joined one have a ×. A removed one stays away after a new search and in a new session, and 記住新詞 brings it back.
-    func testARemovedSuppliedPhraseStaysAwayAndComesBack() throws {
-        let datasource = datasource!
+    /// A supplied phrase and a joined one have no ×. A removal that the user made earlier still holds, and 記住新詞 ends it.
+    func testASuppliedPhraseCannotBeRemovedAndAnEarlierRemovalComesBack() throws {
+        let datasource = datasource!, file = lime
+        datasource.setTableName("phonetic")
         for (keys, word, units) in [("su3cl3", "你好", [("su3", "你"), ("cl3", "好")]), ("su3cl4", "你號", [("su3", "你"), ("cl4", "號")])] {
             func found() -> Mapping? { search(keys)?.first { $0.word == word } }
             let phrase = try XCTUnwrap(found(), word)
-            XCTAssertTrue(LimeDB.isRemovable(phrase), word)
-            XCTAssertTrue(inBackground { datasource.removeLearned(phrase) })
-            XCTAssertNil(found(), "a new search")
+            XCTAssertFalse(LimeDB.isRemovable(phrase), word)
+            XCTAssertFalse(inBackground { datasource.removeLearned(phrase) })
+            XCTAssertNotNil(found(), word)
+            _ = try inBackground { Result { try LimeIME.LimePhrases.block(word, table: "phonetic", in: file) } }.get()
             try datasource.whileClosed {}
-            XCTAssertNil(found(), "a new session")
+            XCTAssertNil(found(), "removed earlier")
             XCTAssertTrue(inBackground { datasource.remember(units.map { .init(key: $0.0, character: $0.1) }) })
             XCTAssertNotNil(found(), "記住新詞")
         }
-        XCTAssertFalse(LimeDB.isRemovable(try XCTUnwrap(search("su3")?.first { $0.word == "你" })), "a character")
     }
 
     /// 編輯字碼: a new code, a changed one with its picks, and a removed one.
@@ -734,8 +735,9 @@ final class LdSearchTest: XCTestCase {
     func testANewCodeTakesBackARemoval() throws {
         let datasource = datasource!
         datasource.setTableName("phonetic")
-        let phrase = try XCTUnwrap(search("su3cl3")?.first { $0.word == "你好" })
-        XCTAssertTrue(inBackground { datasource.removeLearned(phrase) })
+        let file = lime
+        _ = try inBackground { Result { try LimeIME.LimePhrases.block("你好", table: "phonetic", in: file) } }.get()
+        try datasource.whileClosed {}
         XCTAssertFalse(try XCTUnwrap(search("su3cl3")).contains { $0.word == "你好" })
         XCTAssertTrue(inBackground { datasource.changeCode(of: "你好", from: nil, to: "zzz") })
         XCTAssertTrue(try XCTUnwrap(search("su3cl3")).contains { $0.word == "你好" })
@@ -764,7 +766,7 @@ final class LdSearchTest: XCTestCase {
     /// ×: neither the search nor the learning brings the phrase back, and its characters stay. 記住新詞 brings it back.
     func testARemovedPhraseStaysAwayUntilTheUserWantsItAgain() throws {
         let datasource = datasource!, server = phonetic()
-        XCTAssertTrue(LimeDB.isRemovable(try XCTUnwrap(search("su3cl4")?.first { $0.word == "你號" })), "LIME only joins it now")
+        XCTAssertFalse(LimeDB.isRemovable(try XCTUnwrap(search("su3cl4")?.first { $0.word == "你號" })), "LIME only joins it now")
         try pick(server, "su3cl4", "你")
         try pick(server, "cl4", "號")
         server.endLdInput()
@@ -772,7 +774,7 @@ final class LdSearchTest: XCTestCase {
         let list = try XCTUnwrap(search("su3cl4")), learned = try XCTUnwrap(list.first { $0.word == "你號" })
         XCTAssertTrue(LimeDB.isRemovable(learned))
         XCTAssertFalse(LimeDB.isRemovable(try XCTUnwrap(list.first { $0.word == "你" })), "a character")
-        XCTAssertTrue(LimeDB.isRemovable(try XCTUnwrap(search("su3cl3")?.first { $0.word == "你好" })), "a phrase of the table")
+        XCTAssertFalse(LimeDB.isRemovable(try XCTUnwrap(search("su3cl3")?.first { $0.word == "你好" })), "a phrase of the table")
         XCTAssertFalse(inBackground { datasource.removeLearned(list.first { $0.word == "你" }!) })
         XCTAssertTrue(inBackground { datasource.removeLearned(learned) })
         func words() throws -> [String] { try XCTUnwrap(search("su3cl4")).map(\.word) }

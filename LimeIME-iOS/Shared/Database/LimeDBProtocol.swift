@@ -131,6 +131,8 @@ protocol LimeDBProtocol: AnyObject {
 
     // MARK: 編輯字碼, see LimeDB
     func codes(of word: String) -> [String]
+    func isModelPhrase(_ word: String) -> Bool
+    func canRemove(_ candidate: Mapping) -> Bool
     func codeKeys() -> [(key: String, name: String, cap: String)]
     func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?) -> Bool
 
@@ -162,6 +164,8 @@ extension LimeDBProtocol {
     func completeUnits(_ units: [LimePhrases.Unit]) -> [LimePhrases.Unit] { units }
     func charactersLike(_ unit: LimePhrases.Unit) -> [LimePhrases.Unit] { [unit] }
     func codes(of word: String) -> [String] { [] }
+    func isModelPhrase(_ word: String) -> Bool { false }
+    func canRemove(_ candidate: Mapping) -> Bool { false }
     func codeKeys() -> [(key: String, name: String, cap: String)] { [] }
     func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?) -> Bool { false }
     func finishLdWriting() {}

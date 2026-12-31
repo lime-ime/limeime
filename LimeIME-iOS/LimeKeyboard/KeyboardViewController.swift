@@ -63,6 +63,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private var lastTyped: [(unit: LimePhrases.Unit, shown: String)] = []
     private var phraseEditor: PhraseEditorView?
     private var codeEditor: CodeEditorView?
+    /// The held candidate can be removed, so it has the × badge.
+    private var isHeldRemovable = false
     /// The user held this candidate to start the editing mode.
     private var heldCandidate: Mapping?
     /// Gives the long list for the present keys when the user opens the grid, not on the main thread.
@@ -3059,12 +3061,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // layout matches CandidateBarView.makeCandidateButton exactly (same font,
             // same contentEdgeInsets of 10pt). Using NSString.size drifts slightly
             // vs. UIButton's actual width and pushes the last row-1 item to row 2.
-            let btn = UIButton(type: .system)
+            let isTile = candidateBar.isEditing && isHeld(mapping), hasBadge = isTile && isHeldToRemove(mapping)
+            let btn: UIButton = isTile ? CandidateButton(type: .system) : UIButton(type: .system)
             btn.backgroundColor = LayoutMetrics.TouchTrap.fill   // commit taps on a glyph's transparent padding (IOS_CANDI_TOUCH.md §Resolution), mirroring makeCandidateButton
-            let hasBadge = candidateBar.isEditing && LimeDB.isRemovable(mapping)
-            btn.setTitle(hasBadge ? text + " ⓧ" : text, for: .normal)
+            (btn as? CandidateButton)?.hasRemoveBadge = hasBadge
+            btn.setTitle(text, for: .normal)
             btn.accessibilityLabel = hasBadge ? "移除\(text)" : nil
-            if hasBadge { CandidateBarView.wobble(btn, true) }
+            if isTile { CandidateBarView.wobble(btn, true) }
             btn.titleLabel?.font = btnFont
             let cellHPad = LayoutMetrics.CandidateBar.candidateHPad(isPad: onPad)
             // Width is determined by horizontal insets only (vertical insets
@@ -3081,6 +3084,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let intrinsicW = btn.intrinsicContentSize.width
             let btnW = max(intrinsicW,
                            CandidateBarView.minCandidateCellWidth(fontPointSize: btnFont.pointSize, hPad: cellHPad))
+            let badgeRoom = hasBadge ? CandidateButton.removeBadgeRoom : 0
 
             if !isFirstInRow {
                 // Wrap on the item's NATURAL width (glyph + side pads), not the floored btnW.
@@ -3102,13 +3106,14 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
             // Now apply the row-specific vertical bias.
             btn.setValue(NSValue(uiEdgeInsets: UIEdgeInsets(top: rowBias, left: cellHPad,
-                                                            bottom: -rowBias, right: cellHPad)),
+                                                            bottom: -rowBias, right: cellHPad + badgeRoom)),
                          forKey: "contentEdgeInsets")
 
             // Candidate styling
             let isSelected = (i == expandedSelectedIndex && expandedSelectedIndex >= 0)
+            (btn as? CandidateButton)?.pillView.backgroundColor = isTile ? highlightColor : .clear
             btn.setTitleColor(
-                isSelected
+                isSelected || isTile
                     ? LayoutMetrics.CandidateBar.pillText(theme: t, barText: adaptedCandiText)
                     : isComposingCode
                     ? adaptedCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
@@ -3117,7 +3122,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // Row 0 → fixed header container (panel-top coords). Rows 2+ → scroll content,
             // shifted up by the first-row height so the first scrolling row sits at content y=0.
             let inHeader = row == 0
-            btn.frame = CGRect(x: x, y: inHeader ? y : y - firstRowH, width: btnW, height: rowH)
+            btn.frame = CGRect(x: x, y: inHeader ? y : y - firstRowH, width: btnW + badgeRoom, height: rowH)
             btn.tag = i
             btn.addTarget(self, action: #selector(expandedCandidateTapped(_:)), for: .touchUpInside)
             (inHeader ? (expandedFirstRowContainer ?? contentView) : contentView).addSubview(btn)
@@ -3126,7 +3131,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             // (-padX, -padY). UIButton centers the title in the cell, so the pill hugs the
             // ACTUAL glyph width centered in btnW — NOT (btnW - 2·cellHPad), which is wrong
             // once the cell is floored wider than the glyph (narrow glyphs / composing echo).
-            if isSelected {
+            if isSelected && !isTile {
                 let padX = LayoutMetrics.CandidateBar.pillPadX
                 let padY = LayoutMetrics.CandidateBar.pillPadY
                 let textW  = intrinsicW - 2 * cellHPad
@@ -3205,8 +3210,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         // should keep this from triggering; treat it as a no-op if it does.
         guard !mapping.isHasMoreMarkRecord else { return }
         if candidateBar.isEditing {
-            if LimeDB.isRemovable(mapping) { removeLearned(mapping) }
-            return
+            if isHeldToRemove(mapping) { return removeLearned(mapping) }
+            if isHeld(mapping) { return }
+            // Another candidate works as usual, and the editing mode ends.
+            hideExpandedCandidates()
+            endPhraseEditing()
         }
         fireHapticIfEnabled()
         hideExpandedCandidates()
@@ -5418,7 +5426,29 @@ extension KeyboardViewController {
     fileprivate func startEditing(_ held: Mapping?) {
         guard !isEmojiSearchMode, !mEnglishOnly, !isPrivateField, searchServer != nil, LimeDB.givesNextWords else { return }
         heldCandidate = held.flatMap { $0.isComposingCodeRecord || $0.isHasMoreMarkRecord ? nil : $0 }
-        candidateBar.setEditing(LimeDB.isRemovable, canRemember: learnPhrase, hasHeld: heldCandidate != nil)
+        isHeldRemovable = false
+        // Only the held candidate changes. It has the × badge if the user can remove it.
+        candidateBar.setEditing({ [weak self] in self?.isHeldToRemove($0) == true }, isHeld: { [weak self] in self?.isHeld($0) == true },
+                                canRemember: learnPhrase && !(heldCandidate.map { Self.isPhrase($0.word) } ?? false),
+                                hasHeld: heldCandidate != nil)
+        if let held = heldCandidate, LimeDB.isRemovable(held) {
+            searchServer?.canRemove(held) { [weak self] canRemove in
+                guard let self, canRemove, self.candidateBar.isEditing, self.isHeld(held) else { return }
+                self.isHeldRemovable = true
+                self.candidateBar.updateBadge()
+                if self.isExpandedCandidatesVisible { self.reloadExpandedCandidates() }
+            }
+        }
+        // For a held phrase, 記住新詞 adds this phrase. It is there only if the model does not have it.
+        guard learnPhrase, let word = heldCandidate?.word, Self.isPhrase(word) else { return }
+        searchServer?.isModelPhrase(word) { [weak self] isInModel in
+            guard let self, !isInModel, self.candidateBar.isEditing, self.heldCandidate?.word == word else { return }
+            self.candidateBar.setCanRemember(true)
+        }
+    }
+
+    private static func isPhrase(_ word: String) -> Bool {
+        PhraseEditorView.lengths ~= word.unicodeScalars.count && LimePhrases.hasChinese(word)
     }
 
     /// Ends the mode and the editor. The bar keeps its candidates.
@@ -5444,6 +5474,12 @@ extension KeyboardViewController {
         if mComposing.isEmpty { updateRelatedPhrase() } else { updateCandidates() }
     }
 
+    private func isHeld(_ candidate: Mapping) -> Bool {
+        heldCandidate.map { $0.word == candidate.word && $0.pword == candidate.pword } ?? false
+    }
+
+    private func isHeldToRemove(_ candidate: Mapping) -> Bool { isHeldRemovable && isHeld(candidate) }
+
     fileprivate func removeLearned(_ candidate: Mapping) {
         searchServer?.removeLearned(candidate) { [weak self] isDone in
             guard let self else { return }
@@ -5452,8 +5488,9 @@ extension KeyboardViewController {
             if self.heldCandidate?.word == candidate.word {
                 self.heldCandidate = nil
                 self.candidateBar.setHasHeld(false)
+                self.candidateBar.setCanRemember(self.learnPhrase)
             }
-            // The mode stays, so the user can remove several words. The expanded list keeps its place.
+            // The mode stays until 完成. The expanded list keeps its place.
             guard self.isExpandedCandidatesVisible else { return self.searchAgain() }
             func isOther(_ other: Mapping) -> Bool { other.word != candidate.word }
             self.expandedCandidates.removeAll { !isOther($0) }
@@ -5467,12 +5504,13 @@ extension KeyboardViewController {
     fileprivate func openPhraseEditor() {
         guard learnPhrase else { return }
         func canUse(_ candidate: Mapping?) -> Bool {
-            guard let candidate, candidate.found != nil, PhraseEditorView.lengths ~= candidate.word.unicodeScalars.count else { return false }
-            return LimePhrases.hasChinese(candidate.word)
+            guard let candidate, candidate.found != nil else { return false }
+            return Self.isPhrase(candidate.word)
         }
-        // While the user types: the held phrase, or the first one of the list. Else the word that is already in the application.
+        // The held phrase. Without one, while the user types: the first one of the list. Else the word that is already in the application.
         var units: [LimePhrases.Unit] = [], count = 0, isCommitted = false
-        if !mComposing.isEmpty, let phrase = canUse(heldCandidate) ? heldCandidate : mCandidateList.first(where: canUse) {
+        let held = heldCandidate.flatMap { Self.isPhrase($0.word) ? $0 : nil }
+        if let phrase = held ?? (mComposing.isEmpty ? nil : mCandidateList.first(where: canUse)) {
             units = LimeDB.typedUnits(phrase)
             count = units.count
         } else {

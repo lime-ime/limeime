@@ -3,7 +3,7 @@
 ## Status
 
 - Classification: feature request from the owner, after a test of LIME 7 on a phone
-- State: implemented in patches against `7d07b2008edbeb84e38b1319ae551a0753c90c74` (lime-core `0b8545ac2330ba5168642e57c17b2ea9a17bab61`). Not built and not tested yet.
+- State: built and unit tested for iPhone and iPad in the simulator. The design with the badge and the held candidate is not in Android yet.
 - Scope: iPhone, iPad and Android. No change of lime-core.
 
 ## Request
@@ -26,11 +26,27 @@ The editing mode showed ` ⓧ` only on a phrase that the user taught: a learned 
 
 ### Remove
 
-- Each candidate that lime-core can remove has the cross ` ⓧ` and wobbles: a phrase of 2 to 8 characters with at least one Chinese character, from any source, and a related word.
-- A tap on the candidate with the cross removes it, as before. The mode stays. 完成 ends it.
-- iPhone and iPad: in a bar narrower than 600 points, 記住新詞, 編輯字碼 and 完成 have a row of their own directly below the bar, over the top row of the keys, so the candidates have the whole bar. A wider bar keeps them at its end.
-- If the system asks for reduced motion (iOS: 減少動態效果, Android: animator duration scale 0), nothing wobbles. The cross stays.
+The owner changed the first design on 1 January: a badge only on the held candidate, and removal only of what the user taught.
+
+- Only the candidate that the user holds changes. All other candidates look and behave as usual.
+- On iPhone and iPad it is a highlighted tile that wobbles. If the user can remove it, it also has a small × badge at its top right corner, like the delete badge of an iOS icon, and it is 6 points wider. Android still has the cross ` ⓧ` of the earlier design until its change.
+- **The user can remove only their own:** a phrase that they learned or added, or such a pair. A supplied phrase or pair cannot be removed, also a much used one.
+- A tap anywhere on a tile with a badge removes the phrase. The mode stays, and no other candidate gets a badge. 完成 ends the mode. A tap on a held tile without a badge does nothing.
+- A tap on another candidate picks it as usual and ends the mode.
 - Removal is only the choice of the user. No rule or filter removes anything by itself.
+- In a narrow bar (less than 600 points: iPhone, a floating iPad keyboard), 記住新詞, 編輯字碼 and 完成 have a row of their own directly below the candidate bar, over the top row of the keys, so the candidates have the whole bar. A wider bar keeps them at its end.
+- If the system asks for reduced motion (iOS: 減少動態效果, Android: animator duration scale 0), nothing wobbles. The badge and the tile stay.
+
+### 記住新詞 in this mode
+
+| The user held | 記住新詞 | 編輯字碼 |
+| --- | --- | --- |
+| A phrase that the language model does not have | Yes. The panel has this phrase. | Yes |
+| A phrase of the language model | No | Yes |
+| One character, more than 8 characters, or a text without Chinese characters | Yes, as before: it is not a phrase to add | Yes |
+| Nothing: an empty part of the bar, the typed keys or `…` | Yes, as before | No |
+
+"The model has it" is a row of `ngram` with an empty context and a `basescore`, the same question as in lime-core. A removed phrase is not a candidate, so it cannot be held; after a removal, 記住新詞 is there again. A phrase that the user added is not in the model, so 記住新詞 is there for it. While 自動學習新詞 is off, 記住新詞 is never there.
 
 The calls are the ones that LIME used before:
 
@@ -39,43 +55,26 @@ The calls are the ones that LIME used before:
 | Phrase of a typed code | `lime_phrase_block` | 記住新詞 (`lime_phrase_add`) |
 | Related word | `lime_pair_remove` | Add the pair again in the 相關字 editor of the app (`lime_pair_allow`) |
 
-`lime_pair_restore` is not in the pinned lime-core, and this feature does not use it.
+A removal that a user made with an earlier build stays, also of a supplied phrase, and 記住新詞 still ends it.
 
-#### Proof for supplied phrases and pairs (lime-core source)
+### Which candidates have a badge
 
-- `lime_phrase_block` writes a row with the mark -2 for the text (`src/learn.rs` `set_mark`). It does not require an earlier learned row.
-- `phrases::blocked` (`src/phrases.rs`) matches the mark by the text only, so it is valid for all keys and all tables.
-- The search reads the mark for every source of a phrase: the rows of the input table for the typed keys (`src/continuous.rs`, `out.more.rows.retain`), the longer phrases of the model (`open_heads`), the joined phrases (`Listed.blocked`), the longer and shorter codes of a table without tones (`src/ld.rs`, `near`), the learned phrases and the phrases of 快拼 (`src/ld.rs`, `learned` and `with_quick`), and the next words (`src/next.rs` and `src/next/weighed.rs`).
-- `lime_pair_remove` writes a decision in `pair_decision`. The next words filter every source of a word with it: the model, the uses, and the added pairs (`src/next.rs`, `deleted`; `src/next/weighed.rs`, `one.model.retain`). `lime_pairs.h` says: "Delete a pair from the next words, also a pair of the model."
+| Held candidate | Badge |
+| --- | --- |
+| A phrase that the user learned or added, and that is not supplied | Yes |
+| A related word that the user learned or added, and that the model does not have | Yes |
+| A supplied phrase (table or model), also a used, added or picked one | No |
+| A supplied related word, also a picked or added one | No |
+| A phrase that LIME only joins now | No |
+| One character or more than 8 as a typed result | No |
+| A text without Chinese characters, an emoji, an English word | No (a related word of the user that is not in the model has one) |
+| The typed keys, `…` | No, and they are not held |
 
-### Which candidates cannot get a cross
-
-The present calls cannot remove these, so they have no cross:
-
-- a typed result of one character, because `lime_phrase_block` needs 2 to 8 characters
-- a typed result of more than 8 characters
-- a text without a Chinese character: emoji, punctuation, English words, digits
-- an English suggestion and an added emoji, also in the list of related words, because they are not pairs
-- the typed keys and the mark `…`
-
-A related word of one character has a cross, because it is a pair.
-
-To remove the others, lime-core would need a new call. Proposal:
-
-```c
-/* Hide a text of 1 to 64 characters from the candidates. An empty `key` means all keys; a code means only the rows of that
- * code, so that a single character stays typable with its other codes. */
-LimeResult lime_text_block(LimeUtf8 database, LimeUtf8 table, LimeUtf8 key, LimeUtf8 text,
-                           int32_t options, int32_t generation, int32_t *before);
-LimeResult lime_text_allow(LimeUtf8 database, LimeUtf8 table, LimeUtf8 key, LimeUtf8 text,
-                           int32_t options, int32_t generation);
-```
-
-This covers the results of lime-core. Emoji and English suggestions come from other sources, so LIME would also need a call that lists or checks the hidden texts.
+For a typed phrase, the sources of the lime-core result tell learned from supplied. For a related word they do not, so LIME reads the model row of the pair in `lime.db` (`LimeDB.isModelPair`). A source bit of lime-core should replace this.
 
 ### 編輯字碼
 
-- The editing mode has 編輯字碼 for the held candidate. The typed keys and the mark `…` have none. A hold on the empty part of the bar has no held candidate and no 編輯字碼.
+- The editing mode has 編輯字碼 for the held candidate, also for one without a badge. The typed keys and the mark `…` have none. A hold on the empty part of the bar has no held candidate and no 編輯字碼.
 - A panel over the keys shows the codes of the word in the present table, with ＋ 新增字碼, 修改 and 移除.
 - The user types a new code with keys in the panel. 儲存 writes it. The table keeps its own code, as before.
 - The keys show the name and the key of the user's keyboard. For 注音 they follow the layout that the user has set:
@@ -112,14 +111,15 @@ The tests of the editing mode asserted the narrow rule as correct: "LIME only jo
 
 On both platforms:
 
-1. A supplied phrase has a cross, is gone after the tap, stays gone after a new search and after a new session, and comes back with 記住新詞.
-2. A joined phrase has a cross and stays gone.
-3. A supplied related word has a cross, stays gone, and comes back when the pair is added again.
+1. A supplied phrase has no badge. A removal of an earlier build stays after a new session, and 記住新詞 ends it.
+2. A joined phrase has no badge.
+3. A supplied related word has no badge, also a used one. A pair of the user has one, stays gone after the removal, and comes back when it is added again.
 4. A single character and the typed keys have no cross.
 5. 編輯字碼: add a code, change it (the picks move), and remove it.
 6. The keys of the panel follow the 注音 layout.
 7. A new code takes back a removal.
 8. Android: a changed 注音 code is found by its keys without a tone, and the old keys no longer find it.
 9. The changed rules of the present tests.
+10. iPhone and iPad: only the held candidate changes, only an own phrase or pair has the badge, a tap on another one picks it and ends the mode, and 記住新詞 is there for a held phrase only if the model does not have it.
 
 Not automatic: the wobble, the reduced motion setting, and the layout of the panel on a device. iPhone and iPad with Full Access: the change in both files and the next publication of the app.

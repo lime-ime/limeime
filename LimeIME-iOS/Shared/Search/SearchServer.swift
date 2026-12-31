@@ -294,6 +294,10 @@ final class SearchServer {
         decide({ ($0.codes(of: word), $0.codeKeys()) }) { done($0.0, $0.1) }
     }
 
+    func canRemove(_ candidate: Mapping, _ done: @escaping (Bool) -> Void) { decide({ $0.canRemove(candidate) }, done) }
+
+    func isModelPhrase(_ word: String, _ done: @escaping (Bool) -> Void) { decide({ $0.isModelPhrase(word) }, done) }
+
     func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?, _ done: @escaping (Bool) -> Void) {
         decide({ $0.changeCode(of: word, from: old, to: new, appDatabase: appDatabase) }, done)
     }

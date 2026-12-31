@@ -323,17 +323,28 @@ final class NextWordTest: XCTestCase {
         return result!
     }
 
-    /// × on a related word, in the keyboard: for each pair, also a supplied one. Adding the pair again brings it back.
-    func testTheKeyboardRemovesAPair() throws {
-        let list = words("中華", after: "中華", all: true), datasource = datasource!
-        XCTAssertTrue(list.allSatisfy(LimeDB.isRemovable))
-        let supplied = try XCTUnwrap(list.first { $0.word == "電信" })
-        XCTAssertTrue(inBackground { datasource.removeLearned(supplied) })
-        XCTAssertFalse(words("中華", after: "中華", all: true).contains { $0.word == "電信" })
-        XCTAssertTrue(inBackground { datasource.removeLearned(list[0]) })
-        XCTAssertEqual(start("中華", 2), "隊 飯店")
-        _ = try inBackground { Result { try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: "電信")) } }.get()
-        XCTAssertTrue(words("中華", after: "中華", all: true).contains { $0.word == "電信" })
+    /// × on a related word, in the keyboard: only for a pair of the user that the model does not have. Adding the pair again brings it back.
+    func testTheKeyboardRemovesAPairOfTheUser() throws {
+        let datasource = datasource!
+        func add(_ second: String) throws {
+            _ = try inBackground { Result { try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: second)) } }.get()
+        }
+        func pair(_ second: String) -> Mapping? { words("中華", after: "中華", all: true).first { $0.word == second } }
+        func canRemove(_ candidate: Mapping) -> Bool { inBackground { datasource.canRemove(candidate) } }
+        let supplied = try XCTUnwrap(pair("電信"))
+        XCTAssertFalse(canRemove(supplied))
+        try add("電信") // Now it is a pair of the user too, as after a pick.
+        let used = try XCTUnwrap(pair("電信"))
+        XCTAssertTrue(used.isOfUser)
+        XCTAssertFalse(canRemove(used), "a supplied pair")
+        XCTAssertFalse(inBackground { datasource.removeLearned(used) })
+        try add("龘龘")
+        let own = try XCTUnwrap(pair("龘龘"))
+        XCTAssertTrue(canRemove(own))
+        XCTAssertTrue(inBackground { datasource.removeLearned(own) })
+        XCTAssertNil(pair("龘龘"))
+        try add("龘龘")
+        XCTAssertNotNil(pair("龘龘"))
     }
 
     private func words(_ word: String, after before: String, all: Bool = false) -> [Mapping] {

@@ -1608,7 +1608,7 @@ final class LimeDB {
 
     /// ×: the user removes a phrase or a related word, also a supplied one. It returns false if nothing changed. Not on the main thread.
     func removeLearned(_ candidate: Mapping) -> Bool {
-        guard learnsWithLimeCore, Self.isRemovable(candidate) else { return false }
+        guard learnsWithLimeCore, canRemove(candidate) else { return false }
         let table = currentTableName
         return ldSearch.decide {
             if let first = candidate.pword {
@@ -1619,12 +1619,30 @@ final class LimeDB {
         }
     }
 
-    /// The candidate has a × in the editing mode if lime-core can remove it: each related word, and each phrase of 2 to 8 characters with a
-    /// Chinese one, also a supplied phrase and a phrase that LIME only joins. See docs/CANDIDATE_REMOVE_EDIT.md.
+    /// Only what the user taught can be removed: a phrase that the user learned or added, or such a pair. A supplied phrase or pair stays,
+    /// also a much used one, and a phrase that LIME only joins now is not the user's. For a pair, `canRemove` also asks the model.
+    /// See docs/CANDIDATE_REMOVE_EDIT.md.
     static func isRemovable(_ candidate: Mapping) -> Bool {
-        if candidate.isRelatedPhraseRecord { return candidate.pword?.isEmpty == false }
-        guard candidate.found != nil else { return false }
-        return 2...8 ~= candidate.word.unicodeScalars.count && LimePhrases.hasChinese(candidate.word)
+        if candidate.isRelatedPhraseRecord { return candidate.isOfUser && candidate.pword?.isEmpty == false }
+        guard let found = candidate.found, 2...8 ~= candidate.word.unicodeScalars.count, LimePhrases.hasChinese(candidate.word) else { return false }
+        return found.sources & LimeLd.learned != 0 && found.sources & LimeLd.supplied == 0
+    }
+
+    /// The complete rule. Not on the main thread.
+    func canRemove(_ candidate: Mapping) -> Bool {
+        guard Self.isRemovable(candidate) else { return false }
+        guard candidate.isRelatedPhraseRecord, let first = candidate.pword else { return true }
+        return !isModelPair(first, candidate.word)
+    }
+
+    /// The language model has this pair. lime-core marks a supplied pair that the user picked like a learned one, so LIME reads the model
+    /// row. A source bit of lime-core for the next words should replace this.
+    private func isModelPair(_ first: String, _ second: String) -> Bool {
+        guard !checkDBConnection() else { return true }
+        return (try? dbQueue.read {
+            try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ngram WHERE context=? AND word=? AND basescore IS NOT NULL)",
+                              arguments: [first, second])
+        }) ?? true
     }
 
     /// 記住新詞: the phrase is stronger than a learned one, and a removed phrase comes back. Not on the main thread.
@@ -1682,6 +1700,16 @@ final class LimeDB {
     }
 
     // MARK: - 編輯字碼
+
+    /// The language model has this phrase. lime-core asks the same for a model phrase: a row without a context and with a basescore.
+    /// Not on the main thread.
+    func isModelPhrase(_ word: String) -> Bool {
+        guard !checkDBConnection() else { return false }
+        return (try? dbQueue.read {
+            try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ngram WHERE context='' AND word=? AND basescore IS NOT NULL)",
+                              arguments: [word])
+        }) ?? false
+    }
 
     /// The codes of this word in the present table, the most used one first. Not on the main thread.
     func codes(of word: String) -> [String] {

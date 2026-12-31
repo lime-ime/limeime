@@ -2011,25 +2011,76 @@ final class KeyboardViewControllerTest: XCTestCase {
         let (controller, field) = typeKeys("su3cl3wu0", searchServer, smart: true), bar = controller._testCandidateBar
         XCTAssertTrue(controller._testCandidates.contains { $0.word == "你好天" })
         bar.delegate = controller // Only the real view sets it.
-        controller.candidateBarView(bar, didHold: nil)
+        let held = try XCTUnwrap(controller._testCandidates.first { $0.word == "你好天" })
+        controller.candidateBarView(bar, didHold: held)
         XCTAssertTrue(bar.isEditing)
-        let badge = "你好天 ⓧ"
-        XCTAssertEqual(buttons(in: bar).filter { $0.title(for: .normal) == badge }.count, 1)
-        XCTAssertTrue(buttons(in: bar).contains { $0.title(for: .normal) == "你好 ⓧ" }, "a supplied phrase too")
-        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == "你" }).sendActions(for: .touchUpInside)
-        XCTAssertEqual(field.text, "su3cl3wu0", "a tap writes nothing")
-        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == badge }).sendActions(for: .touchUpInside)
+        let shown = Date() + 5 // The answer about the held candidate comes from another thread.
+        while Date() < shown, !buttons(in: bar).contains(where: \.hasRemoveBadge) { RunLoop.current.run(until: Date() + 0.005) }
+        XCTAssertEqual(buttons(in: bar).filter(\.hasRemoveBadge).map { $0.title(for: .normal) }, ["你好天"], "only the held one")
+        try XCTUnwrap(buttons(in: bar).first(where: \.hasRemoveBadge)).sendActions(for: .touchUpInside)
         let end = Date() + 5
         while Date() < end, controller._testCandidates.contains(where: { $0.word == "你好天" }) || controller._testCandidates.count < 2 {
             RunLoop.current.run(until: Date() + 0.005)
         }
         XCTAssertFalse(controller._testCandidates.contains { $0.word == "你好天" })
         XCTAssertGreaterThan(controller._testCandidates.count, 1)
-        XCTAssertTrue(bar.isEditing, "the user can remove more")
-        controller.candidateBarViewDidEndEditing(bar)
+        XCTAssertTrue(bar.isEditing, "完成 ends the mode")
+        XCTAssertFalse(buttons(in: bar).contains(where: \.hasRemoveBadge))
+        XCTAssertEqual(field.text, "su3cl3wu0", "a removal writes nothing")
+        // Another candidate works as usual, and the mode ends.
+        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == "你" }).sendActions(for: .touchUpInside)
         XCTAssertFalse(bar.isEditing)
-        XCTAssertFalse(buttons(in: bar).contains { $0.title(for: .normal)?.hasSuffix(" ⓧ") == true })
+        XCTAssertNotEqual(field.text, "su3cl3wu0")
     }
+
+    /// 記住新詞 is there for a held phrase only if the model does not have it, and then it has this phrase.
+    @MainActor
+    func testTheHeldPhraseOffersToAddItOnlyIfTheModelDoesNotHaveIt() throws {
+        let (_, searchServer) = try shippedTable("phonetic"), learned = expectation(description: "你好天")
+        searchServer.remember([("su3", "你"), ("cl3", "好"), ("wu0", "天")].map { LimePhrases.Unit(key: $0.0, character: $0.1) }) {
+            XCTAssertTrue($0)
+            learned.fulfill()
+        }
+        wait(for: [learned], timeout: 10)
+        searchServer.learnPhrasePref = true
+        for (keys, word, isOffered) in [("su3cl3", "你好", false), ("su3cl3wu0", "你好天", true)] {
+            let (controller, _) = typeKeys(keys, searchServer, smart: true), bar = controller._testCandidateBar
+            bar.delegate = controller
+            controller.candidateBarView(bar, didHold: try XCTUnwrap(controller._testCandidates.first { $0.word == word }))
+            let answered = expectation(description: word) // It comes after the answer about the model.
+            searchServer.codes(of: word) { _, _ in answered.fulfill() }
+            wait(for: [answered], timeout: 10)
+            // A supplied phrase has the tile and no badge, and a tap on it does nothing.
+            XCTAssertEqual(buttons(in: bar).filter(\.isHeldTile).map { $0.title(for: .normal) }, [word])
+            let badged = Date() + (isOffered ? 5 : 0)
+            while Date() < badged, !buttons(in: bar).contains(where: \.hasRemoveBadge) { RunLoop.current.run(until: Date() + 0.005) }
+            XCTAssertEqual(buttons(in: bar).contains(where: \.hasRemoveBadge), isOffered, word)
+            if !isOffered {
+                try XCTUnwrap(buttons(in: bar).first(where: \.isHeldTile)).sendActions(for: .touchUpInside)
+                XCTAssertTrue(bar.isEditing)
+            }
+            // The row of the buttons is beside a narrow bar if it has a parent view.
+            let around = bar.superview ?? bar
+            func shown(_ title: String) -> UIButton? {
+                allViews(in: around).compactMap { $0 as? UIButton }.first { $0.title(for: .normal) == title && !$0.isHidden }
+            }
+            XCTAssertEqual(shown("＋ 記住新詞") != nil, isOffered, word)
+            XCTAssertNotNil(shown("編輯字碼"), word)
+            XCTAssertNotNil(shown("完成"), word)
+            guard isOffered else { continue }
+            shown("＋ 記住新詞")?.sendActions(for: .touchUpInside)
+            let end = Date() + 5
+            // Reading the view loads it, and that puts a new candidate bar in place of this one.
+            while Date() < end, !controller.isViewLoaded {
+                RunLoop.current.run(until: Date() + 0.005)
+            }
+            let editor = try XCTUnwrap(allViews(in: controller.view).compactMap { $0 as? PhraseEditorView }.first)
+            XCTAssertEqual(editor.shown.map(\.character).joined(), word)
+        }
+    }
+
+    @MainActor
+    private func allViews(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { allViews(in: $0) } }
 
     /// Candidates with a × wobble, but not with 減少動態效果.
     @MainActor

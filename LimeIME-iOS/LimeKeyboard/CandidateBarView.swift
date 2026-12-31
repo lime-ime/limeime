@@ -539,7 +539,9 @@ final class CandidateBarView: UIView {
 
     // MARK: - Editing mode: ×, 記住新詞 and 編輯字碼
 
-    /// Which candidates have a ×. Nil: not in the editing mode.
+    /// The candidate that the user held: a tile that wobbles.
+    private var isHeld: (Mapping) -> Bool = { _ in false }
+    /// Which candidate has the × badge: the held one, if the user can remove it. Nil: not in the editing mode.
     private var removable: ((Mapping) -> Bool)?
     var isEditing: Bool { removable != nil }
     /// The candidate that the user held to start the mode
@@ -551,7 +553,7 @@ final class CandidateBarView: UIView {
     private(set) var isToolsRowBelow = false
     private var editToolsConstraints: [NSLayoutConstraint] = []
 
-    /// Candidates with a × wobble. The × alone stays if the user asks the system for less motion.
+    /// The held candidate wobbles. The tile and the badge alone stay if the user asks the system for less motion.
     static func wobble(_ view: UIView, _ isOn: Bool, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
         let key = "lime_wobble"
         guard isOn && !reduceMotion else { return view.layer.removeAnimation(forKey: key) }
@@ -647,10 +649,12 @@ final class CandidateBarView: UIView {
 
     /// - Parameters:
     ///   - removable: nil ends the mode.
-    ///   - canRemember: else 記住新詞 is not there, because 自動學習新詞 is off.
+    ///   - canRemember: else 記住新詞 is not there.
     ///   - hasHeld: the user holds a word, so 編輯字碼 is there.
-    func setEditing(_ removable: ((Mapping) -> Bool)?, canRemember: Bool = true, hasHeld: Bool = false) {
+    func setEditing(_ removable: ((Mapping) -> Bool)?, isHeld: @escaping (Mapping) -> Bool = { _ in false }, canRemember: Bool = true,
+                    hasHeld: Bool = false) {
         self.removable = removable
+        self.isHeld = isHeld
         editTools.isHidden = !isEditing
         placeEditTools()
         rememberButton.isHidden = !canRemember
@@ -662,6 +666,14 @@ final class CandidateBarView: UIView {
             showHeldCandidate()
         }
         heldIndex = nil
+    }
+
+    /// The answer about the held candidate came.
+    func updateBadge() { rebuildButtons() }
+
+    func setCanRemember(_ canRemember: Bool) {
+        rememberButton.isHidden = !canRemember
+        setHasHeld(!codesButton.isHidden)
     }
 
     /// Also after the held word was removed
@@ -1068,9 +1080,14 @@ final class CandidateBarView: UIView {
         btn.titleLabel?.font = cellFont
         btn.isHidden = isEditing && isComposingCode // The line above shows these keys, and the room is for the phrases with a ×.
         let hasBadge = removable?(mapping) == true
-        btn.setTitle(hasBadge ? mapping.word + " ⓧ" : mapping.word, for: .normal)
+        btn.setTitle(mapping.word, for: .normal)
+        btn.hasRemoveBadge = hasBadge
+        btn.isHeldTile = isEditing && isHeld(mapping)
+        btn.setValue(NSValue(uiEdgeInsets: UIEdgeInsets(top: glyphBias, left: candidateHPad, bottom: -glyphBias,
+                                                        right: candidateHPad + (hasBadge ? CandidateButton.removeBadgeRoom : 0))),
+                     forKey: "contentEdgeInsets")
         btn.accessibilityLabel = hasBadge ? "移除\(mapping.word)" : nil
-        CandidateBarView.wobble(btn, hasBadge)
+        CandidateBarView.wobble(btn, btn.isHeldTile)
         btn.setTitleColor(
             isComposingCode
                 ? effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)
@@ -1113,9 +1130,10 @@ final class CandidateBarView: UIView {
         // The pill is drawn on an inner view sized to the text glyph only,
         // so the highlight remains visually compact even though the button
         // frame now spans the full bar height for a comfortable tap target.
-        button.pillView.backgroundColor = isSelected ? highlightColor : .clear
+        let isFilled = isSelected || button.isHeldTile // The held candidate is a tile.
+        button.pillView.backgroundColor = isFilled ? highlightColor : .clear
 
-        if isSelected {
+        if isFilled {
             // Full opacity also for the composing code (mirrors mColorComposingCodeHighlight).
             button.setTitleColor(LayoutMetrics.CandidateBar.pillText(theme: theme, barText: effectiveCandiText),
                                  for: .normal)
@@ -1144,17 +1162,22 @@ final class CandidateBarView: UIView {
     @objc private func candidateTapped(_ sender: UIButton) {
         let index = sender.tag
         guard index < candidates.count else { return }
-        // In the editing mode, no tap writes a word.
+        let mapping = candidates[index]
         if let removable {
-            guard removable(candidates[index]) else { return }
-            fireHaptic()
-            delegate?.candidateBarView(self, didRemove: candidates[index])
-            return
+            if removable(mapping) {
+                fireHaptic()
+                delegate?.candidateBarView(self, didRemove: mapping)
+                return
+            }
+            // Without a badge, a tap on the held candidate does nothing.
+            if isHeld(mapping) { return }
+            // Another candidate works as usual, and the editing mode ends.
+            delegate?.candidateBarViewDidEndEditing(self)
         }
         // The `…` (hasMoreMark) cell is a UI control, not a real candidate
         // (see docs/#77_ISSUE.md). Re-route taps to the "more" delegate so the
         // expanded panel opens instead of committing literal `…`.
-        if candidates[index].isHasMoreMarkRecord {
+        if mapping.isHasMoreMarkRecord {
             fireHaptic()
             delegate?.candidateBarViewDidRequestMore(self)
             return
@@ -1162,7 +1185,7 @@ final class CandidateBarView: UIView {
         fireHaptic()
         // Flash the highlight on the tapped cell before the commit animates.
         setSelectedIndex(index)
-        delegate?.candidateBarView(self, didSelect: candidates[index])
+        delegate?.candidateBarView(self, didSelect: mapping)
     }
 
     @objc private func dismissTapped() {
@@ -1264,6 +1287,27 @@ final class CandidateBarView: UIView {
 /// to the full bar height while keeping the highlight visually compact.
 final class CandidateButton: UIButton {
     let pillView = UIView()
+    /// The extra space at the right of the word, so that the badge does not cover it
+    static let removeBadgeRoom: CGFloat = 6
+    private static let removeBadgeSize: CGFloat = 14
+    /// The × at the top right corner of the tile, like the delete badge of an iOS icon
+    var hasRemoveBadge = false {
+        didSet {
+            guard hasRemoveBadge != oldValue else { return }
+            if hasRemoveBadge {
+                let style = UIImage.SymbolConfiguration(paletteColors: [.white, .systemGray])
+                let badge = UIImageView(image: UIImage(systemName: "xmark.circle.fill", withConfiguration: style))
+                addSubview(badge)
+                removeBadge = badge
+            } else {
+                removeBadge?.removeFromSuperview()
+                removeBadge = nil
+            }
+            setNeedsLayout()
+        }
+    }
+    private(set) var removeBadge: UIImageView?
+    var isHeldTile = false
     var minWidthConstraint: NSLayoutConstraint?
     var maxWidthConstraint: NSLayoutConstraint?
 
@@ -1293,8 +1337,16 @@ final class CandidateButton: UIButton {
         }
         // Hug the title label with a small pad so the pill matches the
         // glyph bounds rather than the full button frame.
-        pillView.frame = label.frame.insetBy(dx: -LayoutMetrics.CandidateBar.pillPadX,
+        let room = hasRemoveBadge ? Self.removeBadgeRoom : 0
+        pillView.frame = label.frame.insetBy(dx: -LayoutMetrics.CandidateBar.pillPadX - room / 2,
                                              dy: -LayoutMetrics.CandidateBar.pillPadY)
+        if hasRemoveBadge { pillView.frame.size.width += room / 2 }
+        guard let removeBadge else { return }
+        // The badge stays inside the button, so the bar does not clip it, and low enough to be clear of the compose row.
+        let size = Self.removeBadgeSize
+        removeBadge.frame = CGRect(x: min(pillView.frame.maxX - size / 2 + 2, bounds.width - size),
+                                   y: max(0, pillView.frame.minY - 2), width: size, height: size)
+        bringSubviewToFront(removeBadge)
     }
 }
 
