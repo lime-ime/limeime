@@ -1,0 +1,5 @@
+// The C functions of lime-core for Swift, with the module name of the iPhone, so that both build the same files.
+module LimeCoreC {
+    header "Desktop.h"
+    export *
+}

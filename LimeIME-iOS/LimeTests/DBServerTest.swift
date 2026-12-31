@@ -1829,6 +1829,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: key), 8)
     }
 
+#if os(iOS) // A view of the iPhone app.
     func testBackupSharePresentationReleasesBlockingOverlayBeforeSheetDismissal() {
         var state = BackupSharePresentationState()
 
@@ -1839,6 +1840,7 @@ final class DBServerTest: XCTestCase {
         XCTAssertFalse(state.preparingShare, "Preparing message must not wait for ShareSheet dismissal")
         XCTAssertTrue(state.showShareSheet, "Share sheet should still be requested after backup finishes")
     }
+#endif
 
     // MARK: - Phase 2.4: Shared Preferences backup/restore pair
 

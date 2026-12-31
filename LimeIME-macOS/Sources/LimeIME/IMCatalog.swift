@@ -1,0 +1,1 @@
+../../../LimeIME-iOS/LimeSettings/IMCatalog.swift

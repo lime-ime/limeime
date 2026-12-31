@@ -1,0 +1,66 @@
+name: LIME macOS
+on:
+  push:
+    branches: [lime7-macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typing:
+    if: github.ref == 'refs/heads/lime7-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            architecture: arm64
+          - os: macos-15-intel
+            architecture: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build both architectures
+        run: |
+          test "$(uname -m)" = "${{ matrix.architecture }}"
+          test "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0
+          uname -m
+          xcodebuild -version
+          sqlite3 --version
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=1.100.1 scripts/build_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIME-${{ matrix.os }}
+          path: build/macos/LIME.zip
+          if-no-files-found: error
+      - name: Run native tests against a disposable database
+        run: |
+          mkdir -p evidence
+          export LIME_RENDER_DIR="$PWD/evidence"
+          export LIME_DATABASE="$PWD/build/macos/LIME.app/Contents/Resources/lime.db"
+          swift test --package-path LimeIME-macOS
+      - name: Install, select and type in TextEdit
+        run: |
+          swiftc scripts/macos_typing.swift -o "$RUNNER_TEMP/typing"
+          ditto -x -k build/macos/LIME.zip "$RUNNER_TEMP/package"
+          "$RUNNER_TEMP/package/Install.command"
+          "$RUNNER_TEMP/typing" "$PWD/evidence"
+      - name: Capture runner state
+        if: always()
+        run: |
+          mkdir -p evidence
+          screencapture -x evidence/desktop.png || true
+          ls -la "$HOME/Library/Application Support/LIME" > evidence/profile.txt || true
+          log show --last 5m --style compact --predicate 'process == "LIME"' > evidence/server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TextEdit-${{ matrix.os }}
+          path: evidence

@@ -1,0 +1,12 @@
+#pragma once
+#include "../../../native/lime-core/include/lime_version.h"
+#include "../../../native/lime-core/include/lime_emoji.h"
+#include "../../../native/lime-core/include/lime_files.h"
+#include "../../../native/lime-core/include/lime_ld.h"
+#include "../../../native/lime-core/include/lime_learn.h"
+#include "../../../native/lime-core/include/lime_next.h"
+#include "../../../native/lime-core/include/lime_pairs.h"
+#include "../../../native/lime-core/include/lime_phrases.h"
+#include "../../../native/lime-core/include/lime_text.h"
+#include "../../../native/lime-core/include/lime_smart.h"
+#include "../../../native/lime_core_check.h"

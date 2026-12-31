@@ -983,7 +983,7 @@ final class TableSyncEngine {
     }
 
     /// Like `backupUserRecords`, but keeps an older backup that was not restored yet.
-    private static func addUserRecordsToBackup(_ table: String, in db: Database) throws {
+    static func addUserRecordsToBackup(_ table: String, in db: Database) throws {
         guard try tableExists(table + "_user", in: db) else { return try backupUserRecords(table, in: db) }
         guard try tableExists(table, in: db) else { return }
         // The restore takes them in this order, so the present score wins.
@@ -994,8 +994,9 @@ final class TableSyncEngine {
             """)
     }
 
-    private static func restoreUserRecords(_ table: String,
-                                           observedRevision: Int,
+    /// Without `observedRevision` there is no keyboard that must send the rows to the app, as on the Mac.
+    static func restoreUserRecords(_ table: String,
+                                   observedRevision: Int?,
                                            in db: Database) throws {
         let backup = table + "_user"
         guard try tableExists(backup, in: db) else { return }
@@ -1016,11 +1017,13 @@ final class TableSyncEngine {
                                       word: word,
                                       score: score,
                                       in: db)
-            try upsertOutbox(table: table,
-                             k1: code,
-                             k2: word,
-                             observedRevision: observedRevision,
-                             in: db)
+            if let observedRevision {
+                try upsertOutbox(table: table,
+                                 k1: code,
+                                 k2: word,
+                                 observedRevision: observedRevision,
+                                 in: db)
+            }
         }
         try db.execute(sql: "DROP TABLE IF EXISTS \(quotedIdentifier(backup))")
         try FirstStart.runAgain(in: db)

@@ -1,0 +1,26 @@
+import AppKit
+import InputMethodKit
+import LimeMacCore
+
+let application = NSApplication.shared
+let bundle = Bundle.main
+guard let identifier = bundle.bundleIdentifier,
+      let name = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
+      let seed = bundle.url(forResource: "lime", withExtension: "db"),
+      let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+      let server = IMKServer(name: name, bundleIdentifier: identifier) else {
+    NSLog("LIME could not start its input server")
+    exit(1)
+}
+
+SettingsBackup.register()
+let termination = Termination()
+application.delegate = termination
+termination.watchSignal()
+
+// The server answers at once. Preparing the database takes seconds when a table is added (#416).
+LimeInputController.load(seed: seed, directory: directory.appendingPathComponent("LIME")) {
+    NSLog("LIME could not prepare the input database")
+    exit(1)
+}
+withExtendedLifetime(server) { application.run() }

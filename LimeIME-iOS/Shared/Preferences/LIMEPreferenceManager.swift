@@ -66,7 +66,7 @@ final class LIMEPreferenceManager {
 
     // MARK: - Constants
 
-    static let suiteName = AppIdentity.group
+    static let suiteName = DatabaseHosting.current.preferenceSuite
 
     // MARK: - Storage
 

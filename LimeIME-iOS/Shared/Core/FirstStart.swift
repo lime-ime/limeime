@@ -36,7 +36,7 @@ enum SuppliedDatabase {
     }()
 
     /// The tests give another file.
-    static var url = appBundle.url(forResource: "lime", withExtension: "db") {
+    static var url = DatabaseHosting.current.suppliedDatabase {
         didSet { modelVersion = readModelVersion() }
     }
 

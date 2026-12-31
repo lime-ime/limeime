@@ -849,7 +849,10 @@ final class LimeDB {
     }
 
     /// - Parameter phoneticType: the type of 注音 that the user has chosen. An imported 注音 table gets a layout that fits it.
-    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation, phoneticType: String) throws {
+    /// - Parameter keepsRowsOfUser: for a host without a keyboard process of its own, as the Mac. With `preserveLearning`
+    ///   the picked rows go to `<table>_user` and back in the same transaction, as `TableSyncEngine` does on the iPhone.
+    func performTableLifecycleMutation(_ mutation: TableLifecycleMutation, phoneticType: String,
+                                       keepsRowsOfUser: Bool = false) throws {
         guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
         switch mutation {
         case let .replaceFromStaging(table, stagingDatabaseURL, sourceTable, preserveLearning, _):
@@ -858,10 +861,14 @@ final class LimeDB {
                                                      sourceTable: sourceTable)
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
+                if keepsRowsOfUser && preserveLearning { try TableSyncEngine.addUserRecordsToBackup(table, in: db) }
                 try replaceTableFromPayload(table: table,
                                             payload: payload,
                                             preserveLearning: preserveLearning,
                                             db: db)
+                if keepsRowsOfUser && preserveLearning {
+                    try TableSyncEngine.restoreUserRecords(table, observedRevision: nil, in: db)
+                }
                 if !preserveLearning { try forgetPicks(of: table, db: db) }
                 if table == "phonetic" { try fitPhoneticLayout(to: phoneticType, db: db) }
             }
@@ -869,6 +876,7 @@ final class LimeDB {
         case let .delete(table, preserveLearning, _):
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
+                if keepsRowsOfUser && preserveLearning { try TableSyncEngine.addUserRecordsToBackup(table, in: db) }
                 try deleteLifecycleTable(table: table,
                                          preserveLearning: preserveLearning,
                                          db: db)

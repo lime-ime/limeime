@@ -394,9 +394,6 @@ private let backupRequestTTL: TimeInterval = 120
 // ponytail: fixed poll window; replace with receipt notification only if Darwin/file polling proves flaky.
 private let backupReceiptPollTimeout: TimeInterval = 15
 private let backupReceiptPollInterval: TimeInterval = 0.25
-private let maxRestoreExtractTotalBytes: UInt64 = 500 * 1024 * 1024
-private let maxRestoreExtractEntries = 10_000
-private let maxRestoreCompressionRatio = 100.0
 
 private func appGroupBaseURL() -> URL {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: LIMEPreferenceManager.suiteName)
@@ -413,7 +410,7 @@ private func restoreBackupIntoCold(server: DBServer, from url: URL) throws {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let localURL = try coordinatedCopy(url, into: dir)
-    try validateRestoreArchive(localURL)
+    try DBServer.checkRestoreArchive(localURL)
     try server.restoreDatabase(srcFilePath: localURL.path)
     reregisterKnownIMs(server: server)
     try publishRestoredCold(server: server)
@@ -550,29 +547,6 @@ private func coordinatedCopy(_ url: URL, into dir: URL) throws -> URL {
         throw error
     }
     return destination
-}
-
-private func validateRestoreArchive(_ url: URL) throws {
-    guard isZipArchive(at: url), let archive = try? Archive(url: url, accessMode: .read) else {
-        throw DBServerError.invalidRestoreArchive(url.path)
-    }
-    var totalBytes: UInt64 = 0
-    var count = 0
-    for entry in archive where entry.type != .directory {
-        count += 1
-        if count > maxRestoreExtractEntries { throw DBServerError.zipBombDetected }
-        totalBytes = totalBytes &+ UInt64(entry.uncompressedSize)
-        if totalBytes > maxRestoreExtractTotalBytes { throw DBServerError.zipBombDetected }
-        if entry.compressedSize > 0 {
-            let ratio = Double(entry.uncompressedSize) / Double(entry.compressedSize)
-            if ratio > maxRestoreCompressionRatio { throw DBServerError.zipBombDetected }
-        }
-        let name = DBServer.backupEntryName(entry.path)
-        let components = name.split(separator: "/", omittingEmptySubsequences: true)
-        if name.isEmpty || name.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
-            throw DBServerError.unsafeZipEntry(entry.path)
-        }
-    }
 }
 
 private func reregisterKnownIMs(server: DBServer) {
