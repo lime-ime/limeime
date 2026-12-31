@@ -1,0 +1,136 @@
+name: Build LIME 7 Android
+
+# Start it by hand, then download the APK from the run page. It publishes nothing.
+# The APK is the debug build of org.limeime with the language model, signed with the debug key of the runner.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or complete commit hash to build
+        type: string
+        default: lime7
+
+permissions:
+  contents: read
+
+# No cache is saved: the built commit can be any commit, and the gate uses the caches of master.
+jobs:
+  build:
+    name: Build the APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || 'lime7' }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.gradle/caches # exactly the path of setup-java, or its caches are not found
+          key: none
+          restore-keys: setup-java-Linux-x64-gradle-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/lime-core/cargo
+            ~/.cargo/registry
+          key: lime-core-android-${{ hashFiles('native/lime-core/Cargo.lock', 'native/lime-core/src/**', 'scripts/build_lime_core.py') }}
+          restore-keys: lime-core-android-
+      - name: Install the missing tools for lime-core
+        run: |
+          python3 scripts/build_lime_core.py tools android > "$RUNNER_TEMP/tools.sh"
+          sh -ex "$RUNNER_TEMP/tools.sh"
+      # It writes LimeIME-iOS/Model, which both phones use.
+      - name: Make the lime.db with the language model
+        run: |
+          python3 scripts/test_phone_database.py
+          python3 scripts/phone_database.py
+          python3 scripts/phone_database.py --check LimeIME-iOS/Model/lime.db
+      # Only this download may be repeated: Maven Central sometimes answers 429.
+      - name: Download the dependencies
+        run: |
+          for wait in 30 90 180 0; do
+            LimeStudio/gradlew -p LimeStudio -I "$PWD/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources && exit 0
+            sleep "$wait"
+          done
+          exit 1
+      # The debug build takes its tables from master, which has no Database/lime7 yet. Use the branch lime7, as lime7Test does.
+      - name: Build the APK
+        run: |
+          cat > "$RUNNER_TEMP/tables.gradle" <<'EOF'
+          allprojects {
+              pluginManager.withPlugin('com.android.application') {
+                  androidComponents.finalizeDsl { android ->
+                      android.buildTypes.getByName('debug').buildConfigField('String', 'TABLE_BRANCH', '"lime7"')
+                  }
+              }
+          }
+          EOF
+          LimeStudio/gradlew -p LimeStudio --offline -I "$RUNNER_TEMP/tables.gradle" -Plime7Model="$PWD/LimeIME-iOS/Model" :app:assembleDebug
+      - name: Check the APK
+        id: apk
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          version=$(sed -n "s/^ *versionName '\(.*\)'.*/\1/p" LimeStudio/app/build.gradle)
+          code=$(sed -n "s/^ *versionCode \([0-9]*\).*/\1/p" LimeStudio/app/build.gradle)
+          commit=$(git rev-parse HEAD)
+          mkdir -p "$RUNNER_TEMP/out"
+          apk="$RUNNER_TEMP/out/LIME7-$version-${commit:0:8}.apk"
+          # cp fails if there is more than one file.
+          cp LimeStudio/app/build/outputs/apk/debug/*.apk "$apk"
+
+          badging=$("$tools/aapt2" dump badging "$apk")
+          grep -E "^package:|^application-label:" <<<"$badging"
+          grep -qF "package: name='org.limeime' versionCode='$code' versionName='$version' " <<<"$badging"
+          grep -qFx "application-label:'萊姆輸入法'" <<<"$badging"
+
+          # Every ABI of lime-core, the dex with the table address, and the database with the model.
+          APK="$apk" python3 - <<'EOF'
+          import os, sqlite3, subprocess, sys, tempfile, zipfile
+          sys.path.insert(0, "scripts")
+          from build_lime_core import ANDROID
+
+          with zipfile.ZipFile(os.environ["APK"]) as apk, tempfile.TemporaryDirectory() as folder:
+              names = apk.namelist()
+              found = {name.split("/")[1] for name in names if name.startswith("lib/") and name.endswith("/liblimecore.so")}
+              assert found == set(ANDROID), f"liblimecore.so: {sorted(found)}"
+              address = b"/raw/lime7/Database/lime7/phonetic.limedb"
+              assert any(address in apk.read(name) for name in names if name.endswith(".dex")), "the tables are not from lime7"
+              rows = {}
+              for name in [name for name in names if name.rsplit("/", 1)[-1] == "lime.db"]:
+                  file = apk.extract(name, folder)
+                  db = sqlite3.connect(file)
+                  has = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ngram'").fetchone()
+                  rows[name] = db.execute("SELECT count(*) FROM ngram").fetchone()[0] if has else 0
+                  db.close()
+              print("rows of ngram:", rows)
+              assert [name for name in rows if rows[name]] == ["assets/lime.db"], "not exactly assets/lime.db has the model"
+              subprocess.run([sys.executable, "scripts/phone_database.py", "--check", os.path.join(folder, "assets/lime.db")], check=True)
+          EOF
+
+          signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          echo "$signature"
+          certificate=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$signature" | head -n 1)
+          sha=$(sha256sum "$apk" | cut -d ' ' -f 1)
+          echo "$sha  $(basename "$apk")" > "$apk.sha256"
+          echo "name=lime7-android-$version-${commit:0:8}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### LIME 7 Android"
+            echo "- Source commit: $commit"
+            echo "- lime-core commit: $(git -C native/lime-core rev-parse HEAD)"
+            echo "- Version: $version ($code)"
+            echo "- APK size: $(stat -c %s "$apk") bytes"
+            echo "- SHA-256: $sha"
+            echo "- Signing: Android debug key of this runner (debug build), certificate SHA-256 $certificate"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
