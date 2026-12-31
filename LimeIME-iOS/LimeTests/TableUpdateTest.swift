@@ -54,6 +54,37 @@ final class TableUpdateTest: XCTestCase {
         XCTAssertEqual(others.flatMap(\.variants).filter { $0.version != nil || $0.filename.contains("/") }.map(\.id), [])
     }
 
+    /// Issue 443: the download of 行列 and 注音 brings the other tables, and the rows of the user stay.
+    func testTheDownloadBringsTheOtherInputTables() throws {
+        try install("lime7/array.limedb", "array")
+        try install("lime7/phonetic.limedb", "phonetic")
+        for (table, rows) in ["array_shortcode": 9_300, "array_special": 394, "array_phrase": 60_368, "phonetic_symbol": 1_141] {
+            XCTAssertEqual(try count("SELECT count(*) FROM \(table)"), rows, table)
+            XCTAssertEqual(try count("SELECT count(*) FROM im WHERE code = '\(table)' AND title = 'version'"), 1, table)
+        }
+        XCTAssertEqual(server.getImConfig("phonetic", "imkeys").hasPrefix(",-."), true)
+
+        // A table that LIME did not supply is from the user.
+        waitForFirstStarts()
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(10)
+        let queue = try DatabaseQueue(path: lime.path, configuration: configuration)
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM array_special; INSERT INTO array_special(code, position, word) VALUES ('zz', 1, '甲')")
+            try db.execute(sql: "DELETE FROM im WHERE code = 'array_special'")
+        }
+        try queue.close()
+        try install("lime7/array.limedb", "array")
+        XCTAssertEqual(try count("SELECT count(*) FROM array_special"), 1)
+        XCTAssertEqual(try count("SELECT count(*) FROM array_phrase"), 60_368)
+    }
+
+    private func count(_ sql: String) throws -> Int {
+        let queue = try DatabaseQueue(path: lime.path)
+        defer { try? queue.close() }
+        return try queue.read { try Int.fetchOne($0, sql: sql) ?? -1 }
+    }
+
     func testWhichTableIsOlder() throws {
         for (file, table) in [("cj.zip", "cj"), ("cjbig5.zip", "cj"), ("cjhk.zip", "cj"), ("cj.limedb", "cj"), ("cjbig5.limedb", "cj"), ("cjhk.limedb", "cj"), ("array.zip", "array"),
                               ("array.limedb", "array"), ("phonetic.zip", "phonetic"), ("phonetic.limedb", "phonetic"), ("phoneticbig5.zip", "phonetic")] {

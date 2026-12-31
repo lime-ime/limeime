@@ -88,7 +88,7 @@ enum IMCatalog {
             description: "標準注音符號，適合台灣使用者",
             systemIcon: "character.phonetic",
             variants: [
-                .init(id: "phonetic", name: "注音字根", filename: "lime7/phonetic.limedb", tableName: "phonetic", imName: "phonetic", label: "注音", keyboardId: "phonetic", recordCount: 97_925, compressedKB: 1825, version: "lime-core-phonetic-35b041c2a1da9ff2"),
+                .init(id: "phonetic", name: "注音字根", filename: "lime7/phonetic.limedb", tableName: "phonetic", imName: "phonetic", label: "注音", keyboardId: "phonetic", recordCount: 97_925, compressedKB: 1816, version: "lime-core-phonetic-35b041c2a1da9ff2"),
             ]
         ),
         .init(
@@ -181,7 +181,7 @@ enum IMCatalog {
             description: "行列輸入法 30 鍵標準版",
             systemIcon: "table",
             variants: [
-                .init(id: "array", name: "老刀行列字根", filename: "lime7/array.limedb", tableName: "array", imName: "array", label: "行列30", keyboardId: "array", recordCount: 32_851, compressedKB: 539, version: "lime-core-array-15b9a5edd166434d"),
+                .init(id: "array", name: "老刀行列字根", filename: "lime7/array.limedb", tableName: "array", imName: "array", label: "行列30", keyboardId: "array", recordCount: 32_851, compressedKB: 1364, version: "lime-core-array-15b9a5edd166434d"),
             ]
         ),
         .init(

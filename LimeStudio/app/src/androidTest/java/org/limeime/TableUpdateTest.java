@@ -105,6 +105,23 @@ public class TableUpdateTest {
         for (File file : files) assertTrue(!file.exists() || file.delete());
     }
 
+    /** Issue 443: the download of 行列 and 注音 brings the other tables, and a table of the user stays. */
+    @Test(timeout = 600000)
+    public void theDownloadBringsTheOtherInputTables() throws Exception {
+        dbServer.importZippedDb(asset("lime7-array.limedb"), "array", false);
+        dbServer.importZippedDb(asset("lime7-phonetic.limedb"), "phonetic", false);
+        assertEquals("9300", live("SELECT count(*) FROM array_shortcode").get(0));
+        assertEquals("394", live("SELECT count(*) FROM array_special").get(0));
+        assertEquals("60368", live("SELECT count(*) FROM array_phrase").get(0));
+        assertEquals("1141", live("SELECT count(*) FROM phonetic_symbol").get(0));
+        assertEquals("4", live("SELECT count(*) FROM im WHERE title='version' AND code IN ('array_shortcode','array_special','array_phrase','phonetic_symbol')").get(0));
+        live("DELETE FROM array_special");
+        live("INSERT INTO array_special(code,position,word) VALUES('zz',1,'甲')");
+        live("DELETE FROM im WHERE code='array_special'");
+        dbServer.importZippedDb(asset("lime7-array.limedb"), "array", false);
+        assertEquals("1", live("SELECT count(*) FROM array_special").get(0));
+    }
+
     @Test(timeout = 600000)
     public void theUpdateOf倉頡KeepsWhatBelongsToTheUser() throws Exception {
         settings.edit().putBoolean("restore_on_import_cj", false).commit(); // The hidden switch of the page has no effect.

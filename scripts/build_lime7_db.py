@@ -174,8 +174,12 @@ def main() -> None:
     parser.add_argument("--versions", type=Path, default=VERSIONS)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--date", default=DATE, help="the 'import' row")
+    parser.add_argument("--dime", type=Path, help="lime.db of DIME for the other input tables; else it is downloaded")
     args = parser.parse_args()
-    for path in build(args.tables, args.old_rows, args.versions, args.out, args.date):
+    build(args.tables, args.old_rows, args.versions, args.out, args.date)
+    import add_lime7_input_tables
+    add_lime7_input_tables.main([str(args.dime)] if args.dime else [], args.out)
+    for path in (args.out / f"{table.name}.limedb" for table in TABLES):
         print(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}  {path.stat().st_size} bytes")
 
 
