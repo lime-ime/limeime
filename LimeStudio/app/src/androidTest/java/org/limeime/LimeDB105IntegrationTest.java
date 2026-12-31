@@ -279,7 +279,7 @@ public class LimeDB105IntegrationTest {
     private File createSeedVariant(String name, int userVersion, boolean dropEmojiSchema, boolean forceOldEmojiVersion)
             throws Exception {
         File dbFile = new File(appContext.getFilesDir(), name);
-        copyRawResourceToFile(R.raw.lime, dbFile);
+        copyLime6SeedToFile(dbFile);
 
         SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
         try {
@@ -376,6 +376,13 @@ public class LimeDB105IntegrationTest {
         appDbWal.delete();
         appDbShm.delete();
         appDbJournal.delete();
+    }
+
+    private void copyLime6SeedToFile(File target) throws IOException {
+        try (InputStream input = Lime6Seed.open(); OutputStream output = new FileOutputStream(target)) {
+            byte[] buffer = new byte[8192];
+            for (int read; (read = input.read(buffer)) != -1; ) output.write(buffer, 0, read);
+        }
     }
 
     private void copyRawResourceToFile(int rawResourceId, File target) throws IOException {
@@ -476,65 +483,141 @@ public class LimeDB105IntegrationTest {
         }
     }
 
-    // ---- Scored English dictionary (docs/ENG_AUTO_COMPLETION.md) ----
+    // ---- Scored English dictionary through the LIME 7 first start ----
 
     @Test
     public void freshInstallImportsScoredDictionaryFromPayload() throws Exception {
+        List<String> expected = suppliedDictionaryRows();
         LimeDB db = new LimeDB(appContext);
-        db.close();
+        try {
+            db.prepareModel();
+            assertTrue(db.runFirstStart());
+        } finally {
+            db.close();
+        }
 
-        // user_version unchanged; dictionary is the scored shape (not fts); rows imported;
-        // im version row stamped.
-        assertEquals(105, queryUserVersion());
-        assertEquals("dictionary must be a plain (non-fts) table",
-                0, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name='dictionary' "
-                        + "AND sql LIKE '%USING fts%'"));
-        assertTrue("scored dictionary must have basescore + score columns",
-                dictionaryHasColumn("basescore") && dictionaryHasColumn("score"));
-        assertTrue("dictionary rows imported from payload",
-                queryInt("SELECT COUNT(*) FROM dictionary") > 0);
-        assertEquals("1.0", queryString(
-                "SELECT desc FROM im WHERE code='dictionary' AND title='version'"));
+        assertTrue("first start must import supplied English words", !expected.isEmpty()
+                && queryInt("SELECT COUNT(*) FROM dictionary") > 0);
+        assertEquals(expected, queryStrings(
+                "SELECT word||':'||basescore||':'||score FROM dictionary ORDER BY word"));
+        assertEquals(suppliedWordsVersion(), queryInt(
+                "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='words_data'"));
     }
 
     @Test
     public void openingLegacyFtsDictionaryRebuildsScoredTable() throws Exception {
+        List<String> expected = suppliedDictionaryRows();
         File fixture = createLegacyFtsDictionaryFixture("lime_legacy_fts_dictionary.db");
+        SQLiteDatabase seeded = SQLiteDatabase.openDatabase(fixture.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+        try {
+            seeded.execSQL("INSERT INTO related(pword,cword,score,basescore) VALUES('zz-personal','zz-learned',7,0)");
+        } finally {
+            seeded.close();
+        }
         replaceAppDatabaseWith(fixture);
 
         LimeDB db = new LimeDB(appContext);
-        db.close();
+        List<String> keyboardBefore = queryStrings("SELECT code||':'||name FROM keyboard ORDER BY code");
+        List<String> learnedPairBefore = queryStrings(
+                "SELECT pword||':'||cword||':'||score FROM related WHERE pword='zz-personal' ORDER BY cword");
+        try {
+            db.prepareModel();
+            assertTrue(db.runFirstStart());
+        } finally {
+            db.close();
+        }
 
-        // The legacy fts3 dictionary is dropped and rebuilt as the scored table, populated.
-        assertEquals(0, queryInt("SELECT COUNT(*) FROM sqlite_master WHERE name='dictionary' "
-                + "AND sql LIKE '%USING fts%'"));
-        assertEquals("no fts shadow tables remain", 0,
-                queryInt("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
-                        + "AND name LIKE 'dictionary\\_%' ESCAPE '\\'"));
+        assertTrue("first start must replace legacy FTS with supplied English words", !expected.isEmpty()
+                && queryInt("SELECT COUNT(*) FROM dictionary") > 0);
         assertTrue(dictionaryHasColumn("basescore") && dictionaryHasColumn("score"));
-        assertTrue("scored dictionary populated after legacy upgrade",
-                queryInt("SELECT COUNT(*) FROM dictionary") > 0);
-        assertEquals("1.0", queryString(
-                "SELECT desc FROM im WHERE code='dictionary' AND title='version'"));
+        assertEquals(expected, queryStrings(
+                "SELECT word||':'||basescore||':'||score FROM dictionary ORDER BY word"));
+        assertEquals(keyboardBefore, queryStrings("SELECT code||':'||name FROM keyboard ORDER BY code"));
+        assertEquals(learnedPairBefore, queryStrings(
+                "SELECT pword||':'||cword||':'||score FROM related WHERE pword='zz-personal' ORDER BY cword"));
+    }
+
+    @Test
+    public void updatingLime6FullDictionaryKeepsRowsAndRaisedScores() throws Exception {
+        List<String> suppliedRows = suppliedDictionaryRows();
+        assertTrue("test model must contain supplied English words", !suppliedRows.isEmpty());
+        String learnedWord = suppliedRows.get(0).substring(0, suppliedRows.get(0).indexOf(':'));
+        File fixture = new File(appContext.getFilesDir(), "lime6_full_dictionary.db");
+        copyLime6SeedToFile(fixture);
+        SQLiteDatabase old = SQLiteDatabase.openDatabase(fixture.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+        try {
+            old.execSQL("DROP TABLE IF EXISTS dictionary");
+            old.execSQL("CREATE TABLE dictionary(word TEXT PRIMARY KEY,basescore INTEGER NOT NULL,score INTEGER NOT NULL)");
+            old.beginTransaction();
+            try {
+                for (String row : suppliedRows) {
+                    String[] fields = row.split(":", 3);
+                    old.execSQL("INSERT INTO dictionary(word,basescore,score) VALUES(?,?,0)",
+                            new Object[]{fields[0], Integer.parseInt(fields[1])});
+                }
+                old.execSQL("UPDATE dictionary SET score=7 WHERE word=?", new Object[]{learnedWord});
+                old.execSQL("INSERT INTO dictionary(word,basescore,score) VALUES('private_lime6_word',0,2)");
+                old.execSQL("DELETE FROM im WHERE code='dictionary'");
+                old.setTransactionSuccessful();
+            } finally {
+                old.endTransaction();
+            }
+        } finally {
+            old.close();
+        }
+        replaceAppDatabaseWith(fixture);
+
+        LimeDB db = new LimeDB(appContext);
+        try {
+            db.prepareModel();
+            assertTrue(db.runFirstStart());
+        } finally {
+            db.close();
+        }
+
+        assertEquals(7, queryInt("SELECT score FROM dictionary WHERE word=?", learnedWord));
+        assertEquals(2, queryInt("SELECT score FROM dictionary WHERE word='private_lime6_word'"));
+        assertEquals(suppliedRows.size() + 1, queryInt("SELECT COUNT(*) FROM dictionary"));
     }
 
     @Test
     public void secondOpenDoesNotReimportDictionary() throws Exception {
-        LimeDB db1 = new LimeDB(appContext);
-        db1.close();
-        int rowsAfterFirst = queryInt("SELECT COUNT(*) FROM dictionary");
-        int imRowsAfterFirst = queryInt(
-                "SELECT COUNT(*) FROM im WHERE code='dictionary' AND title='version'");
+        List<String> expected = suppliedDictionaryRows();
+        LimeDB first = new LimeDB(appContext);
+        try {
+            first.prepareModel();
+            assertTrue(first.runFirstStart());
+        } finally {
+            first.close();
+        }
+        assertTrue("first start must import supplied English words", !expected.isEmpty()
+                && queryInt("SELECT COUNT(*) FROM dictionary") > 0);
+        String word = expected.get(0).substring(0, expected.get(0).indexOf(':'));
+        LimeDB learner = new LimeDB(appContext);
+        try {
+            learner.recordEnglishUsage(word);
+            learner.recordEnglishUsage(word);
+        } finally {
+            learner.close();
+        }
+        List<String> afterLearning = queryStrings(
+                "SELECT word||':'||basescore||':'||score FROM dictionary ORDER BY word");
+        int learnedScore = queryInt("SELECT score FROM dictionary WHERE word=?", word);
 
-        LimeDB db2 = new LimeDB(appContext);
-        db2.close();
+        LimeDB second = new LimeDB(appContext);
+        try {
+            second.prepareModel();
+            assertTrue(second.runFirstStart());
+        } finally {
+            second.close();
+        }
 
-        assertEquals("dictionary rows unchanged on second open",
-                rowsAfterFirst, queryInt("SELECT COUNT(*) FROM dictionary"));
-        assertEquals("no duplicate im dictionary version row",
-                imRowsAfterFirst, queryInt(
-                        "SELECT COUNT(*) FROM im WHERE code='dictionary' AND title='version'"));
-        assertEquals(1, imRowsAfterFirst);
+        assertEquals(afterLearning, queryStrings(
+                "SELECT word||':'||basescore||':'||score FROM dictionary ORDER BY word"));
+        assertEquals(2, learnedScore);
+        assertEquals(learnedScore, queryInt("SELECT score FROM dictionary WHERE word=?", word));
+        assertEquals(suppliedWordsVersion(), queryInt(
+                "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='words_data'"));
     }
 
     @Test
@@ -578,6 +661,66 @@ public class LimeDB105IntegrationTest {
         }
     }
 
+    private List<String> suppliedDictionaryRows() throws Exception {
+        File source = new File(appContext.getCacheDir(), "lime_supplied_words_test.db");
+        try (InputStream input = appContext.getAssets().open("lime.db");
+             OutputStream output = new FileOutputStream(source)) {
+            byte[] buffer = new byte[65536];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        }
+        List<String> rows = new ArrayList<>();
+        SQLiteDatabase supplied = SQLiteDatabase.openDatabase(source.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+        try {
+            if (queryInt(supplied, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='dictionary'") == 0) {
+                return rows;
+            }
+            Cursor cursor = supplied.rawQuery("SELECT word||':'||basescore||':0' FROM dictionary ORDER BY word", null);
+            try {
+                while (cursor.moveToNext()) rows.add(cursor.getString(0));
+            } finally {
+                cursor.close();
+            }
+        } finally {
+            supplied.close();
+            source.delete();
+        }
+        return rows;
+    }
+
+    private int suppliedWordsVersion() throws Exception {
+        File source = new File(appContext.getCacheDir(), "lime_supplied_words_version.db");
+        try (InputStream input = appContext.getAssets().open("lime.db");
+             OutputStream output = new FileOutputStream(source)) {
+            byte[] buffer = new byte[65536];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        }
+        SQLiteDatabase supplied = SQLiteDatabase.openDatabase(source.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+        try {
+            return queryInt(supplied, "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='words_data'");
+        } finally {
+            supplied.close();
+            source.delete();
+        }
+    }
+
+    private int queryInt(SQLiteDatabase database, String sql, String... args) {
+        try (Cursor cursor = database.rawQuery(sql, args)) {
+            assertTrue(cursor.moveToFirst());
+            return cursor.getInt(0);
+        }
+    }
+
+    private List<String> queryStrings(String sql, String... args) {
+        List<String> rows = new ArrayList<>();
+        try (SQLiteDatabase database = SQLiteDatabase.openDatabase(appDb.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+             Cursor cursor = database.rawQuery(sql, args)) {
+            while (cursor.moveToNext()) rows.add(cursor.getString(0));
+        }
+        return rows;
+    }
+
     private boolean dictionaryHasColumn(String column) {
         SQLiteDatabase db = SQLiteDatabase.openDatabase(appDb.getPath(), null, SQLiteDatabase.OPEN_READONLY);
         Cursor c = null;
@@ -597,7 +740,7 @@ public class LimeDB105IntegrationTest {
     /** A seed copy whose scored dictionary is replaced by a populated legacy fts3 table. */
     private File createLegacyFtsDictionaryFixture(String name) throws Exception {
         File dbFile = new File(appContext.getFilesDir(), name);
-        copyRawResourceToFile(R.raw.lime, dbFile);
+        copyLime6SeedToFile(dbFile);
         SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
         try {
             db.execSQL("DROP TABLE IF EXISTS dictionary");

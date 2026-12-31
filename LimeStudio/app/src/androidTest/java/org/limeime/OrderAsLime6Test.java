@@ -62,7 +62,7 @@ import java.util.List;
 @RunWith(AndroidJUnit4.class)
 public class OrderAsLime6Test {
     private static final String[] SWITCHES = {"learning_switch", "physical_keyboard_sort", "learn_phrase"};
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
 
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private final List<String> problems = new ArrayList<>();
@@ -75,12 +75,12 @@ public class OrderAsLime6Test {
     @BeforeClass
     public static void saveDatabase() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = live.exists() ? LdSearchTest.read(new FileInputStream(live)) : null);
+        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = LdSearchTest.saveLive(live));
     }
 
     @AfterClass
     public static void putDatabaseBack() throws Exception {
-        LdSearchTest.replaceLive(savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
     }
 
     @Before
@@ -135,7 +135,7 @@ public class OrderAsLime6Test {
     /** The scores of LIME 6 become counts at the first start. */
     private void prepare(JSONArray rows) throws Exception {
         resetSwitches();
-        LdSearchTest.replaceLive(LdSearchTest.read(context.getResources().openRawResource(R.raw.lime)));
+        LdSearchTest.replaceLive(LdSearchTest.read(Lime6Seed.open()));
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(LdSearchTest.live().getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
             db.execSQL("DELETE FROM " + table);
             for (int i = 0; i < rows.length(); i++) {

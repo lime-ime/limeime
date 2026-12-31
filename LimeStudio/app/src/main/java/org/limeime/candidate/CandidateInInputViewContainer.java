@@ -257,10 +257,13 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
         super.requestLayout();
     }
 
-    /** In the editing mode, ＋ 記住新詞 and 完成 are in the place of the other buttons. */
+    /** In the editing mode, the edit buttons are in the place of the other buttons. */
     private void showEditTools() {
         if (mEditTools == null) return;
         mCandidateView.showEditTools(mEditTools);
+        // A narrow screen has the buttons in a row below the bar. It is placed after the layout.
+        if (mCandidateView.hasNarrowScreen()) mEditTools.setVisibility(View.GONE);
+        mCandidateView.post(mCandidateView::placeEditToolsRow);
         if (!mCandidateView.isEditing()) return;
         for (View button : new View[]{mDismissButton, mEmojiButton, mRightButton, mRightButtonParent}) {
             if (button != null) button.setVisibility(View.GONE);
@@ -400,7 +403,9 @@ public class CandidateInInputViewContainer extends LinearLayout  implements View
                         buttonsWidth += buttonWidth;
                     }
                     
-                    if (mCandidateView.isEditing()) buttonsWidth = CandidateView.editToolsWidth(mEditTools);
+                    if (mCandidateView.isEditing()) {
+                        buttonsWidth = mCandidateView.hasNarrowScreen() ? 0 : CandidateView.editToolsWidth(mEditTools);
+                    }
                     int maxCandidateWidth = containerWidth - buttonsWidth;
                     if (DEBUG) {
                         Log.i(TAG, "Width constraint: buttonsWidth=" + buttonsWidth + 

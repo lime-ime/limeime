@@ -126,6 +126,13 @@ public class LDQPRegressionTest {
             writes.add(table + " " + code + " " + word);
             expectedWrites.countDown();
         }
+
+        @Override public void learnLdPhrases(List<String> phrases, boolean picked) {
+            for (String word : phrases) {
+                writes.add("ngram " + word);
+                expectedWrites.countDown();
+            }
+        }
     }
 
     @Before
@@ -181,7 +188,7 @@ public class LDQPRegressionTest {
                     if (first) phrase(bad, ni);
                     else phrase(ni, bad);
                     phrase(ni, hao);
-                    finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+                    finishAndExpect("ngram 你好");
                 }
             }
         }
@@ -195,7 +202,7 @@ public class LDQPRegressionTest {
         phrase(row("你", "su3", 100), row("好", "cl3", 100));
         // 你 with a null code can be looked up. 天 cannot, so only its phrase is skipped.
         db.rows.put("phonetic=你", Collections.singletonList(row("你", "su3", 100)));
-        finishAndExpect("phonetic sucl 你好", "phonetic sc 你好", "phonetic sucl 你好", "phonetic sc 你好");
+        finishAndExpect("ngram 你好", "ngram 你好");
     }
 
     /** Bug 20: the worker of the last input must not touch the phrase that the user picks now. */
@@ -215,11 +222,11 @@ public class LDQPRegressionTest {
         db.release.countDown();
         assertTrue("first worker", db.expectedWrites.await(5, TimeUnit.SECONDS));
         awaitWorkers();
-        assertEquals(Arrays.asList("phonetic sucl 你好", "phonetic sc 你好"), new ArrayList<>(db.writes));
+        assertEquals(Arrays.asList("ngram 你好", "ngram 你好"), new ArrayList<>(db.writes));
         db.release = null;
         db.writes.clear();
         server.addLDPhrase(row("孩", "c96", 100), true);
-        finishAndExpect("phonetic wu0j0 天晚", "phonetic wj 天晚", "phonetic smc9 女孩", "phonetic sc 女孩");
+        finishAndExpect("ngram 天晚", "ngram 女孩");
     }
 
     /** Bug 21: the type check of the second word reads the second word. */
@@ -239,18 +246,18 @@ public class LDQPRegressionTest {
         assertEquals(Collections.singletonList("天晚"), db.related);
     }
 
-    /** A phrase is saved in the table it was typed in, even if the user switches the table first. */
+    /** A phrase goes to shared ngram context, even if the user switches tables before writing it. */
     @Test(timeout = 10000)
-    public void phraseStaysInItsTable() throws Exception {
+    public void phraseStaysInSharedNgram() throws Exception {
         phrase(row("你", "su3", 100), row("好", "cl3", 100));
         server.addLDPhrase(row("女", "sm3", 100), false);
-        db.expectedWrites = new CountDownLatch(2);
+        db.expectedWrites = new CountDownLatch(1);
         server.setTableName("cj", false, false);
         server.addLDPhrase(row("孩", "c96", 100), true);
         server.postFinishInput();
-        assertTrue(db.expectedWrites.await(5, TimeUnit.SECONDS));
+        assertTrue("phrase was not sent to shared ngram: " + db.writes, db.expectedWrites.await(5, TimeUnit.SECONDS));
         awaitWorkers();
-        assertEquals(Arrays.asList("phonetic sucl 你好", "phonetic sc 你好"), new ArrayList<>(db.writes));
+        assertEquals(Collections.singletonList("ngram 你好"), new ArrayList<>(db.writes));
     }
 
     /** Review 6: a picked runtime phrase has no row, so its pick must not write a score. */
@@ -279,7 +286,7 @@ public class LDQPRegressionTest {
             pickPair();
             events[i].call();
             db.related.clear();
-            finishAndExpect("phonetic sucl 你好", "phonetic sc 你好");
+            finishAndExpect("ngram 你好", "ngram 你好");
             assertEquals("event " + i, Collections.singletonList("你好"), db.related);
         }
     }

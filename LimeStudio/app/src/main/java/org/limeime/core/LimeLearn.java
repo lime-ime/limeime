@@ -117,6 +117,24 @@ public final class LimeLearn {
         LimeLd.check(move(LimeLd.path(database), texts));
     }
 
+    /** The learned rows of one table go. It opens the file, so not inside a transaction of LIME. See lime_learning_forget_table. */
+    @WorkerThread
+    public static void forgetTable(File database, String table) throws LimeLd.Failure {
+        LimeLd.check(tableCall(0, LimeLd.path(database), table.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** The user installed or removed the input method of this table. After the commit of the change. See lime_table_decide. */
+    @WorkerThread
+    public static void decideTable(File database, String table, boolean removed) throws LimeLd.Failure {
+        LimeLd.check(tableCall(removed ? 2 : 1, LimeLd.path(database), table.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** LIME changed learned data with its own SQL. See lime_data_changed. */
+    @WorkerThread
+    public static void dataChanged(File database) throws LimeLd.Failure {
+        LimeLd.check(tableCall(3, LimeLd.path(database), new byte[0]));
+    }
+
     /**
      * Writes all phrases in one transaction, or none.
      *
@@ -145,6 +163,8 @@ public final class LimeLearn {
     private static native long move(byte[] database, byte[][] texts);
 
     private static native long apply(byte[] database, long handle);
+
+    private static native long tableCall(int call, byte[] database, byte[] table);
 
     private static native void free(long handle);
 }

@@ -1094,7 +1094,33 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @param tableName The tableName name to clear (must be a valid tableName name)
      */
     public void clearTable(String tableName) {
-        write(() -> clearTableNow(tableName));
+        write(() -> {
+            clearTableNow(tableName);
+            tableDecided(tableName, true);
+        });
+    }
+
+    private File databaseFile() {
+        return mContext.getDatabasePath(LIME.DATABASE_NAME);
+    }
+
+    /** The user installed or removed an input method, and the change is in the file. The other devices of the user follow this. */
+    private void tableDecided(String table, boolean removed) {
+        if (!isValidTableName(table) || LIME.DB_TABLE_RELATED.equals(table) || !learnsWithLimeCore()) return;
+        try {
+            LimeLearn.decideTable(databaseFile(), table, removed);
+        } catch (LimeLd.Failure e) {
+            Log.e(TAG, "The decision about " + table + " was not written", e);
+        }
+    }
+
+    private void learnedDataChanged() {
+        if (!learnsWithLimeCore()) return;
+        try {
+            LimeLearn.dataChanged(databaseFile());
+        } catch (LimeLd.Failure e) {
+            Log.e(TAG, "lime_data_changed failed", e); // The change goes with the next full run of the sync.
+        }
     }
 
     /**
@@ -1111,11 +1137,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             db.beginTransaction();
             try {
                 db.delete(table, null, null);
-                LearnedWords.forget(db, table);
+                LearnedWords.forgetLater(db, table);
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
             }
+            LearnedWords.forgetWaiting(db, databaseFile());
             return true;
         });
         if (!done) throw new IllegalStateException("The database is not available");
@@ -1558,10 +1585,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return picked.getId() != null && (picked.isExactMatchToCodeRecord() || picked.isPartialMatchToCodeRecord());
     }
 
-    /** lime-core joined it from words, and the table does not have it. */
+    /**
+     * Neither the table nor the learning has it: lime-core joined it from words, or only the model knows it. LIME 6 built each such phrase
+     * and counted its starts. SearchServer.swift has the same rule.
+     */
     private static boolean isBuilt(Mapping picked) {
         LimeLd.Found found = picked.getFound();
-        return found != null && (found.sources & LimeLd.BUILT) != 0 && (found.sources & LimeLd.TABLE) == 0;
+        return found != null && (found.sources & (LimeLd.TABLE | LimeLd.LEARNED)) == 0;
     }
 
     /** @return the codes of the word, each with the word */
@@ -2475,7 +2505,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         db.delete(tableName, null, null);
                         db.delete(LIME.DB_TABLE_IM, LIME.DB_IM_COLUMN_CODE + "=?", new String[]{tableName});
                     }
-                    if (forget) LearnedWords.forget(db, tableName);
+                    if (forget || overwriteExisting && LearnedWords.waits(db, tableName)) LearnedWords.forget(db, tableName);
                     importMappingRowsFromAttachedSource(db, tableName, source);
                     InputTables.copy(db, tableName);
                     if (keepLearned) LearnedWords.putBack(db, tableName);
@@ -2513,6 +2543,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
         allow(back);
         createCodeIndexes(validTableNames);
+        if (overwriteExisting) {
+            if (forget && !validTableNames.isEmpty()) learnedDataChanged();
+            for (String tableName : validTableNames) tableDecided(tableName, false);
+        }
 
         if (validTableNames.contains(LIME.DB_TABLE_PHONETIC)) {
             repairPhoneticKeyboardType(); // The file can name the layout of 倚天 or 許氏.
@@ -2734,6 +2768,30 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      */
     public void importDbRelated(File sourcedbfile) {
         importDb(sourcedbfile, null, true, true, true, false);
+    }
+
+    /**
+     * The button 匯入預設字庫. In LIME 7 the model of the supplied lime.db has the default related words, so the pairs of it that the user
+     * deleted come back. Nothing is added to the live file, and what the user taught stays. LIME 6 imports the table {@code related} of
+     * the supplied file.
+     *
+     * @throws LimeFileException if nothing was done
+     */
+    public void importDefaultRelated() throws IOException {
+        if (FirstStart.enabled) {
+            File supplied = SuppliedDatabase.file(mContext);
+            if (!changePair(live -> LimePairs.restore(live, supplied))) {
+                throw new LimeFileException(R.string.error_import_db, "the supplied pairs are not restored");
+            }
+            return;
+        }
+        File copy = File.createTempFile("related", ".db", mContext.getCacheDir());
+        try {
+            SuppliedDatabase.copyTo(mContext, copy);
+            importDbRelated(copy);
+        } finally {
+            LimeDatabaseFile.delete(copy);
+        }
     }
 
 
@@ -3048,7 +3106,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     // The old words go in the same transaction as the new ones come.
                     db.delete(table, null, null);
                     if (isRelatedTable) RelatedList.empty(db);
-                    else if (!keep) LearnedWords.forget(db, table);
+                    else if (!keep || LearnedWords.waits(db, table)) LearnedWords.forget(db, table);
                     FirstStart.runAgain(db);
                     if (table.equals(LIME.DB_TABLE_PHONETIC)) {
                         if (DEBUG) Log.i(TAG, "loadfile(), build code3r index.");
@@ -3510,6 +3568,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (failure == null) {
                     allow(back);
                     createCodeIndexes(Collections.singletonList(table));
+                    if (!keepLearned && !isRelatedTable) learnedDataChanged();
+                    tableDecided(table, false);
                     importSucceeded = true;
                     mLIMEPref.resetStartupConfigVersion();
                 } else {
@@ -4512,8 +4572,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             return;
         }
 
+        // Only LIME 6 has this file. In LIME 7, the words are in the supplied lime.db, see FirstStart.
+        int payload = mContext.getResources().getIdentifier("dictionary", "raw", mContext.getPackageName());
+        if (payload == 0) return;
         File importFile = new File(mContext.getCacheDir(), "dictionary_import.db");
-        try (InputStream inputStream = mContext.getResources().openRawResource(R.raw.dictionary)) {
+        try (InputStream inputStream = mContext.getResources().openRawResource(payload)) {
             LIMEUtilities.copyRAWFile(inputStream, importFile);
             if (!tableExists(importFile.getAbsolutePath(), DICTIONARY_PAYLOAD_TABLE)) {
                 Log.w(TAG, "Bundled dictionary.db does not contain dictionary_data; keeping existing dictionary");
@@ -6566,10 +6629,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (list.isEmpty()) return Collections.emptyList();
 
         lastCode = typed;
-        // A key of 許氏 and 倚天 26 keys has two meanings. The user sees the reading of the first result.
-        LimeLd.Found best = list.get(0);
-        lastReading = keyboard != LimeLd.KEYS_HSU && keyboard != LimeLd.KEYS_ETEN26 ? null
-                : best.code + preProcessingRemappingCode(typed.substring(best.keys));
+        // A key of 許氏 and 倚天 26 keys has two meanings. The user sees the reading of one result.
+        if (keyboard == LimeLd.KEYS_HSU || keyboard == LimeLd.KEYS_ETEN26) for (LimeLd.Found found : list) {
+            if (!givesReading(found.flags, found.keys, found.code)) continue;
+            lastReading = found.code + preProcessingRemappingCode(typed.substring(found.keys));
+            break;
+        }
         List<Mapping> result = new LinkedList<>();
         for (LimeLd.Found found : list) {
             boolean unfinished = (found.flags & LimeLd.UNFINISHED) != 0;
@@ -6580,8 +6645,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             mapping.setFound(found);
             // One key of 快拼 is no reading. The learning then takes the first row of each character.
             int[] cuts = (found.flags & LimeLd.SHORT_CODE) != 0 ? new int[0] : found.cuts;
-            // Without tones, an unfinished result has the complete code of its row.
-            mapping.setReadings(PhraseLearning.readings(found.text, found.code, cuts, phonetic, phonetic && unfinished));
+            // Without tones, an unfinished result has the complete code of its row. A prediction has more code than the user typed, and
+            // its last cut has only the typed keys.
+            boolean cutShort = cuts.length > 1 && Arrays.stream(cuts).sum() < found.code.length();
+            mapping.setReadings(PhraseLearning.readings(found.text, found.code, cuts, phonetic, unfinished && (phonetic || cutShort)));
             if (found.keys == typed.length() && !unfinished) mapping.setExactMatchToCodeRecord();
             else mapping.setPartialMatchToCodeRecord();
             result.add(mapping);
@@ -6591,6 +6658,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         longMost = most;
         if (hasMore) result.add(moreRecords());
         return result;
+    }
+
+    /** The result can give the reading on the screen. A prediction has keys that the user did not type yet, so it gives none. */
+    @VisibleForTesting
+    static boolean givesReading(int flags, int keys, String code) {
+        return (flags & LimeLd.UNFINISHED) == 0 || code.length() <= keys;
     }
 
     /** @return one of the keyboards of {@link LimeLd} */
@@ -6674,18 +6747,175 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     // ---------------------------------------------------------------- × and 記住新詞. LimeDB.swift has the same for iOS.
 
-    /** The candidate has a × in the editing mode: only what this user taught. A phrase that LIME only joins now has none. */
+    /**
+     * The user can remove only what this user learned or added: a pair of the user, or a phrase of 2 to 8 characters with a Chinese one
+     * that neither the input table nor the language model has. A phrase that LIME only joins now is not yet one of the user. For a related
+     * word, {@link #canRemove} must also say that the model does not supply the pair. See docs/CANDIDATE_REMOVE_EDIT.md.
+     */
     public static boolean isRemovable(Mapping candidate) {
         if (candidate.isRelatedPhraseRecord()) return candidate.isOfUser() && candidate.getPword() != null && !candidate.getPword().isEmpty();
         LimeLd.Found found = candidate.getFound();
-        if (found == null) return false;
-        int length = NextWords.length(found.text);
-        return length >= 2 && (found.sources & LimeLd.LEARNED) != 0 && (found.sources & (LimeLd.TABLE | LimeLd.MODEL)) == 0;
+        return found != null && isPhrase(candidate.getWord())
+                && (found.sources & LimeLd.LEARNED) != 0 && (found.sources & (LimeLd.TABLE | LimeLd.MODEL)) == 0;
+    }
+
+    /** A text that 記住新詞 can add: 2 to 8 characters with at least one Chinese character. */
+    public static boolean isPhrase(String word) {
+        int length = NextWords.length(word);
+        return length >= 2 && length <= 8 && LimePhrases.hasChinese(word);
+    }
+
+    /** The candidate gets the × badge. It reads the database for a related word, so not in the main thread. */
+    public boolean canRemove(Mapping candidate) {
+        return isRemovable(candidate)
+                && !(candidate.isRelatedPhraseRecord() && isSuppliedPair(candidate.getPword(), candidate.getWord()));
+    }
+
+    /**
+     * The language model supplies this pair: a row of the second text after the first one, or one word of both. A use by the user does not
+     * change that. True also if the database cannot be read now, so that no supplied pair is removed.
+     * <p>
+     * lime_next_words gives no source bit for the model, so this reads {@code ngram} itself, only here and without a change. A source bit
+     * of lime-core should replace it.
+     */
+    private boolean isSuppliedPair(String first, String second) {
+        Boolean supplied = readNow((db, signal) -> {
+            try (Cursor row = db.rawQuery("SELECT 1 FROM ngram WHERE basescore IS NOT NULL AND ((context=? AND word=?)"
+                    + " OR (context='' AND word=?)) LIMIT 1", new String[]{first, second, first + second}, signal)) {
+                return row.moveToFirst();
+            }
+        });
+        return supplied == null || supplied;
+    }
+
+    /** The language model has this phrase. A removed phrase is never a candidate, so nobody asks about one. Not in the main thread. */
+    public boolean isModelPhrase(String word) {
+        Boolean found = readNow((db, signal) -> {
+            try (Cursor row = db.rawQuery("SELECT 1 FROM ngram WHERE context='' AND word=? AND basescore IS NOT NULL",
+                    new String[]{word}, signal)) {
+                return row.moveToFirst();
+            }
+        });
+        return found != null && found;
+    }
+
+    // ---------------------------------------------------------------- 編輯字碼. LimeDB.swift has the same for iOS.
+
+    /** The codes of this word in the present table, the most used one first. Not in the main thread. */
+    public List<String> codes(String word) {
+        LinkedHashSet<String> codes = new LinkedHashSet<>();
+        List<Mapping> rows = getMappingByWord(word, tableName);
+        // getCode() makes the code lower case.
+        if (rows != null) for (Mapping row : rows) if (row.getCodeorig() != null && !row.getCodeorig().isEmpty()) codes.add(row.getCodeorig());
+        return new ArrayList<>(codes);
+    }
+
+    /**
+     * The keys of the present table, each as {key, name, cap}: the character of the code in the table, its name, and the key of the user's
+     * keyboard. 注音 keys follow the layout of the user. A key of 許氏 and 倚天 26 has two or three meanings, so the user chooses the symbol
+     * there, and the cap is "".
+     */
+    public List<String[]> codeKeys() {
+        String table = tableName;
+        switch (table) {
+            case LIME.DB_TABLE_PHONETIC:
+                return phoneticCodeKeys();
+            case LIME.DB_TABLE_CJ: case LIME.DB_TABLE_CJ4: case LIME.DB_TABLE_CJ5: case LIME.DB_TABLE_SCJ: case LIME.DB_TABLE_ECJ:
+                return codeKeyNames(CJ_KEY, CJ_CHAR);
+            case LIME.DB_TABLE_DAYI: return codeKeyNames(DAYI_KEY, DAYI_CHAR);
+            case LIME.DB_TABLE_ARRAY: return codeKeyNames(ARRAY_KEY, ARRAY_CHAR);
+            case LIME.DB_TABLE_ARRAY10: return codeKeyNames("1234567890", "");
+            case LIME.DB_TABLE_EZ: return codeKeyNames(EZ_KEY, EZ_CHAR);
+            default: {
+                String keys = getImConfig(table, "imkeys");
+                if (keys == null || keys.isEmpty()) return codeKeyNames("abcdefghijklmnopqrstuvwxyz0123456789,./;'", "");
+                String names = getImConfig(table, "imkeynames");
+                return codeKeyNames(keys, names == null ? "" : names);
+            }
+        }
+    }
+
+    /** The table has the standard keys for each layout, and Space for the first tone. */
+    private List<String[]> phoneticCodeKeys() {
+        String layout = mLIMEPref.getPhoneticKeyboardType();
+        List<String[]> keys = codeKeyNames(BPMF_KEY, BPMF_CHAR);
+        boolean twoMeanings = twoMeaningsOf(layout) != 0;
+        boolean eten = layout.equals(LIME.IM_PHONETIC_KEYBOARD_TYPE_ETEN);
+        for (String[] key : keys) {
+            if (twoMeanings) key[2] = "";
+            else if (eten) {
+                // The first 41 keys of 倚天 need no Shift.
+                int typed = ETEN_KEY_REMAP.substring(0, 41).indexOf(key[0]);
+                if (typed >= 0) key[2] = ETEN_KEY.substring(typed, typed + 1);
+            }
+        }
+        keys.add(new String[]{" ", "ˉ", twoMeanings ? "" : "空白"});
+        return keys;
+    }
+
+    /** Without one name for each key, a key shows itself. */
+    private static List<String[]> codeKeyNames(String keys, String names) {
+        String[] list = names.split("\\|");
+        List<String[]> result = new ArrayList<>();
+        for (int i = 0; i < keys.length(); i++) {
+            String key = String.valueOf(keys.charAt(i));
+            result.add(new String[]{key, list.length == keys.length() ? list[i] : key, key});
+        }
+        return result;
+    }
+
+    /**
+     * Changes a row of the present table for the user, with the calls of the table editor of the app: {@code old} null adds one, and
+     * {@code code} null removes one. The learned phrases stay as they are, and the picks of a changed row go with it. A new code also takes
+     * back a removal of the word. False: the code did not change. Not in the main thread.
+     */
+    public boolean changeCode(String word, String old, String code) {
+        String table = tableName;
+        if (!isValidTableName(table) || word == null || word.isEmpty() || Objects.equals(old, code)) return false;
+        if (code != null && (code.trim().isEmpty() || codes(word).contains(code) || !takeBackRemoval(word, code))) return false;
+        String sameRow = FIELD_CODE + " = ? AND " + FIELD_WORD + " = ?";
+        if (code == null) return deleteRecord(table, sameRow, new String[]{old, word}) > 0;
+        ContentValues values = new ContentValues();
+        values.put(FIELD_CODE, code);
+        values.put(FIELD_WORD, word);
+        if (old == null) {
+            values.put(FIELD_SCORE, 0);
+            values.put(FIELD_BASESCORE, 0);
+            if (table.equals(LIME.DB_TABLE_PHONETIC)) values.put(FIELD_NO_TONE_CODE, code.replaceAll("[3467 ]", ""));
+            return addRecord(table, values) >= 0;
+        }
+        if (updateRecord(table, values, sameRow, new String[]{old, word}) <= 0) return false;
+        // Until the first start is complete, the picks are in the row itself, and there is nothing to move.
+        movePicks(table, old, word, code, word);
+        return true;
+    }
+
+    /**
+     * A new or changed code is a clear wish to have the word, so it takes back a removal of the user, with the call of 記住新詞. Only that
+     * call does. False: the word stays removed.
+     */
+    private boolean takeBackRemoval(String word, String code) {
+        if (checkDBConnection()) return false;
+        if (!learnsWithLimeCore() || !FirstStart.canSearch(db)) return true; // Nothing can be removed yet.
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?",
+                new String[]{word})) {
+            if (!cursor.moveToFirst()) return true;
+        }
+        List<LimePhrases.Unit> units = new ArrayList<>();
+        for (String character : LimePhrases.characters(word)) units.add(new LimePhrases.Unit("", character));
+        units = new ArrayList<>(completeUnits(units));
+        // lime-core needs a key for each Chinese character. One without a code in this table gets the code of the word.
+        String own = code.replaceAll("\\s", "");
+        for (int i = 0; i < units.size(); i++) {
+            LimePhrases.Unit unit = units.get(i);
+            if (unit.key.isEmpty() && LimePhrases.hasChinese(unit.character)) units.set(i, new LimePhrases.Unit(own, unit.character));
+        }
+        return remember(units);
     }
 
     /** ×: the phrase or the related word stays away until the user adds it. False: nothing changed. Not in the main thread. */
     public boolean removeLearned(Mapping candidate) {
-        if (!isRemovable(candidate)) return false;
+        if (!canRemove(candidate)) return false;
         String table = tableName;
         return decide(live -> {
             if (candidate.isRelatedPhraseRecord()) LimePairs.remove(live, candidate.getPword(), candidate.getWord());
@@ -6740,7 +6970,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         List<LimePhrases.Unit> units = new ArrayList<>();
         int place = 0;
         for (int i = 0; i < characters.size(); i++) {
-            units.add(new LimePhrases.Unit(known ? code.substring(place, place + cuts[i]).trim() : "", characters.get(i)));
+            // The last cut of a prediction has only the typed keys, and the code goes on.
+            boolean cutShort = i == characters.size() - 1 && found != null && (found.flags & LimeLd.UNFINISHED) != 0 && sum < code.length();
+            units.add(new LimePhrases.Unit(known && !cutShort ? code.substring(place, place + cuts[i]).trim() : "", characters.get(i)));
             if (known) place += cuts[i];
         }
         return units;
@@ -6845,7 +7077,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     /** @return true if {@link #runFirstStart} has something to do, also after a restore or an import */
     public boolean needsFirstStart() {
-        return FirstStart.enabled && !checkDBConnection() && FirstStart.isNeeded(db);
+        return FirstStart.enabled && !checkDBConnection() && (FirstStart.isNeeded(db) || FirstStart.needsWords(db));
     }
 
     /** @return true if lime-core refused this database less than a day ago. Then LIME does not try it again by itself. */
@@ -6865,6 +7097,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         FILE_LOCK.readLock().lock(); // Nobody can replace the file.
         try {
             done = FirstStart.run(mContext, mContext.getDatabasePath(LIME.DATABASE_NAME), () -> CLOSINGS.get() > 0);
+            if (learnsWithLimeCore() && !checkDBConnection()) LearnedWords.forgetWaiting(db, databaseFile());
         } finally {
             FILE_LOCK.readLock().unlock();
         }

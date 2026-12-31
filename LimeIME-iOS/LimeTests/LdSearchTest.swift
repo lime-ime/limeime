@@ -52,7 +52,7 @@ final class LdSearchTest: XCTestCase {
 
     override func setUpWithError() throws {
         waitForFirstStarts()
-        XCTAssertFalse(LdSearch.quick, "快拼 is off")
+        XCTAssertTrue(LdSearch.quick, "快拼 is on in the normal build")
         oldSupplied = SuppliedDatabase.url
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("ld-search-𠮷-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -68,7 +68,7 @@ final class LdSearchTest: XCTestCase {
 
     override func tearDownWithError() throws {
         waitForFirstStarts()
-        LdSearch.quick = false
+        LdSearch.quick = true
         SuppliedDatabase.url = oldSupplied
         datasource = nil
         server = nil
@@ -199,13 +199,61 @@ final class LdSearchTest: XCTestCase {
         let first = try XCTUnwrap(find("長", server, "5;31o4")), second = try XCTUnwrap(find("輩", server, "1o4"))
         XCTAssertEqual(server.getRealCodeLength(mapping: first, composing: "5;31o4"), 3)
         learn(server, first, second)
-        XCTAssertEqual(codes("長輩"), ["51", "5;1o"])
+        XCTAssertEqual(codes("長輩"), [], "new phrases are learned in ngram")
+        XCTAssertEqual(try uses("長輩"), 1)
 
         let pair = try XCTUnwrap(find("長輩", server, "5;31o4cl3"))
         XCTAssertEqual(pair.readings, ["5;", "1o"])
         XCTAssertEqual(server.getRealCodeLength(mapping: pair, composing: "5;31o4cl3"), 6)
         learn(server, pair, try XCTUnwrap(find("好", server, "cl3")))
-        XCTAssertEqual(codes("長輩好"), ["51c", "5;1ocl"])
+        XCTAssertEqual(codes("長輩好"), [], "new phrases are learned in ngram")
+        XCTAssertEqual(try uses("長輩好"), 1)
+    }
+
+    /// A learned phrase goes to ngram. Existing and hand-added table rows remain available and unchanged.
+    func testLearningPhraseKeepsEveryExistingAndHandAddedTableRow() throws {
+        let server = phonetic()
+        add("su3cl4", "sucl", "你號", 8)
+        let old = try XCTUnwrap(find("你號", server, "su3cl4"))
+        let oldScore = old.score
+        learn(server, try XCTUnwrap(find("妳", server, "su3")), try XCTUnwrap(find("號", server, "cl4")))
+
+        XCTAssertEqual(try rows("SELECT code||' '||score FROM phonetic WHERE word='你號'"), ["su3cl4 0"])
+        XCTAssertEqual(try rows("SELECT count(*) FROM phonetic WHERE word='妳號'"), ["0"])
+        XCTAssertEqual(try uses("妳號"), 1)
+        XCTAssertEqual(Set(try XCTUnwrap(search("su3cl4")).map(\.word).filter { ["你號", "妳號"].contains($0) }), ["你號", "妳號"])
+        XCTAssertEqual(try XCTUnwrap(find("你號", server, "su3cl4")).score, oldScore)
+    }
+
+    /// A phrase that arrives before the first start stays queued and enters ngram after the first start completes.
+    func testLearningPhraseWaitsForTheFirstStart() throws {
+        let keyboard = phonetic()
+        let first = try XCTUnwrap(find("妳", keyboard, "su3"))
+        let second = try XCTUnwrap(find("號", keyboard, "cl4"))
+        try open(lime) { try $0.execute(sql: "DELETE FROM metadata WHERE key='lime_first_start'") }
+        learn(keyboard, first, second)
+        XCTAssertEqual(try uses("妳號"), 0)
+        XCTAssertTrue(try server.runFirstStart())
+        XCTAssertEqual(try uses("妳號"), 1)
+        XCTAssertEqual(try rows("SELECT count(*) FROM phonetic WHERE word='妳號'"), ["0"])
+    }
+
+    /// Learned phrases stay in ngram and are searchable through each supported input method.
+    func testNewPhraseLearningWorksAcrossInputMethods() throws {
+        try addGoWhere()
+        let keyboard = phonetic()
+        let inputs = [("dayi", "f;", "obp", "f;obp"), ("phonetic", "fm4", "s83", "fm4s83"),
+                      ("cj", "gi", "rsql", "girsql"), ("array", "rx", ";g", "rx;g")]
+        for (index, (table, firstKeys, secondKeys, phraseKeys)) in inputs.enumerated() {
+            keyboard.setTableName(table)
+            datasource.setTableName(table)
+            let first = try XCTUnwrap(search(firstKeys)?.first { $0.word == "去" }, table + firstKeys)
+            let second = try XCTUnwrap(search(secondKeys)?.first { $0.word == "哪" }, table + secondKeys)
+            learn(keyboard, first, second)
+            try waitForUses("去哪", index + 1)
+            XCTAssertEqual(try rows("SELECT count(*) FROM \(table) WHERE word='去哪'"), ["0"], table)
+            XCTAssertNotNil(search(phraseKeys)?.first { $0.word == "去哪" }, table + phraseKeys)
+        }
     }
 
     /// The result has no row number, and Android looks for the word too.
@@ -393,6 +441,73 @@ final class LdSearchTest: XCTestCase {
         wait(for: [done], timeout: 10)
     }
 
+    /// The reading on the screen of 許氏 and 倚天26 comes from a result without keys that the user did not type. With this lime-core no search of
+    /// these keyboards puts a prediction first, so the list is made here.
+    func testAPredictionFirstInTheListGivesNoReading() throws {
+        let prediction = (code: "su3cl3", keys: 4, flags: LimeLd.unfinished), character = (code: "su3", keys: 3, flags: 0)
+        XCTAssertEqual(LimeDB.shownReading([prediction, character])?.code, "su3")
+        XCTAssertEqual(LimeDB.shownReading([character, prediction])?.code, "su3")
+        // Unfinished, but the user typed all of its code.
+        XCTAssertEqual(LimeDB.shownReading([(code: "su3c", keys: 4, flags: LimeLd.unfinished), character])?.code, "su3c")
+        XCTAssertNil(LimeDB.shownReading([prediction]))
+    }
+
+    /// A failed import changes nothing. After a good one the scores of the file count, and removal leaves no pick of the old list.
+    func testImportAndRemovalKeepTheRulesOfTheLearning() throws {
+        let server = phonetic()
+        try take("妳", "su3", server)
+        try take("你號", "su3cl4", server)
+        try waitForUses("你號", 1)
+        let learning = try rows(everything)
+        let source = folder.appendingPathComponent("table.db")
+        func write(_ change: String = "SELECT 1") throws {
+            try? FileManager.default.removeItem(at: source)
+            try open(source) {
+                try $0.execute(sql: """
+                    CREATE TABLE custom(code TEXT,word TEXT,score INTEGER,basescore INTEGER);
+                    INSERT INTO custom VALUES('su3','你',0,50),('su3','妳',0,30),('cl3','好',0,40),('cl4','號',0,20);
+                    \(change)
+                    """)
+            }
+        }
+        func install() throws { try self.server.importFromAttachedDB(sourcePath: source.path, tableName: "phonetic", publish: false) }
+        let phrase = "SELECT word FROM ngram WHERE context='' AND userscore>0 AND word='你號'"
+        let waits = "SELECT key FROM lime_core WHERE key LIKE 'lime_forget/%'", decisions = "SELECT name||'|'||removed FROM table_decision"
+
+        try datasource.whileClosed {
+            try open(lime) { try $0.execute(sql: """
+                CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
+                CREATE TRIGGER stop_forget BEFORE INSERT ON lime_core WHEN new.key='lime_forgotten/phonetic' BEGIN SELECT RAISE(ABORT,'stop'); END
+                """) }
+        }
+        let table = codes("妳")
+        try write("UPDATE custom SET code='zz';")
+        XCTAssertThrowsError(try install(), "the trigger stops the import")
+        XCTAssertEqual(try rows(everything), learning)
+        XCTAssertEqual(codes("妳"), table)
+        try datasource.whileClosed { try open(lime) { try $0.execute(sql: "DROP TRIGGER stop_forget") } }
+
+        try write("UPDATE custom SET score=5 WHERE word='妳';")
+        try install()
+        XCTAssertTrue(try self.server.runFirstStart())
+        XCTAssertEqual(try places(), ["su3 妳 5"])
+        XCTAssertEqual(try rows(phrase), ["你號"])
+        XCTAssertEqual(try rows(decisions), ["phonetic|0"])
+
+        try self.server.performTableLifecycleMutation(.delete(table: "phonetic", preserveLearning: false, publishImmediately: false))
+        XCTAssertEqual(try places(), [])
+        XCTAssertEqual(try rows(waits), [])
+        XCTAssertEqual(try rows(decisions), ["phonetic|1"])
+        XCTAssertEqual(try rows(phrase), ["你號"])
+
+        try write()
+        try install()
+        _ = try self.server.runFirstStart()
+        XCTAssertEqual(try places(), [])
+        XCTAssertEqual(try rows(phrase), ["你號"])
+        XCTAssertEqual(try rows(decisions), ["phonetic|0"])
+    }
+
     private func codes(_ word: String) -> [String] {
         (datasource.getMappingByWord(word, table: "phonetic") ?? []).map(\.code).sorted()
     }
@@ -501,7 +616,7 @@ final class LdSearchTest: XCTestCase {
             datasource.endLdInput([])
             datasource.endLdInput([])
             let words = search("su")?.map(\.word) ?? []
-            XCTAssertTrue(words.contains("你") && !words.contains("你好"), "\(words)")
+            XCTAssertTrue(words.contains("你") && words.first != "你好", "你好 is only a prediction: \(words)")
             if i % 2 == 0 { datasource.endLdInput([]) }
         }
     }
@@ -598,6 +713,7 @@ final class LdSearchTest: XCTestCase {
     /// 你好 has three uses in the table, and 你號 none. One key of 快拼 is no reading, so nothing learns `sc` as the code of both characters.
     func testQuickIsInTheListIfTheSwitchIsOnAndTheModelHasTheIndex() throws {
         try datasource.whileClosed { try addPhrase(lime) }
+        LdSearch.quick = false
         XCTAssertEqual(words("sucl", build: true).first, "你好")
         XCTAssertFalse(datasource._hasLdQuickForTesting, "the switch is off")
         let before = words("suc", build: true)
@@ -618,7 +734,8 @@ final class LdSearchTest: XCTestCase {
         XCTAssertTrue(pair.isExactMatchToCodeRecord)
         XCTAssertEqual(server.getRealCodeLength(mapping: pair, composing: "sc"), 2)
         learn(server, pair, try XCTUnwrap(find("好", server, "cl3")))
-        XCTAssertEqual(codes("你號好"), ["scc", "suclcl"])
+        XCTAssertEqual(codes("你號好"), [], "new phrases are learned in ngram")
+        XCTAssertEqual(try uses("你號好"), 1)
 
         for _ in 0..<6 {
             try pick(server, "sc", "你號")
@@ -1114,6 +1231,90 @@ final class LdSearchTest: XCTestCase {
         XCTAssertNotNil(search("sucl"))
         XCTAssertTrue(try server.runFirstStart())
         XCTAssertNotNil(search("sucl"))
+    }
+
+    // MARK: Predictions from an unfinished last code
+
+    /// 去哪 while 哪 has only its first keys, with real codes. Backspace gives the same list again.
+    func testEveryInputMethodPredictsFromAnUnfinishedLastCode() throws {
+        try addGoWhere()
+        let server = phonetic()
+        for (table, keys) in Self.goWhere {
+            datasource.setTableName(table)
+            let list = try XCTUnwrap(search(keys), keys)
+            let found = try XCTUnwrap(list.first { $0.word == "去哪" }, keys + " \(list.map(\.word))")
+            XCTAssertNotEqual(try XCTUnwrap(found.found).flags & LimeLd.unfinished, 0, keys)
+            XCTAssertEqual(server.getRealCodeLength(mapping: found, composing: keys), keys.count, keys)
+            XCTAssertEqual(found.readings?.last, "", "the user did not type all keys of 哪: \(keys) \(found.found!)")
+            XCTAssertFalse(try XCTUnwrap(search(String(keys.dropLast()))).isEmpty, keys)
+            XCTAssertEqual(search(keys)?.map(\.word), list.map(\.word), "Backspace and again: " + keys)
+        }
+    }
+
+    /// A pick counts the phrase, and no row of a table. Each other input method then knows it.
+    func testAPickOfAPredictionIsLearnedForEveryInputMethod() throws {
+        try addGoWhere()
+        let server = phonetic()
+        let before = try learned()
+        // lime-core has only the model for the first pick, so LIME counts its first character, as for each phrase that LIME 6 built.
+        let start = "@#dayi/f;|去"
+        var count = 0
+        for (table, keys) in Self.goWhere {
+            server.setTableName(table)
+            // The first result only confirms the order, so lime-core does not count it.
+            datasource.setTableName(table)
+            count += search(keys)?.first?.word == "去哪" ? 0 : 1
+            try pickAsTheKeyboard(server, keys, "去哪")
+            try waitForUses("去哪", count)
+            XCTAssertEqual(try learned(until: start), before.union([start, "|去哪"]), "no place for 去哪: " + keys)
+        }
+        datasource.setTableName("cj")
+        let found = try XCTUnwrap(search("gir")?.first { $0.word == "去哪" }?.found)
+        XCTAssertNotEqual(found.sources & LimeLd.learned, 0)
+    }
+
+    /// The table has the word with another code. This row is not the prediction, so its place does not count.
+    func testAPredictionNeverCountsAPlaceOfAnotherRow() throws {
+        try addGoWhere()
+        XCTAssertGreaterThan(datasource.addRecord("dayi", ["code": "zz", "word": "去哪", "score": 0, "basescore": 1]), 0)
+        let server = phonetic()
+        server.setTableName("dayi")
+        let before = try learned()
+        for count in 1...3 {
+            try pickAsTheKeyboard(server, "f;o", "去哪")
+            try waitForUses("去哪", count)
+        }
+        XCTAssertEqual(try learned(), before.union(["@#dayi/f;|去", "|去哪"]))
+    }
+
+    private static let goWhere = [("dayi", "f;o"), ("phonetic", "fm4s"), ("phonetic", "fms"), ("cj", "gir"), ("array", "rx;")]
+
+    /// The words of the model, and the rows of each table.
+    private func addGoWhere() throws {
+        try open(lime) { try $0.execute(sql: "INSERT INTO ngram(context,word,basescore) VALUES('','去',-2.3),('','哪',-3.2),('','去哪',-3.4)") }
+        for (table, code, word) in [("dayi", "f;", "去"), ("dayi", "obp", "哪"), ("cj", "gi", "去"), ("cj", "rsql", "哪"), ("array", "rx", "去"),
+                                    ("array", ";g", "哪"), ("phonetic", "fm4", "去"), ("phonetic", "s83", "哪")] {
+            var one: [String: Any?] = ["code": code, "word": word, "score": 0, "basescore": 1]
+            if table == "phonetic" { one["code3r"] = String(code.dropLast()) }
+            XCTAssertGreaterThan(datasource.addRecord(table, one), 0, table + code)
+        }
+    }
+
+    /// The commit and the learning of the keyboard, and the end of the input.
+    private func pickAsTheKeyboard(_ server: SearchServer, _ keys: String, _ word: String) throws {
+        let picked = try XCTUnwrap(search(keys)?.first { $0.word == word }, keys)
+        server.commit(picked, hasKeys: true) {}
+        server.learnRelatedPhraseAndUpdateScore(picked)
+        server.endLdInput()
+        server.postFinishInput()
+    }
+
+    /// All that the user taught, as `context|word`: a phrase has no context, and a place in a list has one.
+    private func learned(until place: String? = nil) throws -> Set<String> {
+        let end = Date() + 10 // The place comes on the thread of the learning.
+        Thread.sleep(forTimeInterval: 0.5)
+        while let place, Date() < end, try !rows("SELECT context||'|'||word FROM ngram WHERE userscore>0").contains(place) { Thread.sleep(forTimeInterval: 0.1) }
+        return Set(try rows("SELECT context||'|'||word FROM ngram WHERE userscore>0"))
     }
 
     // MARK: The time and the memory

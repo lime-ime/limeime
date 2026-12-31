@@ -95,34 +95,43 @@ public class SetupImControllerFlowsTest {
         RecordingSetupImController controller = new RecordingSetupImController();
 
         controller.setFileToImport(new File("array.lime"));
-        controller.onImportDialogImSelected("custom", true);
+        controller.select("custom", true);
         assertEquals("txt", controller.lastMode);
         assertEquals("custom", controller.lastTableName);
         assertTrue(controller.lastRestoreUserRecords);
 
         controller.setFileToImport(new File("array.cin"));
-        controller.onImportDialogImSelected("array", false);
+        controller.select("array", false);
         assertEquals("txt", controller.lastMode);
         assertEquals("array", controller.lastTableName);
         assertFalse(controller.lastRestoreUserRecords);
 
         controller.setFileToImport(new File("array.limedb"));
-        controller.onImportDialogImSelected("custom", true);
+        controller.select("custom", true);
         assertEquals("db", controller.lastMode);
         assertEquals("custom", controller.lastTableName);
         assertTrue(controller.lastRestoreUserRecords);
 
         controller.setFileToImport(new File("renamed.ZIP"));
-        controller.onImportDialogImSelected("array", false);
+        controller.select("array", false);
         assertEquals("db", controller.lastMode);
         assertEquals("array", controller.lastTableName);
         assertFalse(controller.lastRestoreUserRecords);
     }
 
     private static class RecordingSetupImController extends SetupImController {
-        String lastMode;
+        volatile String lastMode;
         String lastTableName;
         boolean lastRestoreUserRecords;
+
+        /** LIME looks into the table in the background before it starts the import. */
+        void select(String table, boolean restore) {
+            lastMode = null;
+            onImportDialogImSelected(table, restore);
+            long end = android.os.SystemClock.elapsedRealtime() + 10_000;
+            while (lastMode == null && android.os.SystemClock.elapsedRealtime() < end) android.os.SystemClock.sleep(20);
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
 
         RecordingSetupImController() {
             super(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext(), null, null);

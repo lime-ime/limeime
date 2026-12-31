@@ -63,7 +63,9 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -72,7 +74,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @RunWith(AndroidJUnit4.class)
 public class LdSearchTest {
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
 
     private Context context;
     private LimeDB datasource;
@@ -81,24 +83,24 @@ public class LdSearchTest {
 
     @BeforeClass
     public static void saveDatabase() throws Exception {
-        DBServer.getInstance(context()).datasource.whileClosed(live -> savedDatabase = live.exists() ? read(new FileInputStream(live)) : null);
+        DBServer.getInstance(context()).datasource.whileClosed(live -> savedDatabase = saveLive(live));
     }
 
     @AfterClass
     public static void putDatabaseBack() throws Exception {
-        replaceLive(savedDatabase);
+        putLiveBack(savedDatabase);
     }
 
     @Before
     public void setUp() throws Exception {
         assertEquals("the switch is on only in a build with the model", BuildConfig.LIME7, FirstStart.enabled);
-        assertFalse("the switch of 快拼 too", LdSearch.quick);
+        assertTrue("快拼 is on in the normal build", LdSearch.quick);
         context = context();
         DBServer server = DBServer.getInstance(context);
         datasource = server.datasource;
         settings = PreferenceManager.getDefaultSharedPreferences(context);
         settings.edit().remove("phonetic_keyboard_type").remove("physical_keyboard_type").remove("learning_switch").commit();
-        replaceLive(read(context.getResources().openRawResource(R.raw.lime)));
+        replaceLive(read(Lime6Seed.open()));
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(live().getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
             fill(db);
         }
@@ -113,7 +115,7 @@ public class LdSearchTest {
 
     @After
     public void tearDown() throws Exception {
-        LdSearch.quick = false;
+        LdSearch.quick = true;
         settings.edit().remove("phonetic_keyboard_type").remove("physical_keyboard_type").remove("learning_switch").commit();
         datasource.whileClosed(live -> { }); // It closes the session.
         SuppliedDatabase.setForTesting(null);
@@ -246,12 +248,14 @@ public class LdSearchTest {
         SearchServer server = phonetic();
         assertEquals("the keys are first", "金項鍊", server.getMappingByCode("rupvu;4xu04", true, false).get(1).getWord());
         assertTrue("without the tones", words(server.getMappingByCode("rupvu;xu0", true, false)).contains("金項鍊"));
-        assertTrue(words(server.getRelatedByWord("金", "金", false)).contains("項鍊"));
+        assertTrue(words(server.getRelatedByWord("金", "金", true)).contains("項鍊"));
     }
 
     /** As in the present search (DefaultChoiceTest): Space, Enter and the end key write an English word as typed. */
     @Test(timeout = 60000)
     public void anEnglishWordStaysAsTyped() throws Exception {
+        // The table of this setUp has no English words. In LIME 7 they come with the supplied database.
+        datasource.whileClosed(live -> change(live, "INSERT OR IGNORE INTO dictionary(word,basescore) VALUES('super',1)"));
         SearchServer server = new SearchServer(context);
         server.setTableName(LIME.DB_TABLE_PHONETIC, true, true);
         for (String keys : new String[]{"super", "super "}) {
@@ -288,13 +292,70 @@ public class LdSearchTest {
         Mapping first = find(server.getMappingByCode("5;31o4", true, false), "長");
         assertEquals(3, server.getRealCodeLength(first, "5;31o4"));
         learn(server, first, find(server.getMappingByCode("1o4", true, false), "輩"));
-        assertEquals(Arrays.asList("51", "5;1o"), codes("長輩", 2));
+        assertTrue(datasource.getMappingByWord("長輩", "phonetic").isEmpty());
+        assertTrue(learned().contains("|長輩"));
 
         Mapping pair = find(server.getMappingByCode("5;31o4cl3", true, false), "長輩");
         assertArrayEquals(new String[]{"5;", "1o"}, pair.getReadings());
         assertEquals(6, server.getRealCodeLength(pair, "5;31o4cl3"));
         learn(server, pair, find(server.getMappingByCode("cl3", true, false), "好"));
-        assertEquals(Arrays.asList("51c", "5;1ocl"), codes("長輩好", 2));
+        assertTrue(datasource.getMappingByWord("長輩好", "phonetic").isEmpty());
+        assertTrue(learned().contains("|長輩好"));
+    }
+
+    @Test(timeout = 60000)
+    public void learningPhraseKeepsEveryExistingAndHandAddedTableRow() throws Exception {
+        SearchServer server = phonetic();
+        datasource.addRecord("phonetic", row("su3cl4", "sucl", "你號"));
+        Mapping old = find(server.getMappingByCode("su3cl4", true, false), "你號");
+        assertNotNull(old);
+        learn(server, find(server.getMappingByCode("su3", true, false), "妳"),
+                find(server.getMappingByCode("cl4", true, false), "號"));
+
+        assertEquals(1, datasource.getMappingByWord("你號", "phonetic").size());
+        assertEquals("su3cl4", datasource.getMappingByWord("你號", "phonetic").get(0).getCode());
+        assertTrue(datasource.getMappingByWord("妳號", "phonetic").isEmpty());
+        assertTrue(learned().contains("|妳號"));
+        Set<String> results = new HashSet<>(words(server.getMappingByCode("su3cl4", true, false)));
+        assertTrue(results.contains("你號"));
+        assertTrue(results.contains("妳號"));
+    }
+
+    @Test(timeout = 60000)
+    public void learningPhraseWaitsForTheFirstStart() throws Exception {
+        SearchServer server = phonetic();
+        Mapping first = find(server.getMappingByCode("su3", true, false), "妳");
+        Mapping second = find(server.getMappingByCode("cl4", true, false), "號");
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(live().getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.delete("metadata", "key=?", new String[]{"lime_first_start"});
+        }
+
+        learn(server, first, second);
+        assertFalse(learned().contains("|妳號"));
+        assertTrue(DBServer.getInstance(context).datasource.runFirstStart());
+        assertTrue(learned().contains("|妳號"));
+        assertTrue(datasource.getMappingByWord("妳號", "phonetic").isEmpty());
+    }
+
+    @Test(timeout = 90000)
+    public void newPhraseLearningWorksAcrossInputMethods() throws Exception {
+        addGoWhere();
+        SearchServer server = phonetic();
+        String[][] inputs = {{"dayi", "f;", "obp", "f;obp"}, {"phonetic", "fm4", "s83", "fm4s83"},
+                {"cj", "gi", "rsql", "girsql"}, {"array", "rx", ";g", "rx;g"}};
+        for (int index = 0; index < inputs.length; index++) {
+            String[] input = inputs[index];
+            server.setTableName(input[0], true, true);
+            datasource.setTableName(input[0]);
+            Mapping first = find(server.getMappingByCode(input[1], true, false), "去");
+            Mapping second = find(server.getMappingByCode(input[2], true, false), "哪");
+            assertNotNull(input[0] + input[1], first);
+            assertNotNull(input[0] + input[2], second);
+            learn(server, first, second);
+            waitForUses("去哪", index + 1);
+            assertTrue(input[0], datasource.getMappingByWord("去哪", input[0]).isEmpty());
+            assertNotNull(input[0] + input[3], find(server.getMappingByCode(input[3], true, false), "去哪"));
+        }
     }
 
     private static void learn(SearchServer server, Mapping first, Mapping second) throws Exception {
@@ -398,7 +459,7 @@ public class LdSearchTest {
             datasource.endLdInput();
             datasource.endLdInput();
             assertNotNull(find(search("su"), "你"));
-            assertNull(find(search("su"), "你好"));
+            assertNotEquals("你好 is only a prediction", "你好", search("su").get(0).getWord());
             if (i % 2 == 0) datasource.endLdInput();
         }
     }
@@ -498,6 +559,7 @@ public class LdSearchTest {
     @Test(timeout = 60000)
     public void quickIsInTheListIfTheSwitchIsOnAndTheModelHasTheIndex() throws Exception {
         datasource.whileClosed(live -> addPhrase(live));
+        LdSearch.quick = false;
         assertEquals("你好", search("sucl").get(0).getWord());
         assertFalse("the switch is off", datasource.hasLdQuick());
         List<String> before = first(2, "suc");
@@ -520,7 +582,8 @@ public class LdSearchTest {
         assertTrue(pair.isExactMatchToCodeRecord());
         assertEquals(2, server.getRealCodeLength(pair, "sc"));
         learn(server, pair, find(server.getMappingByCode("cl3", true, false), "好"));
-        assertEquals(Arrays.asList("scc", "suclcl"), codes("你號好", 2));
+        assertTrue(datasource.getMappingByWord("你號好", "phonetic").isEmpty());
+        assertTrue(learned().contains("|你號好"));
 
         int count = 0;
         while (!first(1, "sc").get(0).equals("你號")) {
@@ -742,6 +805,79 @@ public class LdSearchTest {
         }
     }
 
+    /** A supplied phrase and a joined one that the user never picked cannot be removed. A pick does not change that for a supplied one. */
+    @Test(timeout = 60000)
+    public void aSuppliedOrJoinedPhraseCannotBeRemoved() throws Exception {
+        SearchServer server = phonetic();
+        for (String[] one : new String[][]{{"su3cl3", "你好"}, {"su3cl4", "你號"}}) {
+            Mapping phrase = find(search(one[0]), one[1]);
+            assertFalse(one[1], LimeDB.isRemovable(phrase));
+            assertFalse(one[1], server.removeLearned(phrase));
+            assertTrue(one[1], words(search(one[0])).contains(one[1]));
+        }
+        pick(server, "su3cl3", "你好", true, () -> { });
+        server.endLdInput();
+        waitForUses("你好", 3); // From the first start. A pick of the first result does not count.
+        assertFalse("supplied, also after a pick", server.canRemove(find(search("su3cl3"), "你好")));
+    }
+
+    /** 編輯字碼: a new code, a changed one, and a removed one. */
+    @Test(timeout = 60000)
+    public void theCodesOfAWordCanBeAddedChangedAndRemoved() throws Exception {
+        SearchServer server = phonetic();
+        List<String> before = server.codes("你好");
+        assertTrue(server.changeCode("你好", null, "zzz"));
+        assertFalse("it is there", server.changeCode("你好", null, "zzz"));
+        assertTrue(server.codes("你好").contains("zzz"));
+        assertTrue(words(search("zzz")).contains("你好"));
+        assertTrue(server.changeCode("你好", "zzz", "zzx"));
+        assertTrue(server.codes("你好").contains("zzx"));
+        assertFalse(server.codes("你好").contains("zzz"));
+        assertTrue(server.changeCode("你好", "zzx", null));
+        assertEquals(before, server.codes("你好"));
+        server.setPrivateField(true);
+        assertFalse(server.changeCode("你好", null, "zzz"));
+        server.setPrivateField(false);
+    }
+
+    /** The keys of the panel are those of the user's layout, and the code stays a code of the table. */
+    @Test(timeout = 60000)
+    public void theCodeKeysFollowThePhoneticLayout() throws Exception {
+        SearchServer server = phonetic();
+        for (String[] layout : new String[][]{{"phonetic", "s"}, {"eten", "n"}, {"hsu", ""}, {"eten26", ""}}) {
+            settings.edit().putString("phonetic_keyboard_type", layout[0]).commit();
+            String[] found = null;
+            for (String[] key : server.codeKeys()) if (key[0].equals("s")) found = key;
+            assertArrayEquals(layout[0], new String[]{"s", "ㄋ", layout[1]}, found);
+        }
+    }
+
+    /** A code of 編輯字碼 is a wish to have the word, so a removed phrase comes back. */
+    @Test(timeout = 60000)
+    public void aNewCodeTakesBackARemoval() throws Exception {
+        SearchServer server = phonetic();
+        pick(server, "su3cl4", "你", true, () -> { });
+        pick(server, "cl4", "號", true, () -> { });
+        server.endLdInput();
+        waitForUses("你號", 1);
+        assertTrue(server.removeLearned(find(search("su3cl4"), "你號")));
+        assertFalse(words(search("su3cl4")).contains("你號"));
+        assertTrue(server.changeCode("你號", null, "zzz"));
+        assertTrue(words(search("su3cl4")).contains("你號"));
+        assertTrue(words(search("zzz")).contains("你號"));
+    }
+
+    /** 注音 without a tone is searched with its own column, which follows a changed code. */
+    @Test(timeout = 60000)
+    public void aChangedCodeIsFoundWithoutItsTone() throws Exception {
+        SearchServer server = phonetic();
+        assertTrue(server.changeCode("你好", null, "1j4"));
+        assertTrue(words(search("1j")).contains("你好"));
+        assertTrue(server.changeCode("你好", "1j4", "2j4"));
+        assertTrue(words(search("2j")).contains("你好"));
+        assertFalse(words(search("1j")).contains("你好"));
+    }
+
     /** ×: neither the search nor the learning brings the phrase back, and its characters stay. 記住新詞 brings it back. */
     @Test(timeout = 60000)
     public void aRemovedPhraseStaysAwayUntilTheUserWantsItAgain() throws Exception {
@@ -754,6 +890,7 @@ public class LdSearchTest {
         List<Mapping> list = search("su3cl4");
         Mapping learned = find(list, "你號"), character = find(list, "你");
         assertTrue(LimeDB.isRemovable(learned));
+        assertFalse("the user taught it", server.isModelPhrase("你號"));
         assertFalse("a character", LimeDB.isRemovable(character));
         assertFalse("a phrase of the table", LimeDB.isRemovable(find(search("su3cl3"), "你好")));
         assertFalse(datasource.removeLearned(character));
@@ -924,6 +1061,22 @@ public class LdSearchTest {
         assertEquals(scores, live(SCORES));
     }
 
+    /** For LIME 6 it was a built phrase, so its first character counts. The model of a new installation has 你好, and the new table of 注音 does not. */
+    @Test(timeout = 60000)
+    public void aPhraseOnlyInTheModelCountsItsFirstCharacter() throws Exception {
+        datasource.whileClosed(live -> change(live, "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','妳好',-0.5)"));
+        assertEquals("only LIME_LD_MODEL", LimeLd.MODEL, find(search("su3cl3"), "妳好").getFound().sources);
+        take(phonetic(), "su3cl3", "妳好");
+        waitFor(PLACES, places("@#phonetic/su3|妳|1"));
+        settings.edit().putBoolean("learn_phrase", false).commit();
+        try {
+            take(phonetic(), "su3cl3", "妳好");
+            waitFor(PLACES, places("@#phonetic/su3|妳|1")); // 自動學習新詞 is off
+        } finally {
+            settings.edit().remove("learn_phrase").commit();
+        }
+    }
+
     /** The place needs the code of the row. The typed keys have no tone. */
     @Test(timeout = 60000)
     public void aPickWithoutAToneCountsForTheRow() throws Exception {
@@ -1064,6 +1217,49 @@ public class LdSearchTest {
         assertEquals(Collections.emptyList(), live(PLACES));
     }
 
+    /** A failed import changes nothing. After a good one the scores of the file count, and removal leaves no pick of the old list. */
+    @Test(timeout = 180000)
+    public void importAndRemovalKeepTheRulesOfTheLearning() throws Exception {
+        SearchServer server = phonetic();
+        take(server, "su3", "妳");
+        take(server, "su3cl4", "你號");
+        server.endLdInput();
+        waitForUses("你號", 1);
+        List<String> learning = live(LEARNING), scores = live(SCORES);
+        String phrase = "SELECT word FROM ngram WHERE context='' AND userscore>0 AND word='你號'";
+        String waits = "SELECT key FROM lime_core WHERE key LIKE 'lime_forget/%'", decisions = "SELECT name||'|'||removed FROM table_decision";
+
+        datasource.whileClosed(live -> change(live, "CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT)",
+                "CREATE TRIGGER stop_forget BEFORE INSERT ON lime_core WHEN new.key='lime_forgotten/phonetic' BEGIN SELECT RAISE(ABORT,'stop'); END"));
+        try {
+            importTable(false);
+            fail("the trigger stops the import");
+        } catch (RuntimeException expected) {
+            // Nothing changed.
+        }
+        assertEquals(learning, live(LEARNING));
+        assertEquals(scores, live(SCORES));
+        datasource.whileClosed(live -> change(live, "DROP TRIGGER stop_forget"));
+
+        importTable(false, "UPDATE phonetic SET score=5 WHERE word='妳'");
+        assertTrue(DBServer.getInstance(context).runFirstStart());
+        assertEquals(Collections.singletonList("@#phonetic/su3|妳|5"), live(PLACES));
+        assertEquals(Collections.singletonList("你號"), live(phrase));
+        assertEquals(Collections.singletonList("phonetic|0"), live(decisions));
+
+        assertTrue(new org.limeime.ui.controller.ManageImController(server).removeTable("phonetic", false));
+        assertEquals(Collections.emptyList(), live(PLACES));
+        assertEquals(Collections.emptyList(), live(waits));
+        assertEquals(Collections.singletonList("phonetic|1"), live(decisions));
+        assertEquals(Collections.singletonList("你號"), live(phrase));
+
+        importTable(false);
+        assertTrue(DBServer.getInstance(context).runFirstStart());
+        assertEquals(Collections.emptyList(), live(PLACES));
+        assertEquals(Collections.singletonList("你號"), live(phrase));
+        assertEquals(Collections.singletonList("phonetic|0"), live(decisions));
+    }
+
     @Test(timeout = 120000)
     public void aChangedRecordKeepsItsPicks() throws Exception {
         SearchServer server = phonetic();
@@ -1132,7 +1328,7 @@ public class LdSearchTest {
     }
 
     /** The made-up table as a file, without a pick */
-    private void importTable(boolean keepLearned) {
+    private void importTable(boolean keepLearned, String... changes) {
         File file = new File(context.getCacheDir(), "table.db");
         SQLiteDatabase.deleteDatabase(file);
         try {
@@ -1140,6 +1336,7 @@ public class LdSearchTest {
                 db.execSQL("CREATE TABLE phonetic(_id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT,code3r TEXT,word TEXT,score INTEGER,basescore INTEGER)");
                 db.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES " + ROWS);
                 db.execSQL("UPDATE phonetic SET score=0");
+                for (String change : changes) db.execSQL(change);
                 db.execSQL("CREATE TABLE im(code TEXT,title TEXT,desc TEXT,keyboard TEXT,disable TEXT,selkey TEXT,endkey TEXT,spacestyle TEXT)");
                 db.setVersion(105);
             }
@@ -1423,6 +1620,108 @@ public class LdSearchTest {
     private static final String ROWS = "('su3','su','妳',0,30),('su3','su','你',0,50),('su6','su','尼',2,0),"
             + "('cl3','cl','好',0,40),('cl4','cl','號',0,20),('ru2','ru','𠮷',0,0),('su3cl3','sucl','你好',3,0)";
 
+    // Predictions from an unfinished last code
+
+    private static final String[][] GO_WHERE = {{"dayi", "f;o"}, {"phonetic", "fm4s"}, {"phonetic", "fms"}, {"cj", "gir"}, {"array", "rx;"}};
+
+    /** 去哪 while 哪 has only its first keys, with real codes. Backspace gives the same list again. */
+    @Test(timeout = 60000)
+    public void everyInputMethodPredictsFromAnUnfinishedLastCode() throws Exception {
+        addGoWhere();
+        SearchServer server = phonetic();
+        for (String[] one : GO_WHERE) {
+            String table = one[0], keys = one[1];
+            datasource.setTableName(table);
+            List<Mapping> list = search(keys);
+            Mapping found = find(list, "去哪");
+            assertNotNull(keys, found);
+            assertNotEquals(keys, 0, found.getFound().flags & LimeLd.UNFINISHED);
+            assertEquals(keys, keys.length(), found.getFound().keys);
+            assertEquals("the user did not type all keys of 哪: " + keys, "", found.getReadings()[1]);
+            if (!"phonetic".equals(table)) assertEquals(keys, "", LimeDB.typedUnits(found).get(1).key); // 注音 completes a started syllable.
+            assertFalse(keys, search(keys.substring(0, keys.length() - 1)).isEmpty());
+            assertEquals("Backspace and again: " + keys, words(list), words(search(keys)));
+        }
+    }
+
+    /** A pick counts the phrase, and no row of a table. Each other input method then knows it. */
+    @Test(timeout = 90000)
+    public void aPickOfAPredictionIsLearnedForEveryInputMethod() throws Exception {
+        addGoWhere();
+        SearchServer server = phonetic();
+        Set<String> before = learned();
+        // lime-core has only the model for the first pick, so LIME counts its first character, as for each phrase that LIME 6 built.
+        String start = "@#dayi/f;|去";
+        int count = 0;
+        for (String[] one : GO_WHERE) {
+            server.setTableName(one[0], true, true);
+            datasource.setTableName(one[0]);
+            // The first result only confirms the order, so lime-core does not count it.
+            count += "去哪".equals(search(one[1]).get(0).getWord()) ? 0 : 1;
+            pickAsTheKeyboard(server, one[1], "去哪");
+            waitForUses("去哪", count);
+            Set<String> expected = new HashSet<>(before);
+            expected.add(start);
+            expected.add("|去哪");
+            assertEquals("no place for 去哪: " + one[1], expected, learned());
+        }
+        datasource.setTableName("cj");
+        assertNotEquals(0, find(search("gir"), "去哪").getFound().sources & LimeLd.LEARNED);
+    }
+
+    /** The table has the word with another code. This row is not the prediction, so its place does not count. */
+    @Test(timeout = 90000)
+    public void aPredictionNeverCountsAPlaceOfAnotherRow() throws Exception {
+        addGoWhere();
+        addRow("dayi", "zz", "去哪");
+        SearchServer server = phonetic();
+        server.setTableName("dayi", true, true);
+        datasource.setTableName("dayi");
+        Set<String> expected = learned();
+        for (int count = 1; count <= 3; count++) {
+            pickAsTheKeyboard(server, "f;o", "去哪");
+            waitForUses("去哪", count);
+        }
+        expected.add("@#dayi/f;|去");
+        expected.add("|去哪");
+        assertEquals(expected, learned());
+    }
+
+    /** The words of the model, and the rows of each table. */
+    private void addGoWhere() throws Exception {
+        datasource.whileClosed(live -> change(live, "INSERT INTO ngram(context,word,basescore) VALUES('','去',-2.3),('','哪',-3.2),('','去哪',-3.4)"));
+        for (String[] one : new String[][]{{"dayi", "f;", "去"}, {"dayi", "obp", "哪"}, {"cj", "gi", "去"}, {"cj", "rsql", "哪"},
+                {"array", "rx", "去"}, {"array", ";g", "哪"}, {"phonetic", "fm4", "去"}, {"phonetic", "s83", "哪"}}) addRow(one[0], one[1], one[2]);
+    }
+
+    private void addRow(String table, String code, String word) {
+        android.content.ContentValues row = row(code, code.substring(0, code.length() - 1), word);
+        if (!"phonetic".equals(table)) row.remove("code3r");
+        datasource.addRecord(table, row);
+        assertFalse(table + code, datasource.getMappingByWord(word, table).isEmpty());
+    }
+
+    /** The commit and the learning of the keyboard, and the end of the input. */
+    private void pickAsTheKeyboard(SearchServer server, String keys, String word) throws Exception {
+        Mapping picked = find(search(keys), word);
+        assertNotNull(keys, picked);
+        server.commit(picked, true, false, () -> { });
+        server.learnRelatedPhraseAndUpdateScore(picked);
+        server.endLdInput();
+        server.postFinishInput();
+    }
+
+    /** All that the user taught, as {@code context|word}: a phrase has no context, and a place in a list has one. */
+    private Set<String> learned() throws Exception {
+        SystemClock.sleep(500); // The place comes on the thread of the learning.
+        Set<String> learned = new HashSet<>();
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(live().getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.WAL_WITH_ONE_CONNECTION);
+             android.database.Cursor row = db.rawQuery("SELECT context||'|'||word FROM ngram WHERE userscore>0", null)) {
+            while (row.moveToNext()) learned.add(row.getString(0));
+        }
+        return learned;
+    }
+
     private static void fill(SQLiteDatabase db) {
         db.execSQL("INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES " + ROWS);
     }
@@ -1469,6 +1768,35 @@ public class LdSearchTest {
     private static Mapping find(List<Mapping> list, String word) {
         if (list != null) for (Mapping mapping : list) if (word.equals(mapping.getWord())) return mapping;
         return null;
+    }
+
+    /** A copy of lime.db in a file, or null. The database holds the model, so it is too large for a byte array. */
+    static File saveLive(File live) throws IOException {
+        if (!live.exists()) return null;
+        File copy = File.createTempFile("saved-lime", ".db", context().getCacheDir());
+        copy(live, copy);
+        return copy;
+    }
+
+    static void putLiveBack(File saved) throws IOException {
+        LimeDB datasource = DBServer.getInstance(context()).datasource;
+        datasource.whileClosed(live -> {
+            for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) {
+                File old = new File(live.getPath() + suffix);
+                if (old.exists()) assertTrue(old.delete());
+            }
+            if (saved != null) copy(saved, live);
+        });
+        if (saved != null) assertTrue(saved.delete());
+        datasource.ensureCurrentDatabase();
+        SearchServer.resetCache(true);
+    }
+
+    private static void copy(File from, File to) throws IOException {
+        try (InputStream input = new FileInputStream(from); FileOutputStream output = new FileOutputStream(to)) {
+            byte[] buffer = new byte[65536];
+            for (int count; (count = input.read(buffer)) != -1; ) output.write(buffer, 0, count);
+        }
     }
 
     static void replaceLive(byte[] content) throws IOException {

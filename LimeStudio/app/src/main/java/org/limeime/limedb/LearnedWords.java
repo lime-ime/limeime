@@ -1,6 +1,7 @@
 package org.limeime.limedb;
 
 import android.database.Cursor;
+import android.util.Log;
 import org.sqlite.database.sqlite.SQLiteDatabase;
 import org.sqlite.database.sqlite.SQLiteStatement;
 
@@ -8,6 +9,12 @@ import androidx.annotation.Nullable;
 
 import org.limeime.global.LIME;
 
+import org.limeime.core.LimeLd;
+import org.limeime.core.LimeLearn;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -86,14 +93,50 @@ final class LearnedWords {
         }
     }
 
+    /** A key of {@code lime_core}: the learned rows of this table still wait for {@code lime_learning_forget_table}. */
+    private static final String WAITS = "lime_forget/";
+
     /**
-     * The user does not want the learned words of this table any more. The caller deletes the old rows in the same transaction. The
-     * statements are the ones of {@code lime_learning_forget_table} in lime_learn.h: lime-core allows them for an import, because its own
-     * function needs its own transaction.
+     * The user removes a table with its learned words. In the transaction that empties the table. lime-core needs its own transaction, so
+     * {@link #forgetWaiting} comes after the commit. A stop or an error before that leaves this mark, and the next start tries again.
+     */
+    static void forgetLater(SQLiteDatabase db, String table) {
+        if (!isInputTable(table)) return;
+        db.execSQL("DROP TABLE IF EXISTS " + table + "_user");
+        db.execSQL("CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT)");
+        db.execSQL("INSERT OR REPLACE INTO lime_core(key,value) VALUES(?,'1')", new Object[]{WAITS + table});
+    }
+
+    /** Not inside a transaction. An error is in the log, and the table keeps its mark. */
+    static void forgetWaiting(SQLiteDatabase db, File database) {
+        List<String> tables = new ArrayList<>();
+        if (LimeDatabaseFile.columns(db, "lime_core").isEmpty()) return;
+        try (Cursor rows = db.rawQuery("SELECT substr(key,?) FROM lime_core WHERE key>=? AND key<?",
+                new String[]{String.valueOf(WAITS.length() + 1), WAITS, "lime_forget0"})) {
+            while (rows.moveToNext()) tables.add(rows.getString(0));
+        }
+        for (String table : tables) {
+            try {
+                LimeLearn.forgetTable(database, table);
+                db.execSQL("DELETE FROM lime_core WHERE key=?", new Object[]{WAITS + table});
+            } catch (LimeLd.Failure e) {
+                Log.e("LearnedWords", "The learned rows of " + table + " stay until the next try", e);
+            }
+        }
+    }
+
+    static boolean waits(SQLiteDatabase db, String table) {
+        return !LimeDatabaseFile.columns(db, "lime_core").isEmpty() && hasRows(db, "lime_core", "key='" + WAITS + table + "'");
+    }
+
+    /**
+     * For an import that replaces a table in one transaction: the old learning goes in the same transaction, or stays. The statements are
+     * the ones above {@code lime_learning_forget_table} in lime_learn.h. After the commit, the caller calls {@code lime_data_changed}.
      */
     static void forget(SQLiteDatabase db, String table) {
         if (!isInputTable(table)) return;
         db.execSQL("DROP TABLE IF EXISTS " + table + "_user");
+        if (!LimeDatabaseFile.columns(db, "lime_core").isEmpty()) db.execSQL("DELETE FROM lime_core WHERE key=?", new Object[]{WAITS + table});
         if (LimeDatabaseFile.columns(db, "ngram").isEmpty()) return;
         String rows = String.format("context>='@#%1$s/' AND context<'@#%1$s0' AND instr(context,' #%1$s/')=0", table);
         db.execSQL("CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT)");

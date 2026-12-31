@@ -450,6 +450,22 @@ Java_org_limeime_core_LimeLearn_move(JNIEnv *env, jclass type, jbyteArray databa
     return both(result);
 }
 
+/* An input table that the user removed or installed. LimeLearn.java */
+JNIEXPORT jlong JNICALL
+Java_org_limeime_core_LimeLearn_tableCall(JNIEnv *env, jclass type, jint call, jbyteArray database, jbyteArray table) {
+    (void) type;
+    LimeUtf8 path = {0}, name = {0};
+    LimeResult result = {LIME_INTERNAL, 0};
+    if (take_text(env, database, &path) && take_text(env, table, &name)) {
+        if (call == 0) result = lime_learning_forget_table(path, name);
+        else if (call == 3) result = lime_data_changed(path);
+        else result = lime_table_decide(path, name, call == 2);
+    }
+    give_back(env, table, name);
+    give_back(env, database, path);
+    return both(result);
+}
+
 /* ---------------------------------------------------------------- 繁簡: LimeText.java */
 
 #define SHORT_TEXT 256
@@ -719,6 +735,17 @@ Java_org_limeime_core_LimePairs_list(JNIEnv *env, jclass type, jbyteArray databa
     LimeResult result = lime_pair_list(path, on_pairs, &found);
     give_back(env, database, path);
     if (found.list) (*env)->SetObjectArrayElement(env, list, 0, found.list);
+    return both(result);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_limeime_core_LimePairs_restore(JNIEnv *env, jclass type, jbyteArray database, jbyteArray supplied) {
+    (void) type;
+    LimeResult result = {LIME_INTERNAL, 0};
+    LimeUtf8 path = {0}, from = {0};
+    if (take_text(env, database, &path) && take_text(env, supplied, &from)) result = lime_pair_restore(path, from, 0, -1);
+    give_back(env, supplied, from);
+    give_back(env, database, path);
     return both(result);
 }
 

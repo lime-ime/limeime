@@ -481,7 +481,7 @@ final class LimeDB {
     }
 
     func needsFirstStart() throws -> Bool {
-        try dbQueue.read { try FirstStart.isNeeded($0) }
+        try dbQueue.read { try FirstStart.isNeeded($0) || FirstStart.needsWords($0) }
     }
 
     /// Returns true if DB is unavailable (on hold). Mirrors Android's checkDBConnection().
@@ -856,25 +856,47 @@ final class LimeDB {
             let payload = try readStagedTablePayload(stagingDatabaseURL,
                                                      table: table,
                                                      sourceTable: sourceTable)
-            try dbQueue.write { db in
+            let forgot = try dbQueue.write { db -> Bool in
                 try ensureColdIntentTables(db)
                 try replaceTableFromPayload(table: table,
                                             payload: payload,
                                             preserveLearning: preserveLearning,
                                             db: db)
-                if !preserveLearning { try forgetPicks(of: table, db: db) }
+                // Also the table whose removal could not forget its rows yet.
+                let forgets = try !preserveLearning || LimePicks.isWaiting(table, in: db)
+                if forgets { try forgetPicks(of: table, db: db) }
                 if table == "phonetic" { try fitPhoneticLayout(to: phoneticType, db: db) }
+                return forgets
             }
             createCodeIndexes([table])
+            if forgot && learnsWithLimeCore { LimePicks.dataChanged(in: live) }
+            tableDecided(table, removed: false)
         case let .delete(table, preserveLearning, _):
             try dbQueue.write { db in
                 try ensureColdIntentTables(db)
                 try deleteLifecycleTable(table: table,
                                          preserveLearning: preserveLearning,
                                          db: db)
-                if !preserveLearning { try forgetPicks(of: table, db: db) }
+                if !preserveLearning {
+                    try db.execute(sql: "DROP TABLE IF EXISTS \(table)_user")
+                    try LimePicks.forgetLater(table, in: db)
+                }
             }
+            forgetWaitingTables()
+            tableDecided(table, removed: true)
         }
+    }
+
+    /// The learned rows of each removed table that still wait, see `LimePicks.forgetLater`.
+    func forgetWaitingTables() {
+        guard learnsWithLimeCore, !checkDBConnection() else { return }
+        LimePicks.forgetWaiting(dbQueue, at: live)
+    }
+
+    /// The user installed or removed an input method, and the change is in the file. The other devices of the user follow this.
+    private func tableDecided(_ table: String, removed: Bool) {
+        guard learnsWithLimeCore, isValidTableName(table), table != "related" else { return }
+        LimePicks.decide(table, removed: removed, in: live)
     }
 
     /// The new table must not get the order of the old one, also not from the words that an earlier removal kept.
@@ -1530,9 +1552,10 @@ final class LimeDB {
         guard !list.isEmpty else { return [] }
 
         lastCode = typed
-        // A key of 許氏 and 倚天 26 keys has two meanings. The user sees the reading of the first result.
+        // A key of 許氏 and 倚天 26 keys has two meanings. The user sees the reading of one result.
+        let read = Self.shownReading(list.lazy.map { (code: $0.code, keys: $0.keys, flags: $0.flags) })
         lastReading = LimeDB.isDualCodeKeyboard(phoneticKeyboardType) && isPhonetic
-            ? list[0].code + preProcessingRemappingCode(String(typed.dropFirst(list[0].keys))) : nil
+            ? read.map { $0.code + preProcessingRemappingCode(String(typed.dropFirst($0.keys))) } : nil
         return list.map {
             let isFinished = $0.flags & LimeLd.unfinished == 0
             var result = Mapping(id: 0, code: $0.code, word: $0.text, score: 0, baseScore: 0,
@@ -1541,9 +1564,8 @@ final class LimeDB {
                                  codeorig: typed)
             result.found = $0
             // One key of 快拼 is no reading. The learning then takes the first row of each character.
-            // Without tones, an unfinished result has the complete code of its row.
             result.readings = Self.readings($0.text, code: $0.code, cuts: $0.flags & LimeLd.shortCode == 0 ? $0.cuts : [],
-                                            isPhonetic: isPhonetic, isFinished: isFinished || !isPhonetic)
+                                            isPhonetic: isPhonetic, isFinished: isFinished)
             return result
         }
     }
@@ -1571,14 +1593,22 @@ final class LimeDB {
         return (try? dbQueue.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE code>=? AND code<?)", arguments: [keys, next]) }) ?? true
     }
 
-    /// The keys of each character of a result of lime-core. The tones of 注音 are no part of the code of a phrase. `isFinished` is false if the user did not type all keys of the last one.
+    /// The first result that can give the reading on the screen. A prediction has keys that the user did not type yet, so it gives none.
+    static func shownReading<S: Sequence>(_ results: S) -> (code: String, keys: Int)? where S.Element == (code: String, keys: Int, flags: Int) {
+        results.first { $0.flags & LimeLd.unfinished == 0 || $0.code.count <= $0.keys }.map { ($0.code, $0.keys) }
+    }
+
+    /// The keys of each character of a result of lime-core. The tones of 注音 are no part of the code of a phrase. `isFinished` is false for a
+    /// result with an unfinished code. Without tones, such a code can still be complete: then the cuts take all of it. A prediction has
+    /// more code than the user typed, so its last character has no reading.
     private static func readings(_ word: String, code: String, cuts: [Int], isPhonetic: Bool, isFinished: Bool) -> [String] {
         var readings = [String](repeating: "", count: word.count)
         let parts = word.count == 1 ? [code.count] : cuts
         guard parts.count == word.count, parts.reduce(0, +) <= code.count else { return readings }
+        let isComplete = isFinished || !isPhonetic && parts.reduce(0, +) == code.count
         var rest = Substring(code)
         for (i, size) in parts.enumerated() {
-            if isFinished || i < parts.count - 1 { readings[i] = rest.prefix(size).filter { !isPhonetic || !"3467 ".contains($0) } }
+            if isComplete || i < parts.count - 1 { readings[i] = rest.prefix(size).filter { !isPhonetic || !"3467 ".contains($0) } }
             rest = rest.dropFirst(size)
         }
         return readings
@@ -1659,10 +1689,13 @@ final class LimeDB {
         guard cuts.count == characters.count, cuts.reduce(0, +) <= code.count, (candidate.found?.flags ?? 0) & LimeLd.shortCode == 0 else {
             return characters.map { LimePhrases.Unit(key: "", character: $0) }
         }
+        // The last cut of a prediction has only the typed keys, and the code goes on.
+        let isCut = (candidate.found?.flags ?? 0) & LimeLd.unfinished != 0 && cuts.reduce(0, +) < code.count
         var rest = Substring(code)
-        return zip(characters, cuts).map { character, count in
-            defer { rest = rest.dropFirst(count) }
-            return LimePhrases.Unit(key: rest.prefix(count).trimmingCharacters(in: .whitespaces), character: character)
+        return zip(characters, cuts).enumerated().map { i, one in
+            defer { rest = rest.dropFirst(one.1) }
+            let key = isCut && i == characters.count - 1 ? "" : rest.prefix(one.1).trimmingCharacters(in: .whitespaces)
+            return LimePhrases.Unit(key: key, character: one.0)
         }
     }
 
@@ -3242,14 +3275,22 @@ final class LimeDB {
         }
     }
 
-    // MARK: - English Suggestions (FTS)
+    // MARK: - English Suggestions
 
     func getEnglishSuggestions(_ word: String) -> [String]? {
         guard !checkDBConnection() else { return nil }
-        // FTS dictionary table may not exist in iOS bundle — return empty gracefully
         // Note: tableExists() cannot be called from within a dbQueue block (reentrancy).
         guard tableExists("dictionary") else { return [] }
         return try? dbQueue.read { db in
+            // The table of lime.db, with the same query as on Android. Only LIME up to 6.1.15 had a search index.
+            if try db.columns(in: "dictionary").contains(where: { $0.name == "score" }) {
+                let prefix = word.lowercased()
+                guard !prefix.isEmpty else { return [] }
+                return try String.fetchAll(db, sql: """
+                    SELECT word FROM dictionary WHERE word >= ? AND word < ? AND word <> ?
+                    ORDER BY score DESC, basescore DESC, word ASC LIMIT 20
+                    """, arguments: [prefix, prefix + "\u{10FFFF}", prefix])
+            }
             let sql = "SELECT word FROM dictionary WHERE word MATCH ? ORDER BY word ASC LIMIT 20"
             return try String.fetchAll(db, sql: sql, arguments: ["\(word)*"])
         }

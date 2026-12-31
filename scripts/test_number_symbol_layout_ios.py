@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # test_number_symbol_layout_ios.py - regression test for GitHub issue #160.
 #
-# The shared LIME keyboard catalog (Android res/raw/lime.db, `keyboard` table)
+# The shared LIME keyboard catalog (the LIME 6 seed of the Android tests, `keyboard` table)
 # maps the `limenumsym` option (desc "LIME+數字符號鍵盤") to:
 #     imkb      = lime_number_symbol
 #     imshiftkb = lime_number_symbol_shift

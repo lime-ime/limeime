@@ -53,7 +53,7 @@ import java.util.List;
 @RunWith(AndroidJUnit4.class)
 public class DefaultChoiceTest {
     private static final String[] TABLES = {"array10", "array", "cj", "scj", "dayi", "ez", "phonetic"};
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
     private static LimeDB db;
     private static SearchServer server;
     private static SharedPreferences prefs;
@@ -75,8 +75,8 @@ public class DefaultChoiceTest {
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", "phonetic").putString("similiar_list", "20")
                 .putBoolean("learn_phrase", false).commit());
         db = DBServer.getInstance(context).datasource;
-        db.whileClosed(live -> savedDatabase = live.exists() ? LdSearchTest.read(new FileInputStream(live)) : null);
-        LdSearchTest.replaceLive(LdSearchTest.read(context.getResources().openRawResource(R.raw.lime)));
+        db.whileClosed(live -> savedDatabase = LdSearchTest.saveLive(live));
+        LdSearchTest.replaceLive(LdSearchTest.read(Lime6Seed.open()));
         try (SQLiteDatabase sql = SQLiteDatabase.openDatabase(LdSearchTest.live().getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
             for (String table : TABLES) {
                 File file = new File(context.getCacheDir(), "choice-" + table + ".db");
@@ -97,7 +97,7 @@ public class DefaultChoiceTest {
     public static void closeTables() throws Exception {
         if (server == null) return;
         server.initialCache();
-        LdSearchTest.replaceLive(savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
         assertTrue(prefs.edit().putString("phonetic_keyboard_type", savedKeyboard).putString("similiar_list", savedSimilar)
                 .putBoolean("smart_chinese_input", savedSmart).putBoolean("learn_phrase", savedLearn).commit());
     }

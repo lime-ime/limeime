@@ -37,11 +37,24 @@ enum SuppliedDatabase {
 
     /// The tests give another file.
     static var url = appBundle.url(forResource: "lime", withExtension: "db") {
-        didSet { modelVersion = readModelVersion() }
+        didSet { (modelVersion, wordsNumber) = (readModelVersion(), readWordsNumber()) }
     }
 
     /// `ngram_data`, a larger number for each new model. 0: the file has no model. Then LIME searches only in the tables.
     private(set) static var modelVersion = readModelVersion()
+
+    /// `words_data`, a larger number for each new list of English words. 0: the file has none.
+    private(set) static var wordsNumber = readWordsNumber()
+
+    private static func readWordsNumber() -> Int {
+        guard let url else { return 0 }
+        var configuration = Configuration()
+        configuration.readonly = true
+        guard let queue = try? DatabaseQueue(path: url.path, configuration: configuration) else { return 0 }
+        defer { try? queue.close() }
+        let number = try? queue.read { db in try Int.fetchOne(db, sql: "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='words_data'") }
+        return (number ?? nil) ?? 0
+    }
 
     static var hasModel: Bool { modelVersion > 0 }
 
@@ -142,6 +155,18 @@ enum FirstStart {
             || result.code == LIME_SQLITE && [5, 6, 7, 10, 14].contains(result.sqlite & 0xFF)
     }
 
+    /// The supplied lime.db has newer English words than this database, or this database has none. lime-core brings them with the model,
+    /// also if the model is there already. The conditions are the ones of lime-core.
+    static func needsWords(_ db: Database) throws -> Bool {
+        let supplied = SuppliedDatabase.wordsNumber
+        guard supplied > 0 else { return false }
+        guard try db.tableExists("metadata"), try db.tableExists("dictionary"),
+              try db.columns(in: "dictionary").contains(where: { $0.name == "score" }) else { return true }
+        return try Int.fetchOne(db, sql: """
+            SELECT 1 FROM metadata WHERE key='words_data' AND CAST(value AS INTEGER)>=? AND EXISTS(SELECT 1 FROM dictionary)
+            """, arguments: [supplied]) == nil
+    }
+
     /// Call it if `isNeeded` says so, while nobody can replace the file. After it, make a new `SearchServer`.
     ///
     /// It returns false if an import came each time. Try again later, at the latest with the next start.
@@ -149,6 +174,15 @@ enum FirstStart {
     static func run(live: URL, stop: Stop = Stop(), step: (String) throws -> Void = { _ in }) throws -> Bool {
         guard let supplied = SuppliedDatabase.url, SuppliedDatabase.hasModel else { return false }
         do {
+            let queue = try SyncDatabaseConnection(databaseURL: live)
+            let onlyWords = try queue.read { try !isNeeded($0) && needsWords($0) } // Else the model brings the words.
+            try queue.close()
+            if onlyWords {
+                try stop.check()
+                log(try LimeCore.renewModel(database: live, supplied: supplied, progress: { _, _, _ in !stop.isRequested }).orThrow())
+                endPause(live: live)
+                return true
+            }
             for _ in 0..<attempts where try attempt(live, supplied, stop, step) {
                 endPause(live: live)
                 return true

@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.database.Cursor;
+import org.limeime.Lime6Seed;
 import org.sqlite.database.sqlite.SQLiteDatabase;
 import android.os.SystemClock;
 
@@ -176,7 +177,7 @@ public class RelatedUpdateTest {
     @Test
     public void theKeyboardDoesNotWaitForTheUpdate() throws Exception {
         File live = file("whole");
-        try (java.io.InputStream input = context.getResources().openRawResource(org.limeime.R.raw.lime);
+        try (java.io.InputStream input = Lime6Seed.open();
              java.io.OutputStream output = new java.io.FileOutputStream(live)) {
             LimeDatabaseFile.copy(input, output);
         }
@@ -212,7 +213,7 @@ public class RelatedUpdateTest {
     @Test
     public void theDefaultDatabaseFitsToTheApp() throws Exception {
         File file = file("default");
-        try (java.io.InputStream input = context.getResources().openRawResource(org.limeime.R.raw.lime);
+        try (java.io.InputStream input = Lime6Seed.open();
              java.io.OutputStream output = new java.io.FileOutputStream(file)) {
             LimeDatabaseFile.copy(input, output);
         }

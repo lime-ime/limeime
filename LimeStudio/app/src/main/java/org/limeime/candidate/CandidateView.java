@@ -39,6 +39,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
+import android.provider.Settings;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import android.util.AttributeSet;
@@ -77,6 +79,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 
 
 public class CandidateView extends View implements View.OnClickListener {
@@ -633,6 +636,7 @@ public class CandidateView extends View implements View.OnClickListener {
             mService.doVibrateSound(0);
 
         candidateExpanded = true;
+        dismissEditToolsRow();
         requestLayout();
         doHideComposing();
 
@@ -785,7 +789,8 @@ public class CandidateView extends View implements View.OnClickListener {
 
         mPopupScrollView.setLayoutParams(
                 popupFrameContentLayoutParams(scrollContentHeight));
-        mPopupScrollView.setPadding(0, 0, 0, expandUpward ? 0 : navigationBarHeight());
+        mPopupScrollView.setPadding(0, 0, 0, (expandUpward ? 0 : navigationBarHeight())
+                + (mEditing && hasNarrowScreen() ? candidateViewHeight : 0));
 
 
     }
@@ -1298,7 +1303,7 @@ public class CandidateView extends View implements View.OnClickListener {
     }
 
     int popupExpandButtonWidth() {
-        if (mEditing && mPopupEditTools != null) return editToolsWidth(mPopupEditTools);
+        if (mEditing && mPopupEditTools != null) return hasNarrowScreen() ? 0 : editToolsWidth(mPopupEditTools);
         return mExpandButtonWidth;
     }
 
@@ -1383,9 +1388,68 @@ public class CandidateView extends View implements View.OnClickListener {
     }
 
 
-    // ---------------------------------------------------------------- Editing mode: × and 記住新詞. CandidateBarView.swift has the same.
+    // ---------------------------------------------------------------- Editing mode: ×, 記住新詞 and 編輯字碼. CandidateBarView.swift has the same.
 
-    private boolean mEditing = false, mCanRemember = false;
+    private boolean mEditing = false, mCanRemember = false, mHasHeld = false;
+
+    /** The system asks for no animation. The badge and the tile stay then. */
+    static boolean isMotionReduced(float animatorDurationScale) {
+        return animatorDurationScale == 0f;
+    }
+
+    /** The held candidate, if the user can remove it. Only it has the × badge. */
+    private Mapping mRemovable;
+    private final Paint mBadgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    boolean isBadged(Mapping candidate) {
+        Mapping badged = mCandidateView == this ? mRemovable : mCandidateView.mRemovable;
+        return isEditing() && badged != null && candidate.getWord() != null && candidate.getWord().equals(badged.getWord())
+                && Objects.equals(candidate.getPword(), badged.getPword());
+    }
+
+    /** The room that the badged candidate takes in addition to its word. */
+    int badgeRoom(Mapping candidate) {
+        return isBadged(candidate) ? dpToPx(6) : 0;
+    }
+
+    /** The present angle of the badged candidate, or 0 if nothing moves. */
+    float wobbleDegrees() {
+        if (!isEditing() || (mCandidateView == this ? mRemovable : mCandidateView.mRemovable) == null
+                || isMotionReduced(Settings.Global.getFloat(mContext.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f))) {
+            return 0;
+        }
+        return (float) (2 * Math.sin((SystemClock.uptimeMillis() % 280) * 2 * Math.PI / 280));
+    }
+
+    /**
+     * Draws the word of a candidate. The badged one is a highlighted tile with a small × at its top right corner, and it turns around its
+     * middle. {@code x} is the start of the text, and {@code width} the width of the cell.
+     */
+    void drawCandidate(Canvas canvas, Mapping candidate, String text, float x, float y, float width, int top, int bottom, Paint paint,
+                       float degrees) {
+        if (!isBadged(candidate)) {
+            canvas.drawText(text, x, y, paint);
+            return;
+        }
+        int left = Math.round(x) - X_GAP, right = left + Math.round(width);
+        canvas.save();
+        if (degrees != 0) canvas.rotate(degrees, (left + right) / 2f, (top + bottom) / 2f);
+        mDrawableSuggestHighlight.setBounds(left, top, right, bottom);
+        mDrawableSuggestHighlight.draw(canvas);
+        int color = paint.getColor();
+        paint.setColor(mColorNormalTextHighlight);
+        canvas.drawText(text, x, y, paint);
+        paint.setColor(color);
+        float radius = dpToPx(7), centerX = right - radius, centerY = top + radius, arm = radius * 0.4f;
+        mBadgePaint.setColor(Color.GRAY);
+        canvas.drawCircle(centerX, centerY, radius, mBadgePaint);
+        mBadgePaint.setColor(Color.WHITE);
+        mBadgePaint.setStrokeWidth(dpToPx(2));
+        canvas.drawLine(centerX - arm, centerY - arm, centerX + arm, centerY + arm, mBadgePaint);
+        canvas.drawLine(centerX - arm, centerY + arm, centerX + arm, centerY - arm, mBadgePaint);
+        canvas.restore();
+    }
+
     /** The present touch started the mode, so it picks nothing. */
     boolean mHeld = false;
     private LinearLayout mPopupEditTools;
@@ -1399,7 +1463,7 @@ public class CandidateView extends View implements View.OnClickListener {
         Mapping candidate = suggestions.get(index);
         if (!isEditing()) return candidate.getWord() == null ? null : CandidateExpandedView.displaySuggestion(index, suggestions);
         if (candidate.isComposingCodeRecord()) return null;
-        return LimeDB.isRemovable(candidate) ? candidate.getWord() + " ⓧ" : candidate.getWord();
+        return CandidateExpandedView.displaySuggestion(index, suggestions);
     }
 
     /** Typed keys get at most a third of the bar, so that the first candidate is readable. A long input loses its start, as on the iPhone. */
@@ -1429,11 +1493,21 @@ public class CandidateView extends View implements View.OnClickListener {
         return -1;
     }
 
-    /** In the main thread. @param held it goes to the left side, so that its × is visible */
+    /** The held word is gone, so 編輯字碼 has nothing to show. In the main thread. */
+    public void setHasHeld(boolean hasHeld) {
+        mHasHeld = hasHeld;
+        requestLayout();
+        if (isExpandedPopupShowing()) doUpdateCandidatePopup();
+    }
+
+    /** In the main thread. @param held it goes to the left side, so that it is visible */
     public void setEditing(boolean on, boolean canRemember, Mapping held) {
         if (mEditing == on) return;
         mEditing = on;
         mCanRemember = canRemember;
+        mHasHeld = held != null;
+        mRemovable = null;
+        if (!on) dismissEditToolsRow();
         mSelectedIndex = -1;
         mTouchX = OUT_OF_BOUNDS;
         prepareLayout();
@@ -1452,6 +1526,64 @@ public class CandidateView extends View implements View.OnClickListener {
         invalidate();
     }
 
+    /** @param candidate it gets the × badge, or null for none. In the main thread. */
+    public void setRemovable(Mapping candidate) {
+        mRemovable = candidate;
+        prepareLayout();
+        requestLayout();
+        invalidate();
+        if (isExpandedPopupShowing()) doUpdateCandidatePopup();
+    }
+
+    /** In the main thread. */
+    public void setCanRemember(boolean canRemember) {
+        mCanRemember = canRemember;
+        requestLayout();
+        if (isExpandedPopupShowing()) doUpdateCandidatePopup();
+    }
+
+    /** On a narrow screen the edit buttons have a row of their own, so that the candidates have the whole bar. */
+    static boolean isNarrow(int width, float density) {
+        return width < 600 * density;
+    }
+
+    boolean hasNarrowScreen() {
+        return isNarrow(mScreenWidth, mContext.getResources().getDisplayMetrics().density);
+    }
+
+    private PopupWindow mToolsRow;
+
+    void dismissEditToolsRow() {
+        if (mToolsRow != null) mToolsRow.dismiss();
+        mToolsRow = null;
+    }
+
+    /** The row of the edit buttons of a narrow screen, directly below the bar, or above it if the keys are hidden. */
+    void placeEditToolsRow() {
+        if (!mEditing || !hasNarrowScreen() || isExpandedPopupShowing() || getWindowToken() == null) {
+            dismissEditToolsRow();
+            return;
+        }
+        boolean isNew = mToolsRow == null;
+        if (isNew) {
+            LinearLayout tools = makeEditTools();
+            tools.setGravity(Gravity.CENTER);
+            mToolsRow = new PopupWindow(tools);
+            mToolsRow.setClippingEnabled(false);
+        }
+        showEditTools((LinearLayout) mToolsRow.getContentView());
+        int left = anchorInsetLeft(), width = keyboardWidth() - left - anchorInsetRight();
+        int[] place = new int[2];
+        getLocationInWindow(place);
+        boolean above = mService != null && mService.isKeyboardViewHidden();
+        int y = above ? place[1] - getHeight() : place[1] + getHeight();
+        if (isNew) {
+            mToolsRow.setWidth(width);
+            mToolsRow.setHeight(getHeight());
+            mToolsRow.showAtLocation(getRootView(), Gravity.TOP | Gravity.START, left, y);
+        } else mToolsRow.update(left, y, width, getHeight());
+    }
+
     private boolean isExpandedPopupShowing() {
         return mCandidatePopupWindow != null && mCandidatePopupWindow.isShowing();
     }
@@ -1466,11 +1598,12 @@ public class CandidateView extends View implements View.OnClickListener {
         doUpdateUI();
     }
 
-    /** ＋ 記住新詞 and 完成, in the place of the other buttons */
+    /** ＋ 記住新詞, 編輯字碼 and 完成, in the place of the other buttons */
     LinearLayout makeEditTools() {
         LinearLayout tools = new LinearLayout(mContext);
         tools.setBackgroundColor(mColorBackground);
         tools.addView(makeEditTool("＋ 記住新詞", () -> mService.openPhraseEditor()));
+        tools.addView(makeEditTool("編輯字碼", () -> mService.openCodeEditor()));
         tools.addView(makeEditTool("完成", () -> mService.endPhraseEditing()));
         tools.setVisibility(GONE);
         return tools;
@@ -1497,6 +1630,22 @@ public class CandidateView extends View implements View.OnClickListener {
     void showEditTools(LinearLayout tools) {
         tools.setVisibility(mEditing ? VISIBLE : GONE);
         tools.getChildAt(0).setVisibility(mCanRemember ? VISIBLE : GONE);
+        tools.getChildAt(1).setVisibility(mHasHeld ? VISIBLE : GONE);
+    }
+
+    /** The editor of 編輯字碼, in the place of {@link #showPhraseEditor}. The caller closes it. */
+    public PopupWindow showCodeEditor(String word, List<String> codes, List<String[]> keys, boolean above, CodeEditorView.Listener listener) {
+        CodeEditorView editor = new CodeEditorView(mContext, word, codes, keys, mColorNormalText, mColorBackground, listener);
+        int left = anchorInsetLeft() + dpToPx(6);
+        PopupWindow popup = new PopupWindow(editor, mScreenWidth - left - anchorInsetRight() - dpToPx(6), dpToPx(260));
+        popup.setClippingEnabled(false);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (getWindowToken() == null) return popup;
+        int[] place = new int[2];
+        getLocationInWindow(place);
+        if (above) popup.showAtLocation(getRootView(), Gravity.BOTTOM | Gravity.START, left, getRootView().getHeight() - place[1] + dpToPx(4));
+        else popup.showAtLocation(getRootView(), Gravity.TOP | Gravity.START, left, place[1] + getHeight() + dpToPx(4));
+        return popup;
     }
 
     /** The editor of 記住新詞 below the bar, or above it if the keys are hidden. The caller closes it. */
@@ -1526,7 +1675,16 @@ public class CandidateView extends View implements View.OnClickListener {
             ((ViewGroup) mCandidatePopupContainer).addView(mPopupEditTools);
         }
         showEditTools(mPopupEditTools);
-        mPopupEditTools.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, rowHeight, Gravity.TOP | Gravity.END));
+        FrameLayout.LayoutParams params;
+        if (hasNarrowScreen()) {
+            // Below the list, so that the buttons take no room from the candidates.
+            mPopupEditTools.setGravity(Gravity.CENTER);
+            params = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, rowHeight, Gravity.BOTTOM);
+            params.bottomMargin = navigationBarHeight();
+        } else {
+            params = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, rowHeight, Gravity.TOP | Gravity.END);
+        }
+        mPopupEditTools.setLayoutParams(params);
     }
 
     public boolean isCandidateExpanded() {
@@ -1656,7 +1814,7 @@ public class CandidateView extends View implements View.OnClickListener {
             }
 
 
-            final int wordWidth = suggestion == null ? 0 : (int) textWidth + X_GAP * 2;
+            final int wordWidth = suggestion == null ? 0 : (int) textWidth + X_GAP * 2 + badgeRoom(mSuggestions.get(i));
 
             mWordX[i] = x;
 
@@ -1708,6 +1866,9 @@ public class CandidateView extends View implements View.OnClickListener {
             }
 
 
+            final float degrees = wobbleDegrees();
+            if (degrees != 0) postInvalidateOnAnimation();
+
             for (int i = 0; i < count; i++) {
 
                 if (count != mCount || mSuggestions == null || count != mSuggestions.size())
@@ -1757,7 +1918,8 @@ public class CandidateView extends View implements View.OnClickListener {
                 if(isEmoji){
                     canvas.drawText(suggestion, mWordX[i] + X_GAP, Math.round(textBaseLine*0.95), candidateEmojiPaint);
                 }else{
-                    canvas.drawText(suggestion, mWordX[i] + X_GAP, textBaseLine, candidatePaint);
+                    drawCandidate(canvas, mSuggestions.get(i), suggestion, mWordX[i] + X_GAP, textBaseLine, mWordWidth[i], bgPadding.top, height,
+                            candidatePaint, degrees);
                 }
                 if (mShowNumber) {
                     //Jeremy '11,6,17 changed from <=10 to mDisplaySelkey length. The length maybe 11 or 12 if shifted with space.
@@ -2188,9 +2350,10 @@ public class CandidateView extends View implements View.OnClickListener {
 
 
         if (mSuggestions != null && index >= 0 && index < mSuggestions.size()) {
-            if (mEditing) { // No tap writes a word.
+            if (mEditing) {
                 Mapping candidate = mSuggestions.get(index);
-                if (LimeDB.isRemovable(candidate)) mService.removeLearned(candidate);
+                if (isBadged(candidate)) mService.removeLearned(candidate);
+                else mService.pickWhileEditing(index);
                 return true;
             }
             mService.pickCandidateManually(index);
@@ -2301,7 +2464,11 @@ public class CandidateView extends View implements View.OnClickListener {
         if (vibrateSound) mService.doVibrateSound(0);
         hideComposing(); //Jeremy '12,5,6
         if (mCandidatePopupWindow != null && mCandidatePopupWindow.isShowing()) {
-            if (!mEditing) hideCandidatePopup();
+            int index = mPopupCandidateView.mSelectedIndex;
+            // A removal keeps the expanded list. A pick closes it, also in the editing mode.
+            boolean isPick = !mEditing || (mSuggestions != null && index >= 0 && index < mSuggestions.size()
+                    && !isBadged(mSuggestions.get(index)));
+            if (isPick) hideCandidatePopup();
             return takeSuggstionAtIndex(mPopupCandidateView.mSelectedIndex);
         } else
             return takeSuggstionAtIndex(mSelectedIndex);
@@ -2330,6 +2497,7 @@ public class CandidateView extends View implements View.OnClickListener {
         if (DEBUG) Log.i(TAG, "onDetachedFromWindow() ");
         mHandler.cancelCandidatePopupShow();
         super.onDetachedFromWindow();
+        dismissEditToolsRow();
         hideComposing();
         hideCandidatePopup();
     }

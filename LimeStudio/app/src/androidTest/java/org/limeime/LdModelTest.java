@@ -67,7 +67,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * LIME 7 with the real language model, as the user gets it. It runs only in a build with {@code -Plime7Model} (LIME7.md). LdModelTest.swift is the same for iOS. The files for some tests come with adb. Without
+ * LIME 7 with the real language model, as the user gets it. Each build has it (LIME7.md). LdModelTest.swift is the same for iOS. The files for some tests come with adb. Without
  * them, their tests are skipped.
  */
 @RunWith(AndroidJUnit4.class)
@@ -186,7 +186,7 @@ public class LdModelTest {
      */
     @Test(timeout = 900000)
     public void eachInputMethodKeepsTheOrderOfLime6() throws Exception {
-        replaceLive(context.getResources().openRawResource(R.raw.lime), null);
+        replaceLive(Lime6Seed.open(), null);
         List<String[]> cases = new ArrayList<>();
         Map<String, String> files = new LinkedHashMap<>();
         try (BufferedReader lines = new BufferedReader(new InputStreamReader(InstrumentationRegistry.getInstrumentation().getContext()
@@ -363,7 +363,7 @@ public class LdModelTest {
     private void install(String data, JSONObject example, JSONArray changed) throws Exception {
         if (data.equals("small")) {
             JSONArray rows = example.getJSONObject("table").getJSONArray("rows");
-            replaceLive(context.getResources().openRawResource(R.raw.lime), db -> {
+            replaceLive(Lime6Seed.open(), db -> {
                 for (int i = 0; i < rows.length(); i++) {
                     JSONArray row = rows.optJSONArray(i);
                     String code = row.optString(0);
@@ -382,7 +382,7 @@ public class LdModelTest {
     private void install(InputStream table, JSONArray changed) throws Exception {
         File file = new File(context.getCacheDir(), "ld-model-source.db");
         copy(table, file);
-        replaceLive(context.getResources().openRawResource(R.raw.lime), db -> {
+        replaceLive(Lime6Seed.open(), db -> {
             fillPhonetic(db, file);
             for (int i = 0; changed != null && i < changed.length(); i++) {
                 JSONArray row = changed.optJSONArray(i);

@@ -86,6 +86,7 @@ import android.widget.TextView;
 
 import org.limeime.candidate.CandidateInInputViewContainer;
 import org.limeime.candidate.CandidateView;
+import org.limeime.candidate.CodeEditorView;
 import org.limeime.candidate.PhraseEditorView;
 import org.limeime.core.LimePhrases;
 import org.limeime.data.ChineseSymbol;
@@ -6121,7 +6122,7 @@ public class LIMEService extends InputMethodService
     private final ArrayList<Typed> lastTyped = new ArrayList<>();
     /** The user held this candidate to start the editing mode. */
     private Mapping heldCandidate;
-    private PopupWindow phraseEditor;
+    private PopupWindow phraseEditor, codeEditor;
     private final Handler mMain = new Handler(Looper.getMainLooper());
     /** One thread, so that the decisions stay in their order. */
     private final ExecutorService mDecisions = Executors.newSingleThreadExecutor();
@@ -6166,22 +6167,48 @@ public class LIMEService extends InputMethodService
     /** @param held the candidate that the user holds, or null. False: no such mode here. */
     public boolean startEditing(Mapping held) {
         if (mEmojiSearchMode || mEnglishOnly || SearchSrv == null || !LimeDB.givesNextWords() || isPrivateField(getCurrentInputEditorInfo())) return false;
-        heldCandidate = held;
-        mCandidateView.setEditing(true, mLIMEPref.getLearnPhrase(), held);
+        heldCandidate = held == null || held.isComposingCodeRecord() || held.isHasMoreRecordsMarkRecord() ? null : held;
+        Mapping chosen = heldCandidate;
+        boolean learns = mLIMEPref.getLearnPhrase(), isPhrase = chosen != null && LimeDB.isPhrase(chosen.getWord());
+        // For a held phrase, 記住新詞 adds this phrase. It is there only if the model does not have it.
+        mCandidateView.setEditing(true, learns && !isPhrase, chosen);
         updateCandidateViewWidthConstraint();
+        if (chosen == null) return true;
+        mDecisions.execute(() -> {
+            boolean canRemove = SearchSrv.canRemove(chosen);
+            boolean isNew = learns && isPhrase && !SearchSrv.isModelPhrase(chosen.getWord());
+            mMain.post(() -> {
+                if (heldCandidate != chosen || !mCandidateView.isEditing()) return;
+                if (canRemove) mCandidateView.setRemovable(chosen);
+                if (isNew) mCandidateView.setCanRemember(true);
+                updateCandidateViewWidthConstraint();
+            });
+        });
         return true;
     }
 
     /** Ends the mode and the editor. The list keeps its candidates. */
     public void endPhraseEditing() {
+        endPhraseEditing(true);
+    }
+
+    /** A tap on a candidate without the × badge: it is picked as usual, and the mode ends. */
+    public void pickWhileEditing(int index) {
+        endPhraseEditing(false); // No new search: the index is one of the present list.
+        pickCandidateManually(index);
+    }
+
+    private void endPhraseEditing(boolean refresh) {
         heldCandidate = null;
         if (phraseEditor != null) phraseEditor.dismiss();
         phraseEditor = null;
+        if (codeEditor != null) codeEditor.dismiss();
+        codeEditor = null;
         if (mCandidateView == null || !mCandidateView.isEditing()) return;
         mCandidateView.setEditing(false, false, null);
         updateCandidateViewWidthConstraint();
         // The first choice can be a removed phrase, so a new search gives the list.
-        if (selectedCandidate == null || mCandidateList == null || mCandidateList.contains(selectedCandidate)) return;
+        if (!refresh || selectedCandidate == null || mCandidateList == null || mCandidateList.contains(selectedCandidate)) return;
         mCandidateView.hideCandidatePopup();
         searchAgain();
     }
@@ -6200,7 +6227,14 @@ public class LIMEService extends InputMethodService
             mMain.post(() -> {
                 showLimeToast((done ? "✓ 已移除「" : "目前無法移除「") + candidate.getWord() + "」");
                 if (!done || !input.contentEquals(mComposing)) return;
-                // The mode stays, so the user can remove several words. The expanded list keeps its place.
+                if (heldCandidate != null && candidate.getWord().equals(heldCandidate.getWord())) {
+                    heldCandidate = null;
+                    mCandidateView.setHasHeld(false);
+                    mCandidateView.setRemovable(null);
+                    mCandidateView.setCanRemember(mLIMEPref.getLearnPhrase());
+                    updateCandidateViewWidthConstraint();
+                }
+                // The mode stays until 完成. The expanded list keeps its place.
                 if (!mCandidateView.isCandidateExpanded()) {
                     searchAgain();
                     return;
@@ -6211,20 +6245,56 @@ public class LIMEService extends InputMethodService
         });
     }
 
-    private static boolean canRemember(Mapping candidate) {
-        if (candidate == null || candidate.getFound() == null || !LimePhrases.hasChinese(candidate.getWord())) return false;
-        int length = candidate.getWord().codePointCount(0, candidate.getWord().length());
-        return length >= PhraseEditorView.MIN_LENGTH && length <= PhraseEditorView.MAX_LENGTH;
+    /** 編輯字碼 of the held candidate */
+    public void openCodeEditor() {
+        if (SearchSrv == null || heldCandidate == null) return;
+        Mapping held = heldCandidate;
+        String word = held.getWord();
+        mDecisions.execute(() -> {
+            List<String> codes = SearchSrv.codes(word);
+            List<String[]> keys = SearchSrv.codeKeys();
+            mMain.post(() -> {
+                if (heldCandidate == held && mCandidateView.isEditing()) showCodeEditor(word, codes, keys);
+            });
+        });
     }
 
-    /** While the user types: the held phrase, or the first one of the list. Else the word that is already in the application. */
+    private void showCodeEditor(String word, List<String> codes, List<String[]> keys) {
+        if (phraseEditor != null) phraseEditor.dismiss();
+        phraseEditor = null;
+        if (codeEditor != null) codeEditor.dismiss();
+        codeEditor = mCandidateView.showCodeEditor(word, codes, keys, isKeyboardViewHidden(), new CodeEditorView.Listener() {
+            @Override
+            public void onChange(String old, String code) {
+                mCandidateView.hideCandidatePopup();
+                endPhraseEditing();
+                mDecisions.execute(() -> {
+                    boolean done = SearchSrv.changeCode(word, old, code);
+                    mMain.post(() -> {
+                        showLimeToast(!done ? "目前無法更改「" + word + "」的字碼" : code == null ? "✓ 已移除字碼" : "✓ 已儲存字碼");
+                        if (done) searchAgain();
+                    });
+                });
+            }
+
+            @Override
+            public void onClose() {
+                endPhraseEditing();
+            }
+        });
+    }
+
+    private static boolean canRemember(Mapping candidate) {
+        return candidate != null && candidate.getFound() != null && LimeDB.isPhrase(candidate.getWord());
+    }
+
+    /** The held phrase. Without one, while the user types: the first one of the list. Else the word that is already in the application. */
     public void openPhraseEditor() {
         if (SearchSrv == null || !mLIMEPref.getLearnPhrase()) return;
         String input = mComposing.toString();
-        Mapping phrase = null;
-        if (!input.isEmpty()) {
-            if (canRemember(heldCandidate)) phrase = heldCandidate;
-            else if (mCandidateList != null) for (Mapping one : mCandidateList) {
+        Mapping phrase = heldCandidate != null && LimeDB.isPhrase(heldCandidate.getWord()) ? heldCandidate : null;
+        if (phrase == null && !input.isEmpty() && mCandidateList != null) {
+            for (Mapping one : mCandidateList) {
                 if (!canRemember(one)) continue;
                 phrase = one;
                 break;
@@ -6248,6 +6318,8 @@ public class LIMEService extends InputMethodService
     }
 
     private void showPhraseEditor(List<LimePhrases.Unit> units, int count, boolean isCommitted) {
+        if (codeEditor != null) codeEditor.dismiss();
+        codeEditor = null;
         if (phraseEditor != null) phraseEditor.dismiss();
         phraseEditor = mCandidateView.showPhraseEditor(units, count, isCommitted, isKeyboardViewHidden(), new PhraseEditorView.Listener() {
             @Override

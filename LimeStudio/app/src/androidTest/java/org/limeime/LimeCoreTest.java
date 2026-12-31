@@ -66,7 +66,7 @@ public class LimeCoreTest {
         folder = new File(context.getCacheDir(), "lime-core-𠮷-" + System.nanoTime());
         assertTrue(new File(folder, "temp").mkdirs());
         lime = new File(folder, "lime.db");
-        try (InputStream in = context.getResources().openRawResource(R.raw.lime); OutputStream out = new FileOutputStream(lime)) {
+        try (InputStream in = Lime6Seed.open(); OutputStream out = new FileOutputStream(lime)) {
             copy(in, out);
         }
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(lime.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {

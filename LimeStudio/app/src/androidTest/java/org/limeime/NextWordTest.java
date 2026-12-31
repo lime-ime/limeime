@@ -47,6 +47,8 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.limeime.ui.controller.SetupImController;
+import org.limeime.core.LimePairs;
 import org.limeime.data.Mapping;
 import org.limeime.data.Related;
 import org.limeime.global.LIME;
@@ -71,7 +73,7 @@ import java.util.List;
  */
 @RunWith(AndroidJUnit4.class)
 public class NextWordTest {
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
 
     private Context context;
     private LimeDB datasource;
@@ -81,12 +83,12 @@ public class NextWordTest {
 
     @BeforeClass
     public static void saveDatabase() throws Exception {
-        datasource(context()).whileClosed(live -> savedDatabase = live.exists() ? LdSearchTest.read(new FileInputStream(live)) : null);
+        datasource(context()).whileClosed(live -> savedDatabase = LdSearchTest.saveLive(live));
     }
 
     @AfterClass
     public static void putDatabaseBack() throws Exception {
-        LdSearchTest.replaceLive(savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
     }
 
     @Before
@@ -96,7 +98,7 @@ public class NextWordTest {
         datasource = datasource(context);
         settings = PreferenceManager.getDefaultSharedPreferences(context);
         settings.edit().remove("similiar_enable").remove("candidate_suggestion").commit();
-        LdSearchTest.replaceLive(LdSearchTest.read(context.getResources().openRawResource(R.raw.lime)));
+        LdSearchTest.replaceLive(LdSearchTest.read(Lime6Seed.open()));
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(LdSearchTest.live().getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
             for (String[] row : cases("related")) {
                 db.execSQL("DELETE FROM related WHERE pword=? AND cword=?", new Object[]{row[1], row[2]});
@@ -174,6 +176,29 @@ public class NextWordTest {
 
         settings.edit().putBoolean("similiar_enable", false).commit();
         assertEquals("-", text(server.getRelatedByWord("中華", "中華", true)));
+    }
+
+    /** 匯入預設字庫 brings back the supplied pairs that the user deleted, and nothing else. It holds after the next first start. */
+    @Test(timeout = 60000)
+    public void theDefaultRelatedWordsBringDeletedSuppliedPairsBack() throws Exception {
+        assertTrue("a pair of the user only", datasource.removePair("中華", "料理"));
+        assertEquals(1, datasource.addOrUpdateRelatedPhraseRecord("中華", "小吃"));
+        String before = text(server.getRelatedByWord("中華", "中華", true));
+        assertTrue("a pair of the model", datasource.removePair("中華", "民國"));
+        assertNotEquals(before, text(server.getRelatedByWord("中華", "中華", true)));
+        List<String> rows = new ArrayList<>();
+        datasource.whileClosed(live -> rows.add(column(live, "SELECT count(*) FROM related")));
+
+        assertTrue(new SetupImController(context, DBServer.getInstance(context), server).importDbDefaultRelated());
+        assertEquals(before, text(server.getRelatedByWord("中華", "中華", true)));
+        datasource.whileClosed(live -> assertEquals("nothing is doubled", rows.get(0), column(live, "SELECT count(*) FROM related")));
+        for (LimePairs.Pair pair : LimePairs.list(LdSearchTest.live())) {
+            assertFalse("not a pair of the user: " + pair, pair.first.equals("中華") && pair.second.equals("民國"));
+        }
+
+        datasource.whileClosed(live -> LdSearchTest.change(live, LdSearchTest.FORGET_FIRST_START));
+        assertTrue(DBServer.getInstance(context).runFirstStart());
+        assertEquals(before, text(server.getRelatedByWord("中華", "中華", true)));
     }
 
     /** After an update from LIME 6, no supplied row may look like a pair of the user. */
@@ -343,15 +368,31 @@ public class NextWordTest {
         assertFalse(Arrays.asList(text(server.getRelatedByWord("中華", "中華", true)).split(" ")).contains("隊"));
     }
 
-    /** × on a related word, in the keyboard: only for a pair of the user */
+    /** × on a related word, in the keyboard: for a learned or added pair, and for no supplied one, also after the user picked it. */
     @Test(timeout = 60000)
-    public void theKeyboardRemovesAPairOfTheUser() throws Exception {
-        List<Mapping> list = server.getRelatedByWord("中華", "中華", true), removable = new ArrayList<>();
-        for (Mapping one : list) if (LimeDB.isRemovable(one)) removable.add(one);
-        assertEquals("料理 隊 飯店 一番", text(removable));
-        for (Mapping one : list) if (one.getWord().equals("電信")) assertFalse(server.removeLearned(one));
-        assertTrue(server.removeLearned(list.get(0)));
-        assertEquals("隊 飯店", start("中華", 2));
+    public void theKeyboardRemovesOnlyAPairOfTheUser() throws Exception {
+        // 電信 is a pair of the model, and the user picked it.
+        assertEquals(1, datasource.addOrUpdateRelatedPhraseRecord("中華", "電信"));
+        // 客運 is a learned pair that the model does not have.
+        assertEquals(1, datasource.addOrUpdateRelatedPhraseRecord("中華", "客運"));
+        List<Mapping> list = server.getRelatedByWord("中華", "中華", true);
+        Mapping supplied = word(list, "電信"), learned = word(list, "客運"), added = word(list, "一番");
+        assertTrue("the user used it", supplied.isOfUser());
+        assertFalse(server.canRemove(supplied));
+        assertFalse(server.removeLearned(supplied));
+        assertFalse("never picked", server.canRemove(word(list, "民國")));
+        assertTrue(server.canRemove(learned));
+        assertTrue(server.removeLearned(learned));
+        assertTrue(server.removeLearned(added));
+        List<String> left = Arrays.asList(text(server.getRelatedByWord("中華", "中華", true)).split(" "));
+        assertTrue(left.contains("電信"));
+        assertFalse(left.contains("客運"));
+        assertFalse(left.contains("一番"));
+    }
+
+    private static Mapping word(List<Mapping> list, String word) {
+        for (Mapping one : list) if (one.getWord().equals(word)) return one;
+        throw new AssertionError(word);
     }
 
     /** A learned pair with a longer first word stays. */

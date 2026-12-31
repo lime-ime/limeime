@@ -3,7 +3,7 @@
 ## Status
 
 - Classification: feature request from the owner, after a test of LIME 7 on a phone
-- State: built and unit tested for iPhone and iPad in the simulator. The design with the badge and the held candidate is not in Android yet.
+- State: built and unit tested for iPhone and iPad in the simulator. Android has the design with the badge and the held candidate too (see "Android rules"); its new tests are the only check of it so far.
 - Scope: iPhone, iPad and Android. No change of lime-core.
 
 ## Request
@@ -29,7 +29,7 @@ The editing mode showed ` ⓧ` only on a phrase that the user taught: a learned 
 The owner changed the first design on 1 January: a badge only on the held candidate, and removal only of what the user taught.
 
 - Only the candidate that the user holds changes. All other candidates look and behave as usual.
-- On iPhone and iPad it is a highlighted tile that wobbles. If the user can remove it, it also has a small × badge at its top right corner, like the delete badge of an iOS icon, and it is 6 points wider. Android still has the cross ` ⓧ` of the earlier design until its change.
+- On iPhone and iPad it is a highlighted tile that wobbles. If the user can remove it, it also has a small × badge at its top right corner, like the delete badge of an iOS icon, and it is 6 points wider. On Android see "Android rules".
 - **The user can remove only their own:** a phrase that they learned or added, or such a pair. A supplied phrase or pair cannot be removed, also a much used one.
 - A tap anywhere on a tile with a badge removes the phrase. The mode stays, and no other candidate gets a badge. 完成 ends the mode. A tap on a held tile without a badge does nothing.
 - A tap on another candidate picks it as usual and ends the mode.
@@ -88,6 +88,24 @@ For a typed phrase, the sources of the lime-core result tell learned from suppli
 - The picks of a changed row move with it (`lime_learning_move`, through the present editor calls).
 - Android uses the calls of the table editor of the app: add, `updateRecord` with `movePicks`, and `deleteRecord`.
 - iPhone and iPad: the keyboard has its own file. A change goes to the file of the app with the present `performEditorMutation`, which records it for the next publication, and to the file of the keyboard, so it works at once. As for the table editor of the app, this needs Full Access. Without it, the panel says 開啟完整取用以編輯字碼.
+
+## Android rules
+
+The rules above hold on Android, with these differences.
+
+- The held candidate is a highlighted tile. A removable one has a small × at its top right corner and is 6 dp wider. It wobbles, except when the animator duration scale is 0.
+- **One press removes one candidate.** A tap on the badged tile removes it; the next removal needs a new long press. 完成 ends the mode. A tap on another candidate picks it and ends the mode.
+- Removable: a phrase of 2 to 8 characters that lime-core reports as learned and that is neither in the input table nor in the model; a related word of the user that the model does not supply (`LimeDB.isSuppliedPair`, a read of `ngram`, until lime-core has a source bit).
+- A screen under 600 dp has 記住新詞, 編輯字碼 and 完成 in a row below the bar (above it when the keys are hidden), and at the bottom of the expanded list.
+- 記住新詞 for a held phrase is there only if the model does not have it, and the panel has the held text.
+
+Limits on Android:
+
+- A joined phrase that was never picked has no badge.
+- A learned phrase has no badge if the input table or the model has it. A row that the user added to the input table counts as supplied for removal; 編輯字碼 removes it.
+- While the editing mode is on, the typed keys are not shown in the bar.
+- 許氏 and 倚天 26: codes are typed by 注音 symbols.
+- If the database is busy at the long press, a related word gets no badge, and 記住新詞 can show for a model phrase.
 
 ## What stays unchanged
 

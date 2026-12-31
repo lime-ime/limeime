@@ -57,6 +57,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.Stack;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -701,6 +702,38 @@ public class SearchServer {
         return db != null && !privateField && db.removeLearned(candidate);
     }
 
+    /** See {@link LimeDB#canRemove}. Not in the main thread. */
+    public boolean canRemove(Mapping candidate) {
+        LimeDB db = dbadapter;
+        return db != null && !privateField && db.canRemove(candidate);
+    }
+
+    /** See {@link LimeDB#isModelPhrase}. Not in the main thread. */
+    public boolean isModelPhrase(String word) {
+        LimeDB db = dbadapter;
+        return db != null && db.isModelPhrase(word);
+    }
+
+    /** See {@link LimeDB#codes}. */
+    public List<String> codes(String word) {
+        LimeDB db = dbadapter;
+        return db == null ? Collections.emptyList() : db.codes(word);
+    }
+
+    /** See {@link LimeDB#codeKeys}. */
+    public List<String[]> codeKeys() {
+        LimeDB db = dbadapter;
+        return db == null ? Collections.emptyList() : db.codeKeys();
+    }
+
+    /** 編輯字碼, see {@link LimeDB#changeCode}. Not in the main thread. */
+    public boolean changeCode(String word, String old, String code) {
+        LimeDB db = dbadapter;
+        if (db == null || privateField || !db.changeCode(word, old, code)) return false;
+        initialCache();
+        return true;
+    }
+
     /** 記住新詞. False: nothing changed. Not in the main thread. */
     public boolean remember(List<LimePhrases.Unit> units) {
         LimeDB db = dbadapter;
@@ -817,9 +850,12 @@ public class SearchServer {
     private void learnLDPhrase(ArrayList<List<Mapping>> phrases, String table) {
         if (phrases == null) return;
         for (List<Mapping> phrase : phrases) {
+            Set<String> saved = new HashSet<>();
             PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(table),
                     word -> dbadapter.getMappingByWord(word, table),
-                    (code, word) -> dbadapter.addOrUpdateMappingRecord(table, code, word, -1));
+                    (code, word) -> {
+                        if (saved.add(word)) dbadapter.learnLdPhrases(Collections.singletonList(word), false);
+                    });
         }
     }
 

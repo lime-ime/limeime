@@ -32,11 +32,7 @@ import LimeCoreC
 /// input, for example with 許氏, LIME counts itself, in `commit`. So each input counts one time.
 final class LdSearch {
     /// 快拼 in this search. It works only if the database has the index for it too: `hasQuick`.
-    #if LD_MEASURE_QUICK
     static var quick = true
-    #else
-    static var quick = false
-    #endif
 
     #if LD_MEASURE
     /// What iOS counts for the limit of a keyboard. The log has numbers and no word or key of the user.
@@ -53,10 +49,8 @@ final class LdSearch {
 
     /// Longer than each learned word needs, and too short for an import
     private static let longestWait: TimeInterval = 0.05
-    /// So many inputs can wait while the database is not available. The oldest one goes first.
-    private static let mostWaiting = 64
-    /// iOS often ends the keyboard after an input, so what cannot be written waits for the next input only after these tries.
-    private static let tries = 3, pause: TimeInterval = 0.1
+    /// Keep the ended input alive until another writer or first start lets it reach lime.db.
+    private static let decisionTries = 3, pause: TimeInterval = 0.1
 
     /// What a session depends on. Another value needs another session.
     struct Options: Equatable {
@@ -336,7 +330,7 @@ final class LdSearch {
     func decide(_ work: (URL) throws -> Void) -> Bool {
         let isDone = Self.ends.sync { () -> Bool in
             write()
-            for attempt in 1...Self.tries {
+            for attempt in 1...Self.decisionTries {
                 if attempt > 1 { Thread.sleep(forTimeInterval: Self.pause) }
                 guard !isOnHold() else { continue }
                 do {
@@ -363,15 +357,9 @@ final class LdSearch {
     /// Returns when the inputs that ended are in the database, or when this is not possible now. Not on the main thread.
     func finishWriting() { Self.ends.sync { write() } }
 
-    private static let lost = "LdSearch: the database is not available for a long time, and one input is lost"
-
     private func keep(_ batch: LimeLearn?) {
         guard let batch else { return }
         lock.withLock {
-            if batches.count == Self.mostWaiting {
-                NSLog("%@", Self.lost)
-                batches.removeFirst()
-            }
             batches.append(batch)
         }
     }
@@ -382,20 +370,16 @@ final class LdSearch {
 
     private func keep(_ use: Use) {
         lock.withLock {
-            if uses.count == Self.mostWaiting {
-                NSLog("%@", Self.lost)
-                uses.removeFirst()
-            }
             uses.append(use)
         }
     }
 
     private var waiting: Int { lock.withLock { batches.count + uses.count } }
 
-    /// What is not possible now stays for the next input. Only on `ends`, so no key and no search waits for the pause.
+    /// Only on `ends`; retries do not make a key or search wait for the pause.
     private func write() {
-        for attempt in 1...Self.tries {
-            guard waiting > 0, writeOnce(), attempt < Self.tries else { break }
+        while waiting > 0 {
+            guard writeOnce() else { break }
             Thread.sleep(forTimeInterval: Self.pause)
         }
         let left = waiting
@@ -412,10 +396,8 @@ final class LdSearch {
             return try database.gate.useNow {
                 guard let canWrite = try database.readNow(within: Self.longestWait, FirstStart.canSearch) else { return true }
                 guard canWrite else {
-                    // The first start takes from the tables what LIME learned itself. A batch can have more, so it waits. A pair is only
-                    // here and not in `related`, see `LimeDB.keepsPairsInCore`, so it waits too.
-                    lock.withLock { uses.removeAll(where: \.isPhrase) }
-                    return waiting(\.pick) != nil // It came in between, and the next try raises its score.
+                    // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too.
+                    return waiting > 0
                 }
                 try write(to: URL(fileURLWithPath: database.path))
                 return false

@@ -32,7 +32,6 @@ import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.annotation.WorkerThread;
 
-import org.limeime.BuildConfig;
 import org.limeime.R;
 import org.sqlite.database.SQLException;
 import org.sqlite.database.sqlite.SQLiteDatabase;
@@ -46,8 +45,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * The {@code lime.db} that comes with LIME: the input tables, the supplied related words, and in a build with the file of scripts/phone_database.py
- * (-Plime7Model) also the language model in {@code ngram}. SuppliedDatabase in FirstStart.swift is the same for iOS.
+ * The {@code lime.db} that comes with LIME, the file of scripts/phone_database.py: the keyboards, the English words and the language model
+ * in {@code ngram}. SuppliedDatabase in FirstStart.swift is the same for iOS.
  */
 public final class SuppliedDatabase {
     private static final String TAG = "SuppliedDatabase";
@@ -62,7 +61,14 @@ public final class SuppliedDatabase {
     /** {@code ngram_data}, a larger number for each new model. Before {@link #prepare} it can be the one of the LIME before an update. */
     private static volatile int modelVersion = 1;
 
+    /** {@code words_data}, a larger number for each new list of English words. 0: the supplied file has none. */
+    private static volatile int wordsNumber;
+
     private SuppliedDatabase() {
+    }
+
+    static int wordsNumber() {
+        return wordsNumber;
     }
 
     static int modelVersion() {
@@ -72,7 +78,7 @@ public final class SuppliedDatabase {
     static InputStream open(Context context) throws IOException {
         File file = testFile;
         if (file != null) return new FileInputStream(file);
-        return BuildConfig.LIME7 ? context.getAssets().open("lime.db") : context.getResources().openRawResource(R.raw.lime);
+        return context.getAssets().open("lime.db");
     }
 
     static void copyTo(Context context, File target) throws IOException {
@@ -84,8 +90,13 @@ public final class SuppliedDatabase {
     /** What the last {@link #prepare} found. It reads only a small file, so each thread can call it. */
     static void load(Context context) {
         if (testFile != null) return;
-        String[] note = note(context);
-        if (note.length == 2) modelVersion = Integer.parseInt(note[1]);
+        read(note(context));
+    }
+
+    private static void read(String[] note) {
+        if (note.length < 2) return;
+        modelVersion = Integer.parseInt(note[1]);
+        wordsNumber = note.length > 2 ? Integer.parseInt(note[2]) : 0;
     }
 
     /** After an update of LIME, it looks for the number of the model. */
@@ -93,11 +104,16 @@ public final class SuppliedDatabase {
     static synchronized void prepare(Context context) throws IOException {
         if (testFile != null) return;
         String[] note = note(context);
-        if (note.length == 2 && note[0].equals(String.valueOf(installed(context)))) return;
-        modelVersion = readModelVersion(newCopy(context));
+        if (note.length >= 2 && note[0].equals(String.valueOf(installed(context)))) {
+            read(note);
+            return;
+        }
+        File copy = newCopy(context);
+        modelVersion = readModelVersion(copy);
+        wordsNumber = readWordsNumber(copy);
         File file = new File(context.getNoBackupFilesDir(), NOTE), next = new File(file.getPath() + ".new");
         try (OutputStream output = new FileOutputStream(next)) {
-            output.write((installed(context) + " " + modelVersion).getBytes(StandardCharsets.UTF_8));
+            output.write((installed(context) + " " + modelVersion + " " + wordsNumber).getBytes(StandardCharsets.UTF_8));
         }
         LimeDatabaseFile.replace(next, file);
     }
@@ -134,7 +150,7 @@ public final class SuppliedDatabase {
             byte[] bytes = new byte[64];
             int count = input.read(bytes);
             String text = count > 0 ? new String(bytes, 0, count, StandardCharsets.UTF_8) : "";
-            return text.matches("\\d{1,19} \\d{1,9}") ? text.split(" ") : new String[0];
+            return text.matches("\\d{1,19} \\d{1,9}( \\d{1,9})?") ? text.split(" ") : new String[0];
         } catch (IOException e) {
             Log.w(TAG, "Cannot read the number of the model", e);
             return new String[0];
@@ -159,10 +175,20 @@ public final class SuppliedDatabase {
         throw new IOException("the supplied database has no model");
     }
 
+    private static int readWordsNumber(File file) throws IOException {
+        try (SQLiteDatabase db = LimeDatabaseFile.open(file);
+             Cursor row = db.rawQuery("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='words_data'", null)) {
+            return row.moveToFirst() ? row.getInt(0) : 0;
+        } catch (SQLException e) {
+            throw new IOException("cannot read the words in the supplied database", e);
+        }
+    }
+
     /** @param file null: the one of this build */
     @VisibleForTesting
     public static synchronized void setForTesting(@Nullable File file) throws IOException {
         testFile = file;
         modelVersion = file == null ? 1 : readModelVersion(file);
+        wordsNumber = file == null ? 0 : readWordsNumber(file);
     }
 }

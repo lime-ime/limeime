@@ -168,8 +168,8 @@ final class NextWordTest: XCTestCase {
         XCTAssertEqual(page(2, 1), ["中華隊2", "中華飯店1"], "the second page starts after the first pair")
         XCTAssertEqual(datasource.countRelatedForManagement("中華"), 4)
         XCTAssertThrowsError(try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: "隊")), "it is there")
-        XCTAssertThrowsError(try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: "@隊")), "no text for a pair")
-        XCTAssertEqual(page(0, 0).count, 4)
+        _ = try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: "@隊"))
+        XCTAssertEqual(page(0, 0).count, 5, "lime-core takes each text")
         _ = try datasource.performEditorMutation(.addRelated(parentWord: "3C店", childWord: "隊"))
         XCTAssertEqual(datasource.searchRelatedForManagement("店", 0, 0).map(\.childWord), ["隊"], "lime-core takes the Chinese characters at the end")
     }

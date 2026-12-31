@@ -384,6 +384,11 @@ public class  DBServer {
 		datasource.ensureStandardIMKeyMetadata(table);
 	}
 
+	/** The button 匯入預設字庫. See {@link LimeDB#importDefaultRelated()}. */
+	public void importDefaultRelated() throws IOException {
+		datasource.importDefaultRelated();
+	}
+
 	/**
 	 * Imports the default related words. See {@link LimeDB#importDbRelated(File)}. For a file of the user,
 	 * use {@link #importZippedDbRelated(File)}.

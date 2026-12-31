@@ -232,7 +232,7 @@ public class CandidateViewTest {
         }
     }
 
-    /** No tap writes a word in the editing mode. A × is only on what the user taught, and the typed keys are not there. */
+    /** Only the held candidate has the badge and removes. A tap on another one picks it. Nothing moves for reduced motion. */
     @Test
     public void theEditingModeRemovesAndNeverPicks() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
@@ -252,21 +252,34 @@ public class CandidateViewTest {
             view.setEditing(true, true, learned);
             assertTrue(view.isEditing());
             org.junit.Assert.assertNull(view.label(0, list));
-            assertEquals("你好天 ⓧ", view.label(1, list));
-            assertEquals("電信", view.label(2, list));
+            assertEquals("你好天", view.label(1, list));
+            assertFalse("not before the service says so", view.isBadged(learned));
+            view.setRemovable(learned);
+            assertTrue(view.isBadged(learned));
+            assertFalse(view.isBadged(model));
+            assertTrue(CandidateView.isNarrow(1080, 3f));
+            assertFalse(CandidateView.isNarrow(1800, 3f));
+            assertTrue(CandidateView.isMotionReduced(0f));
+            assertFalse(CandidateView.isMotionReduced(1f));
             assertEquals(0, view.mWordWidth[0]);
             assertTrue(view.takeSuggstionAtIndex(1));
             assertTrue(view.takeSuggstionAtIndex(2));
             org.mockito.Mockito.verify(service).removeLearned(learned);
             org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).removeLearned(model);
-            org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).pickCandidateManually(org.mockito.ArgumentMatchers.anyInt());
+            org.mockito.Mockito.verify(service).pickWhileEditing(2);
             view.removeWord("你好天");
             assertEquals(2, view.mCount);
 
             android.widget.LinearLayout tools = view.makeEditTools();
             view.showEditTools(tools);
             assertEquals(android.view.View.VISIBLE, tools.getChildAt(0).getVisibility());
+            assertEquals("編輯字碼", ((android.widget.TextView) tools.getChildAt(1)).getText().toString());
+            assertEquals(android.view.View.VISIBLE, tools.getChildAt(1).getVisibility());
+            view.setHasHeld(false);
+            view.showEditTools(tools);
+            assertEquals(android.view.View.GONE, tools.getChildAt(1).getVisibility());
             view.setEditing(false, false, null);
+            assertEquals(0f, view.wobbleDegrees(), 0f);
             assertFalse(view.isEditing());
             assertEquals("su3", view.label(0, list));
             view.takeSuggstionAtIndex(1);

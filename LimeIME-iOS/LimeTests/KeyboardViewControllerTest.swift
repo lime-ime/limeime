@@ -2183,6 +2183,14 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertEqual(controller._testComposing, "")
     }
 
+    /// With the words in lime.db, Apple only checks the spelling.
+    func testWithOwnWordsAppleGivesNoCompletions() {
+        let searchServer = SearchServer(db: SpyLimeDB())
+        KeyboardViewController.useAppleWords(UITextChecker(), in: searchServer, hasOwnWords: true)
+        XCTAssertNil(searchServer.englishCompletionProvider)
+        XCTAssertEqual(searchServer.englishWordProvider?("hello"), true)
+    }
+
     /// Without an English dictionary Apple's check finds no fault in anything.
     func testNoEnglishDictionaryMeansNoEnglishWord() {
         let searchServer = SearchServer(db: SpyLimeDB())

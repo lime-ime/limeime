@@ -110,6 +110,20 @@ public final class FirstStart {
         }
     }
 
+    /**
+     * The supplied lime.db has newer English words than this database, or this database has none. lime-core brings them with the model, also
+     * if the model is there already. The conditions are the ones of lime-core.
+     */
+    public static boolean needsWords(SQLiteDatabase db) {
+        int supplied = SuppliedDatabase.wordsNumber();
+        if (supplied < 1) return false;
+        if (LimeDatabaseFile.columns(db, "metadata").isEmpty() || !LimeDatabaseFile.columns(db, "dictionary").contains("score")) return true;
+        try (Cursor done = db.rawQuery("SELECT 1 FROM metadata WHERE key='words_data' AND CAST(value AS INTEGER)>=" + supplied
+                + " AND EXISTS(SELECT 1 FROM dictionary)", null)) {
+            return !done.moveToFirst();
+        }
+    }
+
     /** Call it in the transaction of an import. Its toneless codes can be wrong, and it can have learned words. */
     static void runAgain(SQLiteDatabase db) {
         endPause(new File(db.getPath()));
@@ -184,6 +198,12 @@ public final class FirstStart {
     @VisibleForTesting
     public static boolean run(Context context, File live, File supplied, BooleanSupplier isStopped, Steps steps) throws IOException {
         try (SQLiteDatabase db = LimeDatabaseFile.openLive(live)) {
+            if (!isNeeded(db) && needsWords(db)) { // Else the model brings the words.
+                LimeCore.Progress goesOn = (phase, done, total) -> !isStopped.getAsBoolean();
+                log(LimeCore.renewModel(live, supplied, goesOn).orThrow());
+                endPause(live);
+                return true;
+            }
             for (int i = 0; i < ATTEMPTS; i++) {
                 if (!attempt(context, db, live, supplied, isStopped, steps)) continue;
                 endPause(live);

@@ -4,7 +4,7 @@
 #ifndef LIME_CORE_CHECK_H
 #define LIME_CORE_CHECK_H
 
-#define LIME_CORE_HEADERS lime_core_0_8_5_b4b683013f9e
+#define LIME_CORE_HEADERS lime_core_0_8_7_3154d0ab6898
 
 extern const char LIME_CORE_HEADERS[];
 

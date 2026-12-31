@@ -185,8 +185,8 @@ final class FirstStartAppTest: XCTestCase {
         try app.restoreDatabase(srcFilePath: backup.path)
         XCTAssertFalse(try needed(app), "the mark and the model are in the backup")
         XCTAssertEqual(try learned(cold), learnedAtStart)
-        // Only a new name, so the keyboard sees that this is another file.
-        XCTAssertEqual(try rows(cold, "SELECT key FROM lime_core WHERE key LIKE 'learning_%'"), ["learning_name"])
+        // Only a new name, so the keyboard sees that this is another file, and the state of its learning, which lime-core 0.8.7 keeps.
+        XCTAssertEqual(try rows(cold, "SELECT key FROM lime_core WHERE key LIKE 'learning_%' ORDER BY key"), ["learning_name", "learning_state"])
         XCTAssertNotEqual(try rows(cold, "SELECT value FROM lime_core WHERE key='learning_name'"), name)
     }
 

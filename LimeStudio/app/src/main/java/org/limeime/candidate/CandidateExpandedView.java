@@ -178,6 +178,8 @@ public class CandidateExpandedView extends CandidateView {
             try {
                 int y = rowBaseline(rowHeight, mCandidatePaint.getTextSize(), mCandidatePaint.ascent());
                 int index = 0; //index in mSuggestions
+                final float degrees = wobbleDegrees();
+                if (degrees != 0) postInvalidateOnAnimation();
                 for (int i = 0; i < mRows; i++) {
                     if (i != 0) y += rowHeight;
 
@@ -218,7 +220,9 @@ public class CandidateExpandedView extends CandidateView {
                         if (mapping.isEmojiRecord()) {
                             canvas.drawText(suggestion, mWordX[i][j] + X_GAP, Math.round(y * 0.95f), candidateEmojiPaint);
                         } else {
-                            canvas.drawText(suggestion, mWordX[i][j] + X_GAP, y, candidatePaint);
+                            drawCandidate(canvas, mapping, suggestion, mWordX[i][j] + X_GAP, y, mWordWidth[i][j],
+                                    bgPadding.top + Math.round(rowLineTop(i, rowHeight, mVerticalPadding)),
+                                    Math.round(rowLineBottom(i, rowHeight, mVerticalPadding)), candidatePaint, degrees);
                         }
 
 
@@ -276,7 +280,7 @@ public class CandidateExpandedView extends CandidateView {
             //	Log.i(TAG, "prepareLayout():updating:" + i +", indexInRox=" + indexInRow );
 
             String suggestion = label(i, mSuggestions);
-            final int wordWidth = suggestion == null && isEditing() ? 0 : wordWidth(paint, suggestion, X_GAP);
+            final int wordWidth = suggestion == null && isEditing() ? 0 : wordWidth(paint, suggestion, X_GAP) + badgeRoom(mSuggestions.get(i));
 
             // SPLIT_ONE_HAND_KB: wrap rows to the anchored popup width, not the screen.
             if (x + wordWidth > rowEndX(row, mContentWidth > 0 ? mContentWidth : mScreenWidth, expandWidth)) {

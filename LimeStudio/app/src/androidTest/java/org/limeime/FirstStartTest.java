@@ -128,6 +128,36 @@ public class FirstStartTest {
         assertEquals(Arrays.asList("你好|世界|5", "咖|啡館|6", "萊|姆|0"), rows("SELECT pword,cword,score FROM related ORDER BY pword"));
     }
 
+    /** Also with the present model: new words come, a count of the user stays, and no word comes two times. An empty table gets them again. */
+    @Test(timeout = 240000)
+    public void theEnglishWordsComeWithoutANewModel() throws Exception {
+        assertTrue(FirstStart.run(context, live, supplied, () -> false, step -> { }));
+        try (SQLiteDatabase db = open(supplied)) {
+            db.execSQL("INSERT INTO dictionary(word,basescore,score) VALUES('he',20,0),('hello',10,0)");
+            db.execSQL("INSERT OR REPLACE INTO metadata(key,value) VALUES('words_data','1')");
+        }
+        SuppliedDatabase.setForTesting(supplied);
+        open.execSQL("INSERT INTO dictionary(word,basescore,score) VALUES('he',1,3),('mine',0,2)");
+        assertFalse(FirstStart.isNeeded(open));
+        assertTrue(FirstStart.needsWords(open));
+        assertTrue(FirstStart.run(context, live, supplied, () -> false, step -> { }));
+        assertFalse(FirstStart.needsWords(open));
+        assertFalse(FirstStart.isNeeded(open));
+        assertEquals("he:20:3 hello:10:0 mine:0:2", englishWords());
+        open.execSQL("DELETE FROM dictionary");
+        assertTrue(FirstStart.needsWords(open));
+        assertTrue(FirstStart.run(context, live, supplied, () -> false, step -> { }));
+        assertEquals("he:20:0 hello:10:0", englishWords());
+    }
+
+    private String englishWords() {
+        StringBuilder words = new StringBuilder();
+        try (Cursor row = open.rawQuery("SELECT word||':'||basescore||':'||score FROM dictionary ORDER BY word", null)) {
+            while (row.moveToNext()) words.append(words.length() == 0 ? "" : " ").append(row.getString(0));
+        }
+        return words.toString();
+    }
+
     @Test(timeout = 120000)
     public void aSecondRunChangesNothing() throws Exception {
         assertTrue(run(step -> { }));
@@ -380,7 +410,7 @@ public class FirstStartTest {
     }
 
     private void copyDefault(File to) throws IOException {
-        try (InputStream in = context.getResources().openRawResource(R.raw.lime); OutputStream out = new FileOutputStream(to)) {
+        try (InputStream in = Lime6Seed.open(); OutputStream out = new FileOutputStream(to)) {
             byte[] buffer = new byte[65536];
             for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
         }

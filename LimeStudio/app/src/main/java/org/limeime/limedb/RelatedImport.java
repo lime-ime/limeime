@@ -5,16 +5,15 @@ import android.database.Cursor;
 import org.sqlite.database.sqlite.SQLiteDatabase;
 import org.sqlite.database.sqlite.SQLiteStatement;
 
+import org.limeime.BuildConfig;
 import org.limeime.R;
 import org.limeime.global.LIME;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -262,8 +261,9 @@ final class RelatedImport {
 
     private void removeUnused() throws IOException {
         readReleased(this::markSupplied);
-        // Only after the first list, because this one needs a copy of the whole default database.
-        if (hasUnusedPairOfTheUser()) readDefault(this::markSupplied);
+        // Only after the first list, because this one needs a copy of the whole default database. LIME 7 has no table of its own here: the
+        // model replaces it, and the first list has each pair of the last table of LIME 6.
+        if (!BuildConfig.LIME7 && hasUnusedPairOfTheUser()) readDefault(this::markSupplied);
         present.values().removeIf(Pair::isUnused);
     }
 
@@ -323,10 +323,7 @@ final class RelatedImport {
     private void readDefault(Supplied supplied) throws IOException {
         File copy = File.createTempFile("default", ".db", context.getCacheDir());
         try {
-            try (InputStream input = context.getResources().openRawResource(R.raw.lime);
-                 OutputStream output = new FileOutputStream(copy)) {
-                LimeDatabaseFile.copy(input, output);
-            }
+            SuppliedDatabase.copyTo(context, copy);
             try (SQLiteDatabase source = LimeDatabaseFile.open(copy);
                  Cursor cursor = source.rawQuery("SELECT pword, cword, basescore FROM related", null)) {
                 while (cursor.moveToNext()) {

@@ -136,7 +136,7 @@ public class DataSafetyTest {
             "(_id integer primary key autoincrement, code text, title text, desc text,"
                     + " keyboard text, disable boolean, selkey text, endkey text, spacestyle text)";
 
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
     private static File supplied;
 
     private Context context;
@@ -154,7 +154,7 @@ public class DataSafetyTest {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         FirstStart.enabled = false;
         supplied = new File(context.getCacheDir(), "lime6.db");
-        try (InputStream input = context.getResources().openRawResource(R.raw.lime)) {
+        try (InputStream input = Lime6Seed.open()) {
             write(supplied, readAll(input));
         }
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(supplied.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
@@ -166,7 +166,7 @@ public class DataSafetyTest {
         datasource.holdDBConnection();
         datasource.close();
         File live = context.getDatabasePath(LIME.DATABASE_NAME);
-        savedDatabase = live.exists() ? readFile(live) : null;
+        savedDatabase = LdSearchTest.saveLive(live);
         datasource.unHoldDBConnection();
         datasource.openDBConnection(true);
     }
@@ -174,7 +174,7 @@ public class DataSafetyTest {
     @AfterClass
     public static void putDatabaseBack() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        replaceLive(context, DBServer.getInstance(context).datasource, savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
         SearchServer.resetCache(true);
         SuppliedDatabase.setForTesting(null);
         FirstStart.enabled = BuildConfig.LIME7;
@@ -1420,6 +1420,8 @@ public class DataSafetyTest {
 
     @Test
     public void fault14_importOfDefaultRelatedKeepsLearnedPairs() throws Exception {
+        // LIME 6 imports a table. NextWordTest has what the button does in LIME 7.
+        org.junit.Assume.assumeFalse(BuildConfig.LIME7);
         controller.importDbDefaultRelated();
         settle();
 
@@ -2104,15 +2106,21 @@ public class DataSafetyTest {
     public void task_fileOfAnotherAppIsImportedInTheBackground() throws Exception {
         File good = zip("good.limedb", "custom.db", goodMappingDatabase());
         controller.setFileToImport(good);
+        datasource.clearTable(TABLE); // An empty table is replaced without a question.
         datasource.holdDBConnection(); // On the main thread the import would fail at once.
         try {
+            long start = SystemClock.elapsedRealtime();
             onMain(() -> controller.onImportDialogImSelected(TABLE, false));
+            assertTrue("the screen is frozen", SystemClock.elapsedRealtime() - start < 2_000);
             SystemClock.sleep(300);
-            assertTrue(DataTask.isRunning());
+            assertNoError();
         } finally {
             datasource.unHoldDBConnection();
-            waitForTask();
         }
+        // First LIME looks into the table, then it imports. Both are in the background.
+        long end = SystemClock.elapsedRealtime() + 20_000;
+        while (view.errors.isEmpty() && !words().toString().contains("新") && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50);
+        waitForTask();
         assertNoError();
         assertTrue("the new table: " + words(), words().toString().contains("新"));
     }
@@ -2753,7 +2761,7 @@ public class DataSafetyTest {
     }
 
     private byte[] defaultDatabase() throws IOException {
-        try (InputStream input = context.getResources().openRawResource(R.raw.lime)) {
+        try (InputStream input = Lime6Seed.open()) {
             return readAll(input);
         }
     }

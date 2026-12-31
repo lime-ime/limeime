@@ -1459,6 +1459,7 @@ final class DataSafetyTest: XCTestCase {
     /// iOS can release the closed keyboard while an earlier learning job still waits.
     func testWordsAreLearnedAfterTheKeyboardIsReleased() throws {
         var hotServer: DBServer? = try makeHotCopy()
+        _ = try hotServer?.runFirstStart()
         var search: SearchServer? = try searchServerWithPickedWords(XCTUnwrap(hotServer))
         weak var released = search
         let unlock = try lockForWriting(hotURL)
@@ -1476,13 +1477,14 @@ final class DataSafetyTest: XCTestCase {
         let closed = Date() + 30
         while isOpen(hotURL), Date() < closed { Thread.sleep(forTimeInterval: 0.01) }
         XCTAssertFalse(isOpen(hotURL), "the released keyboard keeps its database open")
-        let rows = try tableRows(hotURL)
-        XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
+        let phrases = try ngramRows(hotURL)
+        XCTAssertTrue(phrases.contains("甲乙|1"), "the phrase is lost: \(phrases)")
     }
 
     /// The sync can write a large table for several seconds.
     func testWordsAreLearnedAfterAnotherConnectionWroteForALongTime() throws {
         let hotServer = try makeHotCopy()
+        _ = try hotServer.runFirstStart()
         let search = try searchServerWithPickedWords(hotServer)
         for (id, code, word) in [(Int64(1), "zzq", "測試"), (2, "a", "甲")] {
             search.learnRelatedPhraseAndUpdateScore(Mapping(id: id, code: code, word: word, score: 7, baseScore: 0,
@@ -1493,13 +1495,13 @@ final class DataSafetyTest: XCTestCase {
         search.postFinishInput { done.fulfill() }
         unlock(12)
         wait(for: [done], timeout: 40)
-        let rows = try tableRows(hotURL)
-        XCTAssertTrue(rows.contains("ab|甲乙|1"), "the phrase is lost: \(rows)")
+        let phrases = try ngramRows(hotURL)
+        XCTAssertTrue(phrases.contains("甲乙|1"), "the phrase is lost: \(phrases)")
         // lime-core has the pairs when the first start of the app came before this copy.
         let inCore = try strings("SELECT name FROM sqlite_master WHERE name = 'ngram'", in: hotURL).isEmpty
             ? [] : strings("SELECT context || word || '|' || userscore FROM ngram WHERE context <> ''", in: hotURL)
         let pairs = try relatedRows(hotURL) + inCore
-        XCTAssertEqual(pairs.filter { $0 == "測試甲|1" }.count, 1, "the pair is lost: \(pairs)")
+        XCTAssertTrue(pairs.contains("測試甲|1"), "the pair is lost: \(pairs)")
     }
 
     /// The keyboard opens again while the learning of the last input still waits.
@@ -1540,8 +1542,9 @@ final class DataSafetyTest: XCTestCase {
             candidateBar: CandidateBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 44)),
             searchServer: search)
         controller.useSearchServer(try hotServer.prepareKeyboardRuntimeDatabase().searchServer)
+        _ = try hotServer.runFirstStart()
         let learned = expectation(for: NSPredicate { [self] _, _ in
-            (try? tableRows(hotURL))?.contains("ab|甲乙|1") == true
+            (try? ngramRows(hotURL))?.contains("甲乙|1") == true
         }, evaluatedWith: nil)
         wait(for: [learned], timeout: 10)
     }
@@ -1927,6 +1930,8 @@ final class DataSafetyTest: XCTestCase {
         }
         let keyboard = try XCTUnwrap(hotServer._datasourceForTesting)
         keyboard.addOrUpdateMappingRecord("custom", "hot", "熱", 8)
+        // With the language model, a new pair goes to `ngram`, not to `related`. That depends on the first start of the keyboard.
+        let inModel = keyboard.keepsPairsInCore
         XCTAssertGreaterThan(keyboard.addOrUpdateRelatedPhraseRecord("丙", "丁"), 0)
         try publishSomethingNew()
         try requestBackup()
@@ -1937,12 +1942,24 @@ final class DataSafetyTest: XCTestCase {
         let rows = ["hot|熱|8"] + userTable, related = try relatedRows(hotURL)
         XCTAssertEqual(try tableRows(hotURL), rows)
         XCTAssertEqual(related.filter { !$0.hasPrefix("丙丁|") }, userRelated)
-        XCTAssertEqual(related.count, userRelated.count + 1, "a learned pair is lost")
+        XCTAssertEqual(related.count, userRelated.count + (inModel ? 0 : 1), "a learned pair is lost")
         XCTAssertEqual(try tableRows(coldURL), rows, "the app must get the learned words")
         XCTAssertEqual(try relatedRows(coldURL), related)
         XCTAssertEqual(try numbersOfTables(hotURL), try numbersOfTables(coldURL))
         XCTAssertEqual(try engine(hotServer).pendingLearningCount(), 0)
         XCTAssertEqual(try tableRows(SyncPaths.backupSnapshot(coldDir)), rows, "a backup must work again")
+
+        if inModel {
+            // The app takes the pair of the keyboard after the first start of both. The keyboard runs its own after each sync.
+            let pair = "SELECT CAST(userscore AS TEXT) FROM ngram WHERE context='丙' AND word='丁'"
+            XCTAssertEqual(try strings(pair, in: hotURL), ["1"], "a learned pair is lost")
+            _ = try server.runFirstStart()
+            try server.publishColdSnapshot()
+            try engine(hotServer).scanAndApply()
+            _ = try hotServer.runFirstStart()
+            try engine(hotServer).flushPendingLearning()
+            XCTAssertEqual(try strings(pair, in: coldURL), ["1"], "the app must get the learned pair")
+        }
 
         // The next change arrives as always.
         _ = try server.performEditorMutation(.addMapping(table: "custom", code: "edit", word: "改"))
@@ -2580,6 +2597,10 @@ final class DataSafetyTest: XCTestCase {
 
     private func tableRows(_ url: URL) throws -> [String] {
         try strings("SELECT code || '|' || word || '|' || score FROM custom ORDER BY code, _id", in: url)
+    }
+
+    private func ngramRows(_ url: URL) throws -> [String] {
+        try strings("SELECT word || '|' || userscore FROM ngram WHERE context = '' ORDER BY word", in: url)
     }
 
     private func relatedRows(_ url: URL) throws -> [String] {

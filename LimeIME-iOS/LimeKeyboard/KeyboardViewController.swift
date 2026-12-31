@@ -1505,9 +1505,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// Apple's completions and its spelling check answer for English words. Without an English dictionary the check
     /// finds no fault in anything, so then no input counts as a word.
     static func useAppleWords(_ checker: UITextChecker, in searchServer: SearchServer,
-                              languages: [String] = UITextChecker.availableLanguages) {
+                              languages: [String] = UITextChecker.availableLanguages,
+                              hasOwnWords: Bool = SuppliedDatabase.wordsNumber > 0 && LimeCore.hasUsableSQLite) {
         let knowsEnglish = languages.contains { $0.hasPrefix("en") }
-        searchServer.englishCompletionProvider = { word in
+        // With the words in lime.db, the completions come from there, as on Android.
+        searchServer.englishCompletionProvider = hasOwnWords ? nil : { word in
             guard !word.isEmpty else { return [] }
             let range = NSRange(location: 0, length: (word as NSString).length)
             return checker.completions(forPartialWordRange: range, in: word, language: "en_US") ?? []
@@ -3625,11 +3627,22 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             guard let self = self else { return }
-            let range = NSRange(location: 0, length: (word as NSString).length)
-            let completions = self.textChecker.completions(
-                forPartialWordRange: range, in: word, language: "en_US") ?? []
+            // The words of lime.db if it has them, else Apple's.
+            let hasOwnWords = SuppliedDatabase.wordsNumber > 0 && LimeCore.hasUsableSQLite
+            let completions: [String]
+            if hasOwnWords {
+                completions = self.searchServer?.getEnglishSuggestions(word).map(\.word) ?? []
+            } else {
+                let range = NSRange(location: 0, length: (word as NSString).length)
+                completions = self.textChecker.completions(
+                    forPartialWordRange: range, in: word, language: "en_US") ?? []
+            }
+            // The words of lime.db are in small letters. What the user typed stays, and all capitals stay all capitals, not "HELlo".
+            let isAllCapitals = word.count > 1 && word == word.uppercased() && word != word.lowercased()
             var mappings: [Mapping] = completions.prefix(20).map { suggestion in
-                Mapping(id: 0, code: word, word: suggestion,
+                let shown = !hasOwnWords ? suggestion
+                    : isAllCapitals ? suggestion.uppercased() : word + suggestion.dropFirst(word.count)
+                return Mapping(id: 0, code: word, word: shown,
                         score: 0, baseScore: 0, recordType: Mapping.RecordType.englishSuggestion)
             }
             // Emoji injection for English predictions (spec §6 step 5, §7)

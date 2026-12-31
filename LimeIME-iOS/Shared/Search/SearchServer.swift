@@ -328,7 +328,10 @@ final class SearchServer {
             if candidate.isRelatedPhraseRecord { return saveLearning { try db.raisePickedPair(candidate) } }
             // LIME 6 built each phrase that is not in the table and that the user did not learn. Here it can also come from the model.
             let isBuilt = candidate.found.map { $0.sources & (LimeLd.table | LimeLd.learned) == 0 } ?? false
-            let rows = isBuilt ? learnsPhrases ? starts(of: candidate, tableName: tableName) : [] : [row(of: candidate, tableName: tableName)].compactMap { $0 }
+            // A prediction that the table does not have counts no row, also if the table has the word with another code.
+            let isPrediction = candidate.found.map { $0.flags & LimeLd.unfinished != 0 && $0.sources & LimeLd.table == 0 } ?? false
+            let rows = isBuilt ? learnsPhrases ? starts(of: candidate, tableName: tableName) : []
+                : isPrediction ? [] : [row(of: candidate, tableName: tableName)].compactMap { $0 }
             for row in rows where row.id > 0 { saveLearning { try db.learnPick(row, tableName: tableName, off) } }
         }
     }
@@ -431,7 +434,7 @@ final class SearchServer {
 
     /// Called from postFinishInput — drains current ldPhraseListArray (deprecated direct path).
     func learnLDPhrase() {
-        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName)
+        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName, switchesOff)
     }
 
     private func takeFinishedPhrases() -> [[Mapping]] {
@@ -450,14 +453,11 @@ final class SearchServer {
         let phrases = takeFinishedPhrases()
         guard !phrases.isEmpty else { return }
         let tableName = currentTableName
-        learningQueue.async { [self] in learnLDPhraseList(phrases, tableName: tableName) }
+        let off = switchesOff
+        learningQueue.async { [self] in learnLDPhraseList(phrases, tableName: tableName, off) }
     }
 
-    private func learnWord(code: String, word: String, tableName: String) {
-        saveLearning { try db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName) }
-    }
-
-    /// Only for `learningQueue`. If another connection writes for a long time, it waits and tries once more.
+    /// Only for `learningQueue`. If another connection writes for a long time, wait and try once more.
     private func saveLearning(_ write: () throws -> Void) {
         do {
             try write()
@@ -472,7 +472,7 @@ final class SearchServer {
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
     /// Each phraselist is a sequence of committed mappings forming a multi-char phrase.
-    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String) {
+    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String, _ off: LimeLearn.Off) {
         let tones: Set<Character> = ["3", "4", "6", "7", " "]
         /// A character can have several readings. The right one is the one that the user typed.
         func code(of unit: Mapping, at index: Int, _ character: Character) -> String? {
@@ -481,6 +481,7 @@ final class SearchServer {
         }
 
         for phrase in toLearn {
+            var saved = Set<String>()
             guard phrase.count > 1, phrase.count < 5 else { continue }
             guard let unit1 = phrase.first, !unit1.word.isEmpty,
                   unit1.code != unit1.word else { continue }
@@ -559,14 +560,13 @@ final class SearchServer {
                         let ldCode = baseCode.filter { !tones.contains($0) }.lowercased()
                         let qpLower = qpCode.lowercased()
                         if ldCode.count > 1 {
-                            learnWord(code: ldCode, word: baseWord, tableName: tableName)
+                            if saved.insert(baseWord).inserted { db.learnLdPhrases([baseWord], isPicked: false, off) }
                         }
                         if qpLower.count > 1 && qpLower != ldCode {
-                            learnWord(code: qpLower, word: baseWord, tableName: tableName)
+                            if saved.insert(baseWord).inserted { db.learnLdPhrases([baseWord], isPicked: false, off) }
                         }
                     } else if baseCode.count > 1 {
-                        let bc = baseCode.lowercased()
-                        learnWord(code: bc, word: baseWord, tableName: tableName)
+                        if saved.insert(baseWord).inserted { db.learnLdPhrases([baseWord], isPicked: false, off) }
                     }
                 }
             }
@@ -774,6 +774,7 @@ final class SearchServer {
         let continuousLD = takeFinishedPhrases()
         // The user can switch the table before the worker runs.
         let tableName = currentTableName
+        let off = switchesOff
 
         endLdInput() // Before the job, which waits for its writing.
         // The job keeps this object: iOS can release the closed keyboard before the job's turn.
@@ -785,7 +786,7 @@ final class SearchServer {
             if snapshot.count > 1 { db.waitForOtherWriter() }
             // Mirrors Android postFinishInput ordering: related pairs first.
             let pairs = self.learnRelatedPhrase(snapshot)
-            self.learnLDPhraseList(continuousLD + pairs, tableName: tableName)
+            self.learnLDPhraseList(continuousLD + pairs, tableName: tableName, off)
         }
     }
 

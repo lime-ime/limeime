@@ -58,15 +58,13 @@ import java.util.function.BiFunction;
  */
 public final class LdSearch {
     /**
-     * The switch of 快拼 in this search. It works only if the database has the index for it too: {@link #hasQuick}. Keep it off until the
-     * measurement on real phones: LIME7.md.
+     * The switch of 快拼 in this search. It works only if the database has the index for it too: {@link #hasQuick}.
      */
     @VisibleForTesting
-    public static volatile boolean quick = false;
+    public static volatile boolean quick = true;
 
     private static final String TAG = "LdSearch";
     /** So many inputs can wait while the database is not available. The oldest one goes first. */
-    private static final int LONGEST_WAIT = 64;
 
     /** The open database of LIME. */
     public interface Database {
@@ -363,6 +361,7 @@ public final class LdSearch {
     /** The first start is complete. A session from before does not know the index of 快拼, so the next search makes a new one. */
     public void modelChanged() {
         options = null;
+        ENDS.execute(this::write);
     }
 
     /**
@@ -422,17 +421,12 @@ public final class LdSearch {
     private void keep(@Nullable LimeLearn batch) {
         if (batch == null) return;
         synchronized (batches) {
-            if (batches.size() == LONGEST_WAIT) {
-                Log.w(TAG, "The database is not available for a long time, and one input is lost");
-                batches.remove(0).free();
-            }
             batches.add(batch);
         }
     }
 
     private void keep(Use use) {
         synchronized (batches) {
-            if (uses.size() == LONGEST_WAIT) uses.remove(0);
             uses.add(use);
         }
     }
@@ -497,12 +491,17 @@ public final class LdSearch {
     private void writeWaiting(SQLiteDatabase db) {
         File live = new File(db.getPath());
         if (!FirstStart.canSearch(db)) {
-            // The first start takes from the tables what LIME learned itself. A batch can have more, so it waits.
+            // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too.
             List<Use> places = new ArrayList<>();
+            List<Use> phrases = new ArrayList<>();
             synchronized (batches) {
-                for (Use use : uses) if (use.table != null) places.add(use);
+                for (Use use : uses) {
+                    if (use.table != null) places.add(use);
+                    else phrases.add(use);
+                }
                 uses.clear();
             }
+            for (Use use : phrases) keep(use);
             for (Use use : places) {
                 List<String[]> rest = new ArrayList<>(use.places);
                 rest.removeIf(place -> use.picked ? LearnedWords.raiseWord(db, use.table, place[0], place[1])

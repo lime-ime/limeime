@@ -73,6 +73,9 @@ public class IntegrationTestBackupRestore {
             staticSetupController.clearTable(LIME.IM_DAYI, false);
             downloadCloudDbAndImport(LIME.IM_DAYI, LIME.DATABASE_CLOUD_IM_DAYI, tempController, staticDbServer);
         }
+
+        // Let the supplied model and shared ngram finish importing before backup tests replace lime.db.
+        staticDbServer.runFirstStart();
         
         // Use PHONETIC as test table
         realImTable = LIME.IM_PHONETIC;
@@ -210,17 +213,23 @@ public class IntegrationTestBackupRestore {
      * Tests that backed up records are restored after import
      */
     @Test
-    public void test_5_6_RestoreAfterImport() {
+    public void test_5_6_RestoreAfterImport() throws Exception {
         addLearnedRecord(testTableName, "restore", "恢復", 150);
         addLearnedRecord(testTableName, "restore", "還原", 140);
         int originalCount = manageController.countRecords(testTableName);
         java.io.File exportFile = new java.io.File(context.getFilesDir(), "test_restore_" + System.currentTimeMillis() + ".zip");
         try {
-            setupController.exportZippedDb(testTableName, exportFile, null);
+            assertNotNull("Backup export should succeed", setupController.exportZippedDb(testTableName, exportFile, null));
             setupController.clearTable(testTableName, false);
-            setupController.importZippedDb(exportFile, testTableName, true); // with restore
+            logImportState("5_6 before import");
+            boolean accepted = setupController.importZippedDb(exportFile, testTableName, true);
+            logImportCounts("5_6 immediately after import", accepted);
+            awaitFirstStart();
+            logImportCounts("5_6 after first start", accepted);
+            assertTrue("Restore import should be accepted", accepted);
             int afterRestore = manageController.countRecords(testTableName);
             assertTrue("Restored table should have records", afterRestore > 0);
+            assertTrue("Restored table should retain its backup rows", afterRestore >= originalCount);
         } finally {
             if (exportFile.exists()) exportFile.delete();
         }
@@ -304,7 +313,7 @@ public class IntegrationTestBackupRestore {
      * Tests complete backup → clear → restore workflow using zippedDb
      */
     @Test
-    public void test_5_6_6_ZippedDbBackupRestoreWorkflow() {
+    public void test_5_6_6_ZippedDbBackupRestoreWorkflow() throws Exception {
         // An import also brings back words that an earlier test saved.
         assertTrue(new org.limeime.limedb.LimeDB(context).dropBackupTable(testTableName));
         addLearnedRecord(testTableName, "workflow", "流程", 1); // An export without a word is refused.
@@ -312,11 +321,17 @@ public class IntegrationTestBackupRestore {
         android.util.Log.w("Integrated Test", "Test table record counts: " + originalCount);
         java.io.File exportFile = new java.io.File(context.getFilesDir(), "test_workflow_" + System.currentTimeMillis() + ".limedb");
         try {
-            setupController.exportZippedDb(testTableName, exportFile, null);
+            assertNotNull("Backup export should succeed", setupController.exportZippedDb(testTableName, exportFile, null));
             setupController.clearTable(testTableName, false);
             int clearedCount = manageController.countRecords(testTableName);
             assertTrue("All records should be cleared", clearedCount == 0);
-            setupController.importZippedDb(exportFile, testTableName, true);
+            awaitFirstStart(); // An import is refused while the first start runs.
+            logImportState("5_6_6 before import");
+            boolean accepted = setupController.importZippedDb(exportFile, testTableName, true);
+            logImportCounts("5_6_6 immediately after import", accepted);
+            awaitFirstStart();
+            logImportCounts("5_6_6 after first start", accepted);
+            assertTrue("Restore import should be accepted", accepted);
             int restoredCount = manageController.countRecords(testTableName);
             assertTrue("All records should be restored from zipped Db. Original: " + originalCount + ", Restored: " + restoredCount, restoredCount == originalCount);
         } finally {
@@ -471,7 +486,7 @@ public class IntegrationTestBackupRestore {
      * backup/restore path can bring them back.
      */
     @Test
-    public void test_5_6_8_BackupRestoreUserRecordsPair() {
+    public void test_5_6_8_BackupRestoreUserRecordsPair() throws Exception {
         String code = "backup_pair";
         String word1 = "備份對";
         String word2 = "還原對";
@@ -491,7 +506,9 @@ public class IntegrationTestBackupRestore {
             assertTrue("Learned records should exist before import", beforeImport.size() >= 2);
 
             // Import the baseline zip with restoreUserRecords=true so the added records survive
-            setupController.importZippedDb(baselineExport, testTableName, true);
+            awaitFirstStart(); // An import is refused while the first start runs.
+            assertTrue("Restore import should be accepted", setupController.importZippedDb(baselineExport, testTableName, true));
+            awaitFirstStart();
 
             // Validate that the learned records were restored after import
             java.util.List<org.limeime.data.Record> afterImport = queryRecords(testTableName, code, true);
@@ -520,17 +537,24 @@ public class IntegrationTestBackupRestore {
      * and that the system is in a state ready for UI refresh.
      */
     @Test
-    public void test_5_6_7_UIRefreshAfterRestore() {
+    public void test_5_6_7_UIRefreshAfterRestore() throws Exception {
         addLearnedRecord(testTableName, "refresh", "刷新", 150);
         addLearnedRecord(testTableName, "refresh", "更新介面", 140);
         int originalCount = manageController.countRecords(testTableName);
         java.io.File exportFile = new java.io.File(context.getFilesDir(), "test_refresh_" + System.currentTimeMillis() + ".zip");
         try {
-            setupController.exportZippedDb(testTableName, exportFile, null);
+            assertNotNull("Backup export should succeed", setupController.exportZippedDb(testTableName, exportFile, null));
             setupController.clearTable(testTableName, false);
-            setupController.importZippedDb(exportFile, testTableName, true);
+            awaitFirstStart(); // An import is refused while the first start runs.
+            logImportState("5_6_7 before import");
+            boolean accepted = setupController.importZippedDb(exportFile, testTableName, true);
+            logImportCounts("5_6_7 immediately after import", accepted);
+            awaitFirstStart();
+            logImportCounts("5_6_7 after first start", accepted);
+            assertTrue("Restore import should be accepted", accepted);
             int restoredCount = manageController.countRecords(testTableName);
             assertTrue("Restored count should be positive", restoredCount > 0);
+            assertTrue("Restored rows should include the exported table", restoredCount >= originalCount);
         } finally {
             if (exportFile.exists()) exportFile.delete();
         }
@@ -543,6 +567,7 @@ public class IntegrationTestBackupRestore {
      */
     @Test
     public void test_5_6_9_BackupRestoreDatabasePair() throws Exception {
+        awaitFirstStart();
         // Get IM list and record counts before backup
         java.util.List<ImConfig> imConfigObjListBefore = setupController.getImConfigList();
         java.util.List<String> imListBefore = new java.util.ArrayList<>();
@@ -565,6 +590,7 @@ public class IntegrationTestBackupRestore {
 
             // Clear all data using restoredToDefault
             setupController.restoredToDefault();
+            awaitFirstStart();
 
             // Factory reset restores the schema-only bundled seed. Installed IMs are
             // user-selected downloads/imports, so the reset intentionally clears them.
@@ -576,6 +602,7 @@ public class IntegrationTestBackupRestore {
 
             // Perform restore using performRestore(Uri)
             setupController.performRestore(backupUri);
+            awaitFirstStart();
 
             // Get IM list and record counts after restore
             java.util.List<ImConfig> imConfigObjListAfter = setupController.getImConfigList();
@@ -609,6 +636,7 @@ public class IntegrationTestBackupRestore {
      */
     @Test
     public void test_5_6_10_BackupRestoreDatabasePairRestoresPreferenceCompatibilityManifest() throws Exception {
+        awaitFirstStart();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         java.util.Map<String, Object> expected = fullAndroidPrefsTableFixture();
         java.util.Map<String, Object> originalValues = snapshotPrefs(prefs);
@@ -634,7 +662,9 @@ public class IntegrationTestBackupRestore {
 
             seedPrefs(prefs, mutatedAndroidPrefsTableFixture());
 
+            awaitFirstStart();
             setupController.performRestore(backupUri);
+            awaitFirstStart();
 
             assertStoredValues(prefs, expected);
         } finally {
@@ -666,26 +696,118 @@ public class IntegrationTestBackupRestore {
 
     @Test
     public void test_5_6_12_RestoreLegacyAndroidBackupWithLeadingSlashEntries() throws Exception {
-        int originalCount = manageController.countRecords(testTableName);
-        assertTrue("Legacy fixture needs a populated IM table", originalCount > 0);
+        awaitFirstStart();
+        int controllerBeforeFixture = manageController.countRecords(testTableName);
+        int liveBeforeFixture = countRecordsFromLiveDatabase(testTableName);
+        Log.i("Integrated test", "5_6_12 before fixture: fixture=-1 controller=" + controllerBeforeFixture + " live=" + liveBeforeFixture);
 
         java.io.File fixtureFile = new java.io.File(context.getFilesDir(), "test_legacy_slash_backup_" + System.currentTimeMillis() + ".zip");
         android.net.Uri fixtureUri = androidx.core.content.FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", fixtureFile);
 
         try {
             writeLegacyLeadingSlashFullBackupZip(fixtureFile);
+            int fixtureCount = countRecordsInBackupZip(fixtureFile, testTableName);
+            logRestoreCounts("5_6_12 fixture created", fixtureCount, testTableName);
 
             setupController.clearTable(testTableName, false);
-            int clearedCount = manageController.countRecords(testTableName);
-            assertEquals("Fixture table should be cleared before restore", 0, clearedCount);
+            int controllerAfterClear = manageController.countRecords(testTableName);
+            int liveAfterClear = countRecordsFromLiveDatabase(testTableName);
+            logRestoreCounts("5_6_12 after clear", fixtureCount, testTableName);
+            assertEquals("Fixture table should be cleared before restore", 0, controllerAfterClear);
+            assertEquals("Live table should be cleared before restore", 0, liveAfterClear);
 
             setupController.performRestore(fixtureUri);
+            logRestoreCounts("5_6_12 immediately after restore", fixtureCount, testTableName);
 
-            int restoredCount = manageController.countRecords(testTableName);
-            assertEquals("Old Android backups with /databases/lime.db must restore the database",
-                    originalCount, restoredCount);
+            awaitFirstStart();
+            int controllerAfterStart = manageController.countRecords(testTableName);
+            int liveAfterStart = countRecordsFromLiveDatabase(testTableName);
+            Log.i("Integrated test", "5_6_12 after first start: fixture=" + fixtureCount + " controller=" + controllerAfterStart + " live=" + liveAfterStart);
+            assertEquals("Restore must retain fixture rows in the live database", fixtureCount, liveAfterStart);
+            assertEquals("Controller view must show fixture rows after restore", fixtureCount, controllerAfterStart);
         } finally {
             if (fixtureFile.exists()) fixtureFile.delete();
+        }
+    }
+
+    /** Wait until the asynchronous LIME 7 first start has finished, with a bounded deadline. */
+    private void awaitFirstStart() throws Exception {
+        long deadline = android.os.SystemClock.uptimeMillis() + 120_000;
+        org.limeime.DBServer server = org.limeime.DBServer.getInstance(context);
+        while (org.limeime.ui.controller.DataTask.isRunning() || server.needsFirstStart()) {
+            assertTrue("LIME 7 first start did not finish before timeout", android.os.SystemClock.uptimeMillis() < deadline);
+            // Not each step of a test ends a DataTask, so start it as the app does. It does nothing while another task runs.
+            if (!org.limeime.ui.controller.DataTask.isRunning()) org.limeime.ui.controller.FirstStartTask.start(context);
+            android.os.SystemClock.sleep(50);
+        }
+    }
+
+    private void logImportState(String label) throws Exception {
+        org.limeime.DBServer server = org.limeime.DBServer.getInstance(context);
+        Log.i("Integrated test", label + " DataTask.isRunning=" + org.limeime.ui.controller.DataTask.isRunning()
+                + " needsFirstStart=" + server.needsFirstStart()
+                + " controllerRows=" + manageController.countRecords(testTableName)
+                + " liveFile=" + context.getDatabasePath(LIME.DATABASE_NAME).getPath()
+                + " liveRows=" + countRecordsFromLiveDatabase(testTableName));
+    }
+
+    private void logImportCounts(String label, boolean accepted) throws Exception {
+        org.limeime.DBServer server = org.limeime.DBServer.getInstance(context);
+        Log.i("Integrated test", label + " result=" + accepted
+                + " DataTask.isRunning=" + org.limeime.ui.controller.DataTask.isRunning()
+                + " needsFirstStart=" + server.needsFirstStart()
+                + " controllerRows=" + manageController.countRecords(testTableName)
+                + " liveFile=" + context.getDatabasePath(LIME.DATABASE_NAME).getPath()
+                + " liveRows=" + countRecordsFromLiveDatabase(testTableName));
+    }
+
+    private void logRestoreCounts(String label, int fixtureCount, String table) throws Exception {
+        Log.i("Integrated test", label + " fixture=" + fixtureCount
+                + " controller=" + manageController.countRecords(table)
+                + " live=" + countRecordsFromLiveDatabase(table));
+    }
+
+    private int countRecordsInBackupZip(File backup, String table) throws Exception {
+        File copy = new File(context.getCacheDir(), "lime_fixture_count_" + System.currentTimeMillis() + ".db");
+        try (net.lingala.zip4j.ZipFile zip = new net.lingala.zip4j.ZipFile(backup)) {
+            net.lingala.zip4j.model.FileHeader database = null;
+            for (net.lingala.zip4j.model.FileHeader entry : zip.getFileHeaders()) {
+                String name = entry.getFileName().replace('\\', '/');
+                while (name.startsWith("/")) name = name.substring(1);
+                if (!entry.isDirectory() && (name.equals("databases/lime.db") || name.endsWith("/databases/lime.db"))) database = entry;
+            }
+            assertNotNull("Legacy fixture must contain databases/lime.db", database);
+            try (InputStream input = zip.getInputStream(database);
+                 java.io.FileOutputStream output = new java.io.FileOutputStream(copy)) {
+                byte[] buffer = new byte[65536];
+                int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            }
+        }
+        try {
+            return countRowsInDatabaseFile(copy, table);
+        } finally {
+            if (copy.exists()) copy.delete();
+        }
+    }
+
+    private int countRowsInDatabaseFile(File database, String table) {
+        try (org.sqlite.database.sqlite.SQLiteDatabase db = org.sqlite.database.sqlite.SQLiteDatabase.openDatabase(
+                database.getPath(), null, org.sqlite.database.sqlite.SQLiteDatabase.OPEN_READONLY);
+             android.database.Cursor cursor = db.rawQuery("SELECT COUNT(*) FROM " + table, null)) {
+            assertTrue(cursor.moveToFirst());
+            return cursor.getInt(0);
+        }
+    }
+
+    /** Query the file after a full restore instead of a SearchServer handle opened before replacement. */
+    private int countRecordsFromLiveDatabase(String table) {
+        java.io.File file = context.getDatabasePath(LIME.DATABASE_NAME);
+        try (org.sqlite.database.sqlite.SQLiteDatabase db = org.sqlite.database.sqlite.SQLiteDatabase.openDatabase(
+                file.getPath(), null, org.sqlite.database.sqlite.SQLiteDatabase.OPEN_READONLY);
+             android.database.Cursor cursor = db.rawQuery("SELECT COUNT(*) FROM " + table, null)) {
+            assertTrue(cursor.moveToFirst());
+            return cursor.getInt(0);
         }
     }
 

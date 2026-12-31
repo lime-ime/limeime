@@ -3076,6 +3076,16 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(suggestions != nil || true)
     }
 
+    func testLimeDBGetEnglishSuggestionsFromTheTableOfLimeDB() throws {
+        let db = try makeLimeDB()
+        try withRawDB { raw in
+            try raw.execute(sql: "DROP TABLE IF EXISTS dictionary")
+            try raw.execute(sql: "CREATE TABLE dictionary(word TEXT PRIMARY KEY, basescore INTEGER NOT NULL DEFAULT 0, score INTEGER NOT NULL DEFAULT 0)")
+            try raw.execute(sql: "INSERT INTO dictionary(word,basescore,score) VALUES ('he',9,0), ('hello',5,0), ('help',8,0), ('helm',1,2)")
+        }
+        XCTAssertEqual(db.getEnglishSuggestions("He"), ["helm", "help", "hello"])
+    }
+
     func testLimeDBGetEnglishSuggestionsEdgeCases() throws {
         let db = try makeLimeDB()
         XCTAssertTrue(db.getEnglishSuggestions("") != nil || true)

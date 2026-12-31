@@ -364,10 +364,10 @@ Why a plain indexed table, never FTS (lessons from #88):
   — a B-tree prefix range scan is the correct SQLite-native analogue (same
   O(log N)-to-first-match then sequential read) for exact left-anchored completion.
 
-### Payload: `dictionary.db` (Android only)
+### Payload: `dictionary.db`
 
-A bundled raw resource at `LimeStudio/app/src/main/res/raw/dictionary.db`
-(`R.raw.dictionary`), generated reproducibly by a repo script, structured like `emoji.db`:
+A file of the repository at `Database/dictionary.db`, generated reproducibly by a repo script. No app packages it: `scripts/phone_database.py`
+copies its rows into the supplied `lime.db` of LIME 7. It is structured like `emoji.db`:
 
 ```sql
 CREATE TABLE dictionary_data (
@@ -588,7 +588,7 @@ Dataset info + license: <https://books.google.com/ngrams/info>. Each line is
    `salt` → ~4646, the rarest kept word → 0.
 5. **Write** `dictionary.db` (the `dictionary_data` table + `version`).
 6. **Patch the seeds** in the same run: drop the legacy fts3 `dictionary` + shadow tables
-   from both `LimeStudio/app/src/main/res/raw/lime.db` and `Database/lime.db`, create the
+   from both `LimeStudio/app/src/androidTest/res/raw/lime.db` and `Database/lime.db`, create the
    empty scored `dictionary` table + indexes, leave `user_version = 104`, write no `im`
    version row, and verify the two seeds are byte-identical (LIME_DB_103/104 contract).
 
@@ -597,8 +597,8 @@ Build the shipped payload:
 ```sh
 python3 scripts/build_dictionary_db.py \
     --source ngrams \
-    --out LimeStudio/app/src/main/res/raw/dictionary.db \
-    --patch-seeds LimeStudio/app/src/main/res/raw/lime.db Database/lime.db \
+    --out Database/dictionary.db \
+    --patch-seeds LimeStudio/app/src/androidTest/res/raw/lime.db Database/lime.db \
     --version 1.0 --limit 100000
 ```
 
@@ -608,8 +608,8 @@ Zipf-approximates `basescore` on the same log scale):
 
 ```sh
 python3 scripts/build_dictionary_db.py --source wordlist \
-    --out LimeStudio/app/src/main/res/raw/dictionary.db \
-    --patch-seeds LimeStudio/app/src/main/res/raw/lime.db Database/lime.db
+    --out Database/dictionary.db \
+    --patch-seeds LimeStudio/app/src/androidTest/res/raw/lime.db Database/lime.db
 ```
 
 **License + privacy.** The Google Ngrams snapshot (`20200217`) is pinned in the script
@@ -629,7 +629,7 @@ cases against the new frequency rank).
 | --- | --- | --- |
 | Build + seed script (new) | `scripts/build_dictionary_db.py` | Build `dictionary.db` (`dictionary_data` + `version`) from **Google Books Ngrams 1-grams (CC BY 3.0)**: aggregate counts, lowercase to `[a-z']`, take top ~100k, normalize counts → `basescore`. **Also** rewrite the seed: drop fts3 `dictionary` + shadows, create the empty scored table + indexes, leave `user_version = 104`, no `im` version row. Writes `R.raw.dictionary`, patches `R.raw.lime` + `Database/lime.db` (byte-identical). Pin the Ngrams snapshot in the script header + payload `version`. |
 | License disclosure | `LICENSE.md` | Add the Google Books Ngrams (CC BY 3.0) attribution line. |
-| Payload asset (new) | `LimeStudio/app/src/main/res/raw/dictionary.db` | The bundled scored payload. |
+| Payload file | `Database/dictionary.db` | The scored words, an input of `scripts/phone_database.py`. |
 | Refresh + schema | `LimeDB.java` | Add `DICTIONARY_DATA_VERSION` constant + `refreshDictionaryDataIfNeeded()` / `ensureDictionarySchema()` / `importDictionaryData(File)`, modeled on the emoji equivalents (`refreshEmojiDataIfNeeded` / `createEmojiTables` / `importEmojiData`, including the `cacheDir` temp-file + `ATTACH` pattern via `LIMEUtilities.copyRAWFile`). |
 | Open-path wiring | `LimeDB.java` `ensureCurrentDatabase()` | Call `refreshDictionaryDataIfNeeded()` right after `refreshEmojiDataIfNeeded()` (line ~885). |
 | Query rewrite | `LimeDB.java` `getEnglishSuggestions(String)` (line 4898) | Replace `word MATCH '<typed>*'` with the indexed prefix range query; rank like Chinese IM with **`score DESC, basescore DESC, word ASC`** (was `rowid ASC` from #103). Keep the `word <> :prefix` #103 exact-match filter and the `getSimilarCodeCandidates()` limit. Build `:prefixUpperBound` in code. |

@@ -86,6 +86,11 @@ class BuildTest(unittest.TestCase):
                     build.check_headers(other, check)
                 self.assertIn(build.headers_name(other), str(problem.exception))
 
+    def test_the_mark_covers_the_headers_of_lime(self):
+        """A header that LIME includes and HEADERS does not list can change and the build goes on."""
+        included = set(re.findall(r'^#include "(lime_\w+\.h)"', self.text("LimeStudio/app/src/main/cpp/lime_core_jni.c"), re.MULTILINE))
+        self.assertEqual(included - {"lime_core_check.h"} - set(build.HEADERS), set())
+
     def test_lime_was_written_for_this_lime_core(self):
         if not (build.CORE / "Cargo.toml").exists():
             self.skipTest("the submodule is not there")

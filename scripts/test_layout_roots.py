@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / "Database"
 ANDROID = ROOT / "LimeStudio/app/src/main/res/xml"
 IOS = ROOT / "LimeIME-iOS/LimeKeyboard/Layouts"
-KEYBOARDS = ROOT / "LimeStudio/app/src/main/res/raw/lime.db"
+KEYBOARDS = ROOT / "LimeStudio/app/src/androidTest/res/raw/lime.db"
 
 # An empty database for new users, no table of an input method.
 NO_TABLE = {"lime.zip"}

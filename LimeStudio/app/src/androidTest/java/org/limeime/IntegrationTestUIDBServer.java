@@ -126,6 +126,10 @@ public class IntegrationTestUIDBServer {
         setupController = new SetupImController(context, ds, ss);
         manageController = new org.limeime.ui.controller.ManageImController(ss);
         testTableName = realImTable;
+        // LIME refuses an import while it updates its database after the start.
+        long end = android.os.SystemClock.elapsedRealtime() + 60_000;
+        while (org.limeime.ui.controller.DataTask.isRunning() && android.os.SystemClock.elapsedRealtime() < end) android.os.SystemClock.sleep(50);
+        assertFalse("the update after the start must end", org.limeime.ui.controller.DataTask.isRunning());
     }
 
     @After

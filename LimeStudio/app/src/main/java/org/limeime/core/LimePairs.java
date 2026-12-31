@@ -94,6 +94,11 @@ public final class LimePairs {
         LimeLd.check(change(LimeLd.path(database), utf8(first), utf8(second), isNew ? 2 : 1));
     }
 
+    /** Takes back each {@link #remove} of a pair that the model of {@code supplied} has. Each other deletion stays. */
+    public static void restore(File database, File supplied) throws LimeLd.Failure {
+        LimeLd.check(restore(LimeLd.path(database), LimeLd.path(supplied)));
+    }
+
     /** Forgets all uses and the added pairs. LIME can learn them again, and only what the user deleted with {@link #remove} stays away. */
     public static void clear(File database) throws LimeLd.Failure {
         LimeLd.check(empty(LimeLd.path(database)));
@@ -106,6 +111,8 @@ public final class LimePairs {
     private static native long list(byte[] database, byte[][] list);
 
     private static native long empty(byte[] database);
+
+    private static native long restore(byte[] database, byte[] supplied);
 
     private static native long change(byte[] database, byte[] first, byte[] second, int kind);
 }

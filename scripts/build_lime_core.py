@@ -26,7 +26,7 @@ CORE = ROOT / "native" / "lime-core"
 JNI = [ROOT / "LimeStudio" / "app" / "src" / "main" / "cpp" / name for name in ("lime_core_jni.c", "lime_sqlite_jni.c")]
 CARGO_TARGET = ROOT / "build" / "lime-core" / "cargo"
 CHECK = ROOT / "native" / "lime_core_check.h"
-HEADERS = ["lime_emoji.h", "lime_files.h", "lime_ld.h", "lime_learn.h", "lime_next.h", "lime_phrases.h", "lime_text.h", "lime_version.h"]
+HEADERS = ["lime_emoji.h", "lime_files.h", "lime_ld.h", "lime_learn.h", "lime_next.h", "lime_pairs.h", "lime_phrases.h", "lime_text.h", "lime_version.h"]
 
 RUST = "1.100.1"  # As in the workflow of lime-core.
 NDK = "27.3.13750724"  # r27d. The GitHub images for Ubuntu and for Xcode 27 have it.

@@ -2,6 +2,7 @@ package org.limeime.limedb;
 
 import android.content.Context;
 import android.database.Cursor;
+import org.limeime.BuildConfig;
 import org.sqlite.database.sqlite.SQLiteDatabase;
 import org.sqlite.database.sqlite.SQLiteStatement;
 import android.os.Process;
@@ -12,10 +13,7 @@ import org.limeime.R;
 import org.limeime.global.LIME;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 
@@ -133,12 +131,10 @@ final class RelatedUpdate {
     }
 
     private boolean runWithDefault() throws IOException {
+        if (BuildConfig.LIME7) return false; // The model replaces the supplied pairs.
         File copy = File.createTempFile("related", ".db", context.getCacheDir());
         try {
-            try (InputStream input = context.getResources().openRawResource(R.raw.lime);
-                 OutputStream output = new FileOutputStream(copy)) {
-                LimeDatabaseFile.copy(input, output);
-            }
+            SuppliedDatabase.copyTo(context, copy);
             return run(copy);
         } finally {
             LimeDatabaseFile.delete(copy);

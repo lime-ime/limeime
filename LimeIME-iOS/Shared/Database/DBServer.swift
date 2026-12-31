@@ -525,7 +525,10 @@ final class DBServer {
             guard try datasource.needsFirstStart() else { return false }
             let isDone = try FirstStart.run(live: live, stop: stop, step: step)
             datasource.resetCache()
-            if isDone { database.contentChanged() } // Another controller must load its settings again too.
+            if isDone {
+                datasource.finishLdWriting()
+                database.contentChanged() // Another controller must load its settings again too.
+            }
             return isDone
         }
     }
@@ -558,6 +561,7 @@ final class DBServer {
             guard let self else { return }
             Self.firstStartQueue.sync {
                 do {
+                    try self.database.withLiveAccess { $0.forgetWaitingTables() } // After a removal that did not finish.
                     guard !self.isFirstStartPaused else { return }
                     if try self.runFirstStart(stop: stop) { try self.publishLearnedRows() }
                 } catch {

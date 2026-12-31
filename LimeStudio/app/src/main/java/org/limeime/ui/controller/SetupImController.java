@@ -328,19 +328,9 @@ public class SetupImController extends BaseController implements ImportDialog.On
     }
 
     private boolean importDefaultRelated() {
-        File limeDbPath = new File(context.getCacheDir(), LIME.DATABASE_NAME);
         try {
             showProgress(settingsView, context.getString(R.string.setup_im_import_related_default));
-            
-            // Copy zipped database file from raw resources
-            LIMEUtilities.copyRAWFile(context.getResources().openRawResource(R.raw.lime), limeDbPath);
-            if(limeDbPath.exists()){
-                dbServer.importDbRelated(limeDbPath);
-            }else {
-                hideProgress(settingsView);
-                handleError(settingsView, context.getString(R.string.error_import_db), null);
-                return false;
-            }
+            dbServer.importDefaultRelated();
             refreshNavigationMenu();
             hideProgress(settingsView);
             return true;
@@ -349,8 +339,6 @@ public class SetupImController extends BaseController implements ImportDialog.On
             hideProgress(settingsView);
             handleError(settingsView, context.getString(R.string.error_import_db), e);
             return false;
-        } finally {
-            if (limeDbPath.exists() && !limeDbPath.delete()) Log.w(TAG, "Cannot delete " + limeDbPath);
         }
     }
 

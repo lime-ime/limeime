@@ -278,6 +278,7 @@
         {"each": ["ej/ru "], "first": ["攻擊"]},
         {"each": ["15 "], "first": ["標準"]}
       ],
+      "core": {"reason": "快拼 is on: 1 5 are also the first keys of 幫助, which comes first.", "steps": [{"each": ["su "], "first": ["你"]}, {"each": ["sm "], "first": ["女"]}, {"each": ["ej/ru "], "first": ["攻擊"]}, {"each": ["15 "], "same": "15", "first": ["幫助"], "contains": ["標準"]}]},
       "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
     },
     {

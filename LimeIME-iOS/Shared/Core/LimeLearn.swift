@@ -101,10 +101,11 @@ enum LimePicks {
         "max(coalesce(\(row).score,0),\(try number(table, row: row, in: db)))"
     }
 
-    /// Forgets the picks of one table. These are exactly the statements of lime_learn.h above `lime_learning_forget_table`, for the transaction that also
-    /// replaces or empties the table. The function itself opens the file, so it cannot be a part of one. Only for the file of the app: the keyboard
-    /// follows with the next exchange.
+    /// Forgets the picks of one table. These are exactly the statements of lime_learn.h above `lime_learning_forget_table`, for the transaction that
+    /// replaces the table, so a failed import keeps the old table and its learning. After the commit, call `dataChanged`. Only for the file of the
+    /// app: the keyboard follows with the next exchange.
     static func forget(_ table: String, in db: Database) throws {
+        if try db.tableExists("lime_core") { try db.execute(sql: "DELETE FROM lime_core WHERE key=?", arguments: [waits + table]) }
         guard try db.tableExists("ngram") else { return }
         try db.execute(sql: """
             CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
@@ -115,6 +116,63 @@ enum LimePicks {
               max(coalesce((SELECT CAST(value AS INTEGER)+1 FROM lime_core WHERE key='lime_forgotten/\(table)'),1),
               CAST(strftime('%s','now') AS INTEGER)-1577836800));
             """)
+    }
+
+    /// A key of `lime_core`: the learned rows of this table still wait for `lime_learning_forget_table`.
+    private static let waits = "lime_forget/"
+
+    /// The user removes a table with its learned words. In the transaction that empties the table. The function of lime-core opens the file, so
+    /// `forgetWaiting` comes after the commit. A stop or an error before that leaves this mark, and the next start tries again.
+    static func forgetLater(_ table: String, in db: Database) throws {
+        try db.execute(sql: "CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT)")
+        try db.execute(sql: "INSERT OR REPLACE INTO lime_core(key,value) VALUES(?,'1')", arguments: [waits + table])
+    }
+
+    static func isWaiting(_ table: String, in db: Database) throws -> Bool {
+        try db.tableExists("lime_core") && Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM lime_core WHERE key=?)", arguments: [waits + table]) ?? false
+    }
+
+    /// Not inside a transaction. An error is in the log, and the table keeps its mark.
+    static func forgetWaiting(_ database: ReplaceableDatabaseQueue, at file: URL) {
+        do {
+            let keys = try database.read { db in
+                try db.tableExists("lime_core")
+                    ? String.fetchAll(db, sql: "SELECT key FROM lime_core WHERE key>=? AND key<'lime_forget0'", arguments: [waits]) : []
+            }
+            for key in keys {
+                try check { path in withText(String(key.dropFirst(waits.count))) { lime_learning_forget_table(path, $0) } }(file)
+                try database.write(.none) { try $0.execute(sql: "DELETE FROM lime_core WHERE key=?", arguments: [key]) }
+            }
+        } catch {
+            NSLog("LimeDB: the learned rows of a removed table stay until the next try: %@", "\(error)")
+        }
+    }
+
+    /// The user installed or removed the input method of this table. After the commit of the change. See lime_table_decide.
+    static func decide(_ table: String, removed: Bool, in file: URL) {
+        do {
+            try check { path in withText(table) { lime_table_decide(path, $0, removed ? 1 : 0) } }(file)
+        } catch {
+            NSLog("LimeDB: the decision about a table was not written: %@", "\(error)")
+        }
+    }
+
+    /// LIME changed learned data with its own SQL. See lime_data_changed.
+    static func dataChanged(in file: URL) {
+        do {
+            try check { lime_data_changed($0) }(file)
+        } catch {
+            NSLog("LimeDB: lime_data_changed failed: %@", "\(error)") // The change goes with the next full run of the sync.
+        }
+    }
+
+    private static func withText<T>(_ text: String, _ work: (LimeUtf8) -> T) -> T { LimeLd.withText(text, work) }
+
+    private static func check(_ call: @escaping (LimeUtf8) -> LimeResult) -> (URL) throws -> Void {
+        { file in
+            let result = withText(file.path, call)
+            if result.code != LIME_OK { throw LimeLd.Failure(result) }
+        }
     }
 
     /// The user corrected a row of a table, or a pair with `table` empty. Its uses go to the new texts. LIME changes the row first. Only for the file of the app, and

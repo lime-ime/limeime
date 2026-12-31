@@ -13,7 +13,7 @@ LIME_APP_GROUP = group.org.limeime
 LIME_DISPLAY_NAME = 萊姆輸入法
 LIME_URL_SCHEME = limeime
 // The branch of github.com/lime-ime/limeime with the tables that the app downloads
-LIME_TABLE_BRANCH = master
+LIME_TABLE_BRANCH = lime7
 // The folder that scripts/phone_database.py writes, with the lime.db that has the language model. Every build packages
 // it and stops without it. On the command line, LIME7_MODEL=FOLDER gives another folder.
 LIME7_MODEL = $(SRCROOT)/Model

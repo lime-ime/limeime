@@ -152,7 +152,7 @@ One combined deploy, fully headless: the keyboard measures AG-read / own-write /
 - **No hanconvert DB on iOS** (`hanConvert` = CFStringTransform) — I2 is emoji-only. `hanconvertv2.db` is bundled by the app target but has zero Swift references → I6 deletion candidate.
 - **emoji.db was already a bundled resource in BOTH app and appex** with copy phases; iOS seeded lime.db from it at runtime (same as Android still does). I2.1 therefore only prebuilt FTS5 into it and stripped the (empty) emoji tables from the seed lime.db — the "extraction" task as written was unnecessary.
 - **Seed `lime.db` emoji tables were empty** — the size-shrink rationale was wrong; the real I2 payoff is deleting the seed/refresh machinery and staleness-free upgrades.
-- `Shared/Database/lime.db` is NOT the default DB (it is a `related`-only test fixture bundled into LimeTests); the default DB is `LimeStudio/app/src/main/res/raw/lime.db`.
+- `Shared/Database/lime.db` is NOT the default DB (it is a `related`-only test fixture bundled into LimeTests); the default DB is the `lime.db` of `scripts/phone_database.py`.
 
 ### Workflow corrections
 

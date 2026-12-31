@@ -4759,7 +4759,8 @@ public class SearchServerTest {
             arrayList2.add(phraseList2);
 
             invokePrivate("learnLDPhrase", new Class[]{ArrayList.class}, new Object[]{arrayList2});
-            assertTrue("QPCode path should learn at least one mapping", stub2.ldPhraseAddCount >= 2);
+            assertEquals("the full and quick code paths learn the phrase once", 1, stub2.ldPhraseAddCount);
+            assertEquals("the phrase is learned as one ngram entry", "測試", stub2.lastLearnedLDPhrase);
 
             // Sub-test 3: Non-phonetic table path (from test_3_7_3_19)
             StubLimeDBForLearning stub3 = new StubLimeDBForLearning(appContext);
@@ -5440,6 +5441,14 @@ public class SearchServerTest {
         @Override
         public void addOrUpdateMappingRecord(String table, String code, String word, int score) {
             addOrUpdateMappingRecord(code, word);
+        }
+
+        @Override
+        public void learnLdPhrases(List<String> phrases, boolean picked) {
+            for (String phrase : phrases) {
+                ldPhraseAddCount++;
+                lastLearnedLDPhrase = phrase;
+            }
         }
 
         @Override

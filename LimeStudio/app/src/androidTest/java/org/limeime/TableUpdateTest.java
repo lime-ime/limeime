@@ -60,7 +60,7 @@ import java.util.zip.ZipInputStream;
 /** The update of an installed table of 注音, 倉頡 or 行列 to the common one. All files are the real ones of the folder Database. */
 @RunWith(AndroidJUnit4.class)
 public class TableUpdateTest {
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
 
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private final List<File> files = new ArrayList<>();
@@ -72,12 +72,12 @@ public class TableUpdateTest {
     @BeforeClass
     public static void saveDatabase() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = live.exists() ? LdSearchTest.read(new FileInputStream(live)) : null);
+        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = LdSearchTest.saveLive(live));
     }
 
     @AfterClass
     public static void putDatabaseBack() throws Exception {
-        LdSearchTest.replaceLive(savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
     }
 
     @Before
@@ -92,7 +92,7 @@ public class TableUpdateTest {
         }
         SuppliedDatabase.setForTesting(model);
         FirstStart.enabled = true;
-        LdSearchTest.replaceLive(LdSearchTest.read(context.getResources().openRawResource(R.raw.lime)));
+        LdSearchTest.replaceLive(LdSearchTest.read(Lime6Seed.open()));
         server = new SearchServer(context);
     }
 

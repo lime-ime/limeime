@@ -28,7 +28,21 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-# Third-party notices
+# 版權說明
+
+lime-core 以 BSD 3-Clause License 授權。著作權聲明與授權全文在本儲存庫的 `LICENSE` 檔。
+
+lime-core 公開的程式與資料使用下列來源。各項的聲明與授權全文列在後面，或列在所指的檔案。
+
+- 智慧選字的程式（[src/selection.rs](src/selection.rs)）改寫自 Yahoo! KeyKey 的 Manjusri。
+- 繁簡轉換的字表與詞表取自 OpenCC 1.4.2。
+- 表情符號資料取自 Unicode 的 `emoji-test.txt` 17.0 與 emojibase-data 17.0.0；名稱與關鍵字源自 Unicode CLDR。
+- 備份功能比對用的聯想詞資料取自 LIME 的 `related` 表。其中一份來自語言模型「DIME 智慧選字詞庫」，其來源與授權列在 [src/merge/related_d9466e7_LICENSE.txt](src/merge/related_d9466e7_LICENSE.txt)；另一份取自 LIME 6.1.38。
+- `scj` 表的分數取自 LIME 的 `scj.limedb`。
+- 測試用的比對程式 [scripts/ld_qp_reference/Harness.java](scripts/ld_qp_reference/Harness.java) 使用 LIME 的程式。
+- 快拼的試驗清單 [txt/quick_index_two_words.txt](txt/quick_index_two_words.txt) 取自「DIME 智慧選字詞庫」。
+- 繁簡轉換的查核紀錄（[txt/han_check_official.txt](txt/han_check_official.txt)、[txt/han_official_variants.txt](txt/han_official_variants.txt)）引用《通用规范汉字表》（2013）等官方字表。
+- 備份功能使用的 Rust 套件與 SQLite。
 
 lime-core includes work from the third party below. A source distribution must keep this notice. A binary distribution that contains lime-core must include this notice in its documentation or in other materials.
 

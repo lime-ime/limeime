@@ -214,7 +214,7 @@ public class LDQPHostTest {
         pick("好");
         assertEquals("你好", text());
         endInput();
-        expectLearned("sc/你好/1", "sucl/你好/1");
+        expectLearned("你好/2");
     }
 
     /** Bug 4. */
@@ -267,7 +267,7 @@ public class LDQPHostTest {
         type("6");
         pick("孩");
         endInput();
-        expectLearned("sc/女孩/1", "smc9/女孩/1");
+        expectLearned("女孩/2");
         startSession();
         type("sc");
         assertEquals("女孩", candidates().get(0));
@@ -283,8 +283,7 @@ public class LDQPHostTest {
             pick("你");
             pick("好");
             endInput();
-            expectLearned("sc/你好/1", "sucl/你好/1");
-            expectPhrases("你好/" + round);
+            expectPhrases("你好/" + (round * 2));
         }
     }
 
@@ -337,7 +336,7 @@ public class LDQPHostTest {
         assertEquals("一j", text());
         pick("五");
         endInput();
-        expectLearned("uj/一五/1");
+        expectLearned("一五/2");
     }
 
     /** Bug 23 control: a learned phrase starts a longer runtime phrase. */
@@ -422,7 +421,7 @@ public class LDQPHostTest {
         usePair("你", "好", 20);
         shell("input keyevent KEYCODE_HOME");
         shell("ime disable " + IME);
-        waitFor("old keyboard service", () -> service() == null);
+        waitForServiceEnd();
         SearchServer left = new SearchServer(context);
         for (String[] pick : new String[][]{{"su3", "你"}, {"cl3", "好"}}) {
             Mapping mapping = new Mapping();
@@ -490,7 +489,7 @@ public class LDQPHostTest {
 
     private static void expectPairLearned() throws Exception {
         waitFor("the pair is learned, score=" + pairScore(), () -> pairScore() == 21);
-        expectLearned("sc/你好/1", "sucl/你好/1");
+        expectLearned("你好/2");
     }
 
     private static int pairScore() {
@@ -514,7 +513,7 @@ public class LDQPHostTest {
         pick("你");
         pick("好");
         endInput();
-        expectLearned("sc/你好/1", "sucl/你好/1");
+        expectLearned("你好/2");
         startSession();
         type("ne3hz3");
         assertEquals("ㄋㄧˇㄏㄠˇ", readingLine());
@@ -540,7 +539,7 @@ public class LDQPHostTest {
         pick("你好");
         assertEquals("你好你好", text());
         endInput();
-        expectLearned("sc/你好/1", "sucl/你好/1");
+        expectLearned("你好/2");
     }
 
     /** 尼孩, because the model has no such phrase. Review 1: the phrase replaces the lists of the same input that this keyboard process already has. */
@@ -558,7 +557,7 @@ public class LDQPHostTest {
             pick("尼");
             pick("孩");
             endInput();
-            expectLearned("sc/尼孩/1", "suc9/尼孩/1");
+            expectLearned("尼孩/2");
             openField();
             for (int i = 1; i <= 2; i++) {
                 type(input[i]);
@@ -621,14 +620,15 @@ public class LDQPHostTest {
             type("a");
             pick("日");
             endInput();
-            List<String> expected = input.length == 2 ? Collections.emptyList() : Collections.singletonList(input[2]);
+            List<String> expected = input.length == 2 ? Collections.emptyList()
+                    : Collections.singletonList(input[0].equals("abc") ? "明金/2" : "明金/4");
             long end = SystemClock.uptimeMillis() + 5000;
-            while (!learned("cj").equals(expected) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
+            while (!learned().equals(expected) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
             // A wrong phrase is written later than the right one.
             SystemClock.sleep(1000);
-            assertEquals(input[0], expected, learned("cj"));
+            assertEquals(input[0], expected, learned());
             assertEquals(input[0], input[0].equals("abz") ? Collections.emptyList()
-                    : Collections.singletonList("明金/" + (input[0].equals("abc") ? 1 : 2)), phrases());
+                    : Collections.singletonList("明金/" + (input[0].equals("abc") ? 2 : 4)), phrases());
         }
     }
 
@@ -643,8 +643,8 @@ public class LDQPHostTest {
         pick("天");
         assertEquals("好天", text());
         endInput();
-        waitFor("saved phrase", () -> !learned("ez").isEmpty());
-        assertEquals(Collections.singletonList("vboy/好天/1"), learned("ez"));
+        waitFor("saved phrase", () -> !learned().isEmpty());
+        assertEquals(Collections.singletonList("好天/2"), learned());
     }
 
     /** Review 3: the runtime phrase of ETEN takes its own keys only. */
@@ -678,7 +678,7 @@ public class LDQPHostTest {
         type("su3cl3");
         pick("你好");
         endInput();
-        expectLearned("sc/你好/30");
+        expectTableLearned("sc/你好/30");
     }
 
     /** Owner reports 1 and 2, with the real 注音連打 dictionary: LD of 植物, then the whole phrase in one pick. */
@@ -695,7 +695,7 @@ public class LDQPHostTest {
         pick("物");
         assertEquals("植物", text());
         endInput();
-        expectPhrases("植物/1");
+        expectPhrases("植物/2");
         openField();
         for (String[] input : new String[][]{{"56j4", ""}, {"56j", ""}, {"56j4w", "w"}}) {
             String before = text();
@@ -732,7 +732,7 @@ public class LDQPHostTest {
             waitFor("the rest is picked", () -> !text().contains("j4"));
             String phrase = text().substring(before.length());
             endInput();
-            expectPhrases(phrase + "/" + (smart ? 2 : 1));
+            expectPhrases(phrase + "/" + (smart ? 4 : 2));
         }
     }
 
@@ -744,7 +744,7 @@ public class LDQPHostTest {
         for (boolean smart : new boolean[]{false, true}) {
             configure("phonetic", smart);
             startSession();
-            for (String[] input : new String[][]{{"ej/ru", "攻擊"}, {"15", "標準"}, {"su", "你"}, {"sucl", "你好"}, {"56j4", "植物"}}) {
+            for (String[] input : new String[][]{{"ej/ru", "攻擊"}, {"15", "幫助"}, {"su", "你"}, {"sucl", "你好"}, {"56j4", "植物"}}) {
                 for (boolean fast : new boolean[]{true, false}) {
                     String before = text();
                     type(input[0]);
@@ -839,14 +839,14 @@ public class LDQPHostTest {
                 assertEquals("好你好你好", text());
             }
             endInput();
-            waitFor("learned codes of 你好", () -> {
-                try (Cursor c = db.rawQuery("SELECT group_concat(code) FROM (SELECT code FROM phonetic WHERE word='你好' ORDER BY code)", null)) {
-                    return c.moveToFirst() && "sc,sucl".equals(c.getString(0));
+            waitFor("learned phrase in ngram", () -> {
+                try (Cursor c = db.rawQuery("SELECT userscore FROM ngram WHERE context='' AND word='你好'", null)) {
+                    return c.moveToFirst() && c.getInt(0) > 0;
                 }
             });
-            try (Cursor c = db.rawQuery("SELECT count(*) FROM phonetic WHERE code GLOB '*[3467 ][3467 ]*'", null)) {
+            try (Cursor c = db.rawQuery("SELECT count(*) FROM phonetic WHERE word='你好' AND basescore IS NULL AND score>0", null)) {
                 assertTrue(c.moveToFirst());
-                assertEquals("codes with two tones", 0, c.getInt(0));
+                assertEquals("a new phrase has no learned table row", 0, c.getInt(0));
             }
         }
     }
@@ -951,7 +951,7 @@ public class LDQPHostTest {
         pick("孩");
         endInput();
         // The erased rest closed its phrase, so 女孩 is learned once.
-        expectPhrases("你好/1", "女孩/1");
+        expectPhrases("你好/2", "女孩/2");
         openField();
         String before = text();
         for (String spelling : new String[]{"su3cl3", "sucl", "su3cl", "sucl3"}) {
@@ -1024,11 +1024,20 @@ public class LDQPHostTest {
     private static void startSession() throws Exception {
         shell("input keyevent KEYCODE_HOME");
         shell("ime disable " + IME);
-        waitFor("old keyboard service", () -> service() == null);
+        waitForServiceEnd();
         new SearchServer(context).initialCache();
         shell("ime enable " + IME);
         shell("ime set " + IME);
         openField();
+    }
+
+    /**
+     * Android takes the service off its list first and ends its last input after that, in the same step of the main
+     * thread. A pick made in between would still be learned by the old service.
+     */
+    private static void waitForServiceEnd() throws Exception {
+        waitFor("old keyboard service", () -> service() == null);
+        instrumentation.runOnMainSync(() -> { });
     }
 
     /** A new client in the same keyboard process, with every cache as the last input left it. */
@@ -1438,18 +1447,7 @@ public class LDQPHostTest {
 
     /** Learned phrases as code/word/score. Runtime learning also records its first character. */
     private static List<String> learned() {
-        return learned("phonetic");
-    }
-
-    private static List<String> learned(String table) {
-        List<String> rows = new ArrayList<>();
-        try (Cursor cursor = db.rawQuery("SELECT code, word, " + uses(table) + " FROM " + table + " WHERE length(word) > 1"
-                + " ORDER BY code, word", null)) {
-            while (cursor.moveToNext()) {
-                rows.add(cursor.getString(0) + "/" + cursor.getString(1) + "/" + cursor.getInt(2));
-            }
-        }
-        return rows;
+        return phrases();
     }
 
     private static void expectLearned(String... expected) throws Exception {
@@ -1457,6 +1455,15 @@ public class LDQPHostTest {
         while (!learned().equals(Arrays.asList(expected)) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
         SystemClock.sleep(800);
         assertEquals(Arrays.asList(expected), learned());
+    }
+
+    private static void expectTableLearned(String... expected) throws Exception {
+        List<String> rows = new ArrayList<>();
+        try (Cursor cursor = db.rawQuery("SELECT code, word, " + uses("phonetic") + " FROM phonetic WHERE length(word) > 1"
+                + " ORDER BY code, word", null)) {
+            while (cursor.moveToNext()) rows.add(cursor.getString(0) + "/" + cursor.getString(1) + "/" + cursor.getInt(2));
+        }
+        assertEquals(Arrays.asList(expected), rows);
     }
 
     private static void waitForScore(String code, String word, int expected) throws Exception {

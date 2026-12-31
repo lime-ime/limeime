@@ -86,7 +86,7 @@ public class FirstStartAppTest {
     private static final String RELATED = LIME.DB_TABLE_RELATED;
     private static final List<String> LEARNED_AT_START = sorted("@#phonetic/ru3|你|4", "@#phonetic/su3cl3|你好|3", "|你好|3", "你好|世界|5", "咖|啡館|6");
 
-    private static byte[] savedDatabase;
+    private static File savedDatabase;
 
     private Context context;
     private DBServer server;
@@ -96,13 +96,13 @@ public class FirstStartAppTest {
     @BeforeClass
     public static void saveDatabase() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = live.exists() ? readFile(live) : null);
+        DBServer.getInstance(context).datasource.whileClosed(live -> savedDatabase = LdSearchTest.saveLive(live));
     }
 
     @AfterClass
     public static void putDatabaseBack() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        replaceLive(context, savedDatabase);
+        LdSearchTest.putLiveBack(savedDatabase);
     }
 
     @Before
@@ -573,6 +573,8 @@ public class FirstStartAppTest {
     /** A replacement can take longer than the 3 seconds that the main thread waits for its other writes. */
     @Test(timeout = 60000)
     public void whatTheUserPicksOnTheMainThreadIsLearnedInOrderAfterALongReplacement() throws Exception {
+        // The made-up supplied file of this test has no English words. In the app they come with the supplied database.
+        execute("INSERT OR IGNORE INTO dictionary(word,basescore) VALUES('super',1)");
         String word = rows("SELECT word FROM dictionary ORDER BY word LIMIT 1").get(0);
         String english = "SELECT score FROM dictionary WHERE word='" + word.replace("'", "''") + "'";
         int before = Integer.parseInt(rows(english).get(0));
@@ -736,7 +738,7 @@ public class FirstStartAppTest {
     }
 
     private byte[] defaultDatabase() throws IOException {
-        try (InputStream input = context.getResources().openRawResource(R.raw.lime)) {
+        try (InputStream input = Lime6Seed.open()) {
             return readAll(input);
         }
     }

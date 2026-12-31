@@ -142,6 +142,35 @@ final class FirstStartTest: XCTestCase {
         XCTAssertEqual(Set(try rows("SELECT pword,cword FROM related WHERE cword<>''")), Set(["你好|世界", "萊|姆", "咖|啡館", "萊姆|輸入法", "電|萊姆"] + changed))
     }
 
+    /// Also with the present model: new words come, a count of the user stays, and no word comes two times. An empty table gets them again.
+    func testTheEnglishWordsComeWithoutANewModel() throws {
+        XCTAssertTrue(try start())
+        let queue = try DatabaseQueue(path: supplied.path)
+        try queue.write { db in
+            try db.execute(sql: "INSERT INTO dictionary(word,basescore,score) VALUES('he',20,0),('hello',10,0)")
+            try db.execute(sql: "INSERT OR REPLACE INTO metadata(key,value) VALUES('words_data','1')")
+        }
+        try queue.close()
+        SuppliedDatabase.url = supplied
+        try change { try $0.execute(sql: "INSERT INTO dictionary(word,basescore,score) VALUES('he',1,3),('mine',0,2)") }
+        XCTAssertFalse(try isNeeded())
+        for _ in 0..<2 {
+            XCTAssertTrue(try needsWords())
+            XCTAssertTrue(try start())
+            XCTAssertFalse(try needsWords())
+            XCTAssertEqual(try rows("SELECT count(*) FROM dictionary WHERE word IN ('he','hello')"), ["2"])
+            XCTAssertEqual(try rows("SELECT count(*) FROM dictionary WHERE word='he' AND basescore=20"), ["1"])
+            XCTAssertFalse(try isNeeded())
+            try change { try $0.execute(sql: "DELETE FROM dictionary") }
+        }
+    }
+
+    private func needsWords() throws -> Bool {
+        let queue = try DatabaseQueue(path: lime.path)
+        defer { try? queue.close() }
+        return try queue.read(FirstStart.needsWords)
+    }
+
     func testASecondRunChangesNothing() throws {
         XCTAssertTrue(try start())
         let before = try everything()
