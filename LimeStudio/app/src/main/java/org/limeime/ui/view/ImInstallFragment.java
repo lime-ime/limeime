@@ -406,7 +406,7 @@ public class ImInstallFragment extends Fragment {
 
         // 行列
         List<CloudVariant> array = new ArrayList<>();
-        array.add(new CloudVariant("老刀行列字根", "32,851", "539 KB",
+        array.add(new CloudVariant("老刀行列字根", "32,851", "1.3 MB",
                 LIME.DATABASE_CLOUD_IM_ARRAY));
         list.add(new ImFamily(LIME.DB_TABLE_ARRAY, "行列", array, true, false, false,
                 R.drawable.ic_grid_on_24));

@@ -633,6 +633,9 @@ final class DBServer {
         try database.withLiveAccess { datasource in
             let type = preferences.phoneticKeyboardType
             try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
+            if case let .replaceFromStaging(table, file, nil, _, _) = mutation {
+                try SuppliedInputTables.copy(from: file, table: table, into: datasource.dbPath())
+            }
             if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
                 let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
                 let read = LimeDB.phoneticType(type, forImportedLayout: layout)
@@ -2279,4 +2282,59 @@ extension DBServerError: LocalizedError {
 extension DBServer {
     // Test hook — do not use in production code
     var _datasourceForTesting: LimeDB? { datasource }
+}
+
+/// The tables that go with 行列 and 注音: 簡碼, 特別碼, the phrases of 行列, and the symbols of 注音 (issue 443). The files of LIME 7
+/// have them, with their information in `extra_im`. The statements are those of `desktop.sql` of lime-core.
+enum SuppliedInputTables {
+    static let names = ["array": ["array_shortcode", "array_special", "array_phrase"], "phonetic": ["phonetic_symbol"]]
+
+    /// Copies the tables of the file `source` that go with `table` into the database at `path`. A table with rows that LIME
+    /// did not supply is from the user and stays.
+    static func copy(from source: URL, table: String, into path: String) throws {
+        guard let extras = names[table] else { return }
+        var readOnly = Configuration()
+        readOnly.readonly = true
+        let file = try DatabaseQueue(path: source.path, configuration: readOnly)
+        defer { try? file.close() }
+        let found: [(table: String, rows: [Row], info: [Row])] = try file.read { db in
+            guard try db.tableExists("extra_im") else { return [] }
+            return try extras.filter { try db.tableExists($0) }.map { extra in
+                (extra, try Row.fetchAll(db, sql: "SELECT code, position, word FROM \(extra) ORDER BY _id"),
+                 try Row.fetchAll(db, sql: "SELECT code, title, desc FROM extra_im WHERE code = ?", arguments: [extra]))
+            }
+        }
+        guard !found.isEmpty else { return }
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(5)
+        let live = try DatabaseQueue(path: path, configuration: configuration)
+        defer { try? live.close() }
+        try live.write { db in
+            for (extra, rows, info) in found {
+                if try db.tableExists(extra) {
+                    let version = "lime-core-" + (extra == "phonetic_symbol" ? "phonetic-symbol-" : "array-") + "*"
+                    let ofUser = try Bool.fetchOne(db, sql: """
+                        SELECT EXISTS(SELECT 1 FROM \(extra)) AND NOT EXISTS(SELECT 1 FROM im WHERE code = ? AND title = 'version'
+                        AND desc GLOB ? AND desc NOT GLOB '*-lime')
+                        """, arguments: [extra, version]) == true
+                    if ofUser { continue }
+                    // An empty table of an old version has no column position.
+                    if try !db.columns(in: extra).contains(where: { $0.name == "position" }) { try db.execute(sql: "DROP TABLE \(extra)") }
+                }
+                try db.execute(sql: "CREATE TABLE IF NOT EXISTS \(extra)(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)")
+                try db.execute(sql: "DELETE FROM \(extra)")
+                for row in rows {
+                    try db.execute(sql: "INSERT INTO \(extra)(code, position, word) VALUES (?, ?, ?)",
+                                   arguments: [row["code"] as String?, row["position"] as Int?, row["word"] as String?])
+                }
+                try db.execute(sql: "CREATE UNIQUE INDEX IF NOT EXISTS \(extra)_idx_code ON \(extra)(code, position)")
+                try db.execute(sql: "CREATE INDEX IF NOT EXISTS \(extra)_idx_word ON \(extra)(word)")
+                try db.execute(sql: "DELETE FROM im WHERE code = ?", arguments: [extra])
+                for row in info {
+                    try db.execute(sql: "INSERT INTO im (code, title, desc) VALUES (?, ?, ?)",
+                                   arguments: [row["code"] as String?, row["title"] as String?, row["desc"] as String?])
+                }
+            }
+        }
+    }
 }

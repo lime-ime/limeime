@@ -2477,6 +2477,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     }
                     if (forget) LearnedWords.forget(db, tableName);
                     importMappingRowsFromAttachedSource(db, tableName, source);
+                    InputTables.copy(db, tableName);
                     if (keepLearned) LearnedWords.putBack(db, tableName);
                     if (kept != null) {
                         kept.putRowsBack(db);
