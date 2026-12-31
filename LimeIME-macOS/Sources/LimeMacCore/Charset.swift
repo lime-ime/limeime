@@ -103,7 +103,8 @@ extension Document {
     /// The rows of the main table of 行列30 within 字集查詢範圍, or their codes.
     func arrayWords(_ code: String, mode: Int = LimeDeskArrayConvert, codes: Bool = false) -> [String] {
         let scope = options.arrayExtensions
-        guard options.arrayScope == .big5 else { return model.array(code, mode: mode, extensions: scope, codes: codes) }
+        // DIME 2 has no Big5 table of the 詞庫, so a phrase code (') has no filter.
+        guard options.arrayScope == .big5, !code.hasSuffix("'") else { return model.array(code, mode: mode, extensions: scope, codes: codes) }
         let words = model.array(code, mode: mode, extensions: scope)
         let rows = codes || options.fourCodes ? model.array(code, mode: mode, extensions: scope, codes: true) : words
         return zip(rows, words).filter { row, word in

@@ -46,6 +46,8 @@ public final class Document {
     var listOpened = false
     /// 全形. The controller sets it, because Shift-Space changes it between keys.
     public var fullWidth = false
+    /// Caps Lock is on. The controller sets it, as `fullWidth`.
+    public var capsLock = false
     public private(set) var revision: UInt64 = 0
     public var changed: (() -> Void)?
     public var notice: ((String) -> Void)?
@@ -589,7 +591,7 @@ public final class Document {
         let wildcard = symbol == "?" || (symbol == "*" && options.method != .phonetic)
         guard !wildcard || output.isNumber else { return false }
         // Chinese punctuation and a symbol that is a code key come first.
-        guard !keyboard.symbolKeys.contains(symbol), wildcard || keyboard.names[symbol] == nil else { return false }
+        guard shifted.capsLock || !keyboard.symbolKeys.contains(symbol), wildcard || keyboard.names[symbol] == nil else { return false }
         // Only the keys that are code keys, and the address keys of 大易, follow the setting.
         guard keyboard.names[base] != nil || (options.method == .dayi && DayiAddressKey(rawValue: base) != nil),
               output != symbol else { return false }
@@ -755,7 +757,8 @@ public final class Document {
     private func character(_ typed: Character, _ client: TextClient) -> Bool {
         var key = typed
         let method = options.method
-        if method == .phonetic, code.isEmpty, keyboard.symbolKeys.contains(key) {
+        // With Caps Lock DIME 2 has no symbol keys (KeyProcesser.cpp, IsVirtualKeyKeystrokeComposition).
+        if method == .phonetic, code.isEmpty, !capsLock, keyboard.symbolKeys.contains(key) {
             code = String(key)
             convert(client, symbols: true)
             return true

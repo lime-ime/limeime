@@ -754,6 +754,7 @@ final class LimeInputController: IMKInputController {
         guard let adapter, let document else { return false }
         let key = Self.typingKey(event, in: document)
         document.fullWidth = fullWidth
+        document.capsLock = event.modifierFlags.contains(.capsLock)
         let handled = document.handle(key, shifted: Self.shiftedKey(event), client: adapter)
         remember(event, of: document)
         // A lookup can fail while the file is busy. Only a damaged file ends the composition.

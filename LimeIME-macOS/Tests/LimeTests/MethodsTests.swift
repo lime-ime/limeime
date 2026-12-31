@@ -124,6 +124,80 @@ final class MethodsTests: Fixture {
         XCTAssertEqual(page.installed["array"]?.version, "test-array")
     }
 
+    func testADownloadBringsTheTablesThatTypingReads() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for name in ["array", "phonetic"] {
+            try FileManager.default.copyItem(at: root.appendingPathComponent("Database/lime7/\(name).limedb"),
+                                             to: files.appendingPathComponent("lime7/\(name).limedb"))
+        }
+        for table in ["array_shortcode", "array_special", "array_phrase", "phonetic_symbol"] {
+            try value("DROP TABLE IF EXISTS \(table)")
+            try value("DELETE FROM im WHERE code='\(table)'")
+        }
+        // A 特別碼 table of the user.
+        try value("CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)")
+        try value("INSERT INTO array_special(code,position,word) VALUES('qq',1,'我')")
+
+        download(try source("array"))
+        download(try source("phonetic"))
+
+        XCTAssertNil(page.message["array"])
+        XCTAssertNil(page.message["phonetic"])
+        XCTAssertEqual(try counts(["array_shortcode", "array_special", "array_phrase", "phonetic_symbol"]),
+                       ["9300", "1", "60368", "1141"])
+        // Without a table of the user, the next download brings the supplied 特別碼.
+        try value("DELETE FROM array_special")
+        download(try source("array"))
+        XCTAssertEqual(try counts(["array_special"]), ["394"])
+
+        let typed = try Model(file: database)
+        let client = FakeClient()
+        var notices: [String] = []
+        func document(_ method: InputMethod, only: Bool = false) -> Document {
+            var options = Options()
+            options.method = method
+            options.arraySpecialOnly = only
+            options.suggestNext = false
+            client.text = ""
+            client.marked = ""
+            notices = []
+            let doc = Document(model: typed, next: nil, options: options) { _ in }
+            doc.notice = { notices.append($0) }
+            return doc
+        }
+        func type(_ keys: String, _ doc: Document) {
+            for key in keys { doc.handle(key == " " ? .space : .character(key), client: client) }
+        }
+
+        // 簡碼: the list of one key.
+        var doc = document(.array)
+        type("a", doc)
+        XCTAssertEqual(doc.page?.words, typed.words("array_shortcode", "a"))
+        XCTAssertEqual(doc.page?.words.isEmpty, false)
+        // 詞庫.
+        doc = document(.array)
+        type(",,,'", doc)
+        XCTAssertEqual(client.text, "米糕")
+        // 特別碼: the hint, and 僅接受輸入特別碼.
+        doc = document(.array)
+        type("z 2", doc)
+        XCTAssertEqual(client.text, "大")
+        XCTAssertEqual(notices, ["特別碼  1- 8-"])
+        doc = document(.array, only: true)
+        type("z 2", doc)
+        XCTAssertEqual(client.text, "")
+        XCTAssertEqual(notices, ["特別碼  1- 8-"])
+        // 注音 symbols, and none with Caps Lock.
+        doc = document(.phonetic)
+        type("`", doc)
+        XCTAssertEqual(doc.page?.words.first, "「")
+        doc = document(.phonetic)
+        doc.capsLock = true
+        XCTAssertFalse(doc.handle(.character("`"), client: client))
+        XCTAssertNil(doc.page)
+    }
+
     func testADownloadKeepsTheEndKeysOfTheMac() throws {
         try tableFile("lime7/phonetic.limedb", table: "phonetic",
                       im: ["imkeys": "1q[]", "imkeynames": "ㄅ|ㄆ|「|」", "endkey": "3467[]", "version": "test-phonetic"],

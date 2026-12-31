@@ -38,7 +38,7 @@ These options also belong to one input method, with the labels and defaults of D
 | 組字區最大長度 | 5 for 倉頡, 4 for 大易 | For 倉頡 and 大易, 1 to 20 codes. A further key is rejected. A 大易 code that starts with `=` has no limit. 行列 takes 5 codes. |
 | 打字時同步組字 | On for 行列40, off for the others | Lists the words of the codes that start with the typed one. The selection keys choose a word, and Space or Return takes the highlighted word; with 以空白鍵換頁, Space turns the page first. In 注音 the digits stay 注音 keys, and the arrows, Space and Return choose. Not shown with 智慧選字, or for 行列30, which always lists the short codes while typing and converts the typed code with Space or Return. |
 | 錯誤組字時清除字根 | On | Clears the code after a code without a word, after a key past the length limit, and after an empty place of the 行列 簡碼 list. A 注音 code is never cleared. |
-| 注音標點符號 | On | For 注音. Shift with a symbol key types Chinese punctuation, and the backquote key opens the symbol list. When it is off, the application gets these keys. |
+| 注音標點符號 | On | For 注音. Shift with a symbol key types Chinese punctuation, and the backquote key opens the symbol list, both only with Caps Lock off. When it is off, the application gets these keys. |
 | 鍵盤對應選擇 | 標準鍵盤 | For 注音. 標準鍵盤 or 倚天鍵盤. |
 | 打滿四碼自動上字 | Off | For 行列30 Big5 and 行列40 Big5. The fourth code without a wildcard converts at once, and one Space directly after such a word does nothing. The symbol codes of 行列40, which start with `h` or `8`, are not affected. See 字集查詢範圍 of 行列. |
 | 僅接受輸入特別碼 | Off | For 行列30, not shown with 行列40. A word that has a 特別碼 is not sent unless the 特別碼 was typed: LIME beeps, clears the code and shows the 特別碼. This also applies to the next words. With 智慧選字, a converted code starts no sentence while it is on, but a 簡碼 pick from the list while typing, or a symbol code (`w` or `hg` and a digit), starts one; a sentence that is already open takes further words without the check. |
@@ -213,7 +213,7 @@ The page lists the tables of 注音, 行列, 倉頡 and 大易. The other input 
 | 移除輸入法 | Deletes the rows of the one table and its rows in `im`. The input menu then shows the method as 未安裝碼表, and it cannot be chosen. The last method can be removed, as on the iPad: then every key is English, with the hint 請回到LIME設定程式安裝並啓用輸入法 |
 | 還原已學習記錄, 刪除時備份已學習記錄 | As on the iPad, one setting for each table, on at first |
 
-**Only the one table changes.** The 行列 extensions, 簡碼, 特別碼 and 詞庫 are tables of their own (`array_ext_b`, `array_ext_cd`, `array_ext_ej`, `array_special`, `array_shortcode`, `array_phrase`), and so are `array40` and `phonetic_symbol`. The files on the table branch do not have them, and a download or a removal does not touch them. The removal of 行列30 leaves 行列 in the menu while `array40` has rows.
+**What a download changes.** It changes the one table. 行列30 also brings 簡碼, 特別碼 and 詞庫 (`array_shortcode`, `array_special`, `array_phrase`), and 注音 brings its symbol list (`phonetic_symbol`). Such a table with rows of the user stays. The other tables (`array_ext_b`, `array_ext_cd`, `array_ext_ej`, `array40`) are not in the files and do not change. A removal takes only the one table, so the removal of 行列30 leaves 行列 in the menu while `array40` has rows.
 
 **The keys stay those of the Mac.** The files are made for the phones. The download takes `imkeys`, `imkeynames`, `selkey` and `endkey` from the supplied `lime.db` of the Mac, for each of these that it has. So 行列 keeps the names of its keys, and 注音 keeps its code keys and end keys. 倉頡 and 大易 have none there, and get those of the file.
 

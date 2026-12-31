@@ -172,7 +172,6 @@ public enum MacTables {
         try work(database)
     }
 
-    /// Only the one table and its rows in `im` change. 行列 extensions, 簡碼, 特別碼, 詞庫 and the other tables stay.
     /// True if the new table comes over rows that the user may have changed and that the import cannot tell from the
     /// supplied ones: the page then asks. The import knows them from the `old_rows` of the file.
     public static func replacementNeedsQuestion(_ prepared: URL, present: Installed?) -> Bool {
@@ -180,6 +179,8 @@ public enum MacTables {
         return (try? read(prepared) { try $0.tableExists("old_rows") }) != true
     }
 
+    /// The one table and its rows in `im` change. 行列 also gets 簡碼, 特別碼 and 詞庫, and 注音 its symbol list, from the file
+    /// (`SuppliedInputTables`, which keeps rows of the user). The other tables stay.
     public static func install(_ prepared: URL, _ source: Source, preserveLearning: Bool, into live: URL) throws {
         try write(live) { database in
             let table = source.table
@@ -191,6 +192,7 @@ public enum MacTables {
                                     label: source.variant.label, keyboardId: source.variant.keyboardId)
             if wasOff { database.updateIMEnabled(imName: table, enabled: false) }
         }
+        try SuppliedInputTables.copy(from: prepared, table: source.table, into: live.path)
     }
 
     public static func remove(_ table: String, preserveLearning: Bool, from live: URL) throws {
