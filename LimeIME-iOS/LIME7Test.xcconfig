@@ -8,5 +8,3 @@ LIME_APP_GROUP = group.org.limeime.lime7
 LIME_DISPLAY_NAME = LIME 7 測試
 LIME_URL_SCHEME = limeime7
 LIME_TABLE_BRANCH = lime7
-// scripts/phone_database.py writes this folder. The build stops if it is missing.
-LIME7_MODEL = $(SRCROOT)/Model

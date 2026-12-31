@@ -11,7 +11,7 @@ final class TableUpdateTest: XCTestCase {
     private typealias Mapping = LimeIME.Mapping
     private typealias SuppliedDatabase = LimeIME.SuppliedDatabase
 
-    private let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Database")
+    private let database = RepositoryFiles.url("Database")
     private let sizes = ["cj": 119_087, "phonetic": 97_925, "array": 32_851]
     private var folder: URL!
     private var oldSupplied: URL?

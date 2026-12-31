@@ -29,19 +29,18 @@ targets:
       - name: Copy lime.db to bundle
         basedOnDependencyAnalysis: false
         script: |
-          # LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model.
-          if [ -n "$LIME7_MODEL" ]; then /usr/bin/python3 "${SRCROOT}/../scripts/phone_database.py" --check "$LIME7_MODEL/lime.db" || exit 1; fi
-          SRC="${LIME7_MODEL:-${SRCROOT}/../LimeStudio/app/src/main/res/raw}"
+          # LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model. Version.xcconfig
+          # sets it. There is no other lime.db for the app, so a build without the complete model stops here.
+          if [ -z "$LIME7_MODEL" ]; then echo "error: LIME 7: LIME7_MODEL is empty. LIME 7 needs the lime.db with the language model. Run: python3 scripts/phone_database.py"; exit 1; fi
+          /usr/bin/python3 "${SRCROOT}/../scripts/phone_database.py" --check "$LIME7_MODEL/lime.db" || exit 1
           DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}"
           set -e
           rm -f "$DST"/ld_model*
-          cp -f "$SRC/lime.db" "$DST/lime.db"
+          cp -f "$LIME7_MODEL/lime.db" "$DST/lime.db"
           cp -f "${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin" "$DST/related_released.bin"
-          if [ -n "$LIME7_MODEL" ]; then
-            cp -f "$SRC/licenses/ld_model.txt" "$DST/ld_model_license.txt"
-            if [ -f "$SRC/licenses/ld_model_contributors.txt" ]; then
-              cp -f "$SRC/licenses/ld_model_contributors.txt" "$DST/"
-            fi
+          cp -f "$LIME7_MODEL/licenses/ld_model.txt" "$DST/ld_model_license.txt"
+          if [ -f "$LIME7_MODEL/licenses/ld_model_contributors.txt" ]; then
+            cp -f "$LIME7_MODEL/licenses/ld_model_contributors.txt" "$DST/"
           fi
       - name: Copy emoji license to bundle
         script: |

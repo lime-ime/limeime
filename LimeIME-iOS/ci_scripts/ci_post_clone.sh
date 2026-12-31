@@ -21,3 +21,7 @@ if [ -s "$setup" ]; then
     printf '%s\n' 'error: lime-core: Rust toolchain is still incomplete' >&2
     exit 1
 fi
+
+# The lime.db with the language model, in LimeIME-iOS/Model. Version.xcconfig gives this folder to every build of the
+# workflow, because a variable exported here does not reach xcodebuild.
+/usr/bin/python3 scripts/phone_database.py

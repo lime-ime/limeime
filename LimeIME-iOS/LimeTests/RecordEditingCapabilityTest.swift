@@ -134,15 +134,7 @@ final class EditorSyncGateSourceTest: XCTestCase {
     }
 
     private func read(_ relativePath: String) throws -> String {
-        if let bundled = Bundle(for: type(of: self)).resourceURL?.appendingPathComponent(relativePath),
-           FileManager.default.fileExists(atPath: bundled.path) {
-            return try String(contentsOf: bundled, encoding: .utf8)
-        }
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent(relativePath)
-        return try String(contentsOf: url, encoding: .utf8)
+        try String(contentsOf: projectFileURL(relativePath), encoding: .utf8)
     }
 }
 
@@ -153,16 +145,5 @@ final class EditorPublishSourceTest: XCTestCase {
 
         XCTAssertTrue(source.contains("applicationDidEnterBackground"))
         XCTAssertTrue(source.contains("DBServer.shared.publishPendingEditorChanges()"))
-    }
-
-    private func projectFileURL(_ relativePath: String) -> URL {
-        if let bundled = Bundle(for: type(of: self)).resourceURL?.appendingPathComponent(relativePath),
-           FileManager.default.fileExists(atPath: bundled.path) {
-            return bundled
-        }
-        return URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent(relativePath)
     }
 }

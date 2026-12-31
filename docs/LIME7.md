@@ -42,5 +42,5 @@ git submodule update --init native/lime-core
 python3 scripts/phone_database.py
 ```
 
-- **iOS:** the scheme **LIME 7 Test** uses the result in `LimeIME-iOS/Model`. This app has its own identifiers, so it stands beside the LIME of the App Store and does not touch its data. `python3 scripts/prepare_ios.py` checks and prepares all that the Mac needs.
+- **iOS:** every build packages the result in `LimeIME-iOS/Model` and stops without it (`LIME7_MODEL` in `Version.xcconfig`; `LIME7_MODEL=FOLDER` gives another folder). Xcode Cloud makes it in `ci_scripts/ci_post_clone.sh`. The scheme **LIME 7 Test** builds an app with its own identifiers, so it stands beside the LIME of the App Store and does not touch its data. `python3 scripts/prepare_ios.py` checks and prepares all that the Mac needs.
 - **Android:** in `LimeStudio`, `./gradlew :app:assembleLime7Test` uses the same result and makes `LIME7-test.apk` for arm64 and armv7. This app is `org.limeime.lime7` with the name LIME 7 測試, so it stands beside an installed LIME 6 and does not touch its data. It is signed with the debug key. `-Plime7Model=<folder>` makes any other build type a LIME 7 too.

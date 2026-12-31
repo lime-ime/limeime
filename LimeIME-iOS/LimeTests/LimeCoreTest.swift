@@ -32,8 +32,7 @@ final class LimeCoreTest: XCTestCase {
     private var folder: URL!
     private var lime: URL { folder.appendingPathComponent("lime.db") }
 
-    private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+    private let shipped = RepositoryFiles.url("Database/lime.db")
 
     /// A database of a user, made with the shipped file.
     override func setUpWithError() throws {

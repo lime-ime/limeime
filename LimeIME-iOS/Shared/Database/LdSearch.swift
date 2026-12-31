@@ -404,7 +404,9 @@ final class LdSearch {
 
     /// Neither this process nor another one can replace the file during it. It returns true if a new try can help soon.
     private func writeOnce() -> Bool {
-        guard !isOnHold() else { return false }
+        // Without the file no new try can help, and SQLite gives only errors for a database that was deleted while it was open. What waits stays.
+        // The pauses of new tries would hold `ends`, which each instance shares.
+        guard !isOnHold(), FileManager.default.fileExists(atPath: database.path) else { return false }
         do {
             try raiseScores()
             return try database.gate.useNow {

@@ -30,7 +30,7 @@ import XCTest
 ///
 /// It uses the copy of Shared in the test target, because the app has no emoji.bin.
 final class LimeTextTest: XCTestCase {
-    private let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private let repository = RepositoryFiles.root
     /// Most are the results of LIME 6. The file explains its fields.
     private let cases = "scripts/lime_text_cases.txt"
     /// The results of lime-core for the names of countries, where LIME 7 differs from LIME 6

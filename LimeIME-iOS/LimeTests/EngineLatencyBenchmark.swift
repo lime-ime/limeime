@@ -84,17 +84,7 @@ final class EngineLatencyBenchmark: XCTestCase {
     // (e.g. q=石部首, q2i=硃, q3q=硯, q5.=砡)
     private static let dayiStrokes: [String]     = ["q", "q2", "q2i", "q3", "q3q", "q5", "q5.", "1", "1a", "2"]
 
-    // Paths to IM archive files in the repo's Database/ folder.
-    // Uses #file (compile-time source path) to navigate up to the repo root.
-    // This works on iOS simulator (the test process is a native macOS binary
-    // with full filesystem access) but NOT on physical devices.
-    // #file: …/LimeIME-iOS/LimeTests/EngineLatencyBenchmark.swift
-    //         → up 2 dirs → LimeIME-iOS/ → up 1 → repo root → Database/
-    private static let dbDir: URL = URL(fileURLWithPath: #file)
-        .deletingLastPathComponent()  // LimeTests/
-        .deletingLastPathComponent()  // LimeIME-iOS/
-        .deletingLastPathComponent()  // repo root
-        .appendingPathComponent("Database")
+    private static let dbDir = RepositoryFiles.url("Database")
 
     // Shared state per test method.
     private var tempURL: URL!
@@ -125,9 +115,7 @@ final class EngineLatencyBenchmark: XCTestCase {
     // `tableName`: IM table to import and query (e.g. "cj", "phonetic")
     private func makeServer(imFile: String, tableName: String) throws -> SearchServer {
         let srcPath = Self.dbDir.appendingPathComponent(imFile).path
-        guard FileManager.default.fileExists(atPath: srcPath) else {
-            throw XCTSkip("IM database not found at \(srcPath) — only runs on iOS simulator, not physical device")
-        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: srcPath), "IM database not found at \(srcPath)")
         limeDB = try LimeDB(path: tempURL.path)
         let dbServer = DBServer(_testDatasource: limeDB)
         dbServer.importZippedDb(sourceDbFile: URL(fileURLWithPath: srcPath), tableName: tableName)

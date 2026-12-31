@@ -37,7 +37,7 @@ final class DataSafetyTest: XCTestCase {
     private var hotURL: URL { hotDir.appendingPathComponent("lime.db") }
 
     /// The file of the repository, without the language model
-    private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+    private let shipped = RepositoryFiles.url("Database/lime.db")
 
     private let userTable = ["zzq|測試|7"]
     private let userRelated = ["萊加|0", "萊姆|9"]
@@ -85,8 +85,7 @@ final class DataSafetyTest: XCTestCase {
 
     /// The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either.
     func testRestoreOfAnOldBackupCreatesTheMissingCodeIndexes() throws {
-        let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+        let shipped = RepositoryFiles.url("Database/lime.db")
         let indexes = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('cj5', 'ecj', 'wb') ORDER BY 1"
         XCTAssertEqual(try strings(indexes, in: shipped), [])
 

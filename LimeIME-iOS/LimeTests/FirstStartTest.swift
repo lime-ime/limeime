@@ -27,8 +27,7 @@ import XCTest
 
 /// A `lime.db` that comes with LIME and has a made-up language model. `version` is `ngram_data`.
 func makeSuppliedDatabase(_ file: URL, words: [(context: String, word: String, score: Double)] = [("", "你", -2.2)], version: Int = 1) throws {
-    let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Database/lime.db")
+    let shipped = RepositoryFiles.url("Database/lime.db")
     try? FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(at: shipped, to: file)
     let queue = try DatabaseQueue(path: file.path)
@@ -72,8 +71,7 @@ func leaveSnapshotOfLime6(_ database: URL) throws -> URL {
 /// The way of a database of LIME 6 to the one lime.db of LIME 7. All data are made up. FirstStartAppTest has the same with the app and the
 /// keyboard. FirstStartTest.java has the tests for Android. See LIME7.md.
 final class FirstStartTest: XCTestCase {
-    private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+    private let shipped = RepositoryFiles.url("Database/lime.db")
     private let words = "SELECT _id,code,word,score,basescore FROM phonetic ORDER BY _id"
     private let learned = "SELECT context,word,userscore FROM ngram WHERE userscore<>0"
     private let steps = ["code3r", "learning", "model"]

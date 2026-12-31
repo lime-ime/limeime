@@ -1803,7 +1803,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: try XCTUnwrap(SuppliedDatabase.url), to: folder.appendingPathComponent("lime.db"))
         let server = DBServer(_testDatabaseDirectory: folder)
-        server.importZippedDb(sourceDbFile: projectFileURL("../Database").appendingPathComponent(table + ".zip"), tableName: table)
+        server.importZippedDb(sourceDbFile: RepositoryFiles.url("Database/" + table + ".zip"), tableName: table)
         XCTAssertTrue(try server.runFirstStart())
         let db = try XCTUnwrap(server._datasourceForTesting)
         XCTAssertGreaterThan(db.countRecords(table, nil, nil), 10_000)
@@ -3303,19 +3303,6 @@ final class KeyboardViewControllerTest: XCTestCase {
             KeyboardViewController.phoneticVisibleLayoutId(
                 for: "standard", persistedLayoutId: "lime_phonetic"),
             "lime_phonetic")
-    }
-
-    private func projectFileURL(_ relativePath: String) -> URL {
-        // Prefer the copy bundled into the test target — on Xcode Cloud the source
-        // checkout is absent at test runtime, so #filePath resolves to a missing path.
-        if let bundled = Bundle(for: type(of: self)).resourceURL?.appendingPathComponent(relativePath),
-           FileManager.default.fileExists(atPath: bundled.path) {
-            return bundled
-        }
-        return URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent(relativePath)
     }
 
     private func testLayout(id: String, regularRows: Int) -> LimeKeyLayout {

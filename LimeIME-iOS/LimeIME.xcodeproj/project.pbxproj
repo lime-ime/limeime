@@ -174,6 +174,7 @@
 		A2F219F1CBA53FD575DA827D /* BaseController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CE58AA4A8D7C8C7CAB2DD1B /* BaseController.swift */; };
 		A2F3C4D5E6B7890123456701 /* symbols3_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = A2F3C4D5E6B7890123456700 /* symbols3_ipad_narrow.json */; };
 		A3E7F1B2C5D84E9F2A1B6C7D /* EngineLatencyBenchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4F8A3C2D6E95F0A3B2C7D8E /* EngineLatencyBenchmark.swift */; };
+		4290000000000000000000B1 /* RepositoryFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4290000000000000000000F1 /* RepositoryFiles.swift */; };
 		A4621818C72E0671433B8C79 /* IMDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9956767005AF49619EA7AD68 /* IMDetailView.swift */; };
 		A4E1D7C90B1246F0A9020102 /* RecordEditingCapabilityTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4E1D7C90B1246F0A9020101 /* RecordEditingCapabilityTest.swift */; };
 		A50F41FC5D0554F4CFE90F6A /* lime_array_ipad_narrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 5802DBDEBC645B7A9362C580 /* lime_array_ipad_narrow.json */; };
@@ -583,6 +584,7 @@
 		B2E2CC2294E9DD745CA44937 /* lime_hsu.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lime_hsu.json; sourceTree = "<group>"; };
 		B3C4D5E6F7A8B9C0D1E2F3A4 /* phone_number.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = phone_number.json; sourceTree = "<group>"; };
 		B4F8A3C2D6E95F0A3B2C7D8E /* EngineLatencyBenchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineLatencyBenchmark.swift; sourceTree = "<group>"; };
+		4290000000000000000000F1 /* RepositoryFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryFiles.swift; sourceTree = "<group>"; };
 		B510DDC8A4131A41B66AF682 /* CandidateBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateBarView.swift; sourceTree = "<group>"; };
 		B7A25E75494E2A56B606A8AC /* RecordListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordListView.swift; sourceTree = "<group>"; };
 		B87B40971A4789BA6F4D7EF9 /* IMInstallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMInstallView.swift; sourceTree = "<group>"; };
@@ -780,6 +782,7 @@
 				242000000000000000000009 /* import_order_expected.txt */,
 				242000000000000000000001 /* 3code_v.20260816.2_utf8-corrected.cin */,
 				B4F8A3C2D6E95F0A3B2C7D8E /* EngineLatencyBenchmark.swift */,
+				4290000000000000000000F1 /* RepositoryFiles.swift */,
 				CC3A5071216F1AB96116BC3F /* DBServerTest.swift */,
 				FA51A7E0C0DEFACE00000002 /* FAStateTest.swift */,
 				3A5E7D0C0000000000000001 /* SetupDetectionTest.swift */,
@@ -1466,7 +1469,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\n";
+			shellScript = "# The files of the repository that the tests open, for RepositoryFiles.swift. Xcode Cloud runs the tests without the checkout.\n# One archive, only in the test bundle. A missing file stops the build.\nset -e\nARCHIVE=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RepositoryFiles.zip\"\nmkdir -p \"$(dirname \"$ARCHIVE\")\"\nrm -f \"$ARCHIVE\"\ncd \"${SRCROOT}/..\"\nFILES=\"\nDatabase/lime.db\nDatabase/array.zip\nDatabase/array10.zip\nDatabase/cj.zip\nDatabase/cjbig5.zip\nDatabase/cjhk.zip\nDatabase/cj5.zip\nDatabase/dayi.zip\nDatabase/ecj.zip\nDatabase/ez.zip\nDatabase/hs.zip\nDatabase/phonetic.zip\nDatabase/phoneticbig5.zip\nDatabase/phoneticcomplete.zip\nDatabase/pinyin.zip\nDatabase/scj.zip\nDatabase/wb.zip\nDatabase/array.limedb\nDatabase/cj.limedb\nDatabase/cjbig5.limedb\nDatabase/cjhk.limedb\nDatabase/phonetic.limedb\nDatabase/tricode.limedb\nDatabase/lime7/array.limedb\nDatabase/lime7/cj.limedb\nDatabase/lime7/phonetic.limedb\nscripts/ldqp_examples.json\nscripts/input_method_cases.txt\nscripts/next_word_cases.txt\nscripts/lime_text_cases.txt\nnative/lime-core/txt/emoji_flag_cases.txt\nnative/lime-core/txt/han_words_examples.txt\nnative/lime-core/src/emoji/emoji.bin\nLimeStudio/app/src/androidTest/resources/order_as_lime6.json\n\"\nfor file in $FILES; do\n  if [ ! -f \"$file\" ]; then echo \"error: LimeTests: $file is missing\"; exit 1; fi\ndone\n{\n  printf '%s\\n' $FILES\n  find LimeIME-iOS/LimeKeyboard LimeIME-iOS/LimeSettings LimeIME-iOS/Shared -type f \\( -name '*.swift' -o -name '*.plist' -o -name '*.json' \\)\n} | /usr/bin/zip -q \"$ARCHIVE\" -@\n";
 		};
 
 		7773AA62913279E155050F6F /* Copy emoji license to bundle */ = {
@@ -1527,7 +1530,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model.\nif [ -n \"$LIME7_MODEL\" ]; then /usr/bin/python3 \"${SRCROOT}/../scripts/phone_database.py\" --check \"$LIME7_MODEL/lime.db\" || exit 1; fi\nSRC=\"${LIME7_MODEL:-${SRCROOT}/../LimeStudio/app/src/main/res/raw}\"\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}\"\nset -e\nrm -f \"$DST\"/ld_model*\ncp -f \"$SRC/lime.db\" \"$DST/lime.db\"\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin\" \"$DST/related_released.bin\"\nif [ -n \"$LIME7_MODEL\" ]; then\n  cp -f \"$SRC/licenses/ld_model.txt\" \"$DST/ld_model_license.txt\"\n  if [ -f \"$SRC/licenses/ld_model_contributors.txt\" ]; then\n    cp -f \"$SRC/licenses/ld_model_contributors.txt\" \"$DST/\"\n  fi\nfi\n";
+			shellScript = "# LIME7_MODEL is the folder of scripts/phone_database.py, with the lime.db that has the language model. Version.xcconfig\n# sets it. There is no other lime.db for the app, so a build without the complete model stops here.\nif [ -z \"$LIME7_MODEL\" ]; then echo \"error: LIME 7: LIME7_MODEL is empty. LIME 7 needs the lime.db with the language model. Run: python3 scripts/phone_database.py\"; exit 1; fi\n/usr/bin/python3 \"${SRCROOT}/../scripts/phone_database.py\" --check \"$LIME7_MODEL/lime.db\" || exit 1\nDST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}\"\nset -e\nrm -f \"$DST\"/ld_model*\ncp -f \"$LIME7_MODEL/lime.db\" \"$DST/lime.db\"\ncp -f \"${SRCROOT}/../LimeStudio/app/src/main/res/raw/related_released.bin\" \"$DST/related_released.bin\"\ncp -f \"$LIME7_MODEL/licenses/ld_model.txt\" \"$DST/ld_model_license.txt\"\nif [ -f \"$LIME7_MODEL/licenses/ld_model_contributors.txt\" ]; then\n  cp -f \"$LIME7_MODEL/licenses/ld_model_contributors.txt\" \"$DST/\"\nfi\n";
 		};
 		A103DBE00100000000000002 /* Copy hanconvert license to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1606,6 +1609,7 @@
 				F732111715EF1196B7295C24 /* ChineseSymbol.swift in Sources */,
 				EFD4CBEFA78D4808E9E1178D /* DBServer.swift in Sources */,
 				A3E7F1B2C5D84E9F2A1B6C7D /* EngineLatencyBenchmark.swift in Sources */,
+				4290000000000000000000B1 /* RepositoryFiles.swift in Sources */,
 				EAD28C8417B2750D41E39C3A /* DBServerTest.swift in Sources */,
 				FA51A7E0C0DEFACE00000001 /* FAStateTest.swift in Sources */,
 				3A5E7D0C0000000000000002 /* SetupDetectionTest.swift in Sources */,

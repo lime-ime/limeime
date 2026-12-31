@@ -37,7 +37,7 @@ final class NextWordTest: XCTestCase {
     private typealias SearchServer = LimeIME.SearchServer
     private typealias SuppliedDatabase = LimeIME.SuppliedDatabase
 
-    private let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private let repository = RepositoryFiles.root
     private var folder: URL!
     private var server: DBServer!
     private var datasource: LimeDB!

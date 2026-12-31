@@ -41,8 +41,7 @@ final class LdSearchTest: XCTestCase {
     private typealias SearchServer = LimeIME.SearchServer
     private typealias SuppliedDatabase = LimeIME.SuppliedDatabase
 
-    private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+    private let shipped = RepositoryFiles.url("Database/lime.db")
 
     private var folder: URL!
     private var server: DBServer!
@@ -434,6 +433,18 @@ final class LdSearchTest: XCTestCase {
             assertNilAtOnce()
         }
         XCTAssertNotNil(search("sucl"))
+    }
+
+    /// All instances write on one queue. So for a database that is gone there is no try and no pause, and the pick waits.
+    func testAPickForADatabaseThatIsGoneIsNotTried() throws {
+        let path = folder.appendingPathComponent("gone.db").path
+        let database = try LimeIME.ReplaceableDatabaseQueue { try DatabaseQueue(path: path) }
+        let ld = LimeIME.LdSearch(database) { false }
+        var tries = 0
+        ld.raiseScore = { _ in tries += 1; return false }
+        try FileManager.default.removeItem(atPath: path)
+        XCTAssertFalse(ld.learnPick(.init(table: "phonetic", code: "su3", word: "你", row: 1), []), "it waits")
+        XCTAssertEqual(tries, 0)
     }
 
     /// For example an import. The same connection writes and reads.

@@ -2890,8 +2890,7 @@ final class LimeDBTest: XCTestCase {
 
     /// The shipped tables cj5, ecj and wb have no index. The app and an import create it, opening the database does not.
     func testCodeIndexIsCreatedByImportAndByTheApp() throws {
-        let database = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Database")
+        let database = RepositoryFiles.url("Database")
         try FileManager.default.copyItem(at: database.appendingPathComponent("lime.db"), to: tempURL)
         let db = try makeLimeDB()
         func indexed() throws -> [String] {
@@ -3466,55 +3465,16 @@ final class LimeDBTest: XCTestCase {
     // MARK: - 37. Cloud-IM install ↔ keyboard resolution
     // (regression guards for docs/IM_KEYBOARD_ISSUE.md)
 
-    /// Lazily resolves the cloud `pinyin.zip` fixture. First tries the local
-    /// cache at `.claude/txt/pinyin.zip` (committed during investigation), then
-    /// falls back to downloading from the canonical upstream URL. Returns nil
-    /// when offline and no cache is available — caller should `XCTSkip`.
-    private func resolvePinyinZip() -> URL? {
-        // 1. Local cache used during the original RC investigation.
-        let cacheCandidates = [
-            "/Users/jeremy/Documents/GitHub/limeime/.claude/txt/pinyin.zip"
-        ]
-        for path in cacheCandidates where FileManager.default.fileExists(atPath: path) {
-            return URL(fileURLWithPath: path)
-        }
-        // 2. Network fallback so CI without the cache can still run.
-        guard let url = URL(string: "https://github.com/lime-ime/limeime/raw/master/Database/pinyin.zip") else {
-            return nil
-        }
-        let dest = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pinyin_test_\(UUID().uuidString).zip")
-        let sema = DispatchSemaphore(value: 0)
-        var resultURL: URL?
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: cfg)
-        let task = session.downloadTask(with: url) { tmp, _, _ in
-            defer { sema.signal() }
-            guard let tmp = tmp else { return }
-            do {
-                try FileManager.default.moveItem(at: tmp, to: dest)
-                resultURL = dest
-            } catch {
-                resultURL = nil
-            }
-        }
-        task.resume()
-        _ = sema.wait(timeout: .now() + 65)
-        return resultURL
-    }
+    /// The cloud `pinyin.zip` is Database/pinyin.zip of this repository.
+    private var pinyinZip: URL { RepositoryFiles.url("Database/pinyin.zip") }
 
     /// §5.4.1 (iOS): After importing the cloud `pinyin.zip`, lime.db's `im`
     /// table must contain the cloud DB's `keyboard=limenum` kv row. The
     /// previous `importFromAttachedDB` only copied the data table and dropped
     /// the `im` table entirely.
     func testImportFromZipMergesImTable() throws {
-        guard let zipURL = resolvePinyinZip() else {
-            throw XCTSkip("pinyin.zip fixture unavailable (no cache, no network)")
-        }
         let db = try makeLimeDB()
-        try db.importFromZip(at: zipURL, tableName: "pinyin")
+        try db.importFromZip(at: pinyinZip, tableName: "pinyin")
 
         let rows = db.getImConfigList("pinyin", nil)
         XCTAssertFalse(rows.isEmpty, "im table should contain merged rows for pinyin after import")
@@ -3538,11 +3498,8 @@ final class LimeDBTest: XCTestCase {
     /// `source`, …) happens to be the first row. Regression guard for the
     /// "amount" label bug observed in IMDetailView 名稱 field.
     func testGetAllImConfigsLabelPrefersNameRow() throws {
-        guard let zipURL = resolvePinyinZip() else {
-            throw XCTSkip("pinyin.zip fixture unavailable (no cache, no network)")
-        }
         let db = try makeLimeDB()
-        try db.importFromZip(at: zipURL, tableName: "pinyin")
+        try db.importFromZip(at: pinyinZip, tableName: "pinyin")
 
         let configs = try db.getAllImConfigs()
         let pinyin = configs.first(where: { $0.tableNick == "pinyin" })

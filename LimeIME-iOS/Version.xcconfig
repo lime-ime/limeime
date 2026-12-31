@@ -3,7 +3,7 @@
 // LimeKeyboard extension) inherit them via the project-level build config, and
 // the Info.plist files read them through $(MARKETING_VERSION) /
 // $(CURRENT_PROJECT_VERSION). Do not hardcode versions anywhere else.
-MARKETING_VERSION = 6.1.38
+MARKETING_VERSION = 7.0.0
 CURRENT_PROJECT_VERSION = 0
 
 // The identity of the app. LIME7Test.xcconfig has another one, so that a test version can live beside the released app.
@@ -14,3 +14,6 @@ LIME_DISPLAY_NAME = 萊姆輸入法
 LIME_URL_SCHEME = limeime
 // The branch of github.com/lime-ime/limeime with the tables that the app downloads
 LIME_TABLE_BRANCH = master
+// The folder that scripts/phone_database.py writes, with the lime.db that has the language model. Every build packages
+// it and stops without it. On the command line, LIME7_MODEL=FOLDER gives another folder.
+LIME7_MODEL = $(SRCROOT)/Model

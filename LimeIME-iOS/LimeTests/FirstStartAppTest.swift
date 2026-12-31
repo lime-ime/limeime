@@ -40,8 +40,7 @@ final class FirstStartAppTest: XCTestCase {
     private typealias SuppliedDatabase = LimeIME.SuppliedDatabase
     private typealias TableSyncEngine = LimeIME.TableSyncEngine
 
-    private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Database/lime.db")
+    private let shipped = RepositoryFiles.url("Database/lime.db")
     private let learnedAtStart: Set = ["|你好|3", "你好|世界|5", "咖|啡館|6", "@#phonetic/ru3|你|4", "@#phonetic/su3cl3|你好|3"]
 
     private var root: URL!
@@ -497,8 +496,7 @@ final class FirstStartAppTest: XCTestCase {
 
     /// `lime_learn_take` can wait for another writer. The keyboard calls it only on its queue for the exchange.
     func testTheKeyboardTakesTheLearnedRowsOnItsOwnQueue() throws {
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: folder.appendingPathComponent("LimeKeyboard/KeyboardViewController.swift"), encoding: .utf8)
+        let source = try String(contentsOf: projectFileURL("LimeKeyboard/KeyboardViewController.swift"), encoding: .utf8)
         let parts = source.components(separatedBy: ".scanAndApply(")
         XCTAssertEqual(parts.count, 2, "one call")
         let start = try XCTUnwrap(parts[0].range(of: "syncQueue.async {", options: .backwards)).upperBound

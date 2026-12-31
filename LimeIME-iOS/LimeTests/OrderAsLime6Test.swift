@@ -33,7 +33,7 @@ final class OrderAsLime6Test: XCTestCase {
         let rows: [String: [Row]], cases: [Case]
     }
 
-    private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private let root = RepositoryFiles.root
     private var folder: URL!
     private var oldSupplied: URL?
     private var datasource: LimeDB!

@@ -59,7 +59,7 @@ final class LdModelTest: XCTestCase {
         let id: String, data: String, smart: Bool, rows: [Entry]?, steps: [Step], core: Core?, tests: [String]
     }
 
-    private let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private let repository = RepositoryFiles.root
     private var root: URL!
     private var folder: URL!
     private var server: DBServer!

@@ -63,7 +63,7 @@ final class IntegrationTestBackupRestore: XCTestCase {
         let (db, controller, server) = try makeHarness()
 
         for fixture in cloudFixtures {
-            let cloudZip = try cloudFixtureURL(fixture.fileName)
+            let cloudZip = cloudFixtureURL(fixture.fileName)
             try await importCloudIM(cloudZip, table: fixture.table, controller: controller)
             try markProtocolReadyAndPublish(server: server)
             try prepareHotDatabaseForMarkedReconcile(table: fixture.table)
@@ -107,7 +107,7 @@ final class IntegrationTestBackupRestore: XCTestCase {
         let (db, controller, _) = try makeHarness()
 
         for fixture in cloudFixtures {
-            try await importCloudIM(try cloudFixtureURL(fixture.fileName),
+            try await importCloudIM(cloudFixtureURL(fixture.fileName),
                                     table: fixture.table,
                                     controller: controller)
         }
@@ -220,24 +220,7 @@ final class IntegrationTestBackupRestore: XCTestCase {
         }
     }
 
-    private func cloudFixtureURL(_ fileName: String) throws -> URL {
-        let root = try repoRootURL()
-        let url = root.appendingPathComponent("Database").appendingPathComponent(fileName)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw XCTSkip("Missing cloud fixture at \(url.path)")
-        }
-        return url
-    }
-
-    private func repoRootURL() throws -> URL {
-        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        for _ in 0..<8 {
-            if FileManager.default.fileExists(atPath: url.appendingPathComponent("Database").path),
-               FileManager.default.fileExists(atPath: url.appendingPathComponent("LimeIME-iOS").path) {
-                return url
-            }
-            url.deleteLastPathComponent()
-        }
-        throw XCTSkip("Unable to locate repo root from \(#filePath)")
+    private func cloudFixtureURL(_ fileName: String) -> URL {
+        RepositoryFiles.url("Database/" + fileName)
     }
 }
