@@ -396,8 +396,9 @@ final class LdSearch {
             return try database.gate.useNow {
                 guard let canWrite = try database.readNow(within: Self.longestWait, FirstStart.canSearch) else { return true }
                 guard canWrite else {
-                    // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too.
-                    return waiting > 0
+                    // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too. No new try
+                    // here, because the first start can take long or be paused: `DBServer.runFirstStart` writes them at its end.
+                    return waiting(\.pick) != nil // It came in between, and the next try raises its score.
                 }
                 try write(to: URL(fileURLWithPath: database.path))
                 return false
