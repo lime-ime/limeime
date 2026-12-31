@@ -107,8 +107,13 @@ def selection(suite, path=REQUIRED, root=ROOT):
 def java_class(folder, test):
     """The complete name for Gradle: not every test class is in org.limeime itself."""
     name = test.split("/")[0]
-    source = next((ROOT / FOLDERS[folder]).rglob(f"{name}.java")).read_text()
-    return re.search(r"^package (.+);", source, re.MULTILINE).group(1) + "." + test
+    sources = list((ROOT / FOLDERS[folder]).rglob(f"{name}.java"))
+    if len(sources) != 1:
+        raise GateError(f"{folder}: {test} matches {len(sources)} Java sources; expected one")
+    package = re.search(r"^package (.+);", sources[0].read_text(), re.MULTILINE)
+    if package is None:
+        raise GateError(f"{folder}: {test} has no Java package in {sources[0].name}")
+    return package.group(1) + "." + test
 
 
 def junit_results(path):

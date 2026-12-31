@@ -1110,8 +1110,9 @@ public class LimeDBTest {
                     + " disable TEXT, selkey TEXT, endkey TEXT, spacestyle TEXT)");
             source.beginTransaction();
             for (int i = 0; i < count; i++) {
-                String code = "zzq" + (100000 + i);
-                lines.println(code + "|測|0|0");
+                String code = "zzq" + (100000 + i) + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+                        + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+                lines.println(code + "|字|0|0");
                 source.execSQL("INSERT INTO custom (code, word, score, basescore) VALUES (?, '測', 0, 0)", new Object[]{code});
             }
             source.setTransactionSuccessful();
@@ -1119,24 +1120,38 @@ public class LimeDBTest {
         }
         long before = sql.getMaximumSize();
         try {
-            // One import first, so that the file has the size that the words need. A limit behind it leaves no room for the index.
+            // Measure the index so the row imports have headroom even after VACUUM compacts the file.
             limeDB.importDb(file, Collections.singletonList("custom"), false, true);
             assertEquals(count, limeDB.countRecords("custom", null, null));
             assertEquals("custom ", codeIndexes(sql, "custom"));
+            sql.execSQL("VACUUM");
+            long indexedPages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
             sql.execSQL("DROP INDEX custom_idx_code");
             sql.execSQL("VACUUM");
             long pages = org.sqlite.database.DatabaseUtils.longForQuery(sql, "PRAGMA page_count", null);
-            sql.setMaximumSize((pages + 20) * sql.getPageSize());
+            long indexPages = indexedPages - pages;
+            assertTrue("the fixture needs a substantial index", indexPages > 40);
+            long limit = (pages + indexPages / 2) * sql.getPageSize();
+            assertEquals("the constrained page limit must take effect", limit, sql.setMaximumSize(limit));
+            try (org.sqlite.database.sqlite.SQLiteDatabase source = org.sqlite.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)) {
+                source.execSQL("UPDATE custom SET word = '詞'");
+            }
 
             limeDB.importDb(file, Collections.singletonList("custom"), false, true);
             assertEquals("import of a database", count, limeDB.countRecords("custom", null, null));
+            assertEquals("database payload committed", count, limeDB.countRecords("custom", "word = ?", new String[]{"詞"}));
             assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+            assertThrows(org.sqlite.database.sqlite.SQLiteFullException.class,
+                    () -> sql.execSQL("CREATE INDEX custom_idx_code ON custom (code)"));
 
             limeDB.setFilename(text);
             limeDB.importTxtTable("custom", null);
             waitForImportThread(limeDB);
             assertEquals("import of a text", count, limeDB.countRecords("custom", null, null));
+            assertEquals("text payload committed", count, limeDB.countRecords("custom", "word = ?", new String[]{"字"}));
             assertEquals("the test must leave no room for the index", "", codeIndexes(sql, "custom"));
+            assertThrows(org.sqlite.database.sqlite.SQLiteFullException.class,
+                    () -> sql.execSQL("CREATE INDEX custom_idx_code ON custom (code)"));
 
             sql.setMaximumSize(before);
             limeDB.importTxtTable("custom", null);
