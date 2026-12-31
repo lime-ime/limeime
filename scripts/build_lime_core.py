@@ -250,6 +250,9 @@ def ios(options):
     wanted = ios_targets(options.platform, options.arch)
     mark = check_headers()
     start = cargo("ios", wanted, env)
+    # Xcode Cloud does not inherit the post-clone shell's PATH, and a
+    # Homebrew rustup install need not put a rustc proxy on the build PATH.
+    env["RUSTC"] = output([start[0], "which", "--toolchain", RUST, "rustc"], env).strip()
     out = Path(options.out).resolve()
     with tempfile.TemporaryDirectory() as folder:
         libraries = [add_mark(build_library(start, target, env), Path(folder), mark, options.platform, arch, env)
