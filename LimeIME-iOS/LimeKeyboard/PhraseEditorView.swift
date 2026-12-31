@@ -165,3 +165,135 @@ final class PhraseEditorView: UIView {
     /// After `charactersLike` is set
     func start() { update() }
 }
+
+/// 編輯字碼, over the keys: the codes of one word in the present table. The user types a new code with the keys of this panel. It writes
+/// nothing itself.
+final class CodeEditorView: UIView {
+    /// The old code and the new one. No old code adds, and no new code removes.
+    var onChange: ((String?, String?) -> Void)?
+    var onClose: (() -> Void)?
+
+    private enum Step: Equatable {
+        case list
+        case typing(old: String?)
+        case asking(code: String)
+    }
+
+    private let word: String, codes: [String], keys: [(key: String, name: String, cap: String)], canChange: Bool
+    private var step = Step.list
+    private(set) var typed = ""
+    private let rows = UIStackView(), scroll = UIScrollView()
+
+    init(word: String, codes: [String], keys: [(key: String, name: String, cap: String)], canChange: Bool) {
+        (self.word, self.codes, self.keys, self.canChange) = (word, codes, keys, canChange)
+        super.init(frame: .zero)
+        accessibilityIdentifier = "lime_code_editor"
+        backgroundColor = .systemBackground // It covers all of the keys, so it has square corners.
+        clipsToBounds = true
+        rows.axis = .vertical
+        rows.spacing = 6
+        for view in [scroll, rows] { view.translatesAutoresizingMaskIntoConstraints = false }
+        addSubview(scroll)
+        scroll.addSubview(rows)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 8), scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            rows.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+        update()
+    }
+
+    required init?(coder: NSCoder) { fatalError("only in code") }
+
+    /// The names of the code, and the keys of the user for it if they differ. 許氏 and 倚天 26 have the names only.
+    private func shown(_ code: String) -> String {
+        let byCode = Dictionary(keys.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = code.map { byCode[String($0)]?.name ?? String($0) }.joined()
+        let caps = code.map { byCode[String($0)]?.cap ?? String($0) }.joined()
+        return caps.isEmpty || caps == names ? names : "\(names)（\(caps)）"
+    }
+
+    private func button(_ title: String, isOn: Bool = true, _ action: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 18)
+        button.isEnabled = isOn
+        button.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return button
+    }
+
+    private func label(_ text: String) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: 17)
+        label.numberOfLines = 0
+        return label
+    }
+
+    private func row(_ views: [UIView], isEven: Bool = false) -> UIStackView {
+        let row = UIStackView(arrangedSubviews: views)
+        row.spacing = 12
+        if isEven { row.distribution = .fillEqually }
+        return row
+    }
+
+    private func go(_ next: Step) {
+        step = next
+        if case let .typing(old) = next { typed = old ?? "" }
+        update()
+    }
+
+    private func setTyped(_ text: String) {
+        typed = text
+        update()
+    }
+
+    private func update() {
+        rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        switch step {
+        case .list:
+            rows.addArrangedSubview(row([label("編輯字碼「\(word)」"), UIView(), button("關閉") { [weak self] in self?.onClose?() }]))
+            if !canChange { rows.addArrangedSubview(label("開啟完整取用以編輯字碼")) }
+            for code in codes {
+                rows.addArrangedSubview(row([label(shown(code)), UIView(),
+                                             button("修改", isOn: canChange) { [weak self] in self?.go(.typing(old: code)) },
+                                             button("移除", isOn: canChange) { [weak self] in self?.go(.asking(code: code)) }]))
+            }
+            rows.addArrangedSubview(button("＋ 新增字碼", isOn: canChange) { [weak self] in self?.go(.typing(old: nil)) })
+        case let .asking(code):
+            rows.addArrangedSubview(label("移除字碼「\(shown(code))」？\n「\(word)」不再以此字碼出現。"))
+            rows.addArrangedSubview(row([button("取消") { [weak self] in self?.go(.list) },
+                                         button("移除") { [weak self] in self?.onChange?(code, nil) }], isEven: true))
+        case let .typing(old):
+            rows.addArrangedSubview(label("\(word)　字碼：\(shown(typed))"))
+            let isNew = !typed.trimmingCharacters(in: .whitespaces).isEmpty && !codes.contains(typed)
+            rows.addArrangedSubview(row([button("取消") { [weak self] in self?.go(.list) },
+                                         button("⌫", isOn: !typed.isEmpty) { [weak self] in self.map { $0.setTyped(String($0.typed.dropLast())) } },
+                                         button("儲存", isOn: isNew) { [weak self] in self.map { $0.onChange?(old, $0.typed) } }], isEven: true))
+            for start in stride(from: 0, to: keys.count, by: 9) {
+                var cells: [UIView] = keys[start..<min(start + 9, keys.count)].map { key in
+                    let isOneLine = key.cap.isEmpty || key.cap == key.name
+                    let cell = button(isOneLine ? key.name : "\(key.name)\n\(key.cap)") { [weak self] in self.map { $0.setTyped($0.typed + key.key) } }
+                    if !isOneLine {
+                        cell.titleLabel?.numberOfLines = 2
+                        cell.titleLabel?.textAlignment = .center
+                        cell.titleLabel?.font = .systemFont(ofSize: 14)
+                    }
+                    cell.accessibilityIdentifier = "lime_code_key_\(key.key)"
+                    cell.titleLabel?.adjustsFontSizeToFitWidth = true
+                    cell.backgroundColor = .secondarySystemFill
+                    cell.layer.cornerRadius = 6
+                    return cell
+                }
+                while cells.count < 9 { cells.append(UIView()) }
+                let line = row(cells, isEven: true)
+                line.spacing = 4
+                rows.addArrangedSubview(line)
+            }
+        }
+    }
+}

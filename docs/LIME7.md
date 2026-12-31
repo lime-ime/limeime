@@ -26,7 +26,7 @@ The user can type during this time. A stop at any place loses nothing, and the n
 
 - Each pick of a row counts. The first result of a list teaches no new phrase, because the user only confirmed the order.
 - The next words come from lime-core (`NextWords`). Two picks that stand together are a pair. Typed keys and English words are none.
-- Hold a candidate for ×, which removes what the user taught, and for 記住新詞.
+- Hold a candidate for ×, which removes a phrase or a related word, for 記住新詞, and for 編輯字碼. See CANDIDATE_REMOVE_EDIT.md.
 - A password field teaches nothing.
 
 ## Tables

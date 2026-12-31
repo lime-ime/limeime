@@ -2014,8 +2014,9 @@ final class KeyboardViewControllerTest: XCTestCase {
         controller.candidateBarView(bar, didHold: nil)
         XCTAssertTrue(bar.isEditing)
         let badge = "你好天 ⓧ"
-        XCTAssertEqual(buttons(in: bar).filter { $0.title(for: .normal)?.hasSuffix(" ⓧ") == true && $0.title(for: .normal) == badge }.count, 1)
-        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == "你好" }).sendActions(for: .touchUpInside)
+        XCTAssertEqual(buttons(in: bar).filter { $0.title(for: .normal) == badge }.count, 1)
+        XCTAssertTrue(buttons(in: bar).contains { $0.title(for: .normal) == "你好 ⓧ" }, "a supplied phrase too")
+        try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == "你" }).sendActions(for: .touchUpInside)
         XCTAssertEqual(field.text, "su3cl3wu0", "a tap writes nothing")
         try XCTUnwrap(buttons(in: bar).first { $0.title(for: .normal) == badge }).sendActions(for: .touchUpInside)
         let end = Date() + 5
@@ -2028,6 +2029,16 @@ final class KeyboardViewControllerTest: XCTestCase {
         controller.candidateBarViewDidEndEditing(bar)
         XCTAssertFalse(bar.isEditing)
         XCTAssertFalse(buttons(in: bar).contains { $0.title(for: .normal)?.hasSuffix(" ⓧ") == true })
+    }
+
+    /// Candidates with a × wobble, but not with 減少動態效果.
+    @MainActor
+    func testTheWobbleRespectsReducedMotion() {
+        let view = UIView()
+        CandidateBarView.wobble(view, true, reduceMotion: false)
+        XCTAssertNotNil(view.layer.animation(forKey: "lime_wobble"))
+        CandidateBarView.wobble(view, true, reduceMotion: true)
+        XCTAssertNil(view.layer.animation(forKey: "lime_wobble"))
     }
 
     @MainActor

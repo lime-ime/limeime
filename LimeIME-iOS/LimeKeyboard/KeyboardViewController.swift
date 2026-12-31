@@ -62,6 +62,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     /// The last characters that the user typed directly after each other, for 記住新詞: with the typed keys, and with what the application got
     private var lastTyped: [(unit: LimePhrases.Unit, shown: String)] = []
     private var phraseEditor: PhraseEditorView?
+    private var codeEditor: CodeEditorView?
     /// The user held this candidate to start the editing mode.
     private var heldCandidate: Mapping?
     /// Gives the long list for the present keys when the user opens the grid, not on the main thread.
@@ -2949,6 +2950,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private func showEditingInExpandedCandidates(_ isOn: Bool) {
         for view in [expandedFirstRowContainer, expandedCollapseButton, expandedMoreSep, expandedDismissButton] { view?.isHidden = isOn }
         candidateBar.isHidden = isExpandedCandidatesVisible && !isOn
+        // The expanded list starts below the row of the buttons.
+        let inset = isOn && candidateBar.isToolsRowBelow ? CandidateBarView.toolsRowHeight : 0
+        if let list = expandedScrollView, list.contentInset.top != inset {
+            list.contentInset.top = inset
+            list.contentOffset.y = -inset
+        }
         guard let panel = expandedCandidatesPanel, let parent = panel.superview, candidateBar.superview === parent else { return }
         parent.insertSubview(isOn ? candidateBar : panel, aboveSubview: isOn ? panel : candidateBar)
     }
@@ -3057,6 +3064,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let hasBadge = candidateBar.isEditing && LimeDB.isRemovable(mapping)
             btn.setTitle(hasBadge ? text + " ⓧ" : text, for: .normal)
             btn.accessibilityLabel = hasBadge ? "移除\(text)" : nil
+            if hasBadge { CandidateBarView.wobble(btn, true) }
             btn.titleLabel?.font = btnFont
             let cellHPad = LayoutMetrics.CandidateBar.candidateHPad(isPad: onPad)
             // Width is determined by horizontal insets only (vertical insets
@@ -5388,7 +5396,7 @@ extension KeyboardViewController: UIScrollViewDelegate {
     }
 }
 
-// MARK: - × and 記住新詞
+// MARK: - ×, 記住新詞 and 編輯字碼
 extension KeyboardViewController {
 
     /// A name can come in parts, for example 陳, 曉 and 明. Eight characters are enough, because no phrase is longer.
@@ -5409,14 +5417,16 @@ extension KeyboardViewController {
 
     fileprivate func startEditing(_ held: Mapping?) {
         guard !isEmojiSearchMode, !mEnglishOnly, !isPrivateField, searchServer != nil, LimeDB.givesNextWords else { return }
-        heldCandidate = held
-        candidateBar.setEditing(LimeDB.isRemovable, canRemember: learnPhrase)
+        heldCandidate = held.flatMap { $0.isComposingCodeRecord || $0.isHasMoreMarkRecord ? nil : $0 }
+        candidateBar.setEditing(LimeDB.isRemovable, canRemember: learnPhrase, hasHeld: heldCandidate != nil)
     }
 
     /// Ends the mode and the editor. The bar keeps its candidates.
     fileprivate func endPhraseEditing() {
         phraseEditor?.removeFromSuperview()
         phraseEditor = nil
+        codeEditor?.removeFromSuperview()
+        codeEditor = nil
         heldCandidate = nil
         guard candidateBar?.isEditing == true else { return }
         candidateBar.setEditing(nil)
@@ -5439,6 +5449,10 @@ extension KeyboardViewController {
             guard let self else { return }
             self.showLimeToast(isDone ? "✓ 已移除「\(candidate.word)」" : "目前無法移除「\(candidate.word)」")
             guard isDone else { return }
+            if self.heldCandidate?.word == candidate.word {
+                self.heldCandidate = nil
+                self.candidateBar.setHasHeld(false)
+            }
             // The mode stays, so the user can remove several words. The expanded list keeps its place.
             guard self.isExpandedCandidatesVisible else { return self.searchAgain() }
             func isOther(_ other: Mapping) -> Bool { other.word != candidate.word }
@@ -5473,7 +5487,47 @@ extension KeyboardViewController {
         }
     }
 
+    /// 編輯字碼 of the held candidate
+    fileprivate func openCodeEditor() {
+        guard let word = heldCandidate?.word else { return }
+        searchServer?.codes(of: word) { [weak self] codes, keys in
+            guard let self, self.candidateBar.isEditing, self.heldCandidate?.word == word else { return }
+            // As for the table editor of the app: the file of the app can be written only with Full Access.
+            let editor = CodeEditorView(word: word, codes: codes, keys: keys, canChange: self.hasFullAccess)
+            editor.onClose = { [weak self] in self?.endPhraseEditing() }
+            editor.onChange = { [weak self] old, new in self?.changeCode(of: word, from: old, to: new) }
+            self.phraseEditor?.removeFromSuperview()
+            self.phraseEditor = nil
+            self.codeEditor?.removeFromSuperview()
+            self.codeEditor = editor
+            editor.translatesAutoresizingMaskIntoConstraints = false
+            self.view.addSubview(editor) // In front of the keys and of the expanded list
+            NSLayoutConstraint.activate([
+                editor.topAnchor.constraint(equalTo: self.candidateBar.bottomAnchor),
+                editor.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+                editor.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+                editor.trailingAnchor.constraint(equalTo: self.view.trailingAnchor)
+            ])
+        }
+    }
+
+    private func changeCode(of word: String, from old: String?, to new: String?) {
+        hideExpandedCandidates()
+        endPhraseEditing()
+        let app = SyncDatabaseLocator.production().coldDatabaseURL
+        searchServer?.changeCode(of: word, from: old, to: new, appDatabase: app) { [weak self] isDone in
+            guard let self else { return }
+            guard isDone else { return self.showLimeToast("目前無法更改「\(word)」的字碼") }
+            // The picks of a changed row follow with the next exchange of the learned rows.
+            Self.flushPendingLearning(on: self.syncQueue, hasFullAccess: self.hasFullAccess) {}
+            self.showLimeToast(new == nil ? "✓ 已移除字碼" : "✓ 已儲存字碼")
+            self.searchAgain()
+        }
+    }
+
     private func show(_ editor: PhraseEditorView, isCommitted: Bool) {
+        codeEditor?.removeFromSuperview()
+        codeEditor = nil
         phraseEditor?.removeFromSuperview()
         phraseEditor = editor
         editor.charactersLike = { [weak self] unit, done in self?.searchServer?.charactersLike(unit, done) }
@@ -5522,6 +5576,8 @@ extension KeyboardViewController: CandidateBarViewDelegate {
     func candidateBarView(_ view: CandidateBarView, didRemove mapping: Mapping) { removeLearned(mapping) }
 
     func candidateBarViewDidRequestPhrase(_ view: CandidateBarView) { openPhraseEditor() }
+
+    func candidateBarViewDidRequestCodes(_ view: CandidateBarView) { openCodeEditor() }
 
     func candidateBarViewDidEndEditing(_ view: CandidateBarView) { endPhraseEditing() }
 

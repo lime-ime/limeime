@@ -1606,8 +1606,7 @@ final class LimeDB {
 
     // MARK: - × and 記住新詞
 
-    /// × is for what LIME learned, built or got from the user, and not for the supplied words: a phrase, or a related word. It returns false if
-    /// nothing changed. Not on the main thread.
+    /// ×: the user removes a phrase or a related word, also a supplied one. It returns false if nothing changed. Not on the main thread.
     func removeLearned(_ candidate: Mapping) -> Bool {
         guard learnsWithLimeCore, Self.isRemovable(candidate) else { return false }
         let table = currentTableName
@@ -1620,11 +1619,12 @@ final class LimeDB {
         }
     }
 
-    /// The candidate has a × in the editing mode: only what this user taught. A phrase that LIME only joins now has none.
+    /// The candidate has a × in the editing mode if lime-core can remove it: each related word, and each phrase of 2 to 8 characters with a
+    /// Chinese one, also a supplied phrase and a phrase that LIME only joins. See docs/CANDIDATE_REMOVE_EDIT.md.
     static func isRemovable(_ candidate: Mapping) -> Bool {
-        if candidate.isRelatedPhraseRecord { return candidate.isOfUser && candidate.pword?.isEmpty == false }
-        guard let found = candidate.found, found.text.unicodeScalars.count > 1 else { return false }
-        return found.sources & LimeLd.learned != 0 && found.sources & LimeLd.supplied == 0
+        if candidate.isRelatedPhraseRecord { return candidate.pword?.isEmpty == false }
+        guard candidate.found != nil else { return false }
+        return 2...8 ~= candidate.word.unicodeScalars.count && LimePhrases.hasChinese(candidate.word)
     }
 
     /// 記住新詞: the phrase is stronger than a learned one, and a removed phrase comes back. Not on the main thread.
@@ -1679,6 +1679,117 @@ final class LimeDB {
         var seen: Set<String> = [unit.character], list = [unit]
         for (word, code) in rows where seen.insert(word).inserted { list.append(LimePhrases.Unit(key: code, character: word)) }
         return list
+    }
+
+    // MARK: - 編輯字碼
+
+    /// The codes of this word in the present table, the most used one first. Not on the main thread.
+    func codes(of word: String) -> [String] {
+        var seen = Set<String>()
+        return (getMappingByWord(word, table: currentTableName) ?? []).map(\.code).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The keys of the present table. `key` is the character of the code in the table, `name` is its name, and `cap` is the key of the user's
+    /// keyboard. 注音 keys follow the layout of the user. A key of 許氏 and 倚天 26 has two or three meanings, so the user chooses the symbol
+    /// there, and `cap` is "".
+    func codeKeys() -> [(key: String, name: String, cap: String)] {
+        let table = currentTableName
+        func pairs(_ keys: String, _ names: [String]) -> [(key: String, name: String, cap: String)] {
+            let list = keys.map { String($0) }
+            return zip(list, names.count == list.count ? names : list).map { (key: $0, name: $1, cap: $0) }
+        }
+        func named(_ keys: String, _ names: String) -> [(key: String, name: String, cap: String)] { pairs(keys, names.components(separatedBy: "|")) }
+        /// The table has the standard keys for each layout, and Space for the first tone.
+        func phonetic() -> [(key: String, name: String, cap: String)] {
+            let layout = phoneticKeyboardType, symbols = named(LimeDB.BPMF_KEY, LimeDB.BPMF_CHAR)
+            if LimeDB.isDualCodeKeyboard(layout) {
+                return symbols.map { (key: $0.key, name: $0.name, cap: "") } + [(key: " ", name: "ˉ", cap: "")]
+            }
+            let space = [(key: " ", name: "ˉ", cap: "空白")]
+            guard layout == "et_41" || layout == "eten" else { return symbols + space }
+            // The first 41 keys of 倚天 need no Shift.
+            let typed = Dictionary(zip(LimeDB.ETEN_KEY_REMAP.prefix(41), LimeDB.ETEN_KEY.prefix(41)).map { (String($0), String($1)) },
+                                   uniquingKeysWith: { first, _ in first })
+            return symbols.map { (key: $0.key, name: $0.name, cap: typed[$0.key] ?? $0.key) } + space
+        }
+        switch table {
+        case "phonetic": return phonetic()
+        case "cj", "cj4", "cj5", "scj", "ecj": return named(LimeDB.CJ_KEY, LimeDB.CJ_CHAR)
+        case "dayi": return named(LimeDB.DAYI_KEY, LimeDB.DAYI_CHAR)
+        case "array": return named(LimeDB.ARRAY_KEY, LimeDB.ARRAY_CHAR)
+        case "array10": return pairs(LimeDB.ARRAY10_KEY, [])
+        case "ez": return named(LimeDB.EZ_KEY, LimeDB.EZ_CHAR)
+        default:
+            let keys = getImConfig(table, "imkeys") ?? ""
+            guard !keys.isEmpty else { return pairs("abcdefghijklmnopqrstuvwxyz0123456789,./;'", []) }
+            return named(keys, getImConfig(table, "imkeynames") ?? "")
+        }
+    }
+
+    /// Changes a row of the present table for the user: `old` nil adds one, and `new` nil removes one. The learned phrases stay as they are, and
+    /// the picks of a changed row go with it. A new code also takes back a removal of the word. It returns false if the code did not change.
+    /// Not on the main thread.
+    /// - Parameter appDatabase: the file of the app, if this is the file of the keyboard. The change goes there first, so that the app and its
+    ///   next publication have it.
+    func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL? = nil) -> Bool {
+        let table = currentTableName
+        guard isValidTableName(table), !word.isEmpty, old != new, !checkDBConnection() else { return false }
+        if let new {
+            if new.trimmingCharacters(in: .whitespaces).isEmpty || codes(of: word).contains(new) { return false }
+            guard takeBackRemoval(of: word, code: new) else { return false }
+        }
+        do {
+            guard let appDatabase, appDatabase.path != dbPath() else {
+                try editMapping(table, word, from: old, to: new)
+                return true
+            }
+            try LimeDB(path: appDatabase.path).editMapping(table, word, from: old, to: new)
+        } catch {
+            NSLog("LimeDB: a code is not changed: %@", "\(error)")
+            return false
+        }
+        // The file of the keyboard gets only the row. The numbers for the publication are those of the app's file.
+        var values: [String: Any?] = [:]
+        if let new {
+            values = ["code": new, "word": word]
+            if table == "phonetic" { values["code3r"] = LimeDB.tonelessCode(new) }
+        }
+        guard let old else {
+            values["score"] = 0
+            values["basescore"] = 0
+            return addRecord(table, values) >= 0
+        }
+        guard new != nil else { return deleteRecord(table, "code = ? AND word = ?", [old, word]) >= 0 }
+        return updateRecord(table, values, "code = ? AND word = ?", [old, word]) >= 0
+    }
+
+    /// A new or changed code is a clear wish to have the word, so it takes back a removal of the user, with the call of 記住新詞. Only that
+    /// call does. False: the word stays removed.
+    private func takeBackRemoval(of word: String, code: String) -> Bool {
+        let isRemoved = (try? dbQueue.read {
+            try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?)",
+                              arguments: [word])
+        }) ?? false
+        guard isRemoved else { return true }
+        let own = code.filter { !$0.isWhitespace }
+        let units = completeUnits(word.unicodeScalars.map { LimePhrases.Unit(key: "", character: String($0)) })
+        // lime-core needs a key for each Chinese character. One without a code in this table gets the code of the word.
+        return remember(units.map {
+            $0.key.isEmpty && LimePhrases.hasChinese($0.character) ? LimePhrases.Unit(key: own, character: $0.character) : $0
+        })
+    }
+
+    /// The same calls as the table editor of the app. A row that only the keyboard learned is not in the app's file.
+    private func editMapping(_ table: String, _ word: String, from old: String?, to new: String?) throws {
+        func has(_ code: String) -> Bool { countRecords(table, "code = ? AND word = ?", [code, word]) > 0 }
+        let present = old.flatMap { has($0) ? LimeRecord(id: "0", code: $0, word: word) : nil }
+        if let new, let present {
+            _ = try performEditorMutation(.updateMapping(table: table, id: "0", old: present, code: new, word: word))
+        } else if let new {
+            if !has(new) { _ = try performEditorMutation(.addMapping(table: table, code: new, word: word)) }
+        } else if let present {
+            _ = try performEditorMutation(.deleteMapping(table: table, id: "0", old: present))
+        }
     }
 
     /// The words after a commit come from the language model, and not from the supplied rows of `related`.

@@ -323,13 +323,17 @@ final class NextWordTest: XCTestCase {
         return result!
     }
 
-    /// × on a related word, in the keyboard: only for a pair of the user
-    func testTheKeyboardRemovesAPairOfTheUser() throws {
-        let list = words("中華", after: "中華"), datasource = datasource!
-        XCTAssertEqual(list.filter(LimeDB.isRemovable).map(\.word), ["料理", "隊", "飯店", "一番"])
-        XCTAssertFalse(inBackground { datasource.removeLearned(list.first { $0.word == "電信" }!) })
+    /// × on a related word, in the keyboard: for each pair, also a supplied one. Adding the pair again brings it back.
+    func testTheKeyboardRemovesAPair() throws {
+        let list = words("中華", after: "中華", all: true), datasource = datasource!
+        XCTAssertTrue(list.allSatisfy(LimeDB.isRemovable))
+        let supplied = try XCTUnwrap(list.first { $0.word == "電信" })
+        XCTAssertTrue(inBackground { datasource.removeLearned(supplied) })
+        XCTAssertFalse(words("中華", after: "中華", all: true).contains { $0.word == "電信" })
         XCTAssertTrue(inBackground { datasource.removeLearned(list[0]) })
         XCTAssertEqual(start("中華", 2), "隊 飯店")
+        _ = try inBackground { Result { try datasource.performEditorMutation(.addRelated(parentWord: "中華", childWord: "電信")) } }.get()
+        XCTAssertTrue(words("中華", after: "中華", all: true).contains { $0.word == "電信" })
     }
 
     private func words(_ word: String, after before: String, all: Bool = false) -> [Mapping] {

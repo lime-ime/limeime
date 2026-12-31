@@ -129,6 +129,11 @@ protocol LimeDBProtocol: AnyObject {
     func completeUnits(_ units: [LimePhrases.Unit]) -> [LimePhrases.Unit]
     func charactersLike(_ unit: LimePhrases.Unit) -> [LimePhrases.Unit]
 
+    // MARK: 編輯字碼, see LimeDB
+    func codes(of word: String) -> [String]
+    func codeKeys() -> [(key: String, name: String, cap: String)]
+    func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?) -> Bool
+
     // MARK: Backup / restore
     func backupUserRecords(_ table: String)
     func restoreUserRecords(_ table: String) -> Int
@@ -156,6 +161,9 @@ extension LimeDBProtocol {
     func remember(_ units: [LimePhrases.Unit]) -> Bool { false }
     func completeUnits(_ units: [LimePhrases.Unit]) -> [LimePhrases.Unit] { units }
     func charactersLike(_ unit: LimePhrases.Unit) -> [LimePhrases.Unit] { [unit] }
+    func codes(of word: String) -> [String] { [] }
+    func codeKeys() -> [(key: String, name: String, cap: String)] { [] }
+    func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?) -> Bool { false }
     func finishLdWriting() {}
 }
 

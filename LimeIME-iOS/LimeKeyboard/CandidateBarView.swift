@@ -41,6 +41,7 @@ protocol CandidateBarViewDelegate: AnyObject {
     func candidateBarView(_ view: CandidateBarView, didHold mapping: Mapping?)
     func candidateBarView(_ view: CandidateBarView, didRemove mapping: Mapping)
     func candidateBarViewDidRequestPhrase(_ view: CandidateBarView)
+    func candidateBarViewDidRequestCodes(_ view: CandidateBarView)
     func candidateBarViewDidEndEditing(_ view: CandidateBarView)
 }
 
@@ -536,7 +537,7 @@ final class CandidateBarView: UIView {
         applyLegacyOptionsBinding()
     }
 
-    // MARK: - Editing mode: × and 記住新詞
+    // MARK: - Editing mode: ×, 記住新詞 and 編輯字碼
 
     /// Which candidates have a ×. Nil: not in the editing mode.
     private var removable: ((Mapping) -> Bool)?
@@ -544,11 +545,28 @@ final class CandidateBarView: UIView {
     /// The candidate that the user held to start the mode
     private var heldIndex: Int?
     private let editTools = UIStackView()
-    private let rememberButton = UIButton(type: .system)
+    private let rememberButton = UIButton(type: .system), codesButton = UIButton(type: .system)
+    /// In a narrower bar the buttons have a row of their own below it, so the candidates keep the whole bar.
+    static let toolsRowWidth: CGFloat = 600, toolsRowHeight: CGFloat = 50
+    private(set) var isToolsRowBelow = false
+    private var editToolsConstraints: [NSLayoutConstraint] = []
+
+    /// Candidates with a × wobble. The × alone stays if the user asks the system for less motion.
+    static func wobble(_ view: UIView, _ isOn: Bool, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+        let key = "lime_wobble"
+        guard isOn && !reduceMotion else { return view.layer.removeAnimation(forKey: key) }
+        guard view.layer.animation(forKey: key) == nil else { return }
+        let animation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        animation.values = [-0.035, 0.035, -0.035]
+        animation.duration = 0.28
+        animation.repeatCount = .infinity
+        animation.isRemovedOnCompletion = false // It goes on after the keyboard was away.
+        view.layer.add(animation, forKey: key)
+    }
 
     private func setUpEditing() {
         let done = UIButton(type: .system)
-        for (button, title) in [(rememberButton, "＋ 記住新詞"), (done, "完成")] {
+        for (button, title) in [(rememberButton, "＋ 記住新詞"), (codesButton, "編輯字碼"), (done, "完成")] {
             button.setTitle(title, for: .normal)
             button.titleLabel?.font = .systemFont(ofSize: 17)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -558,6 +576,10 @@ final class CandidateBarView: UIView {
             guard let self else { return }
             self.delegate?.candidateBarViewDidRequestPhrase(self)
         }, for: .touchUpInside)
+        codesButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.candidateBarViewDidRequestCodes(self)
+        }, for: .touchUpInside)
         done.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.delegate?.candidateBarViewDidEndEditing(self)
@@ -565,13 +587,54 @@ final class CandidateBarView: UIView {
         editTools.spacing = 14
         editTools.isHidden = true
         editTools.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(editTools)
-        NSLayoutConstraint.activate([
-            editTools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            editTools.topAnchor.constraint(equalTo: topAnchor, constant: glyphBias), editTools.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
+        placeEditTools()
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
         scrollView.addGestureRecognizer(hold) // It cancels the touch of the button, so nothing is picked.
+    }
+
+    /// The row is in the view of the keyboard, over the top row of the keys, because touches outside of the bar do not reach its subviews.
+    private func placeEditTools() {
+        let parent = isEditing && bounds.width < Self.toolsRowWidth ? superview : nil
+        guard editTools.superview !== (parent ?? self) else { return }
+        NSLayoutConstraint.deactivate(editToolsConstraints)
+        editTools.removeFromSuperview()
+        isToolsRowBelow = parent != nil
+        (parent ?? self).addSubview(editTools)
+        if parent != nil {
+            editToolsConstraints = [
+                editTools.topAnchor.constraint(equalTo: bottomAnchor), editTools.heightAnchor.constraint(equalToConstant: Self.toolsRowHeight),
+                editTools.leadingAnchor.constraint(equalTo: leadingAnchor), editTools.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ]
+        } else {
+            editToolsConstraints = [
+                editTools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                editTools.topAnchor.constraint(equalTo: topAnchor, constant: glyphBias), editTools.bottomAnchor.constraint(equalTo: bottomAnchor)
+            ]
+        }
+        NSLayoutConstraint.activate(editToolsConstraints)
+        editTools.distribution = isToolsRowBelow ? .fillEqually : .fill
+        // Themes 0 and 1 follow the system appearance.
+        editTools.backgroundColor = !isToolsRowBelow ? nil : theme == 0 || theme == 1 ? .secondarySystemBackground
+            : KeyboardPalette.palettes[max(0, min(theme, KeyboardPalette.palettes.count - 1))].candiBackground
+    }
+
+    /// The candidates end where the buttons start, or at the end of the bar if the buttons are below it.
+    private func fitScrollEnd() {
+        var end: CGFloat = 0
+        if isToolsRowBelow {
+            end = bounds.maxX - ((scrollEndConstraint?.secondItem as? UIView)?.frame.minX ?? bounds.maxX)
+        } else if isEditing {
+            end = -(editTools.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + 20)
+        }
+        if scrollEndConstraint?.constant != end { scrollEndConstraint?.constant = end }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The width changes when the device turns.
+        guard isEditing else { return }
+        placeEditTools()
+        fitScrollEnd()
     }
 
     @objc private func held(_ gesture: UILongPressGestureRecognizer) {
@@ -585,16 +648,14 @@ final class CandidateBarView: UIView {
     /// - Parameters:
     ///   - removable: nil ends the mode.
     ///   - canRemember: else 記住新詞 is not there, because 自動學習新詞 is off.
-    func setEditing(_ removable: ((Mapping) -> Bool)?, canRemember: Bool = true) {
+    ///   - hasHeld: the user holds a word, so 編輯字碼 is there.
+    func setEditing(_ removable: ((Mapping) -> Bool)?, canRemember: Bool = true, hasHeld: Bool = false) {
         self.removable = removable
         editTools.isHidden = !isEditing
+        placeEditTools()
         rememberButton.isHidden = !canRemember
-        rememberButton.setTitleColor(effectiveCandiText, for: .normal)
-        layoutIfNeeded()
-        editTools.layoutIfNeeded()
-        // The candidates can scroll out from under the two buttons.
-        let covered = isEditing ? editTools.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + 20 : 0
-        scrollEndConstraint?.constant = -covered
+        for button in [rememberButton, codesButton] { button.setTitleColor(effectiveCandiText, for: .normal) }
+        setHasHeld(hasHeld)
         rebuildButtons()
         if isEditing {
             bringSubviewToFront(editTools)
@@ -603,7 +664,16 @@ final class CandidateBarView: UIView {
         heldIndex = nil
     }
 
-    /// The two buttons leave little room, so the held candidate and its × go to the left side.
+    /// Also after the held word was removed
+    func setHasHeld(_ hasHeld: Bool) {
+        codesButton.isHidden = !hasHeld
+        layoutIfNeeded()
+        editTools.layoutIfNeeded()
+        // The candidates can scroll out from under the buttons.
+        fitScrollEnd()
+    }
+
+    /// The buttons leave little room, so the held candidate and its × go to the left side.
     private func showHeldCandidate() {
         guard let heldIndex, heldIndex < candidateButtons.count else { return }
         layoutIfNeeded()
@@ -1000,6 +1070,7 @@ final class CandidateBarView: UIView {
         let hasBadge = removable?(mapping) == true
         btn.setTitle(hasBadge ? mapping.word + " ⓧ" : mapping.word, for: .normal)
         btn.accessibilityLabel = hasBadge ? "移除\(mapping.word)" : nil
+        CandidateBarView.wobble(btn, hasBadge)
         btn.setTitleColor(
             isComposingCode
                 ? effectiveCandiText.withAlphaComponent(LayoutMetrics.CandidateBar.composingCodeDimAlpha)

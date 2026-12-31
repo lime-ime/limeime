@@ -287,6 +287,17 @@ final class SearchServer {
 
     func charactersLike(_ unit: LimePhrases.Unit, _ done: @escaping ([LimePhrases.Unit]) -> Void) { decide({ $0.charactersLike(unit) }, done) }
 
+    // MARK: - 編輯字碼, see LimeDB
+
+    /// The codes of the word and the keys of the present table
+    func codes(of word: String, _ done: @escaping ([String], [(key: String, name: String, cap: String)]) -> Void) {
+        decide({ ($0.codes(of: word), $0.codeKeys()) }) { done($0.0, $0.1) }
+    }
+
+    func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?, _ done: @escaping (Bool) -> Void) {
+        decide({ $0.changeCode(of: word, from: old, to: new, appDatabase: appDatabase) }, done)
+    }
+
     private func decide<T>(_ work: @escaping (LimeDBProtocol) -> T, _ done: @escaping (T) -> Void) {
         let db = db
         DispatchQueue.global(qos: .userInitiated).async {

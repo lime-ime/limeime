@@ -1236,7 +1236,9 @@ final class LDQPHostUITest: XCTestCase {
         try picture("1-mode")
         let marked = host.buttons["移除你好天"].frame
         XCTAssertGreaterThanOrEqual(marked.minX, host.frame.minX)
-        XCTAssertLessThanOrEqual(marked.maxX, host.buttons["＋ 記住新詞"].frame.minX, "the user sees the phrase and its ×")
+        XCTAssertLessThanOrEqual(marked.maxX, host.frame.maxX, "the user sees the phrase and its ×")
+        let tool = host.buttons["＋ 記住新詞"].frame
+        XCTAssertTrue(marked.maxY <= tool.minY + 1 || marked.maxX <= tool.minX, "no button over the phrase")
         host.buttons["移除你好天"].tap()
         XCTAssertTrue(waitUntil(5) { !self.host.buttons["移除你好天"].exists }, host.debugDescription)
         try picture("2-removed")
