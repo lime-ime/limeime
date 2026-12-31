@@ -109,3 +109,40 @@ On both Android and iOS:
 5. Verify enabled full-width punctuation defaults remain unchanged.
 
 Ask the reporter to retest only after a newer Android/iOS build containing the accepted fix is available.
+
+## Second report: Space does not send a highlighted candidate on the iPhone (2026-12-28)
+
+After updating to 6.1.39 the reporter confirmed that `12345` and Space now writes `12345`, and reported another fault on iOS. In Array10, type `387833123`, delete back to `387833`, whose candidate is `測`, and press Space. `測` is not sent. Android sends it.
+
+### Reproduction
+
+Array10, 「自動中文標點模式」 on, iPhone 16 Pro Max Simulator with iOS 18.1:
+
+1. Type `12345` and press Space. No word is related to it, so the list of Chinese punctuation follows.
+2. Type `387833123` and delete the last three digits. `測` is highlighted.
+3. Press Space.
+
+Expected: `12345測`. Actual: `12345387833 `, with a blank added and `測` not written.
+
+Deleting is not needed: `387833` typed directly after the punctuation list fails in the same way, and the next entry fails again. With 「自動中文標點模式」 off, which is the default, the fault did not appear. The reporter's setting is not known, so it is not established that this is the only cause of the report.
+
+### Root cause
+
+`hasChineseSymbolCandidatesShown` tells `KeyboardViewController` that the list on screen is the punctuation that follows a word. Space then writes a blank instead of a candidate. `setSuggestions` replaced that list with the candidates of the next code but did not clear the flag.
+
+### Fix
+
+`setSuggestions` clears the flag, because its list replaces the punctuation. Android does the same.
+
+### Verification
+
+- `KeyboardViewControllerTest.testSpaceAfterChinesePunctuationStripSendsTheCandidate` failed without the fix (`12345387833 ` instead of `12345測`) and passed with it.
+- `KeyboardViewControllerTest` and `SearchServerTest` with the fix: 566 tests, 561 passed, 5 skipped, 0 failed.
+- The same steps on the keyboard on screen, with the setting on, off and never stored, with and without the fix. Only the case with the setting on, without the fix, failed.
+- Xcode 27.3, source `6168ce13` with and without the fix.
+
+Not tested: a physical iPhone, iPad, and other input methods.
+
+### Why no earlier test found it
+
+The tests of the punctuation list ended when the list was shown or used. None typed another code after it and then pressed Space.
