@@ -2,6 +2,7 @@
 """The LD/QP gate must fail closed. Run: python3 scripts/test_ldqp_gate.py"""
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import time
@@ -281,11 +282,13 @@ class GateTest(unittest.TestCase):
                     raise gate.GateError("a problem of the machine")
                 return f"{name} is red" if name == failing else None
 
-            args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only=None, full=False, xcode=None)
+            args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only=None, full=False,
+                             xcode=[f"LIME7_MODEL={self.prepared().parent}"])
             with self.subTest(broken=broken, failing=failing), mock.patch.multiple(
                     gate, run=mock.DEFAULT, build_client=mock.DEFAULT, prepare_simulator=mock.DEFAULT,
                     start_app=lambda device, app: step(app), warm_up=lambda *_: step("warm-up"),
                     run_host_tests=lambda *_: step("ios-host"), run_and_check=lambda suite, *_, **__: step(suite),
+                    check_app_database=lambda *_: None,
                     system_log=lambda *_: nullcontext()), \
                     redirect_stdout(io.StringIO()):
                 problems = [problem for problem in gate.ios(args) if problem]
@@ -378,6 +381,61 @@ class GateTest(unittest.TestCase):
                 raise gate.GateError("red")
         self.assertEqual(log.read_text(), "a message\n")
         self.assertIn("DEVICE", start.call_args.args[0])
+
+    def prepared(self):
+        file = self.folder / "Model/lime.db"
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(b"SQLite format 3\0prepared")
+        return file
+
+    def test_the_ios_gate_needs_the_prepared_database(self):
+        file = self.prepared()
+        self.assertEqual(gate.prepared_database(["X=1", f"LIME7_MODEL={file.parent}"]), file)
+        for arguments in (None, [], ["X=1"], ["LIME7_MODEL="], ["LIME7_MODEL=Model"],
+                          [f"LIME7_MODEL={file}"], [f"LIME7_MODEL={file.parent}", f"LIME7_MODEL={self.folder}"]):
+            with self.subTest(arguments=arguments), self.assertRaises(gate.GateError):
+                gate.prepared_database(arguments)
+
+    def test_the_app_must_have_exactly_the_prepared_database(self):
+        prepared, app = self.prepared(), self.folder / "LimeIME.app"
+        expected = gate.digest(prepared)
+
+        def verify(files, fault=None):
+            shutil.rmtree(app, ignore_errors=True)
+            app.mkdir()
+            for name, content in files.items():
+                (app / name).parent.mkdir(parents=True, exist_ok=True)
+                (app / name).write_bytes(content)
+            with mock.patch.object(gate.phone_database, "check", side_effect=fault) as content, redirect_stdout(io.StringIO()):
+                gate.check_app_database(app, expected)
+            content.assert_called_once_with(app / "lime.db")
+
+        good = prepared.read_bytes()
+        verify({"lime.db": good, "other.bin": b"data"})
+        for label, files, fault, text in (
+                ("no database", {}, None, "It has: none"),
+                ("a second database", {"lime.db": good, "PlugIns/K.appex/old.db": b""}, None, "old.db"),
+                ("a database with another name", {"lime.db": good, "learning": good}, None, "learning"),
+                ("another place", {"PlugIns/lime.db": good}, None, "PlugIns/lime.db"),
+                ("another file", {"lime.db": good + b"x"}, None, "not the prepared file"),
+                ("a wrong model", {"lime.db": good}, gate.phone_database.Problem("the model is not complete"), "not complete")):
+            with self.subTest(label), self.assertRaisesRegex(gate.GateError, text):
+                verify(files, fault)
+
+    def test_a_wrong_database_in_the_app_stops_before_the_tests(self):
+        args = mock.Mock(out=self.folder / "out", derived=self.folder, device="DEVICE", only=None, full=False,
+                         xcode=[f"LIME7_MODEL={self.prepared().parent}"])
+        with mock.patch.multiple(gate, run=mock.DEFAULT, run_and_check=mock.DEFAULT, run_host_tests=mock.DEFAULT,
+                                 check_app_database=mock.Mock(side_effect=gate.GateError("wrong database"))) as fake, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.ios(args), ["ios-unit: wrong database"])
+        fake["run_and_check"].assert_not_called()
+        fake["run_host_tests"].assert_not_called()
+
+    def test_every_required_ios_test_is_in_the_sources(self):
+        for suite, folder in (("ios-unit", "ios-unit"), ("ios-host", "ios-ui")):
+            names = {test for file in (gate.ROOT / gate.FOLDERS[folder]).rglob("*.swift") for test in gate.test_names(file)}
+            self.assertEqual([test for test in gate.required(suite) if test not in names], [], suite)
 
     def test_missing_or_broken_reports_fail(self):
         (self.folder / "none").mkdir()

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """LD/QP regression gate. Coverage map: docs/LDQP_REGRESSION_GATE.md
 
-  ldqp_gate.py ios [--device UDID] [--out DIR]     needs a Mac with Xcode
+  ldqp_gate.py ios --xcode LIME7_MODEL=FOLDER [--device UDID] [--out DIR]
+                                     needs a Mac with Xcode and the FOLDER that phone_database.py wrote (LimeIME-iOS/Model)
   ldqp_gate.py android [--out DIR]                 needs one connected emulator (ANDROID_SERIAL)
   ldqp_gate.py check SUITE REPORT...               checks reports only
 
@@ -11,6 +12,7 @@ One exception: an iOS keyboard test that failed only because XCUITest itself fai
 """
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import platform
@@ -26,6 +28,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 
+import phone_database
 from check_tests import FOLDERS, test_names
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -234,6 +237,40 @@ def run_and_check(suite, reports, command, log=None):
 
 # iOS
 
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def prepared_database(arguments):
+    """The lime.db that the build must package: the one in the folder of the last LIME7_MODEL argument of xcodebuild.
+    Without it the build takes the checked-in lime.db, which has no language model."""
+    folders = [argument.partition("=")[2] for argument in arguments or [] if argument.startswith("LIME7_MODEL=")]
+    if not folders or not Path(folders[-1]).is_absolute():
+        raise GateError("the iOS gate needs --xcode LIME7_MODEL=FOLDER with the absolute folder of scripts/phone_database.py")
+    file = Path(folders[-1]) / "lime.db"
+    if not file.is_file():
+        raise GateError(f"{file} is missing. Run: python3 scripts/phone_database.py")
+    return file
+
+
+def check_app_database(app, expected):
+    """The built app has one database, lime.db. Its model is complete and it is the prepared file, byte for byte."""
+    def is_database(file):
+        with file.open("rb") as stream:
+            return file.suffix == ".db" or stream.read(16) == b"SQLite format 3\0"
+
+    found = sorted(str(file.relative_to(app)) for file in app.rglob("*") if file.is_file() and is_database(file))
+    if found != ["lime.db"]:
+        raise GateError(f"{app.name} must have one database, lime.db. It has: {', '.join(found) or 'none'}")
+    try:
+        phone_database.check(app / "lime.db")  # user_version, the version of the model and its rows
+    except phone_database.Problem as problem:
+        raise GateError(f"{app.name}: {problem}") from problem
+    if digest(app / "lime.db") != expected:
+        raise GateError(f"the lime.db in {app.name} is not the prepared file")
+    print(f"{app.name} has one database, the prepared lime.db, SHA-256 {expected}", flush=True)
+
+
 def build_client(folder, minimum="16.0"):
     source = ROOT / "LimeIME-iOS/LimeUITestHost"
     app = folder / "LDQPHost.app"
@@ -427,6 +464,8 @@ def ios(args):
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     derived = args.derived or out / "DerivedData"
+    expected = digest(prepared_database(args.xcode))  # Before the long work.
+    lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
     device = args.device
     problems = []
     try:
@@ -443,10 +482,14 @@ def ios(args):
             if args.only and suite != args.only:
                 continue
             run(*xcodebuild("build-for-testing", scheme), stdout=(out / f"{suite}-build.log").open("w"))
+            try:
+                check_app_database(lime, expected)
+            except GateError as error:
+                problems.append(f"{suite}: {error}")
+                break
             if suite == "ios-host":
                 with tempfile.TemporaryDirectory() as folder:
                     # Install LIME too: on a new device only the unit suite would have done it.
-                    lime = derived / "Build/Products/Debug-iphonesimulator/LimeIME.app"
                     prepare_simulator(device, [lime, build_client(Path(folder))], not args.device)
                 try:
                     for app in (CLIENT, "org.limeime"):
