@@ -4221,6 +4221,60 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     }
 
 
+    private boolean isLimeTextComment(String line, boolean escapedFormat) {
+        String trimmed = line.trim();
+        if (!trimmed.startsWith("#")) return false;
+        if (!trimmed.startsWith("#|")) return true;
+        List<String> fields = splitEscapedFields(trimmed, "|", escapedFormat);
+        if (fields.size() < 2 || fields.size() > 4 || !"#".equals(fields.get(0))
+                || fields.get(1).trim().isEmpty()) return true;
+        try {
+            for (int i = 2; i < fields.size(); i++) Integer.parseInt(fields.get(i).trim());
+            return false;
+        } catch (NumberFormatException e) {
+            return true;
+        }
+    }
+
+    /** A `#|` line must not choose the delimiter of a file whose other rows have no `|`. */
+    private void removeHashLinesUnlessPipeFile(List<String> sample) {
+        int withPipe = 0, withoutPipe = 0;
+        for (String line : sample) {
+            String text = line.trim();
+            if (text.startsWith("#") || text.startsWith("@") || text.startsWith("%")) continue;
+            if (text.indexOf('|') >= 0) withPipe++; else withoutPipe++;
+        }
+        if (withoutPipe <= withPipe) return;
+        for (int i = sample.size() - 1; i >= 0; i--) {
+            if (sample.get(i).trim().startsWith("#")) sample.remove(i);
+        }
+    }
+
+    private boolean isSoleUnescapedLimePipeRow(List<String> sample) {
+        if (sample.size() != 3
+                || !"%chardef begin".equals(sample.get(0).trim())
+                || !"%chardef end".equals(sample.get(2).trim())) return false;
+
+        String line = sample.get(1);
+        if (line.indexOf(' ') >= 0 || line.indexOf(',') >= 0 || line.indexOf('\t') >= 0
+                || line.indexOf('\\') >= 0 || line.trim().startsWith("@")) return false;
+
+        List<String> fields = splitEscapedFields(line, "|", false);
+        if (fields.size() < 2 || fields.size() > 4) return false;
+        String code = fields.get(0).trim();
+        if (code.isEmpty() || fields.get(1).trim().isEmpty()) return false;
+        String lowerCode = code.toLowerCase(Locale.US);
+        if ("%version".equals(lowerCode) || "%cname".equals(lowerCode)
+                || "%selkey".equals(lowerCode) || "%endkey".equals(lowerCode)
+                || "%limeendkey".equals(lowerCode) || "%spacestyle".equals(lowerCode)) return false;
+        try {
+            for (int i = 2; i < fields.size(); i++) Integer.parseInt(fields.get(i).trim());
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     /**
      * Imports a text mapping file into the database table.
      * 
@@ -4351,19 +4405,38 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                     int i = 0;
                     final int maxLinesToProcess = 100; // Maximum lines to process in a batch
                     List<String> templist = new ArrayList<>();
+                    boolean hasLimeTextV2Header = false;
+                    boolean sampleTruncated = false;
                     while ((line = buf.readLine()) != null
                             && !isCinFormat) {
-                        if (line.trim().isEmpty() || line.trim().startsWith("#")) {
+                        if (line.trim().isEmpty()) {
                             continue;
                         }
+                        if (isLimeTextComment(line, false)) {
+                            continue;
+                        }
+                        // Only a header written with `|` says that the file is delimited by `|`.
+                        List<String> headerParts = splitEscapedFields(line.trim(), "|", false);
+                        if (headerParts.size() >= 2
+                                && "@format@".equalsIgnoreCase(headerParts.get(0).trim())) {
+                            hasLimeTextV2Header = "lime-text-v2".equalsIgnoreCase(headerParts.get(1).trim());
+                        }
                         templist.add(line);
+                        if (line.trim().startsWith("#")) continue; // does not count to the sample size
                         if (i >= maxLinesToProcess) {
+                            sampleTruncated = true;
                             break;
                         } else {
                             i++;
                         }
                     }
-                    delimiter_symbol = identifyDelimiter(templist);
+                    removeHashLinesUnlessPipeFile(templist);
+                    delimiter_symbol = hasLimeTextV2Header ? "|" : identifyDelimiter(templist);
+                    if (!isCinFormat && !hasLimeTextV2Header
+                            && !sampleTruncated && " ".equals(delimiter_symbol)
+                            && isSoleUnescapedLimePipeRow(templist)) {
+                        delimiter_symbol = "|";
+                    }
                     templist.clear();
                     buf.close();
                 } catch (Exception e) {
@@ -4488,7 +4561,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                         if (line.trim().isEmpty()) {
                             continue;
                         }
-                        if (!isCinFormat && line.trim().startsWith("#")) {
+                        // A `#` line is a mapping only in a file delimited by `|`.
+                        if (!isCinFormat && line.trim().startsWith("#")
+                                && (!"|".equals(delimiter_symbol) || isLimeTextComment(line, escapedFormat))) {
                             continue;
                         }
                         //else { line.length() }

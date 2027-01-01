@@ -126,6 +126,42 @@ public class LimeDBTest {
         }
     }
 
+    private File newTestFile(File directory, String prefix, String suffix) throws java.io.IOException {
+        return File.createTempFile(prefix, suffix, directory);
+    }
+
+    private void importAndAwaitSuccessful(LimeDB limeDB, String table, File source) throws Exception {
+        java.lang.reflect.Field importThreadField = LimeDB.class.getDeclaredField("importThread");
+        importThreadField.setAccessible(true);
+        Thread previousThread = (Thread) importThreadField.get(limeDB);
+
+        limeDB.setFilename(source);
+        limeDB.importTxtTable(table, null);
+
+        Thread importThread = (Thread) importThreadField.get(limeDB);
+        assertNotNull("text import did not publish an import thread", importThread);
+        assertNotSame("text import did not replace/reset the prior thread", previousThread, importThread);
+        importThread.join(10000);
+        assertFalse("text import thread did not finish within 10 seconds", importThread.isAlive());
+
+        java.lang.reflect.Field importSucceededField = LimeDB.class.getDeclaredField("importSucceeded");
+        importSucceededField.setAccessible(true);
+        assertTrue("text import thread finished without reporting success",
+                importSucceededField.getBoolean(limeDB));
+    }
+
+    private boolean hasLiveImportThread(LimeDB limeDB) {
+        try {
+            java.lang.reflect.Field importThreadField = LimeDB.class.getDeclaredField("importThread");
+            importThreadField.setAccessible(true);
+            Thread importThread = (Thread) importThreadField.get(limeDB);
+            return importThread != null && importThread.isAlive();
+        } catch (Exception e) {
+            Log.e(TAG, "Cannot prove text import thread has stopped; keeping fixture and table", e);
+            return true;
+        }
+    }
+
     private String readUtf8(File file) throws java.io.IOException {
         StringBuilder content = new StringBuilder();
         char[] buffer = new char[4096];
@@ -157,6 +193,316 @@ public class LimeDBTest {
             }
         }
         Thread.sleep(200);
+    }
+
+    @Test
+    public void textImportKeepsSoleUnescapedLiteralHashFourFieldOnLfAndCrlf() throws Exception {
+        assertSoleUnescapedLimeRow("#|＃|12|13", "#", "＃", 12, 13, true);
+        assertSoleUnescapedLimeRow("#|＃|12|13", "#", "＃", 12, 13, true,
+                "#|overflow|2147483648|13");
+    }
+
+    @Test
+    public void textImportKeepsSoleUnescapedLiteralHashShortRowOnLfAndCrlf() throws Exception {
+        assertSoleUnescapedLimeRow("#|＃", "#", "＃", 0, 0, false);
+    }
+
+    @Test
+    public void textImportKeepsSoleUnescapedIdeographicSpaceRowOnLfAndCrlf() throws Exception {
+        assertSoleUnescapedLimeRow("zxaa|　", "zxaa", "　", 0, 0, false);
+    }
+
+    @Test
+    public void textImportKeepsSoleFourFieldIdeographicSpaceRowOnLfAndCrlf() throws Exception {
+        assertSoleUnescapedLimeRow("zxaa|　|14|15", "zxaa", "　", 14, 15, true);
+        assertSoleUnescapedLimeRow("zxaa|　|14|15", "zxaa", "　", 14, 15, true,
+                "#|overflow|2147483648|13");
+    }
+
+    @Test
+    public void textImportKeepsSpaceDelimitedPipeWordOnLfAndCrlf() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.clearTable("custom");
+        File source = newTestFile(appContext.getCacheDir(), "space_pipe_control_", ".lime");
+        boolean importInFlight = false;
+        try {
+            for (String eol : new String[] {"\n", "\r\n"}) {
+                writeUtf8(source, "%chardef begin" + eol + "code word|part 0 0" + eol + "%chardef end" + eol);
+                limeDB.clearTable("custom");
+                importInFlight = true;
+                importAndAwaitSuccessful(limeDB, "custom", source);
+                importInFlight = false;
+                limeDB.setTableName("custom");
+                assertRecordEquals(limeDB, "code", "word|part", 0, 0);
+            }
+        } finally {
+            if (!importInFlight && !hasLiveImportThread(limeDB)) {
+                limeDB.clearTable("custom");
+                source.delete();
+            }
+        }
+    }
+
+    @Test
+    public void textExportAndImportKeepsLiteralHashAndDocumentedShortRows() throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.clearTable("custom");
+        File source = newTestFile(appContext.getCacheDir(), "literal_hash_rows_", ".lime");
+        File exported = newTestFile(appContext.getCacheDir(), "literal_hash_export_", ".lime");
+        File roundTripExported = newTestFile(appContext.getCacheDir(), "literal_hash_roundtrip_", ".lime");
+        File metadataExported = newTestFile(appContext.getCacheDir(), "cangjie_metadata_export_", ".lime");
+        File escaped = newTestFile(appContext.getCacheDir(), "literal_hash_escaped_", ".lime");
+        File escapedAdjacent = newTestFile(appContext.getCacheDir(), "literal_hash_adjacent_", ".lime");
+        File cin = newTestFile(appContext.getCacheDir(), "literal_hash_comments_", ".cin");
+        boolean importInFlight = false;
+        try {
+            String[] twoRows = {"#|＃|12|13", "zxaa|　|14|15"};
+            for (String eol : new String[] {"\n", "\r\n"}) {
+                for (int order = 0; order < twoRows.length; order++) {
+                    String first = twoRows[order];
+                    String second = twoRows[1 - order];
+                    writeUtf8(source, "%chardef begin" + eol + first + eol + second + eol + "%chardef end" + eol);
+                    limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", source); importInFlight = false; limeDB.setTableName("custom");
+                    assertEquals("two-row tie import count", 2, limeDB.countRecords("custom", null, null));
+                    assertRecordEquals(limeDB, "#", "＃", 12, 13);
+                    assertRecordEquals(limeDB, "zxaa", "　", 14, 15);
+
+                    assertTrue(limeDB.exportTxtTable("custom", exported, null));
+                    String generated = readUtf8(exported);
+                    String[] expectedExportLines = {"%chardef begin", first, second, "%chardef end", ""};
+                    assertArrayEquals("export wrapper and records must match insertion order",
+                            expectedExportLines, generated.split("\\r?\\n", -1));
+
+                    limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", exported); importInFlight = false; limeDB.setTableName("custom");
+                    assertEquals("two-row export/re-import count", 2, limeDB.countRecords("custom", null, null));
+                    assertRecordEquals(limeDB, "#", "＃", 12, 13);
+                    assertRecordEquals(limeDB, "zxaa", "　", 14, 15);
+                    assertTrue(limeDB.exportTxtTable("custom", roundTripExported, null));
+                    assertArrayEquals("re-export must preserve imported row order and exact file shape",
+                            expectedExportLines, readUtf8(roundTripExported).split("\\r?\\n", -1));
+
+                    String cangjieKeys = "qwertyuiopasdfghjklzxcvbnm";
+                    String cangjieKeynames = "手|田|水|口|廿|卜|山|戈|人|心|日|尸|木|火|土|竹|十|大|中|重|難|金|女|月|弓|一";
+                    List<ImConfig> cangjieExportMetadata = new java.util.ArrayList<>();
+                    ImConfig keysConfig = new ImConfig();
+                    keysConfig.setTitle("imkeys"); keysConfig.setDesc(cangjieKeys);
+                    cangjieExportMetadata.add(keysConfig);
+                    ImConfig keynamesConfig = new ImConfig();
+                    keynamesConfig.setTitle("imkeynames"); keynamesConfig.setDesc(cangjieKeynames);
+                    cangjieExportMetadata.add(keynamesConfig);
+                    assertTrue(limeDB.exportTxtTable("custom", metadataExported, cangjieExportMetadata));
+                    String[] expectedMetadataLines = {"@format@|lime-text-v2", "@imkeys@|" + cangjieKeys,
+                            "@imkeynames@|" + cangjieKeynames.replace("|", "\\|"),
+                            "%chardef begin", first, second, "%chardef end", ""};
+                    assertArrayEquals("Cangjie metadata export must preserve exact rows and line order",
+                            expectedMetadataLines, readUtf8(metadataExported).split("\\r?\\n", -1));
+                    assertEquals("metadata export must not mutate custom rows", 2,
+                            limeDB.countRecords("custom", null, null));
+                    assertRecordEquals(limeDB, "#", "＃", 12, 13);
+                    assertRecordEquals(limeDB, "zxaa", "　", 14, 15);
+                }
+            }
+            writeUtf8(source, "%chardef begin\r\nbefore|前|10|11\r\n#|＃|12|13\r\nzxaa|　|14|15\r\nafter|後|16|17\r\n%chardef end\r\n");
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", source); importInFlight = false; limeDB.setTableName("custom");
+            assertTrue(limeDB.exportTxtTable("custom", exported, null));
+            java.util.ArrayList<String> expected = new java.util.ArrayList<>(java.util.Arrays.asList("before|前|10|11", "#|＃|12|13", "zxaa|　|14|15", "after|後|16|17"));
+            java.util.ArrayList<String> rows = new java.util.ArrayList<>();
+            for (String line : readUtf8(exported).split("\\r?\\n")) {
+                if (line.startsWith("before|") || line.startsWith("#|") || line.startsWith("zxaa|") || line.startsWith("after|")) rows.add(line);
+            }
+            assertEquals(expected, rows);
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", exported); importInFlight = false; limeDB.setTableName("custom");
+            assertEquals(4, limeDB.countRecords("custom", null, null));
+            assertTrue(limeDB.exportTxtTable("custom", roundTripExported, null));
+            rows.clear();
+            for (String line : readUtf8(roundTripExported).split("\\r?\\n")) {
+                if (line.startsWith("before|") || line.startsWith("#|") || line.startsWith("zxaa|") || line.startsWith("after|")) rows.add(line);
+            }
+            assertEquals(expected, rows);
+            assertRecordEquals(limeDB, "before", "前", 10, 11); assertRecordEquals(limeDB, "#", "＃", 12, 13);
+            assertRecordEquals(limeDB, "zxaa", "　", 14, 15); assertRecordEquals(limeDB, "after", "後", 16, 17);
+
+            writeUtf8(source, "\uFEFF%chardef begin\r\nshared|前|0|0\r\n#|＃二\r\n#|＃三|7\r\n#|＃四|8|0\r\n#|bounds|-2147483648|2147483647\r\n#|overflow|2147483648|0\r\n#|underflow|-2147483649|0\r\n#|bad|not-score\r\n#|bad|1|not-base\r\n#|extra|1|0|tail\r\n# ordinary comment\r\nzxaa|　|0|0\r\nshared|後|0|0\r\n%chardef end\r\n");
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", source); importInFlight = false; limeDB.setTableName("custom");
+            assertEquals(7, limeDB.countRecords("custom", null, null));
+            List<Record> hashRows = limeDB.getRecordList("custom", "#", true, 0, 0);
+            assertEquals(4, hashRows.size());
+            assertTrue(hashRows.stream().anyMatch(r -> "＃二".equals(r.getWord())));
+            assertTrue(hashRows.stream().anyMatch(r -> "＃三".equals(r.getWord())));
+            assertTrue(hashRows.stream().anyMatch(r -> "＃四".equals(r.getWord())));
+            assertTrue(hashRows.stream().anyMatch(r -> "bounds".equals(r.getWord())));
+            assertEquals("前後", exactWords(limeDB, "shared"));
+
+            writeUtf8(escaped, "@format@|lime-text-v2\r\n%chardef begin\r\n#|word\\|with-pipe|12|13\r\n%chardef end\r\n");
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", escaped); importInFlight = false; limeDB.setTableName("custom");
+            assertEquals(1, limeDB.countRecords("custom", null, null));
+            assertRecordEquals(limeDB, "#", "word|with-pipe", 12, 13);
+
+            writeUtf8(escapedAdjacent, "@format@|lime-text-v2\r\n%chardef begin\r\nleft|左|3|4\r\n#|word\\|with-pipe|12|13\r\nright|右|5|6\r\n%chardef end\r\n");
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", escapedAdjacent); importInFlight = false; limeDB.setTableName("custom");
+            assertEquals(3, limeDB.countRecords("custom", null, null));
+            assertRecordEquals(limeDB, "left", "左", 3, 4);
+            assertRecordEquals(limeDB, "#", "word|with-pipe", 12, 13);
+            assertRecordEquals(limeDB, "right", "右", 5, 6);
+
+            writeUtf8(cin, "%chardef begin\n# ordinary CIN comment\ncin 前\n%chardef end\n");
+            limeDB.clearTable("custom"); importInFlight = true; importAndAwaitSuccessful(limeDB, "custom", cin); importInFlight = false; limeDB.setTableName("custom");
+            assertEquals(1, limeDB.countRecords("custom", null, null));
+            assertEquals("前", limeDB.getRecordList("custom", "cin", true, 0, 0).get(0).getWord());
+        } finally {
+            if (!importInFlight && !hasLiveImportThread(limeDB)) {
+                limeDB.clearTable("custom"); source.delete(); exported.delete(); roundTripExported.delete(); metadataExported.delete(); escaped.delete(); escapedAdjacent.delete(); cin.delete();
+            }
+        }
+    }
+
+    /** Control: passes before and after the repair. */
+    @Test
+    public void textImportIgnoresHashPipeCommentsInTabDelimitedFile() throws Exception {
+        assertTabRows("#|----\n#|----\n#|----\n#|----\n#|----\n%chardef begin\nab\t中\t1\t2\n"
+                + "#| note\tafter a tab\ncd\t文\t3\t4\nef\t字\t5\t6\n%chardef end\n");
+    }
+
+    /** Control: passes before and after the repair. */
+    @Test
+    public void textImportKeepsTabDelimitedEscapedFile() throws Exception {
+        assertTabRows("@format@\tlime-text-v2\n%chardef begin\nab\t中\t1\t2\ncd\t文\t3\t4\n"
+                + "ef\t字\t5\t6\n%chardef end\n");
+    }
+
+    private void assertTabRows(String content) throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.clearTable("custom");
+        File source = File.createTempFile("tab_rows_", ".lime", appContext.getCacheDir());
+        boolean importInFlight = false;
+        try {
+            writeUtf8(source, content);
+            importInFlight = true;
+            importAndAwaitSuccessful(limeDB, "custom", source);
+            importInFlight = false;
+            limeDB.setTableName("custom");
+            assertEquals(3, limeDB.countRecords("custom", null, null));
+            assertRecordEquals(limeDB, "ab", "中", 1, 2);
+            assertRecordEquals(limeDB, "cd", "文", 3, 4);
+            assertRecordEquals(limeDB, "ef", "字", 5, 6);
+        } finally {
+            if (!importInFlight && !hasLiveImportThread(limeDB)) {
+                limeDB.clearTable("custom");
+                source.delete();
+            }
+        }
+    }
+
+    private void assertSoleUnescapedLimeRow(String row, String code, String word,
+            int score, int basescore, boolean hasExplicitScores) throws Exception {
+        assertSoleUnescapedLimeRow(row, code, word, score, basescore, hasExplicitScores, null);
+    }
+
+    private void assertSoleUnescapedLimeRow(String row, String code, String word,
+            int score, int basescore, boolean hasExplicitScores, String malformedNeighbor) throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.clearTable("custom");
+        File source = File.createTempFile("sole_unescaped_lime_", ".lime", appContext.getCacheDir());
+        boolean importInFlight = false;
+        boolean importFinished = false;
+        try {
+            for (String eol : new String[] {"\n", "\r\n"}) {
+                for (String prefix : new String[] {"", eol, "# ordinary comment" + eol}) {
+                    boolean[] malformedPositions = malformedNeighbor == null
+                            ? new boolean[] {false} : new boolean[] {true, false};
+                    for (boolean malformedBefore : malformedPositions) {
+                        if (importFinished) {
+                            assertSoleSyntheticMapping(limeDB, code, word, score, basescore, hasExplicitScores);
+                            limeDB.clearTable("custom");
+                            importFinished = false;
+                        }
+                        String rows = malformedNeighbor == null ? row + eol
+                                : (malformedBefore ? malformedNeighbor + eol + row + eol
+                                : row + eol + malformedNeighbor + eol);
+                        writeUtf8(source, "%chardef begin" + eol + prefix + rows + "%chardef end" + eol);
+                        importInFlight = true;
+                        importAndAwaitSuccessful(limeDB, "custom", source);
+                        importInFlight = false;
+                        importFinished = true;
+                        limeDB.setTableName("custom");
+                        assertSoleSyntheticMapping(limeDB, code, word, score, basescore, hasExplicitScores);
+                    }
+                }
+            }
+        } finally {
+            if (!importInFlight && !hasLiveImportThread(limeDB) && importFinished
+                    && isSoleSyntheticMapping(limeDB, code, word, score, basescore, hasExplicitScores)) {
+                limeDB.clearTable("custom");
+            }
+            if (!importInFlight && !hasLiveImportThread(limeDB)) source.delete();
+        }
+    }
+
+    private void assertSoleSyntheticMapping(LimeDB limeDB, String code, String word,
+            int score, int basescore, boolean hasExplicitScores) {
+        assertTrue("expected only the test-owned mapping", isSoleSyntheticMapping(
+                limeDB, code, word, score, basescore, hasExplicitScores));
+    }
+
+    private boolean isSoleSyntheticMapping(LimeDB limeDB, String code, String word,
+            int score, int basescore, boolean hasExplicitScores) {
+        if (limeDB.countRecords("custom", null, null) != 1
+                || !limeDB.getRecordList("custom", "%chardef", true, 0, 0).isEmpty()) return false;
+        List<Record> rows = limeDB.getRecordList("custom", code, true, 0, 0);
+        return rows.size() == 1 && code.equals(rows.get(0).getCode())
+                && word.equals(rows.get(0).getWord())
+                && (!hasExplicitScores || (score == rows.get(0).getScore()
+                && basescore == rows.get(0).getBasescore()));
+    }
+
+    private void assertRecordEquals(LimeDB limeDB, String code, String word, int score, int basescore) {
+        List<Record> rows = limeDB.getRecordList("custom", code, true, 0, 0);
+        assertEquals(1, rows.size());
+        assertEquals(code, rows.get(0).getCode());
+        assertEquals(word, rows.get(0).getWord());
+        assertEquals(score, rows.get(0).getScore());
+        assertEquals(basescore, rows.get(0).getBasescore());
+    }
+
+    /** Control: a line that does not start with `#|` is a comment, also in a file delimited by `|`. */
+    @Test
+    public void textImportIgnoresSpacedHashPipeCommentsInPipeDelimitedFile() throws Exception {
+        assertPipeRows("\uFEFF# | 根碼表\r\n%chardef begin\r\nab|中|1|2\r\n# |note|3|4\r\n  # |indented\r\n"
+                + "#\t|tab\r\n#|＃|5|6\r\ncd|文|3|4\r\n%chardef end\r\n");
+        assertPipeRows("\uFEFF#|＃|5|6\r\nab|中|1|2\r\ncd|文|3|4\r\n");
+    }
+
+    private void assertPipeRows(String content) throws Exception {
+        Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(appContext);
+        assertTrue(initializeDatabase(limeDB));
+        limeDB.clearTable("custom");
+        File source = File.createTempFile("pipe_rows_", ".lime", appContext.getCacheDir());
+        boolean importInFlight = false;
+        try {
+            writeUtf8(source, content);
+            importInFlight = true;
+            importAndAwaitSuccessful(limeDB, "custom", source);
+            importInFlight = false;
+            limeDB.setTableName("custom");
+            assertEquals(3, limeDB.countRecords("custom", null, null));
+            assertRecordEquals(limeDB, "ab", "中", 1, 2);
+            assertRecordEquals(limeDB, "#", "＃", 5, 6);
+            assertRecordEquals(limeDB, "cd", "文", 3, 4);
+        } finally {
+            if (!importInFlight && !hasLiveImportThread(limeDB)) {
+                limeDB.clearTable("custom");
+                source.delete();
+            }
+        }
     }
 
     /** Rows with equal scores have no other order than the one of the table. */

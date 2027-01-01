@@ -1244,8 +1244,9 @@ final class LimeDB {
 
     private func validateMappingKey(table: String, code: String, word: String) throws {
         guard isValidMappingEditorTable(table) else { throw LimeDBError.invalidTableName(table) }
+        // The word is judged as the text import judges it: U+3000 alone is a word (倉頡 zxaa).
         guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              !importedLimeWord(word).isEmpty else {
             throw DBServerError.invalidEditorMutation("empty mapping key")
         }
     }
@@ -5080,6 +5081,38 @@ final class LimeDB {
     // MARK: - Import cancellation flag (mirrors Android LimeDB.threadAborted)
     var importCancelled: Bool = false
 
+    private func importedLimeWord(_ rawWord: String) -> String {
+        if !rawWord.isEmpty && rawWord.unicodeScalars.allSatisfy({ $0.value == 0x3000 }) {
+            return rawWord
+        }
+        return rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The delimiter of the first mapping line that is not a comment, nil if there is none. A `#` line must not
+    /// choose it: a comment like `#|----` above a tab delimited table would turn every row into an unread one.
+    private func firstOrdinaryDelimiter(at path: String) -> Character? {
+        guard let reader = StreamReader(path: path) else { return nil }
+        for line in reader {
+            var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty || text.hasPrefix("#") || text.hasPrefix("@") || text.hasPrefix("%") { continue }
+            return identifyDelimiter(text)
+        }
+        return nil
+    }
+
+    private func isHashCodeLimeRow(_ line: String, escapedFormat: Bool) -> Bool {
+        // As on Android: only a line written `#|` can be a mapping. `# | text` stays a comment.
+        guard line.unicodeScalars.starts(with: "#|".unicodeScalars) else { return false }
+        let fields = splitEscapedFields(line, delimiter: "|", escapedFormat: escapedFormat)
+        guard (2...4).contains(fields.count) else { return false }
+        guard !importedLimeWord(fields[1]).isEmpty else { return false }
+        return fields.dropFirst(2).allSatisfy {
+            Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
+        }
+    }
+
     func importTxtFile(at path: String, tableName: String,
                        progress: ((Int) -> Void)? = nil) throws {
         guard isValidTableName(tableName) else { throw LimeDBError.invalidTableName(tableName) }
@@ -5111,6 +5144,7 @@ final class LimeDB {
         var inChardef = false
         var inKeyname = false
         var delimiterDetected = false
+        let ordinaryDelimiter = isCinFormat ? nil : firstOrdinaryDelimiter(at: path)
 
         var batch: [(code: String, word: String, score: Int, baseScore: Int)] = []
         var relatedBatch: [(pword: String, cword: String, baseScore: Int, userScore: Int)] = []
@@ -5126,6 +5160,12 @@ final class LimeDB {
                 strippedBOM = true
             }
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isPipeInput = !isCinFormat && (delimiterDetected
+                ? detectedDelimiter == "|"
+                : (ordinaryDelimiter ?? identifyDelimiter(trimmed)) == "|")
+            var pipeLine = isPipeInput ? String(raw.drop(while: { $0.isWhitespace })) : trimmed
+            // StreamReader splits on LF and leaves the CR from CRLF at the end.
+            if isPipeInput && pipeLine.hasSuffix("\r") { pipeLine.removeLast() }
             let lowerTrim = trimmed.lowercased()
             if lowerTrim.hasPrefix("%chardef") {
                 if lowerTrim.hasSuffix("begin") { inChardef = true }
@@ -5195,7 +5235,10 @@ final class LimeDB {
             // Skip .cin comment lines starting with '#' (e.g. "# Begin" inside the
             // %chardef begin/end block). Without this, comments would be imported
             // as mappings where code="#" and word="Begin"/"End"/etc.
-            if trimmed.hasPrefix("#") || trimmed.isEmpty { continue }
+            if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix("#") {
+                guard isPipeInput && isHashCodeLimeRow(pipeLine, escapedFormat: escapedFormat) else { continue }
+            }
             if isCinFormat && !(inChardef || inKeyname) { continue }
             if !isCinFormat && trimmed.hasPrefix("%") { continue }
             if isCinFormat && trimmed.hasPrefix("%") { continue }
@@ -5206,7 +5249,7 @@ final class LimeDB {
                 delimiterDetected = true
             }
 
-            var dataLine = trimmed
+            var dataLine = isPipeInput ? pipeLine : trimmed
             if !isCinFormat && detectedDelimiter == " " {
                 for run in ["     ", "    ", "   ", "  "] {
                     dataLine = dataLine.replacingOccurrences(of: run, with: " ")
@@ -5247,7 +5290,9 @@ final class LimeDB {
 
             if parts.count >= 2 {
                 let code = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let word = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                let word = isCinFormat || !isPipeInput
+                    ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    : importedLimeWord(parts[1])
                 if inKeyname {
                     imkeys += code
                     if !word.isEmpty { imkeynames.append(word) }

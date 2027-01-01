@@ -1599,6 +1599,273 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(output.contains("\\@code|word\\|with\\|pipes|4|0"))
     }
 
+    func testTextExportAndImportKeepsLiteralHashCodeAndComments() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "before", "前", 10)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "#", "＃", 12)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "after", "後", 14)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(db.exportTxtTable(LIME.DB_TABLE_CUSTOM, targetFile: url, imConfig: nil))
+        let exported = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(exported.contains("#|＃|12|0"))
+        try (exported + "\n# ordinary comment\n#|malformed|score|tail\n#|too|many|pipe|fields|7\nmalformed row\n")
+            .write(to: url, atomically: true, encoding: .utf8)
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["before|前|10|0", "#|＃|12|0", "after|後|14|0"])
+
+        // The scoreless form is valid too, including a leading BOM and CRLF input.
+        let scoreless = "\u{FEFF}%chardef begin\r\nleft|左\r\n#|＃\r\nright|右\r\n%chardef end\r\n"
+        try scoreless.write(to: url, atomically: true, encoding: .utf8)
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+        XCTAssertEqual(try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)"
+            }
+        }, ["left|左", "#|＃", "right|右"])
+
+        let cinURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cin")
+        defer { try? FileManager.default.removeItem(at: cinURL) }
+        try "%chardef begin\n# ordinary CIN comment\ncin 前\n%chardef end\n"
+            .write(to: cinURL, atomically: true, encoding: .utf8)
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try db.importTxtFile(at: cinURL.path, tableName: LIME.DB_TABLE_CUSTOM)
+        XCTAssertEqual(db.countRecords(LIME.DB_TABLE_CUSTOM, nil, nil), 1)
+        XCTAssertEqual(db.getRecordList(LIME.DB_TABLE_CUSTOM, "cin", searchByCode: true, 0, 0).first?.word, "前")
+    }
+
+    func testTextExportAndImportPreservesIdeographicSpaceWord() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "before", "前", 10)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "zxaa", "　", 14)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "ascii", " ", 16)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "after", "後", 18)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(db.exportTxtTable(LIME.DB_TABLE_CUSTOM, targetFile: url, imConfig: nil))
+        let exported = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(exported.contains("zxaa|　|14|0"))
+        XCTAssertTrue(exported.contains("ascii| |16|0"))
+        try (exported + "\nempty||20|0\nmalformed row\n#|bad|not-score\n")
+            .write(to: url, atomically: true, encoding: .utf8)
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["before|前|10|0", "zxaa|　|14|0", "after|後|18|0"])
+        let ideographic = try XCTUnwrap(db.getRecordList(LIME.DB_TABLE_CUSTOM, nil, searchByCode: false, 0, 0).first { $0.code == "zxaa" })
+        XCTAssertEqual(Array(ideographic.word.unicodeScalars).map(\.value), [0x3000])
+        XCTAssertEqual(ideographic.score, 14)
+        XCTAssertEqual(ideographic.baseScore, 0)
+    }
+
+    func testTextImportAcceptsSupportedLiteralHashFieldCountsAndRejectsMalformedScores() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let input = "@format@|lime-text-v2\n"
+            + "　%chardef begin\n"
+            + "left|左|10|11\n"
+            + "#|comment\n"
+            + "#|三|123\n"
+            + "#|四|456|789\n"
+            + "#|escaped\\|field|17|23\n"
+            + "　# indented ordinary comment\n"
+            + "#|bad-score|not-a-number\n"
+            + "#|bad-basescore|123|not-a-number\n"
+            + "#|extra-field|123|456|789\n"
+            + "#|stale-control|not-a-score\n"
+            + "right|右|12|13\n"
+            + "　%chardef end\n"
+        try input.write(to: url, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["left|左|10", "#|comment|0", "#|三|123", "#|四|456", "#|escaped|field|17", "right|右|12"])
+        let fourField = try withRawDB { raw in
+            try XCTUnwrap(Row.fetchOne(raw, sql: "SELECT score, basescore FROM custom WHERE code = ? AND word = ?",
+                                       arguments: ["#", "四"]))
+        }
+        XCTAssertEqual(fourField["score"] as Int, 456)
+        XCTAssertEqual(fourField["basescore"] as Int, 789)
+        let escapedField = try withRawDB { raw in
+            try XCTUnwrap(Row.fetchOne(raw, sql: "SELECT word, score, basescore FROM custom WHERE code = ? AND word = ?",
+                                       arguments: ["#", "escaped|field"]))
+        }
+        XCTAssertEqual(escapedField["score"] as Int, 17)
+        XCTAssertEqual(escapedField["basescore"] as Int, 23)
+
+        // The shorter score-bearing example is also a documented import form.
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try "%chardef begin\n#|comment|123\n%chardef end\n"
+            .write(to: url, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+        let threeField = try withRawDB { raw in
+            try XCTUnwrap(Row.fetchOne(raw, sql: "SELECT code, word, score FROM custom"))
+        }
+        XCTAssertEqual(threeField["code"] as String, "#")
+        XCTAssertEqual(threeField["word"] as String, "comment")
+        XCTAssertEqual(threeField["score"] as Int, 123)
+    }
+
+
+
+    func testTextExportAndImportKeepsLiteralHashAndIdeographicSpaceScorePairs() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "before", "前", 10)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "#", "＃", 12)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "zxaa", "　", 14)
+        db.addOrUpdateMappingRecord(LIME.DB_TABLE_CUSTOM, "after", "後", 16)
+        try withRawDB { raw in
+            try raw.execute(sql: "UPDATE custom SET basescore = 13 WHERE code = ? AND word = ?", arguments: ["#", "＃"])
+            try raw.execute(sql: "UPDATE custom SET basescore = 15 WHERE code = ? AND word = ?", arguments: ["zxaa", "　"])
+        }
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(db.exportTxtTable(LIME.DB_TABLE_CUSTOM, targetFile: url, imConfig: nil))
+        let exported = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(exported.contains("#|＃|12|13"))
+        XCTAssertTrue(exported.contains("zxaa|　|14|15"))
+        let before = try XCTUnwrap(exported.range(of: "before|前|10|0"))
+        let hash = try XCTUnwrap(exported.range(of: "#|＃|12|13"))
+        let space = try XCTUnwrap(exported.range(of: "zxaa|　|14|15"))
+        let after = try XCTUnwrap(exported.range(of: "after|後|16|0"))
+        XCTAssertLessThan(before.lowerBound, hash.lowerBound)
+        XCTAssertLessThan(hash.lowerBound, space.lowerBound)
+        XCTAssertLessThan(space.lowerBound, after.lowerBound)
+
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["before|前|10|0", "#|＃|12|13", "zxaa|　|14|15", "after|後|16|0"])
+    }
+
+    func testTextImportPreservesTerminalIdeographicSpaceWithBOMAndCRLF() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let input = "\u{FEFF}%chardef begin\r\n"
+            + "before|前|10|11\r\n"
+            + "zxaa|　\r\n"
+            + "#|　\r\n"
+            + "after|後|12|13\r\n"
+            + "ascii| |1|2\r\n"
+            + "empty||3|4\r\n"
+            + "# ordinary comment\r\n"
+            + "%chardef end\r\n"
+        // "　" has no frequency score, and the first row of a code is never filled below 2 (CIN_LIME_SPEC 2.5.1).
+        XCTAssertEqual(db.getBaseScore("　"), 0)
+        try input.write(to: url, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["before|前|10|11", "zxaa|　|0|2", "#|　|0|2", "after|後|12|13"])
+        XCTAssertEqual(Array(try XCTUnwrap(rows.first { $0.hasPrefix("zxaa|") }).split(separator: "|")[1].unicodeScalars).map(\.value), [0x3000])
+        XCTAssertEqual(Array(try XCTUnwrap(rows.first { $0.hasPrefix("#|") }).split(separator: "|")[1].unicodeScalars).map(\.value), [0x3000])
+    }
+
+    /// Control: passes before and after the repair.
+    func testTextImportIgnoresHashPipeCommentsInTabDelimitedFile() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try "#|----------\n%chardef begin\nab\t中\t1\t2\n#| note\tafter a tab\ncd\t文\t3\t4\n%chardef end\n"
+            .write(to: url, atomically: true, encoding: .utf8)
+        try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["ab|中|1|2", "cd|文|3|4"])
+    }
+
+    /// Only a line written `#|` can be a mapping, as on Android. The BOM is in front of each kind once.
+    func testTextImportIgnoresSpacedHashPipeCommentsInPipeDelimitedFile() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".lime")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func rows(_ content: String) throws -> [String] {
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            db.clearTable(LIME.DB_TABLE_CUSTOM)
+            try db.importTxtFile(at: url.path, tableName: LIME.DB_TABLE_CUSTOM)
+            return try withRawDB { raw in
+                try Row.fetchAll(raw, sql: "SELECT code, word, score, basescore FROM custom ORDER BY _id").map {
+                    "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)|\($0["basescore"] as Int)"
+                }
+            }
+        }
+        XCTAssertEqual(try rows("\u{FEFF}# | 根碼表\r\n%chardef begin\r\nab|中|1|2\r\n# |note|3|4\r\n  # |indented\r\n"
+                                + "#\t|tab\r\n#|＃|5|6\r\ncd|文|3|4\r\n%chardef end\r\n"),
+                       ["ab|中|1|2", "#|＃|5|6", "cd|文|3|4"])
+        XCTAssertEqual(try rows("\u{FEFF}#|＃|5|6\r\nab|中|1|2\r\ncd|文|3|4\r\n"),
+                       ["#|＃|5|6", "ab|中|1|2", "cd|文|3|4"])
+    }
+
+    func testRecordEditorSavesIdeographicSpaceWordAndRefusesEmptyWords() throws {
+        let db = try makeLimeDB()
+        db.setTableName(LIME.DB_TABLE_CUSTOM)
+        db.clearTable(LIME.DB_TABLE_CUSTOM)
+        _ = try db.performEditorMutation(.addMapping(table: LIME.DB_TABLE_CUSTOM, code: "zxaa", word: "　", score: 3))
+        let row = try XCTUnwrap(db.getRecordList(LIME.DB_TABLE_CUSTOM, "zxaa", searchByCode: true, 0, 0).first)
+        _ = try db.performEditorMutation(.updateMapping(table: LIME.DB_TABLE_CUSTOM, id: row.id, old: row,
+                                                        code: "zxaa", word: "　", score: 7))
+
+        func refused(_ mutation: EditorMutation, _ label: String) {
+            XCTAssertThrowsError(try db.performEditorMutation(mutation), label) { error in
+                guard case DBServerError.invalidEditorMutation = error else { return XCTFail("\(label): \(error)") }
+            }
+        }
+        for word in ["", " ", "\t\n", " 　"] {
+            refused(.addMapping(table: LIME.DB_TABLE_CUSTOM, code: "empty", word: word, score: 1), "add \(Array(word.utf8))")
+            refused(.updateMapping(table: LIME.DB_TABLE_CUSTOM, id: row.id, old: row, code: "zxaa", word: word, score: 9),
+                    "update \(Array(word.utf8))")
+        }
+        refused(.addMapping(table: LIME.DB_TABLE_CUSTOM, code: "　", word: "字", score: 1), "code of U+3000")
+
+        let rows = try withRawDB { raw in
+            try Row.fetchAll(raw, sql: "SELECT code, word, score FROM custom ORDER BY _id").map {
+                "\($0["code"] as String)|\($0["word"] as String)|\($0["score"] as Int)"
+            }
+        }
+        XCTAssertEqual(rows, ["zxaa|　|7"])
+    }
+
     /// Rows with equal scores have no other order than the one of the table.
     func testTextExportAndImportKeepTheRowOrder() throws {
         let db = try makeLimeDB()
