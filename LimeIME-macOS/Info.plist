@@ -6,6 +6,8 @@
     <key>CFBundleDisplayName</key><string>LIME</string>
     <key>CFBundleExecutable</key><string>LIME</string>
     <key>CFBundleIdentifier</key><string>org.limeime.inputmethod.LIME</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hant</string><string>en</string></array>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>7.0</string>
     <key>CFBundleVersion</key><string>3</string>

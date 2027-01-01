@@ -84,7 +84,7 @@ struct SetupPage: View {
                 Link("使用手冊", destination: URL(string: "https://lime-ime.github.io/limeime/pages/index.html")!)
                 Link("原始碼", destination: URL(string: "https://github.com/lime-ime/limeime")!)
                 if let license {
-                    DocumentLinkView(title: "版權說明", document: license, open: DocumentLink.openInViewer).fixedSize()
+                    DocumentLinkView(title: "版權說明", document: license, open: LicensePage.show).fixedSize()
                 }
             }
         }

@@ -79,10 +79,16 @@ enum DatabaseActions {
             as? [String: Any])?["phonetic_keyboard_type"] as? String ?? "standard"
         queue.async {
             let manager = FileManager.default
-            // In the folder of the output, so that the name appears only for a complete file.
-            let part = output.deletingLastPathComponent().appendingPathComponent(".lime-" + UUID().uuidString + ".zip")
-            defer { try? manager.removeItem(at: part) }
             do {
+                // Not beside the output: the panel gives access to the chosen file only (#447). The folder of macOS is
+                // on the volume of the output, so that the name appears only for a complete file.
+                let staging: URL
+                do {
+                    staging = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                              appropriateFor: output, create: true)
+                } catch { return done(DatabaseFailure(of: .output, error)!) }
+                defer { try? manager.removeItem(at: staging) }
+                let part = staging.appendingPathComponent("backup.zip")
                 // The words that wait for lime.db belong to the backup.
                 guard LearningQueue.shared.flush() else {
                     return done(DatabaseFailure(of: .present, Replacement.Failure.core(11, sqlite: 0))!)

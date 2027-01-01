@@ -208,6 +208,17 @@ final class DatabasePageTests: Fixture {
         XCTAssertEqual(try keyboard(afterBackup: "hsu.zip"), "limenum")
     }
 
+    /// #447. Any other file beside the chosen one needs a longer path than this folder allows.
+    func testABackupNeedsNoOtherFileBesideTheChosenOne() throws {
+        var deep = folder.resolvingSymlinksInPath()
+        while deep.path.utf8.count < 780 { deep.appendPathComponent(String(repeating: "d", count: 200)) }
+        deep.appendPathComponent(String(repeating: "d", count: 990 - deep.path.utf8.count - 1))
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        let file = deep.appendingPathComponent("a.zip")
+        XCTAssertNil(run("backed up") { DatabaseActions.backup(to: file, completion: $0) })
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: deep.path), ["a.zip"])
+    }
+
     func testAMessageNamesWhatFailed() throws {
         let file = try backup()
         let damaged = try zip("damaged.zip", ["databases/lime.db": Data("not a database".utf8)])

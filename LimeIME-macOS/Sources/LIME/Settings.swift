@@ -136,15 +136,7 @@ private extension EnglishShortcut {
 /// A link to a bundled document. SwiftUI's Link did not open the file (#411), and it takes no Return key.
 final class DocumentLink: NSButton {
     var document: URL?
-    var open: (URL) -> Void = DocumentLink.openInViewer
-
-    static func openInViewer(_ url: URL) {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        NSWorkspace.shared.open(url, configuration: configuration) { _, error in
-            if let error { NSLog("LIME could not open %@: %@", url.lastPathComponent, error.localizedDescription) }
-        }
-    }
+    var open: (URL) -> Void = LicensePage.show
 
     convenience init(title: String, document: URL, open: @escaping (URL) -> Void) {
         self.init(frame: .zero)
@@ -221,7 +213,7 @@ private extension Stored where Value: RawRepresentable, Value.RawValue == String
 
 struct SettingsForm: View {
     var license = Bundle.main.url(forResource: "版權說明", withExtension: "md")
-    var open: (URL) -> Void = DocumentLink.openInViewer
+    var open: (URL) -> Void = LicensePage.show
     @AppStorage(PreferenceKey.method) private var method = InputMethod.phonetic
     @AppStorage(PreferenceKey.arrayExtensions) private var scope = ArrayScope.extA
 

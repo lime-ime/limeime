@@ -12,6 +12,7 @@
 		1AA5851EC29936C4C5DA30E7 /* DatabasePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23D108E7BE0AB076717300A3 /* DatabasePage.swift */; };
 		20DC2142BE6F89261271A17A /* CandidateUI in Frameworks */ = {isa = PBXBuildFile; productRef = 23712797B4F0BEF0AABB45D1 /* CandidateUI */; };
 		29DA98D509578BC4B44936D2 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 69BA6487A815E45094672F9F /* ZIPFoundation */; };
+		2FA7BEB51DFA20627399EE50 /* LicensePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5305281875ACCAF9646C07D2 /* LicensePage.swift */; };
 		38880CBE3E10D7FA83973E19 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */; };
 		5407BB9AB1A6368EB0FABAB5 /* NoticeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE43E49D4D62AEC0486728BB /* NoticeSettings.swift */; };
 		740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80541BB7009A66B81C7EE053 /* DatabaseActions.swift */; };
@@ -39,6 +40,7 @@
 		2CDACED8E89DD4705FAD3990 /* LIME-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LIME-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		354FB95B302D7DC1464F9AAA /* TablePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TablePages.swift; sourceTree = "<group>"; };
 		3916534DF76B3EE881EE1B1B /* SetupPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupPage.swift; sourceTree = "<group>"; };
+		5305281875ACCAF9646C07D2 /* LicensePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicensePage.swift; sourceTree = "<group>"; };
 		575FF36493E2DD91CD24F039 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		80541BB7009A66B81C7EE053 /* DatabaseActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseActions.swift; sourceTree = "<group>"; };
 		9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Termination.swift; sourceTree = "<group>"; };
@@ -73,6 +75,7 @@
 				0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */,
 				80541BB7009A66B81C7EE053 /* DatabaseActions.swift */,
 				23D108E7BE0AB076717300A3 /* DatabasePage.swift */,
+				5305281875ACCAF9646C07D2 /* LicensePage.swift */,
 				2262FC0549BE706A32A6C244 /* LimeInputController.swift */,
 				F01A90334884441802804A20 /* main.swift */,
 				A1D4C7210A4E4A1B954905CD /* ManagementWindow.swift */,
@@ -246,6 +249,7 @@
 				B0AEE64AABE3CE41BCFE9C8F /* Appearance.swift in Sources */,
 				740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */,
 				1AA5851EC29936C4C5DA30E7 /* DatabasePage.swift in Sources */,
+				2FA7BEB51DFA20627399EE50 /* LicensePage.swift in Sources */,
 				9C8F8E11E2138D9B88AB5FA3 /* LimeInputController.swift in Sources */,
 				0B5E4E257609F2D745D06E9E /* ManagementWindow.swift in Sources */,
 				D5FC822CB74B9220C7C961E1 /* MethodsPage.swift in Sources */,
