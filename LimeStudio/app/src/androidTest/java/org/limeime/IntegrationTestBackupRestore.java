@@ -344,7 +344,7 @@ public class IntegrationTestBackupRestore {
      * Tests export/import using txt table, verifies all records are round-tripped
      */
     @Test
-    public void test_5_6_7_TxtTableBackupRestoreWorkflow() {
+    public void test_5_6_7_TxtTableBackupRestoreWorkflow() throws Exception {
         int originalCount = manageController.countRecords(testTableName);
         Log.i("Integrated test", "test_5_6_7_TxtTableBackupRestoreWorkflow() start exporting txt table");
         java.io.File exporTxtFile = new java.io.File(context.getFilesDir(), "test_workflow_" + System.currentTimeMillis() + ".lime");
@@ -396,9 +396,11 @@ public class IntegrationTestBackupRestore {
             Log.i("Integrated Test", "Original records verified: " + recordChecked + ", missing from export: " + missingCount);
             assertTrue("All queried records should be in export. Missing: " + missingCount, missingCount == 0);
 
+            awaitFirstStart(); // An import is refused while the first start runs.
             setupController.clearTable(testTableName, false);
             int clearedCount = manageController.countRecords(testTableName);
             assertTrue("All records should be cleared after clearTable", clearedCount == 0);
+            awaitFirstStart();
             setupController.importTxtTable(completedExport, testTableName, false);
             int restoredCount = 0;
             long start = System.currentTimeMillis();

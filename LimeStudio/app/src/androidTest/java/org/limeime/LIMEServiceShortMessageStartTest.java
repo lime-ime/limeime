@@ -11,6 +11,7 @@ import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.limeime.global.LIME;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -33,6 +34,10 @@ public class LIMEServiceShortMessageStartTest {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         String oldIm = prefs.getString("keyboard_list", null);
         String oldType = prefs.getString("phonetic_keyboard_type", null);
+        // An earlier class can leave 注音 not installed. The keyboard then starts with another input method.
+        SearchServer tables = new SearchServer(context);
+        boolean added = tables.getImConfigList("phonetic", null).isEmpty();
+        if (added) tables.setImConfig("phonetic", LIME.IM_FULL_NAME, "注音");
         prefs.edit().putString("keyboard_list", "phonetic").putString("phonetic_keyboard_type", "phonetic").commit();
 
         LIMEService service = new LIMEService();
@@ -71,6 +76,7 @@ public class LIMEServiceShortMessageStartTest {
         if (oldIm == null) restore.remove("keyboard_list"); else restore.putString("keyboard_list", oldIm);
         if (oldType == null) restore.remove("phonetic_keyboard_type"); else restore.putString("phonetic_keyboard_type", oldType);
         restore.commit();
+        if (added) tables.resetImConfig("phonetic");
         if (failure[0] != null) throw new AssertionError(failure[0]);
     }
 

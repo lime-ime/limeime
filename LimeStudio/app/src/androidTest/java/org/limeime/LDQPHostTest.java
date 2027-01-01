@@ -643,8 +643,7 @@ public class LDQPHostTest {
         pick("天");
         assertEquals("好天", text());
         endInput();
-        waitFor("saved phrase", () -> !learned().isEmpty());
-        assertEquals(Collections.singletonList("好天/2"), learned());
+        expectLearned("好天/2");
     }
 
     /** Review 3: the runtime phrase of ETEN takes its own keys only. */
@@ -788,7 +787,8 @@ public class LDQPHostTest {
                 settle();
             }
             // A first tone builds its own phrase, and the next space picks it.
-            for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}, {"ej/ d9 n94", "公開賽"}, {"zo c;6mp6", "飛行員"}}) {
+            // 油汙 has the typed reading of u.6j. 由於 needs another reading of 於, so it comes after (lime-core #13, rule 2).
+            for (String[] input : new String[][]{{"wk4fm ", "特區"}, {"u.6j ", "油汙"}, {"u.6m6", "由於"}, {"w9 vu84", "台下"}, {"rup su06", "今年"}, {"ej/ d9 n94", "公開賽"}, {"zo c;6mp6", "飛行員"}}) {
                 String before = text();
                 type(input[0]);
                 assertEquals(input[0], input[1], candidates().get(0));
@@ -988,6 +988,10 @@ public class LDQPHostTest {
             }
         }
         // The weak phrase is still on offer, and a pick makes it the first choice from then on.
+        // lime-core #13 joins parts only if each step is a known pair.
+        usePair("㔿", "十", 1);
+        usePair("十", "石", 1);
+        startSession();
         type("12345");
         reveal("㔿十石");
         pick("㔿十石");

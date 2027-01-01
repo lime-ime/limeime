@@ -442,6 +442,7 @@
       "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
       "data": "standard", "smart": true,
       "steps": [{"keys": "u.6j ", "first": ["由於"], "taken": {"由於": 5}}],
+      "core": {"reason": "lime-core #13, rule 2: 油汙 has the typed reading, 由於 needs another reading of 於.", "steps": [{"keys": "u.6j ", "first": ["油汙"], "taken": {"油汙": 5}}, {"keys": "u.6m6", "first": ["由於"], "taken": {"由於": 5}}]},
       "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
     },
     {
