@@ -46,7 +46,6 @@ time LimeDBTest 14
 time LDQPHostTest/endInputDiscardsOpenPhrase 14
 time LDQPHostTest/backspaceToEmptyClosesPhrase 13
 time LDQPHostTest/enterTakesFirstCandidateAfterScrolledPick 13
-time LDQPDictionaryTest 12
 time LDQPHostTest/eten26ReadsTonesAndHasLD 12
 time LDQPHostTest/hsuReadsTonesAndHasLD 11
 time LDQPHostTest/ezFrontPickKeepsRest 11

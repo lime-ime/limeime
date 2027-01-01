@@ -33,7 +33,7 @@ jobs:
   build:
     name: Build and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
       count: ${{ steps.plan.outputs.count }}
@@ -49,6 +49,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           path: source
+          submodules: recursive # lime-core, which is public
           persist-credentials: false
       - name: Test the script and divide the tests
         id: plan
@@ -75,11 +76,23 @@ jobs:
           path: /home/runner/.gradle/caches  # exactly the path of setup-java, or its caches are not found
           key: none
           restore-keys: setup-java-Linux-x64-gradle-
-      # Only this download may be repeated: Maven Central sometimes answers 429. Everything after it is offline.
-      - name: Download the dependencies
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            source/build/lime-core/cargo
+            ~/.cargo/registry
+          key: lime-core-android-${{ hashFiles('source/native/lime-core/Cargo.lock', 'source/native/lime-core/src/**', 'source/scripts/build_lime_core.py') }}
+          restore-keys: lime-core-android-
+      - name: Install the missing tools for lime-core
+        run: |
+          python3 source/scripts/build_lime_core.py tools android > "$RUNNER_TEMP/tools.sh"
+          sh -ex "$RUNNER_TEMP/tools.sh"
+      # Only this download may be repeated: Maven Central sometimes answers 429. Gradle is offline after it.
+      # makeLimeDatabase makes the lime.db with the language model, as in every build of LIME 7, with scripts/phone_database.py.
+      - name: Download the dependencies and make lime.db
         run: |
           for wait in 30 90 180 0; do
-            source/LimeStudio/gradlew -p source/LimeStudio -I "$PWD/tools/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources && exit 0
+            source/LimeStudio/gradlew -p source/LimeStudio -I "$PWD/tools/scripts/ldqp_dependencies.gradle" :app:ldqpDependencies :app:processDebugResources :app:makeLimeDatabase && exit 0
             sleep "$wait"
           done
           exit 1
@@ -101,6 +114,13 @@ jobs:
           # cp fails if there is more than one file.
           cp source/LimeStudio/app/build/outputs/apk/debug/*.apk apks/app.apk
           cp source/LimeStudio/app/build/outputs/apk/androidTest/debug/*.apk apks/test.apk
+      # The checks of the nightly: the script on a made-up database, and the lime.db that is in the app.
+      - name: Check the database in the app
+        run: |
+          set -euo pipefail
+          python3 source/scripts/test_phone_database.py
+          unzip -p apks/app.apk assets/lime.db > "$RUNNER_TEMP/lime.db"
+          python3 source/scripts/phone_database.py --check "$RUNNER_TEMP/lime.db"
       # A failed test must not stop the emulators. The last job reads the reports and fails then.
       - name: Run the unit tests
         continue-on-error: true
