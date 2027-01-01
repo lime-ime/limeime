@@ -70,6 +70,8 @@ The runner checks each file before it merges: it can be opened, it passes the SQ
 2. **A bridge is damaged, or has fewer rows than `main.db` recorded for it:** the runner also merges the newest good old copy of that bridge. To merge a row twice changes nothing. The device writes its bridge again in its next run.
 3. **No good `main.db` at all:** the runner builds it from the bridges and its own `lime.db`.
 
+**The worst case (decided):** the next runner builds `main.db` and `outbound.db` again. Each device then takes the full `main.db` once and goes back to the small daily delta. Typing goes on, because each device works with its own `lime.db`. New words of other devices arrive some runs later. A word is lost only if the bridge of its device, the old copies of that bridge and every `lime.db` that has the word are all gone.
+
 Old copies do not undo what a merge already wrote into the `lime.db` of a device. The safety backup on each device is for that.
 
 ### Versions
