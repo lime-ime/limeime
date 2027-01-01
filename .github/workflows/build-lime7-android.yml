@@ -147,7 +147,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.LIME_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          [[ $VERSION =~ ^v[0-9][0-9A-Za-z._-]*$ ]]
+          [[ $VERSION =~ ^v?[0-9][0-9A-Za-z._-]*$ ]]
           [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
           mkdir -p "$RUNNER_TEMP/out"
