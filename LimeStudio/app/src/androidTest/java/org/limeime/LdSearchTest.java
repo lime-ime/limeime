@@ -1648,6 +1648,7 @@ public class LdSearchTest {
     @Test(timeout = 90000)
     public void aPickOfAPredictionIsLearnedForEveryInputMethod() throws Exception {
         addGoWhere();
+        addGoThere();
         SearchServer server = phonetic();
         Set<String> before = learned();
         // lime-core has only the model for the first pick, so LIME counts its first character, as for each phrase that LIME 6 built.
@@ -1674,17 +1675,27 @@ public class LdSearchTest {
     public void aPredictionNeverCountsAPlaceOfAnotherRow() throws Exception {
         addGoWhere();
         addRow("dayi", "zz", "去哪");
+        addGoThere();
         SearchServer server = phonetic();
         server.setTableName("dayi", true, true);
         datasource.setTableName("dayi");
         Set<String> expected = learned();
-        for (int count = 1; count <= 3; count++) {
+        int count = 0;
+        for (int pick = 0; pick < 3; pick++) {
+            // The first result only confirms the order, so lime-core does not count it.
+            count += "去哪".equals(search("f;o").get(0).getWord()) ? 0 : 1;
             pickAsTheKeyboard(server, "f;o", "去哪");
             waitForUses("去哪", count);
         }
         expected.add("@#dayi/f;|去");
         expected.add("|去哪");
         assertEquals(expected, learned());
+    }
+
+    /** 去那 comes before 去哪, so that a pick of 去哪 is no pick of the first result. */
+    private void addGoThere() throws Exception {
+        datasource.whileClosed(live -> change(live, "INSERT INTO ngram(context,word,basescore) VALUES('','那',-2.5),('','去那',-1)"));
+        addRow("dayi", "obp", "那");
     }
 
     /** The words of the model, and the rows of each table. */
@@ -1730,6 +1741,8 @@ public class LdSearchTest {
     private static void makeModel(File file) {
         try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(file, null)) {
             addModel(db);
+            // 智慧組詞 joins characters only if the model has the pair.
+            db.execSQL("INSERT INTO ngram(context,word,basescore) VALUES('你','號',-4),('妳','號',-4)");
             db.setVersion(105);
         }
     }

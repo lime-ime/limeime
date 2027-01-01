@@ -2137,7 +2137,7 @@ final class KeyboardViewControllerTest: XCTestCase {
     @MainActor
     func testCommaAfterTwoCharactersKeepsTheFirst() throws {
         try checkGuess("cj", [("amyoo,", nil, "是|o,"), ("amyoo.", nil, "是|o.")], endKey: false)
-        try checkGuess("dayi", [("kxa2,", nil, "文|a2,")], endKey: false)
+        try checkGuess("dayi", [("kxa2,", nil, "文件|,")], endKey: false)
     }
 
     /// Three characters that no source knows look like a number or a word, with 智慧組詞 on and off. LIME writes the keys there, except in 注音.
@@ -2218,6 +2218,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         let (db, searchServer) = try shippedTable("array10")
         searchServer.learnPhrasePref = true
         XCTAssertNil(db.isRelatedPhraseExist("㔿", "十石"))
+        XCTAssertGreaterThan(db.addRecord("array10", ["code": "12345", "word": "㔿十石", "score": 1]), 0)
         let (controller, _) = typeKeys("12345", searchServer, smart: true)
         controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "㔿十石" }, "the weak phrase is not on offer"))
         let learned = expectation(description: "the learning has ended")

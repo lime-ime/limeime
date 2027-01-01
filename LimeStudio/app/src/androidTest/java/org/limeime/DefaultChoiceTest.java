@@ -127,7 +127,7 @@ public class DefaultChoiceTest {
                 {"phonetic", "server", "server", "server"},
         });
         assertTrue("servers stays on offer", words(type("cj", "server", true)).contains("servers"));
-        assertTrue("a weak phrase stays on offer", words(type("array10", "12345", true)).contains("㔿十石"));
+        assertFalse("智慧組詞 joins no characters that the model has no pair for", words(type("array10", "12345", true)).contains("㔿十石"));
     }
 
     /** The typed case is written. */
@@ -225,7 +225,7 @@ public class DefaultChoiceTest {
         check(false, new String[][]{
                 {"cj", "amyoo,", null, "是|o,"},
                 {"cj", "amyoo.", null, "是|o."},
-                {"dayi", "kxa2,", null, "文|a2,"},
+                {"dayi", "kxa2,", null, "文件|,"},
         });
     }
 

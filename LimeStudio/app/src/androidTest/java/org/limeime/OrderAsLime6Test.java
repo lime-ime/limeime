@@ -91,7 +91,7 @@ public class OrderAsLime6Test {
         assertTrue(!model.exists() || model.delete());
         try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(model, null)) {
             LdSearchTest.addModel(db);
-            db.execSQL("INSERT INTO ngram(context,word,basescore) VALUES('','乙',-1),('','己',-1)"); // for the built phrase
+            db.execSQL("INSERT INTO ngram(context,word,basescore) VALUES('','乙',-1),('','己',-1),('乙','己',-1)"); // for the built phrase
             db.setVersion(105);
         }
         SuppliedDatabase.setForTesting(model);

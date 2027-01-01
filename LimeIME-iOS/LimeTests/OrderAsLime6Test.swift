@@ -81,7 +81,7 @@ final class OrderAsLime6Test: XCTestCase {
         }
         try queue.close()
         let supplied = folder.appendingPathComponent("supplied.db")
-        try makeSuppliedDatabase(supplied, words: [("", "乙", -1), ("", "己", -1)]) // for the built phrase
+        try makeSuppliedDatabase(supplied, words: [("", "乙", -1), ("", "己", -1), ("乙", "己", -1)]) // for the built phrase
         SuppliedDatabase.url = supplied
         let files = DBServer(_testDatabaseDirectory: folder)
         datasource = try XCTUnwrap(files._datasourceForTesting)

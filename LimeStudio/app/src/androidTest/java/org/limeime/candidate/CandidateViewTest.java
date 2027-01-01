@@ -216,6 +216,7 @@ public class CandidateViewTest {
             org.mockito.Mockito.verify(service).pickCandidateManually(2);
 
             view.setEditing(true, true, learned);
+            view.setRemovable(learned);
             tap(view, 1);
             org.mockito.Mockito.verify(service).removeLearned(learned);
             org.mockito.Mockito.verify(service, org.mockito.Mockito.times(1)).pickCandidateManually(org.mockito.ArgumentMatchers.anyInt());

@@ -1321,6 +1321,7 @@ final class LdSearchTest: XCTestCase {
     /// A pick counts the phrase, and no row of a table. Each other input method then knows it.
     func testAPickOfAPredictionIsLearnedForEveryInputMethod() throws {
         try addGoWhere()
+        try addGoThere()
         let server = phonetic()
         let before = try learned()
         // lime-core has only the model for the first pick, so LIME counts its first character, as for each phrase that LIME 6 built.
@@ -1344,10 +1345,15 @@ final class LdSearchTest: XCTestCase {
     func testAPredictionNeverCountsAPlaceOfAnotherRow() throws {
         try addGoWhere()
         XCTAssertGreaterThan(datasource.addRecord("dayi", ["code": "zz", "word": "去哪", "score": 0, "basescore": 1]), 0)
+        try addGoThere()
         let server = phonetic()
         server.setTableName("dayi")
+        datasource.setTableName("dayi")
         let before = try learned()
-        for count in 1...3 {
+        var count = 0
+        for _ in 0..<3 {
+            // The first result only confirms the order, so lime-core does not count it.
+            count += search("f;o")?.first?.word == "去哪" ? 0 : 1
             try pickAsTheKeyboard(server, "f;o", "去哪")
             try waitForUses("去哪", count)
         }
@@ -1357,6 +1363,12 @@ final class LdSearchTest: XCTestCase {
     private static let goWhere = [("dayi", "f;o"), ("phonetic", "fm4s"), ("phonetic", "fms"), ("cj", "gir"), ("array", "rx;")]
 
     /// The words of the model, and the rows of each table.
+    /// 去那 comes before 去哪, so that a pick of 去哪 is no pick of the first result.
+    private func addGoThere() throws {
+        try open(lime) { try $0.execute(sql: "INSERT INTO ngram(context,word,basescore) VALUES('','那',-2.5),('','去那',-1)") }
+        XCTAssertGreaterThan(datasource.addRecord("dayi", ["code": "obp", "word": "那", "score": 0, "basescore": 1]), 0)
+    }
+
     private func addGoWhere() throws {
         try open(lime) { try $0.execute(sql: "INSERT INTO ngram(context,word,basescore) VALUES('','去',-2.3),('','哪',-3.2),('','去哪',-3.4)") }
         for (table, code, word) in [("dayi", "f;", "去"), ("dayi", "obp", "哪"), ("cj", "gi", "去"), ("cj", "rsql", "哪"), ("array", "rx", "去"),
@@ -1562,7 +1574,8 @@ final class LdSearchTest: XCTestCase {
     }
 
     private func makeSupplied() throws {
-        try makeSuppliedDatabase(supplied, words: [("", "你", -2.2), ("", "妳", -3.1), ("", "尼", -4), ("", "好", -2.5), ("", "號", -3.5), ("", "你好", -3.7)])
+        try makeSuppliedDatabase(supplied, words: [("", "你", -2.2), ("", "妳", -3.1), ("", "尼", -4), ("", "好", -2.5), ("", "號", -3.5), ("", "你好", -3.7),
+            ("你", "號", -4), ("妳", "號", -4)]) // 智慧組詞 joins characters only if the model has the pair.
     }
 
     private func open(_ file: URL, _ work: (Database) throws -> Void) throws {
