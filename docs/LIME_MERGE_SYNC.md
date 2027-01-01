@@ -84,6 +84,8 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - This is the same on every platform, also in DIME 2. lime-core must be able to write and read a `.limedb`, which it cannot do today, so that there is one common way.
 - A removal removes the table on every device.
 - There is no list file in the folder, because it would have many writers. The notes are the list.
+- **A table from before LIME 7 that the user changed (decided):** it is a user table and syncs in this way (`LIME_TABLE_UPDATE.md`, section 5). **Proposed:** this is no decision of the user, so it never replaces the table of another device.
+- **Later changes (decided):** the file of a table is uploaded once. A word that is added, edited or removed afterwards goes as a row, as in the next part. Only a new import makes a new file.
 - **Proposed:** each import has its own file name, so two devices never replace the file of each other. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays, so no table is lost.
 - Learned words of the table sync as all other words.
 - **DIME 2 (decided):** a `.cin` that the user imports goes into the table of that input method in `lime.db`, and DIME types from there. The `.cin` stays as fallback, as for the built-in tables. Today DIME reads an imported `.cin` from the file, so this must be built before its tables can sync.
@@ -97,10 +99,11 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - To add and to remove such a word are decisions in the sense of section 4. A removal on one device removes the word on all devices.
 - The row names its table. If a device does not have that table, it keeps the row and uses it when the table is installed.
 - An upgrade of the table keeps these words.
-- **Mark (decided):** each table has a user version on top of its base version, and it goes up by one when the user adds a record. Each input table gets a column `userversion` that marks the rows that the user added, changed or removed. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`.
-- **Same way as the language model (decided):** as only the rows of `ngram` that the user taught go into the sync, only the marked rows of a table do. The base of the table stays out. A new device gets the base from GitHub and then these rows on top.
+- **Marks (decided):** each table has a user version on top of its base version, and it goes up by one when the user changes a record. `basescore` says whose row it is: above 0 is the table, 0 or empty is the user, below 0 is removed by the user. The new column `userversion` says at which user version the row changed on this device. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`, section 6.
+- **Same way as the language model (decided):** `ngram` gets the same column. A device sends the rows with a `userversion` above that of its last upload. So it does not compare all rows, and the base stays out. A new device gets the base from GitHub or from the folder `tables`, and then these rows on top.
+- A row that comes from another device has no `userversion` here, so it is not sent back.
 - If the user imports a file over a supplied table, it is no supplied table any more and syncs as an imported table.
-- The bridge takes its rows from that column. The user version counts on one device only, so the sync does not compare it between devices. Section 4 decides.
+- The user version counts on one device only, so the sync does not compare it between devices. Section 4 decides.
 - DIME 2 keeps the 自建詞庫 in files. They must also go into `lime.db`, with the files as fallback, before they can sync.
 
 ### Settings
@@ -369,7 +372,7 @@ The keyboard has its own database, and the app has another one. The exchange bet
 
 This list comes from a reading of lime-core by DIME. The shared design has the details.
 
-- `ngram` has no place for the two marks, the source device or the change number. Every writer of `ngram` must keep them, for changes of the user only.
+- `ngram` has no column `userversion`, and no place for the two marks, the source device or the change number. Every writer of `ngram` must keep them, for changes of the user only.
 - Removals are not all recorded today. Some writers delete the row.
 - Today's merge keeps the larger count, and its result for the order of phrases depends on the order of the merges. Section 4 replaces it.
 - The records of what a device has applied, the device ID, the four files, and the replacement of a file under a fixed name.
@@ -408,6 +411,8 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | A new device gets all tables of the group, from GitHub and from the folder `tables`; GitHub is not reachable: the words arrive and the tables follow |
 | All | Two devices with different versions of the language model: the learned rows arrive on both, and no row of the model that the user never used is in a sync file |
 | All | A word added by hand reaches every device and stays after an upgrade of the table; its removal removes it everywhere |
+| All | A user table with 100,000 rows: its file is uploaded once; one added word then sends one row; a row from another device is not sent back |
+| All | A table from before LIME 7 becomes a user table on one device: the LIME table of another device stays |
 | All | Settings: a change reaches the devices of the same group only; two different settings changed on two devices both stay; a new device takes those of its group |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
