@@ -33,3 +33,7 @@ No test activated the Settings link. `SettingsWindowTests/testLicenseLinkFollows
 ## Remaining verification
 
 Click the link live, and reach it with the keyboard and press Space and Return. Keyboard focus moves to it only as the macOS keyboard navigation setting allows.
+
+## Later change (#453)
+
+The link in the settings form and `DocumentLink` were removed, and with them the test named above. 版權說明 is now only on the 設定 page, as on the iPad. `SettingsWindowTests/testTheLicenseButtonOfTheSetupPageOpensTheBundledPageInLIME` checks the action behind it. Keyboard use of that button (focus, then Space) is not yet verified live.

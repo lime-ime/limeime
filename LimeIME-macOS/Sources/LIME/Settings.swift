@@ -140,42 +140,6 @@ private extension EnglishShortcut {
     }
 }
 
-/// A link to a bundled document. SwiftUI's Link did not open the file (#411), and it takes no Return key.
-final class DocumentLink: NSButton {
-    var document: URL?
-    var open: (URL) -> Void = LicensePage.show
-
-    convenience init(title: String, document: URL, open: @escaping (URL) -> Void) {
-        self.init(frame: .zero)
-        self.document = document
-        self.open = open
-        isBordered = false
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        ])
-        target = self
-        action = #selector(follow)
-    }
-
-    @objc private func follow() {
-        if let document { open(document) }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        // Return, Enter and Space.
-        if [36, 76, 49].contains(event.keyCode) { performClick(nil) }
-        else { super.keyDown(with: event) }
-    }
-}
-
-struct DocumentLinkView: NSViewRepresentable {
-    let title: String
-    let document: URL
-    let open: (URL) -> Void
-    func makeNSView(context: Context) -> DocumentLink { DocumentLink(title: title, document: document, open: open) }
-    func updateNSView(_ view: DocumentLink, context: Context) {}
-}
-
 /// A control for a key that is known only at run time. Give it the key as its id too.
 private struct Stored<Value, Content: View>: View {
     @AppStorage private var value: Value
@@ -221,8 +185,6 @@ private extension Stored where Value: RawRepresentable, Value.RawValue == String
 struct SettingsForm: View {
     /// On the page of a method: its sections only, inside the form of that page.
     var fixed: InputMethod?
-    var license = Bundle.main.url(forResource: "版權說明", withExtension: "md")
-    var open: (URL) -> Void = LicensePage.show
     @AppStorage(PreferenceKey.method) private var method = InputMethod.phonetic
     @AppStorage(PreferenceKey.arrayExtensions) private var scope = ArrayScope.extA
 
@@ -482,9 +444,6 @@ struct SettingsForm: View {
                     Toggle("橫向排列候選字", isOn: horizontal)
                 }.id(horizontalKey)
                 AppearanceRows(method: shown).id(shown)
-            }
-            if fixed == nil, let license {
-                DocumentLinkView(title: "版權說明", document: license, open: open).fixedSize()
             }
     }
 }

@@ -4,6 +4,7 @@ import Carbon
 import SQLite3
 import SwiftUI
 @testable import LIME
+@testable import LimeIME
 @testable import LimeMacCore
 
 private final class RecordingWindow: NSWindow {
@@ -18,7 +19,7 @@ private func keyDown(_ code: Int, _ characters: String) throws -> NSEvent {
         isARepeat: false, keyCode: UInt16(code)))
 }
 
-/// #414 and #411: the Settings window and its 版權說明 link.
+/// #414 and #411: the Settings window and 版權說明.
 final class SettingsWindowTests: XCTestCase {
     func testSettingsWindowComesInFrontOfOtherApplications() {
         let window = RecordingWindow()
@@ -33,26 +34,44 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(window.calls, ["key", "front"])
     }
 
-    func testLicenseLinkFollowsMouseSpaceAndReturn() throws {
+    /// The tests have no app bundle, so a file of the test stands in for the bundled page.
+    func testTheLicenseButtonOfTheSetupPageOpensTheBundledPageInLIME() throws {
         _ = NSApplication.shared
-        let license = URL(fileURLWithPath: "/tmp/版權說明.md")
-        var opened: [URL] = []
-        let host = NSHostingController(rootView: SettingsForm(license: license) { opened.append($0) })
-        let window = NSWindow(contentViewController: host)
-        window.isReleasedWhenClosed = false
-        host.view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        func find(_ view: NSView) -> DocumentLink? {
-            view as? DocumentLink ?? view.subviews.lazy.compactMap(find).first
+        let original = try XCTUnwrap(class_getInstanceMethod(Bundle.self,
+            NSSelectorFromString("URLForResource:withExtension:")))
+        let stand = try XCTUnwrap(class_getInstanceMethod(Bundle.self, #selector(Bundle.repositoryURL(forResource:withExtension:))))
+        let activate = SettingsWindow.activate
+        SettingsWindow.activate = {}
+        LicensePage.window?.close()
+        LicensePage.window = nil
+        method_exchangeImplementations(original, stand)
+        defer {
+            method_exchangeImplementations(original, stand)
+            SettingsWindow.activate = activate
+            LicensePage.window?.close()
+            LicensePage.window = nil
         }
-        let link = try XCTUnwrap(find(host.view))
-        XCTAssertTrue(link.acceptsFirstResponder)
-        link.performClick(nil)
-        link.keyDown(with: try keyDown(kVK_Space, " "))
-        link.keyDown(with: try keyDown(kVK_Return, "\r"))
-        link.keyDown(with: try keyDown(kVK_ANSI_KeypadEnter, "\u{3}"))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertEqual(opened, Array(repeating: license, count: 4))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("LIME-license-\(UUID().uuidString).md")
+        try Data("stand-in for the bundled page".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        Bundle.standIn = file
+        MacSettingsHooks.install()
+        MacSettings.showLicense()
+        XCTAssertEqual(LicensePage.window?.title, "版權說明")
+        XCTAssertTrue(LicensePage.window?.isVisible == true)
+        let page = (LicensePage.window?.contentView as? NSScrollView)?.documentView as? NSTextView
+        XCTAssertTrue(page?.string.contains("stand-in for the bundled page") == true)
+    }
+}
+
+private extension Bundle {
+    static var standIn: URL?
+
+    @objc func repositoryURL(forResource name: String?, withExtension ext: String?) -> URL? {
+        if self === Bundle.main, name == "版權說明", ext == "md" {
+            return Bundle.standIn
+        }
+        return repositoryURL(forResource: name, withExtension: ext) // The original, after the exchange.
     }
 }
 
