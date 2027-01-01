@@ -1906,10 +1906,12 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             // do the real conversion
 
             if (finalKeyMap == null) {
-                for (int i = 0; i < code.length(); i++) {
+                for (int offset = 0; offset < code.length();) {
+                    int end = offset + Character.charCount(code.codePointAt(offset));
                     assert keyMap != null;
-                    String c = keyMap.get(code.substring(i, i + 1));
-                    if (c != null) result.append(c);
+                    String name = keyMap.get(code.substring(offset, end));
+                    if (name != null) result.append(name);
+                    offset = end;
                 }
             } else {
 
@@ -1978,7 +1980,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private static HashMap<String, String> keyNames(String keys, String names) {
         HashMap<String, String> map = new HashMap<>();
         String[] list = names.split("\\|");
-        for (int i = 0; i < Math.min(keys.length(), list.length); i++) map.put(keys.substring(i, i + 1), list[i]);
+        int offset = 0;
+        for (String name : list) {
+            if (offset >= keys.length()) break;
+            int end = offset + Character.charCount(keys.codePointAt(offset));
+            map.put(keys.substring(offset, end), name);
+            offset = end;
+        }
         return map;
     }
 

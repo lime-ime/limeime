@@ -65,6 +65,21 @@ public class LimeDBTest {
 
     private static final String TAG = "LimeDBTest";
 
+    @Test
+    public void supplementaryRootKeepsFollowingKeyNamesAligned() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        LimeDB limeDB = new LimeDB(context);
+        String roots = "abé𠀀z";
+        String names = "A|B|É|X|Z";
+        String table = LIME.DB_TABLE_CUSTOM;
+
+        assertEquals("AZ", limeDB.keyToKeyName("az", table, true, roots, names));
+        assertEquals("AZA", limeDB.keyToKeyName("aza", table, true, roots, names));
+        assertEquals("XZ", limeDB.keyToKeyName("𠀀z", table, true, roots, names));
+        assertEquals("ABÉ", limeDB.keyToKeyName("abé", table, true, roots, names));
+        assertEquals("?", limeDB.keyToKeyName("?", table, true, roots, names));
+    }
+
     /**
      * Helper method to ensure database is ready before operations.
      * Waits up to 10 seconds for database to become available.

@@ -4466,6 +4466,13 @@ public class LIMEService extends InputMethodService
         updateShiftKeyState(getCurrentInputEditorInfo());
     }
 
+    static boolean shouldShowComposingKeyNames(String code, String names, String roots) {
+        if (names.trim().isEmpty()) return false;
+        // Preserve explicit labels in a table that declares supplementary roots.
+        if (roots.codePointCount(0, roots.length()) < roots.length()) return !names.equals(code);
+        return !names.toUpperCase(Locale.US).equals(code.toUpperCase(Locale.US));
+    }
+
     private void updateCandidates() {
         this.updateCandidates(false);
     }
@@ -4736,12 +4743,10 @@ public class LIMEService extends InputMethodService
 
                     // Show composing window if keyToKeyname got different string. Revised by Jeremy '11,6,4
                     if (SearchSrv != null && SearchSrv.getTablename() != null) {
+                        String roots = cachedImConfig(IMKEYS_CONFIG);
                         String keynameString = SearchSrv.keyToKeyname(finalKeyString,
-                                cachedImConfig(IMKEYS_CONFIG), cachedImConfig(IMKEYNAMES_CONFIG));
-                        if (mCandidateView != null
-                                && !keynameString.toUpperCase(Locale.US).equals(finalKeyString.toUpperCase(Locale.US))
-                                && !keynameString.trim().isEmpty()
-                        ) {
+                                roots, cachedImConfig(IMKEYNAMES_CONFIG));
+                        if (mCandidateView != null && shouldShowComposingKeyNames(finalKeyString, keynameString, roots)) {
                             try {
                                 sleep(THREAD_YIELD_DELAY_MS);
                             } catch (InterruptedException e) {
