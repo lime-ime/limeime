@@ -89,9 +89,21 @@ final class SharedDatabase {
         lock.lock()
         defer { lock.unlock() }
         if cachedDatasource == nil {
-            cachedDatasource = openDatasource()
+            cachedDatasource = openWithKeptSettings(of: nil)
         }
         return cachedDatasource
+    }
+
+    /// The settings of the last database, if the one after it did not open.
+    private var settingsToKeep: LimeDB?
+
+    /// Only under `lock`. Opens the database with the settings of the one before it, also after a failed open.
+    private func openWithKeptSettings(of old: LimeDB?) -> LimeDB? {
+        let old = old ?? settingsToKeep
+        let new = openDatasource()
+        if let old { new?.adoptSettings(of: old) }
+        settingsToKeep = new == nil ? old : nil
+        return new
     }
 
 #if DEBUG
@@ -157,8 +169,10 @@ final class SharedDatabase {
 
     func reopenFromDisk() {
         closeCurrentForReplacement()
-        setCurrent(nil)
-        setCurrent(openDatasource())
+        // Under the lock, so that nobody gets the closed one while the new one opens. They wait for it.
+        lock.lock()
+        cachedDatasource = openWithKeptSettings(of: cachedDatasource)
+        lock.unlock()
         contentChanged()
     }
 
@@ -423,8 +437,19 @@ final class DBServer {
         database.alone { database.reopenFromDisk() }
     }
 
+#if DEBUG
+    /// Tests only. Runs while the database is closed and held, before the new file is in place. A throw makes the
+    /// replacement fail.
+    var _testBeforeReplace: (() throws -> Void)?
+    /// Tests only. Runs before `reopenIfReplaced` waits for a replacement.
+    var _testBeforeReopenIfReplaced: (() -> Void)?
+#endif
+
     /// Opens the database again if another process has replaced it.
     func reopenIfReplaced() {
+#if DEBUG
+        _testBeforeReopenIfReplaced?()
+#endif
         database.alone {
             if database.fileReplacedSinceOpen() { database.reopenFromDisk() }
         }
@@ -488,6 +513,9 @@ final class DBServer {
             oldDatasource?.unHoldDBConnection()
             reopenDatabaseFromDisk()
         }
+#if DEBUG
+        try _testBeforeReplace?()
+#endif
         try DatabaseFile.replace(dbURL, with: newFile)
     }
 
@@ -1798,7 +1826,8 @@ final class DBServer {
     func makeSearchServer() -> SearchServer? {
         guard let initialDatasource = datasource else { return nil }
         let database = self.database
-        return SearchServer(dbProvider: { database.current() ?? initialDatasource })
+        return SearchServer(dbProvider: { database.current() ?? initialDatasource },
+                            reopenReplaced: { [weak self] in self?.reopenIfReplaced() })
     }
 
     // MARK: - Keyboard Runtime Bootstrap
@@ -1855,7 +1884,8 @@ final class DBServer {
             ?? "phonetic"
         let initialIM = firstNick.isEmpty ? "phonetic" : firstNick
         let database = self.database
-        let searchServer = SearchServer(dbProvider: { database.current() ?? ds })
+        let searchServer = SearchServer(dbProvider: { database.current() ?? ds },
+                                        reopenReplaced: { [weak self] in self?.reopenIfReplaced() })
         let capabilities = searchServer.detectIMCapabilities(tableName: initialIM)
         searchServer.setTableName(initialIM,
                                   hasNumberMapping: capabilities.hasNumber,

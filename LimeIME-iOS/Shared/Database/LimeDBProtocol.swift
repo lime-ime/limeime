@@ -62,6 +62,11 @@ protocol LimeDBProtocol: AnyObject {
     /// Returns true when no other connection writes any more, or false after 20 seconds. Not for the main thread.
     @discardableResult
     func waitForOtherWriter() -> Bool
+
+    /// True if another file is in the place of the one that is open.
+    var isFileReplaced: Bool { get }
+    /// True while this process replaces or zips the database.
+    func isDatabaseOnHold() -> Bool
     func addOrUpdateRelatedPhraseRecord(_ pword: String, _ cword: String?) -> Int
     func addOrUpdateMappingRecord(code: String, word: String, tableName: String) throws
     func addOrUpdateMappingRecord(_ table: String, _ code: String, _ word: String, _ score: Int)
@@ -128,3 +133,8 @@ protocol LimeDBProtocol: AnyObject {
 /// Retroactive conformance — LimeDB already implements every requirement above.
 /// No forwarding stubs are needed; this declaration is enough for the compiler.
 extension LimeDB: LimeDBProtocol {}
+
+extension LimeDBProtocol {
+    var isFileReplaced: Bool { false }
+    func isDatabaseOnHold() -> Bool { false }
+}

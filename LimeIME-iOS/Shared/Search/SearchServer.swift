@@ -97,8 +97,12 @@ final class SearchServer {
         self.dbProvider = { db }
     }
 
-    init(dbProvider: @escaping () -> any LimeDBProtocol) {
+    /// Waits for a replacement that is running, and opens the database again if its file has been replaced.
+    private var reopenReplaced: () -> Void = {}
+
+    init(dbProvider: @escaping () -> any LimeDBProtocol, reopenReplaced: @escaping () -> Void = {}) {
         self.dbProvider = dbProvider
+        self.reopenReplaced = reopenReplaced
     }
 
     // MARK: - IM Selection (spec §13 setTableName)
@@ -763,9 +767,9 @@ final class SearchServer {
         learningQueue.async { [self] in
             // A picked suggestion raises the shown pair, and no word of the table.
             if candidate.isRelatedPhraseRecord {
-                saveLearning { try db.updateScore(candidate, tableName: tableName) }
+                saveLearning { try $0.updateScore(candidate, tableName: tableName) }
             } else if candidate.id > 0 {
-                saveLearning { try db.updateScore(candidate, tableName: tableName) }
+                saveLearning { try $0.updateScore(candidate, tableName: tableName) }
                 self.removeRemappedCodeCachedMappings(candidate.code.lowercased())
                 let evictedPrefixes = self.updateSimilarCodeCache(candidate.code.lowercased())
                 // Any typed spelling can show the row, such as 56j4 for 5j.
@@ -805,7 +809,8 @@ final class SearchServer {
                 || unit2.isChinesePunctuationRecord
                 || unit2.isEmojiRecord
             guard unitOK && unit2OK else { continue }
-            let score = db.addOrUpdateRelatedPhraseRecord(unit.word, unit2.word)
+            var score = -1
+            saveLearning { score = $0.addOrUpdateRelatedPhraseRecord(unit.word, unit2.word) }
             // Invalidate related cache (both stage keys)
             cacheLock.lock()
             relatedCache.removeValue(forKey: "I|" + unit.word)
@@ -855,20 +860,41 @@ final class SearchServer {
     }
 
     private func learnWord(code: String, word: String, tableName: String) {
-        saveLearning { try db.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName) }
+        saveLearning { try $0.addOrUpdateMappingRecord(code: code, word: word, tableName: tableName) }
     }
 
     /// Only for `learningQueue`. If another connection writes for a long time, it waits and tries once more.
-    private func saveLearning(_ write: () throws -> Void) {
-        do {
-            try write()
-        } catch {
-            var problem = error
-            if db.waitForOtherWriter() {
-                do { return try write() } catch { problem = error }
+    /// A restore can put a new file in place, also from another process of the keyboard. A word that went
+    /// into the old file is written again, and in two rare orders it can count once too many.
+    private func saveLearning(_ write: (any LimeDBProtocol) throws -> Void) {
+        for _ in 0..<3 {
+            waitForReplacement()
+            let target = db
+            var problem: Error?
+            do {
+                try write(target)
+            } catch {
+                problem = error
+                if !target.isFileReplaced, !target.isDatabaseOnHold(), target.waitForOtherWriter() {
+                    do {
+                        try write(target)
+                        problem = nil
+                    } catch { problem = error }
+                }
             }
-            NSLog("SearchServer: a learned word was not saved: %@", "\(problem)")
+            // A replacement can have begun meanwhile. The write can then have failed, also without an error,
+            // or gone into the old file.
+            waitForReplacement()
+            if target.isFileReplaced || (problem != nil && target !== db) { continue }
+            if let problem { NSLog("SearchServer: a learned word was not saved: %@", "\(problem)") }
+            return
         }
+        NSLog("SearchServer: a learned word was not saved: the database was replaced three times")
+    }
+
+    /// Returns when this process replaces the database no more and `db` has the present file.
+    private func waitForReplacement() {
+        if db.isDatabaseOnHold() || db.isFileReplaced { reopenReplaced() }
     }
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
@@ -878,6 +904,8 @@ final class SearchServer {
 
         for phrase in toLearn {
             guard phrase.count > 1, phrase.count < 5 else { continue }
+            // The codes are read from the database. A closed one has none, and the phrase would be dropped.
+            waitForReplacement()
             guard let unit1 = phrase.first, !unit1.word.isEmpty,
                   unit1.code != unit1.word else { continue }
 

@@ -1011,6 +1011,203 @@ final class DataSafetyTest: XCTestCase {
         XCTAssertEqual(left, [])
     }
 
+    /// The keyboard of another app is a process of its own. It stays alive with its open file while this one takes
+    /// over a restore, and the user picks a word there before it has looked for a new file.
+    func testAWordPickedInAnotherKeyboardProcessAfterATakeoverIsSaved() throws {
+        let first = try makeHotCopy()
+        // Its own DBServer has its own open database, its own cache and its own lock, as another process has.
+        let other = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        let search = try XCTUnwrap(other.makeSearchServer())
+        search.setTableName("custom")
+        // It reads through this database. It must end before the takeover, which needs the database alone.
+        try waitForCacheThread(of: search)
+
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        XCTAssertTrue(try engine(first).scanAndApply(hasFullAccess: false))
+
+        search.learnRelatedPhraseAndUpdateScore(Mapping(id: 1, code: "zzq", word: "測試", score: 7, baseScore: 0,
+                                                        recordType: Mapping.RecordType.exactMatchToCode))
+        let done = expectation(description: "the learning job ended")
+        search.postFinishInput { done.fulfill() }
+        wait(for: [done], timeout: 30)
+
+        XCTAssertEqual(try tableRows(hotURL), ["zzq|測試|8"])
+        withExtendedLifetime(other) {}
+    }
+
+    /// The database can be opened again in the middle of typing. It must search the same table as before.
+    func testADatabaseThatIsOpenedAgainKeepsItsSettings() throws {
+        let hotServer = try makeHotCopy()
+        let before = try XCTUnwrap(hotServer._datasourceForTesting)
+        before.setTableName("cj")
+        before.phoneticKeyboardType = "hsu"
+        before.learnRelatedWords = false
+
+        hotServer.reopenDatabaseFromDisk()
+
+        let after = try XCTUnwrap(hotServer._datasourceForTesting)
+        XCTAssertFalse(after === before)
+        XCTAssertEqual(after.getTableName(), "cj")
+        XCTAssertEqual(after.phoneticKeyboardType, "hsu")
+        XCTAssertFalse(after.learnRelatedWords)
+    }
+
+    // MARK: - A pick while the database is replaced
+
+    /// A word, the pair that it makes with the next word, and a phrase of two words.
+    func testWordsPickedWhileTheDatabaseIsReplacedAreSaved() throws {
+        let hotServer = try makeHotCopy()
+        let search = try keyboardSearch(hotServer)
+
+        let takeover = try learnWhileReplaced(hotServer, search) {
+            pick(search, "zzq", "測試", id: 1)
+            pick(search, "zzh", "好", id: 2)
+            search.addLDPhrase(Mapping(id: 3, code: "a", word: "甲", score: 1, baseScore: 1), ending: false)
+            search.addLDPhrase(Mapping(id: 4, code: "b", word: "乙", score: 1, baseScore: 1), ending: true)
+        }
+
+        XCTAssertNoThrow(try takeover.get())
+        XCTAssertEqual(try tableRows(hotURL), ["ab|甲乙|1", "zzq|測試|8"])
+        XCTAssertEqual(try relatedRows(hotURL), (userRelated + ["測試好|1"]).sorted())
+    }
+
+    func testAWordPickedWhileAReplacementFailsIsSavedOnce() throws {
+        let hotServer = try makeHotCopy()
+        let search = try keyboardSearch(hotServer)
+
+        let takeover = try learnWhileReplaced(hotServer, search, failing: true) {
+            pick(search, "zzq", "測試", id: 1)
+        }
+
+        XCTAssertThrowsError(try takeover.get())
+        XCTAssertEqual(try tableRows(hotURL), ["zzq|測試|8"])
+    }
+
+    /// The keyboard of the other app must search the new database with the table that it has.
+    func testAnotherKeyboardProcessSearchesItsOwnTableAfterATakeover() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS cj (_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, word TEXT,
+                                           score INTEGER DEFAULT 0, basescore INTEGER DEFAULT 0, code3r TEXT);
+            INSERT INTO cj (code, word) VALUES ('q', '舊');
+            """, in: coldURL)
+        let first = try makeHotCopy()
+        let other = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        let search = try keyboardSearch(other, "cj")
+
+        try execute("INSERT INTO cj (code, word) VALUES ('q', '新')", in: coldURL)
+        try takeOver(first)
+        pick(search, "q", "舊", id: 1)
+        finishInput(search)
+
+        let words = search.getMappingByCode("q").map(\.word).filter { $0 == "舊" || $0 == "新" }
+        XCTAssertEqual(words.sorted(), ["新", "舊"])
+        XCTAssertEqual(other._datasourceForTesting?.getTableName(), "cj")
+        XCTAssertEqual(try strings("SELECT word || '|' || score FROM cj WHERE code = 'q' ORDER BY _id", in: hotURL),
+                       ["舊|1", "新|0"])
+        withExtendedLifetime(other) {}
+    }
+
+    func testAPhraseTypedInAnotherKeyboardProcessAfterATakeoverIsSaved() throws {
+        let first = try makeHotCopy()
+        let other = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        let search = try keyboardSearch(other)
+
+        try takeOver(first)
+        search.addLDPhrase(Mapping(id: 3, code: "a", word: "甲", score: 1, baseScore: 1), ending: false)
+        search.addLDPhrase(Mapping(id: 4, code: "b", word: "乙", score: 1, baseScore: 1), ending: true)
+        finishInput(search)
+
+        XCTAssertEqual(try tableRows(hotURL), ["ab|甲乙|1", "zzq|測試|7"])
+        withExtendedLifetime(other) {}
+    }
+
+    func testAWordPickedInAnotherKeyboardProcessAfterARebuildIsSaved() throws {
+        let first = try makeHotCopy()
+        let other = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        let search = try keyboardSearch(other)
+
+        // A damaged file takes the place of the database. The other process still has the good one open.
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: hotURL.path + suffix) }
+        let damaged = try file("damaged.db", noise(20_000))
+        XCTAssertEqual(rename(damaged.path, hotURL.path), 0)
+        XCTAssertTrue(try engine(first).scanAndApply())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hotURL.path + ".damaged"), "it was rebuilt")
+
+        pick(search, "zzq", "測試", id: 1)
+        finishInput(search)
+
+        XCTAssertEqual(try tableRows(hotURL), ["zzq|測試|8"])
+        withExtendedLifetime(other) {}
+    }
+
+    private func keyboardSearch(_ hotServer: DBServer, _ table: String = "custom") throws -> SearchServer {
+        let search = try XCTUnwrap(hotServer.makeSearchServer())
+        search.setTableName(table)
+        // It reads through this database. It must end before a takeover.
+        try waitForCacheThread(of: search)
+        return search
+    }
+
+    private func pick(_ search: SearchServer, _ code: String, _ word: String, id: Int64) {
+        search.learnRelatedPhraseAndUpdateScore(Mapping(id: id, code: code, word: word, score: 7, baseScore: 0,
+                                                        recordType: Mapping.RecordType.exactMatchToCode))
+    }
+
+    private func finishInput(_ search: SearchServer) {
+        let done = expectation(description: "the learning job ended")
+        search.postFinishInput { done.fulfill() }
+        wait(for: [done], timeout: 60)
+    }
+
+    private func takeOver(_ hotServer: DBServer) throws {
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        XCTAssertTrue(try engine(hotServer).scanAndApply(hasFullAccess: false))
+    }
+
+    /// A takeover stops while its database is closed. The user picks, and the input ends. The takeover goes on when
+    /// the learning waits for it, or has ended without waiting. Returns how the takeover ended.
+    private func learnWhileReplaced(_ hotServer: DBServer, _ search: SearchServer, failing: Bool = false,
+                                    _ picks: () -> Void) throws -> Result<Bool, Error> {
+        _ = try SyncMetaStore(databaseURL: coldURL).replaceEpochUUID()
+        try server.publishColdSnapshot()
+        let closed = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        let waitsOrEnded = DispatchSemaphore(value: 0)
+        hotServer._testBeforeReplace = {
+            closed.signal()
+            _ = goOn.wait(timeout: .now() + 600)
+            if failing { throw DBServerError.databaseBusy }
+        }
+        hotServer._testBeforeReopenIfReplaced = { waitsOrEnded.signal() }
+        defer {
+            hotServer._testBeforeReplace = nil
+            hotServer._testBeforeReopenIfReplaced = nil
+        }
+
+        let sync = engine(hotServer)
+        final class Outcome { var result: Result<Bool, Error>? }
+        let outcome = Outcome()
+        let took = expectation(description: "the takeover ended")
+        DispatchQueue.global().async {
+            outcome.result = Result { try sync.scanAndApply(hasFullAccess: false) }
+            took.fulfill()
+        }
+        XCTAssertEqual(closed.wait(timeout: .now() + 60), .success, "the takeover did not get there")
+
+        picks()
+        let learned = expectation(description: "the learning job ended")
+        search.postFinishInput {
+            waitsOrEnded.signal()
+            learned.fulfill()
+        }
+        // Without a wait for the replacement, each step of the learning can take 5 seconds.
+        XCTAssertEqual(waitsOrEnded.wait(timeout: .now() + 300), .success)
+        goOn.signal()
+        wait(for: [took, learned], timeout: 300)
+        return try XCTUnwrap(outcome.result)
+    }
+
     /// The second controller has nothing to take over, but it still has the old list of input methods.
     func testEveryControllerSeesATakeoverOfAnotherOne() throws {
         let hotServer = try makeHotCopy()

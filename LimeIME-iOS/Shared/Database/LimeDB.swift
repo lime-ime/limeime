@@ -81,6 +81,14 @@ final class LimeDB {
     private let dbQueue: DatabaseQueue
     private let databasePath: String
     private let tracksHotLearning: Bool
+    /// The number of the file that this object opened.
+    private var openedFileNumber: Int?
+
+    /// True if another file is in the place of the one that this object opened. A word written here is lost.
+    var isFileReplaced: Bool {
+        guard let openedFileNumber, let present = (try? DatabaseFile.fileNumber(databasePath)) ?? nil else { return false }
+        return present != openedFileNumber
+    }
 
     // MARK: - State (mirroring Android's instance fields)
     @Locked private var currentTableName: String = "custom"
@@ -203,7 +211,10 @@ final class LimeDB {
             try db.execute(sql: "PRAGMA cache_size = -4096")   // 4 MB page cache
             try db.execute(sql: "PRAGMA mmap_size = 8388608")  // 8 MB mmap — skips pread() for cold page reads
         }
+        // Before opening. A replacement in between then only makes LIME open the file once more.
+        let number = (try? DatabaseFile.fileNumber(path)) ?? nil
         dbQueue = try DatabaseQueue(path: path, configuration: config)
+        openedFileNumber = number ?? ((try? DatabaseFile.fileNumber(path)) ?? nil)
         try migrate()
         ensureCurrentDatabase()
     }
@@ -507,6 +518,15 @@ final class LimeDB {
 
     func isDatabaseOnHold() -> Bool {
         return LimeDB._databaseOnHold
+    }
+
+    /// What SearchServer has set. A database that replaces `old` must work like it.
+    func adoptSettings(of old: LimeDB) {
+        currentTableName = old.currentTableName
+        phoneticKeyboardType = old.phoneticKeyboardType
+        learnRelatedWords = old.learnRelatedWords
+        similarCodeCandidatesCap = old.similarCodeCandidatesCap
+        sortSuggestions = old.sortSuggestions
     }
 
     func closeForReplacement() throws {
