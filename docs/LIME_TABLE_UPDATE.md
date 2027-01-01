@@ -25,7 +25,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - Each input method has its own version code, stored in `lime.db` with its table. There is no copy of it elsewhere on the device.
 - One package upgrades one input method.
 - An upgrade never replaces or upgrades `lime.db` as a whole. It leaves the other input methods, the language model and the learning alone.
-- A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the record of the user's decisions (section 6). It is one new table, which comes with a normal database upgrade (section 6), not with a package.
+- A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the column for the records of the user (section 6). It comes with a normal database upgrade (section 6), not with a package.
 
 ## Base version and user version
 
@@ -38,7 +38,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 
 - User version 0: the user changed nothing, so an upgrade can replace the rows of the table without a question.
 - User version above 0: an upgrade changes the base and then puts the user's changes on top again. 倉頡 goes from base 5, user 3 to base 6, user 3.
-- The code says that the user changed something, not what. The record of section 6 has the changes, each with its user version.
+- The code says that the user changed something, not what. The column `userversion` of each row says what (section 6).
 - A table without the row `tableuserversion` comes from before this design. Its user changes are unknown, so the first upgrade finds the added rows by a comparison (section 5).
 - The user version counts on one device. Two devices can have the same number with different changes, so the sync never compares it between devices.
 - An import, a download, an upgrade, a merge and the learning of LIME do not change it.
@@ -175,17 +175,30 @@ Different versions of each file in the git history of `master` and `lime7` (some
 
 Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`, `score` and `basescore`. A row that the user adds gets no `basescore`, but an edit keeps the old one, and a delete leaves no record. `related` has `pair_decision` for this; input tables have nothing.
 
-**[proposed]** lime-core adds a record of the user's decisions for input tables, in the way of `pair_decision`: table, code, word, added or removed, the place, and the user version of the change. lime-core owns the schema, and dime must agree. The record and the new user version are written in the same transaction as the row.
+**[owner]** (January 1, 2027) The schema gets a column for the records of the user. Each input table has the new column `userversion`. It replaces the separate table that was proposed here before. **[proposed]** The values:
 
-- Only **a single action on one row** makes a record. An import, a download, an update or a merge makes none.
-- An edit is a removal and an addition. An added or edited row keeps its place in the record.
+| `userversion` | The row |
+|---|---|
+| empty | Comes from the base |
+| N, above 0 | The user added it, or changed it, with user version N |
+| -N | The user removed it with user version N. The row stays as a mark and is never shown |
+
+- The mark is on the row, so it goes with the table into a backup and a `.limedb`.
+- Each search, each list, each count and each export as text leaves out the rows with a negative value. One missed place would bring a removed word back, so each of them has a test.
+- An upgrade changes only rows with an empty `userversion`. It adds no base row if the user has a row with the same code and word, also a removed one.
+- The column comes with the normal database upgrade. Existing rows stay empty: changes from before it are found by the comparison of section 5.
+- LIME 6 reads the columns by name and ignores a new one **[exists]**. If a user goes back to LIME 6, removed words are shown again there.
+- lime-core owns the schema, and dime must agree. The row and the new user version of the table are written in one transaction.
+
+- Only **a single action on one row** makes a mark. An import, a download, an update or a merge makes none.
+- An edit is a removal and an addition: the base row gets -N and the new row gets N.
 - On one device the later user version wins. Between devices the rules of the daily sync decide (`LIME_MERGE_SYNC.md`, section 4). No clock is used.
-- **[proposed]** The backup and sync file carries these records. For edits from before the record exists, deleted rows cannot be found (shared design, section 5).
-- An update never changes a row against this record.
+- **[owner]** These rows sync in the same way as the learned rows of the language model: bridge, merge, `outbound.db` and `main.db`. A backup has them in the table. For edits from before the record exists, deleted rows cannot be found (shared design, section 5).
+- An update never changes a row against these marks.
 - A removed or installed input method has its own record, `table_decision`. It stays separate. **Code:** it is in lime-core `9c17584` (`table_decision.rs`, `lime_table_decide`); the daily sync file carries it (lime-core `876940c`), and LIME does not call it yet. A removal there keeps the learned words and the `@#table/code` places.
 - **[open]** A new rule that is not in any code: an explicit removal of an input method ends the row records that are older than its time in `table_decision`, so a new installation starts clean, except if the user restores the saved learning with 還原已學習記錄.
 
-**[owner]** The new record comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
+**[owner]** The new column comes with a normal database upgrade. LIME has that upgrade today, and no other one is designed: `PRAGMA user_version` 105 with `onUpgrade` on Android (`LimeDB.java:158`, `706`), `upgradeIfNeeded` on the iPhone (`LimeDB.swift:283-365`), and the common schema upgrade of lime-core (`common.rs` `upgrade`) **[exists]**.
 
 - An older backup is upgraded on the private copy with it, then merged. The merge does not do this today (`LIME_MERGE_SYNC.md`).
 - An app cannot upgrade a newer version. lime-core refuses it (`check.rs:16-30`) **[exists]**. The file stays unchanged, typing and learning go on, and the page says that LIME needs an update.
