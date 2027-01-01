@@ -22,7 +22,10 @@ app=$path
 if [[ "$app" != *.app ]]; then app=$(find "$path" -maxdepth 3 -type d -name LIME.app -print -quit); fi
 [[ -n "$app" ]] || { echo "error: no LIME.app in CI_DEVELOPER_ID_SIGNED_APP_PATH" >&2; exit 1; }
 codesign --verify --strict --all-architectures "$app"
-codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application:' ||
+# Read all of codesign first: under pipefail, `codesign | grep -q` fails when grep stops at the first match.
+signature=$(codesign -dvv "$app" 2>&1)
+grep -E '^(Authority|Signature)=' <<<"$signature" || echo "codesign shows no authority"
+grep '^Authority=Developer ID Application:' <<<"$signature" >/dev/null ||
     { echo "error: LIME.app is not signed with a Developer ID Application certificate" >&2; exit 1; }
 
 umask 077
