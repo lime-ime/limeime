@@ -28,6 +28,7 @@
 		E3F93FEAA5AB60FE3F0F34A1 /* AppWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */; };
 		EDC309F78831C54D00A21F0C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01A90334884441802804A20 /* main.swift */; };
 		FD2154EF7B27ED96C44B9E0B /* LimeMacCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9C9A0850ABB4004EFB1B8709 /* LimeMacCore */; };
+		6C1D0A7E4B2F4E8A9D3C5A12 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6C1D0A7E4B2F4E8A9D3C5A11 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +51,7 @@
 		E0A4E4FB5455AC10E420EEC3 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
 		F01A90334884441802804A20 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		6C1D0A7E4B2F4E8A9D3C5A11 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +96,7 @@
 		5DDAABE2B86EE9BE266BFE43 = {
 			isa = PBXGroup;
 			children = (
+				6C1D0A7E4B2F4E8A9D3C5A11 /* Assets.xcassets */,
 				575FF36493E2DD91CD24F039 /* Signing.xcconfig */,
 				F90EA43A5455CEFC98FD6559 /* Packages */,
 				B47AF40C0174A8453DC0FF0B /* Sources */,
@@ -142,6 +145,7 @@
 			buildPhases = (
 				CF7AAA3F571AB421D4CBC201 /* Build lime-core */,
 				E1F3E049CC32DAC16593452F /* Sources */,
+				6C1D0A7E4B2F4E8A9D3C5A13 /* Resources */,
 				3C46D080B7EAB064CF3E0443 /* Frameworks */,
 				9B6D89902FF22F749AF2915A /* Copy lime.db, the menu icon and the licenses */,
 			);
@@ -198,6 +202,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6C1D0A7E4B2F4E8A9D3C5A13 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6C1D0A7E4B2F4E8A9D3C5A12 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
 		9B6D89902FF22F749AF2915A /* Copy lime.db, the menu icon and the licenses */ = {

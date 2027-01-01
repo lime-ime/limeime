@@ -8,6 +8,9 @@
     <key>CFBundleIdentifier</key><string>org.limeime.inputmethod.LIME</string>
     <key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
     <key>CFBundleLocalizations</key><array><string>zh-Hant</string><string>en</string></array>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIconName</key><string>AppIcon</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>7.0</string>
     <key>CFBundleVersion</key><string>3</string>

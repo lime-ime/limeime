@@ -32,7 +32,7 @@ targets:
   LIME-macOS:
     type: application
     platform: macOS
-    sources: [Sources/LIME]
+    sources: [Sources/LIME, Assets.xcassets]
     dependencies:
       - package: LimeKit
         product: LimeMacCore

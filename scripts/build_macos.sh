@@ -32,6 +32,10 @@ archs=$(xcrun lipo -archs "$contents/MacOS/LIME")
 echo "LIME: $archs"
 [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
 scripts/macos_resources.sh "$res" "$out"
+# The Xcode project compiles the asset catalog; here the same images make the app icon.
+mkdir "$work/AppIcon.iconset"
+cp "$package"/Assets.xcassets/AppIcon.appiconset/*.png "$work/AppIcon.iconset/"
+iconutil -c icns -o "$res/AppIcon.icns" "$work/AppIcon.iconset"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 cp "$package"/{Install,Remove}.command "$work/"
