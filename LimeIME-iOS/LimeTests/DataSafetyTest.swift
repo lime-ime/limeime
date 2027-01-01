@@ -2248,6 +2248,213 @@ final class DataSafetyTest: XCTestCase {
         try edgeRestored(hot, ["zzy|測試|1"])
     }
 
+    // MARK: - A restored score is removed before the keyboard syncs
+
+    /// A backup of the app database that holds two rows without an editor fence: (zzq,測試) 7 and (zz0,零) 0.
+    /// Asserts what is in the file, then empties the table so that the rows can only come from the backup.
+    private func unfencedScoreBackup() throws -> URL {
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zz0', '零', 0)", in: coldURL)
+        let backup = root.appendingPathComponent("unfenced-\(UUID().uuidString).zip")
+        try server.backupDatabase(uri: backup)
+
+        let extracted = root.appendingPathComponent("unfenced-\(UUID().uuidString).db")
+        let archive = try Archive(url: backup, accessMode: .read)
+        let entries = archive.filter { ($0.path as NSString).lastPathComponent == "lime.db" }
+        XCTAssertEqual(entries.count, 1)
+        _ = try archive.extract(try XCTUnwrap(entries.first), to: extracted)
+        XCTAssertEqual(try tableRows(extracted), ["zz0|零|0", "zzq|測試|7"])
+        for table in ["editor_fence", "editor_table_fence", "im_removal_edit"] {
+            let exists = try !strings("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '\(table)'",
+                                      in: extracted).isEmpty
+            guard exists else { continue }
+            XCTAssertEqual(try strings("SELECT tbl FROM \(table) WHERE tbl = 'custom'", in: extracted), [],
+                           "the backup must not carry \(table) for custom")
+        }
+
+        try execute("DELETE FROM custom", in: coldURL)
+        XCTAssertEqual(try tableRows(coldURL), [])
+        return backup
+    }
+
+    private func restoreUnfencedBackup(_ backup: URL) throws {
+        try server.restoreDatabase(srcFilePath: backup.path)
+        try server.publishColdSnapshot()
+        XCTAssertEqual(try tableRows(coldURL), ["zz0|零|0", "zzq|測試|7"])
+        if try !strings("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'editor_fence'",
+                        in: coldURL).isEmpty {
+            XCTAssertEqual(try strings("SELECT tbl FROM editor_fence WHERE tbl = 'custom'", in: coldURL), [])
+        }
+    }
+
+    /// A keyboard that was never started before, with its default database, then its first sync.
+    private func firstKeyboardStart() throws -> DBServer {
+        let result = try LimeIME.SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
+            hotDatabaseURL: hotURL, legacyDatabaseURL: nil,
+            bundledDefaultURL: file("default.db", otherLimeDatabase()))
+        XCTAssertEqual(result, .copiedBundledDefault)
+        let hot = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        return hot
+    }
+
+    /// The restored score comes back after the removal and the next install.
+    func testRestoredUnfencedScoreSurvivesRemovalBeforeKeyboardSync() throws {
+        let backup = try unfencedScoreBackup()
+        try restoreUnfencedBackup(backup)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hotURL.path))
+
+        try edgeRemove(true)
+        XCTAssertEqual(try tableRows(coldURL), [])
+        let hot = try firstKeyboardStart()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|7"])
+
+        try edgeInstall(true)
+        try engine(hot).scanAndApply()
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try edgeSaved(), [])
+        XCTAssertEqual(try engine(hot).pendingLearningCount(), 0)
+        let required = ["abc|新|0", "zzq|測試|7"]
+        let actual = [try tableRows(hotURL), try tableRows(coldURL)]
+        XCTAssertEqual(actual, [required, required],
+                       "the restored score did not come back (keyboard, app)")
+
+        // The same backup can be restored again.
+        try restoreUnfencedBackup(backup)
+        try engine(hot).scanAndApply()
+        XCTAssertEqual(try tableRows(hotURL), ["zz0|零|0", "zzq|測試|7"])
+        XCTAssertEqual(try tableRows(coldURL), ["zz0|零|0", "zzq|測試|7"])
+    }
+
+    /// The keyboard syncs before the removal.
+    func testRestoredScoreSyncedBeforeRemovalIsRetained() throws {
+        let backup = try unfencedScoreBackup()
+        try restoreUnfencedBackup(backup)
+        let hot = try firstKeyboardStart()
+        XCTAssertEqual(try tableRows(hotURL), ["zz0|零|0", "zzq|測試|7"])
+
+        try edgeRemove(true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|7"])
+
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzq|測試|7"])
+    }
+
+    /// Before the first sync of the keyboard, a row from the editor and a restored row are both kept.
+    func testRestoredUnfencedAndEditorFencedScoresAreRetained() throws {
+        let backup = try unfencedScoreBackup()
+        try restoreUnfencedBackup(backup)
+        try edgeAdd("zzy", "測試", 1)
+
+        try edgeRemove(true)
+        let hot = try firstKeyboardStart()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|7", "zzy|測試|1"])
+
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzq|測試|7", "zzy|測試|1"])
+    }
+
+    /// Removal without keeping what was learned.
+    func testRestoredScoreIsNotRetainedWhenKeepLearningIsDisabled() throws {
+        let backup = try unfencedScoreBackup()
+        try restoreUnfencedBackup(backup)
+
+        try edgeRemove(false)
+        let hot = try firstKeyboardStart()
+        XCTAssertEqual(try tableRows(hotURL), [])
+        XCTAssertEqual(try edgeSaved(), [])
+
+        try edgeInstall(false)
+        try edgeRestored(hot, [])
+    }
+
+    /// The keyboard stays in the same lineage. Its newer score wins over the one of the app without a fence,
+    /// and a row that only the app has is added.
+    func testAppFallbackDoesNotReplaceKeyboardLearningAcrossRemovals() throws {
+        let hot = try makeHotCopy()
+        try XCTUnwrap(hot._datasourceForTesting).addOrUpdateMappingRecord("custom", "zzq", "測試", 9)
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzr', '詞', 3)", in: coldURL)
+
+        try edgeRemove(true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|9", "zzr|詞|3"])
+
+        // The same rows again after another removal: nothing is doubled or replaced.
+        try edgeInstall(false)
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzr', '詞', 3)", in: coldURL)
+        try edgeRemove(true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|9", "zzr|詞|3"])
+    }
+
+    /// Removal, install without restore, removal again, then a keyboard that takes the whole file.
+    /// The present score of a key replaces the fallback of the first removal. A key without a present
+    /// score keeps it, as an older backup that was not restored does.
+    func testLatestAppScoreReplacesFallbackAfterDeclinedRestore() throws {
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzy', '測試', 5)", in: coldURL)
+        try edgeRemove(true)
+        try edgeInstall(false)
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzq', '測試', 1)", in: coldURL)
+        try edgeRemove(true)
+
+        // The keyboard adopts the app database as its first one, so it takes the whole file. The app has no
+        // new epoch here, so a keyboard with a default database would only take over the changes.
+        let hot = try edgeAdopt()
+
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|1", "zzy|測試|5"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzq|測試|1", "zzy|測試|5"])
+    }
+
+    /// The same steps, but the keyboard starts with the database that LIME ships, which has no
+    /// table of the input method, and takes over only the changes.
+    func testIncrementalRemovalWithShippedDatabaseRetainsFallback() throws {
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzy', '測試', 5)", in: coldURL)
+        try edgeRemove(true)
+        try edgeInstall(false)
+        try execute("INSERT INTO custom (code, word, score) VALUES ('zzq', '測試', 1)", in: coldURL)
+        try edgeRemove(true)
+
+        let shipped = try XCTUnwrap(Bundle.main.url(forResource: "lime", withExtension: "db"))
+        let result = try LimeIME.SyncDatabaseBootstrap.ensureKeyboardHotDatabase(
+            hotDatabaseURL: hotURL, legacyDatabaseURL: nil, bundledDefaultURL: shipped)
+        XCTAssertEqual(result, .copiedBundledDefault)
+        let hot = DBServer(_testDatabaseDirectory: hotDir, tracksHotLearning: true)
+        try engine(hot).scanAndApply(hasFullAccess: false)
+
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|1", "zzy|測試|5"])
+        try edgeInstall(true)
+        try edgeRestored(hot, ["zzq|測試|1", "zzy|測試|5"])
+    }
+
+    /// A backup of the keyboard that came with the database is not replaced by the app's fallback.
+    func testFullCopyPreservesExistingKeyboardBackupValue() throws {
+        try execute("CREATE TABLE custom_user AS SELECT * FROM custom WHERE 0", in: coldURL)
+        try execute("INSERT INTO custom_user (code, word, score) VALUES ('zzq', '測試', 9)", in: coldURL)
+        try edgeRemove(true)
+
+        _ = try edgeAdopt()
+
+        XCTAssertEqual(try edgeSaved(), ["zzq|測試|9"])
+    }
+
+    /// The save and the removal are one transaction.
+    func testFailedRemovalDoesNotSaveFallback() throws {
+        try execute("CREATE TRIGGER refuse_delete BEFORE DELETE ON custom "
+                    + "BEGIN SELECT RAISE(ABORT, 'refused'); END", in: coldURL)
+
+        XCTAssertThrowsError(try edgeRemove(true))
+
+        XCTAssertEqual(try tableRows(coldURL), ["zzq|測試|7"])
+        XCTAssertEqual(try strings("SELECT name FROM sqlite_master WHERE name = 'im_removal_edit'", in: coldURL), [])
+    }
+
     private func edgeMixedChoices(syncBetween: Bool, editSecond: Bool) throws {
         let hot = try edgeKeyboard()
         try edgeRemove(false)

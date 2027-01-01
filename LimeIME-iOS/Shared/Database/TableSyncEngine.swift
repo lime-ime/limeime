@@ -1059,7 +1059,7 @@ final class TableSyncEngine {
             try db.execute(sql: """
                 DELETE FROM \(backup) WHERE (code, word) IN (
                     SELECT code, word FROM cold_snapshot.im_removal_edit
-                    WHERE tbl = ? AND removal_rev > ? AND removal_rev <= ?
+                    WHERE tbl = ? AND removal_rev > ? AND removal_rev <= ? AND edit_rev > 0
                 )
                 """, arguments: arguments)
         }
@@ -1081,6 +1081,27 @@ final class TableSyncEngine {
             INSERT INTO \(backup) (code, word, score)
             SELECT code, word, score \(edits) AND score > 0
             """, arguments: arguments)
+        try fillBackupFromAppRows(table, schema: "cold_snapshot.", after: hotRevision,
+                                  through: removal, in: db)
+    }
+
+    /// Scores that only the app had, saved without a fence (edit_rev 0). A value that the backup
+    /// already has wins, and so does a later edit or delete in the editor.
+    private static func fillBackupFromAppRows(_ table: String, schema: String, after: Int,
+                                              through: Int, in db: Database) throws {
+        let backup = quotedIdentifier(table + "_user")
+        try db.execute(sql: """
+            INSERT INTO \(backup) (code, word, score)
+            SELECT e.code, e.word, e.score FROM \(schema)im_removal_edit e
+            WHERE e.tbl = ? AND e.removal_rev > ? AND e.removal_rev <= ?
+              AND e.edit_rev = 0 AND e.score > 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM \(schema)editor_fence f WHERE f.tbl = e.tbl AND f.k1 = e.code
+                  AND f.k2 = e.word AND f.revision > e.removal_rev
+              )
+              AND (e.code, e.word) NOT IN (SELECT code, word FROM \(backup)
+                                           WHERE code IS NOT NULL AND word IS NOT NULL)
+            """, arguments: [table, after, through])
     }
 
     // A first launch or a rebuild takes the app's whole file, including its revision.
@@ -1103,17 +1124,18 @@ final class TableSyncEngine {
                     """)
                 try db.execute(sql: """
                     DELETE FROM \(backup) WHERE (code, word) IN
-                        (SELECT code, word FROM im_removal_edit WHERE tbl = ?)
+                        (SELECT code, word FROM im_removal_edit WHERE tbl = ? AND edit_rev > 0)
                     """, arguments: [table])
                 // A later manual edit (including a deletion) wins over a saved value.
                 try db.execute(sql: """
                     INSERT INTO \(backup) (code, word, score)
                     SELECT e.code, e.word, e.score FROM im_removal_edit e
-                    WHERE e.tbl = ? AND e.score > 0 AND NOT EXISTS (
+                    WHERE e.tbl = ? AND e.edit_rev > 0 AND e.score > 0 AND NOT EXISTS (
                         SELECT 1 FROM editor_fence f WHERE f.tbl = e.tbl AND f.k1 = e.code
                         AND f.k2 = e.word AND f.revision > e.removal_rev
                     )
                     """, arguments: [table])
+                try fillBackupFromAppRows(table, schema: "", after: 0, through: revision, in: db)
                 if last["action"] as String == "install", last["preserve_learning"] as Int == 1 {
                     try restoreUserRecords(table, observedRevision: revision, in: db)
                 }

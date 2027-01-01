@@ -1113,6 +1113,23 @@ final class LimeDB {
                 WHERE f.tbl = ?
                 GROUP BY f.k1, f.k2
                 """, arguments: [revision, table])
+            // A restored or imported score has no row fence, and the keyboard may not have it yet.
+            // edit_rev 0: it only fills a key that the backup of the keyboard does not have.
+            // After the insert above, so that an edit or a delete in the editor wins. The present
+            // score replaces the one of an earlier removal, also if it is lower.
+            try db.execute(sql: """
+                INSERT INTO im_removal_edit (tbl, code, word, edit_rev, removal_rev, score)
+                SELECT ?, m.code, m.word, 0, ?, MAX(m.score)
+                FROM \(table) m
+                WHERE m.score > 0 AND m.code <> '' AND m.word <> ''
+                  AND NOT EXISTS (SELECT 1 FROM editor_fence f
+                                  WHERE f.tbl = ? AND f.k1 = m.code AND f.k2 = m.word)
+                GROUP BY m.code, m.word
+                ON CONFLICT (tbl, code, word) DO UPDATE SET
+                    removal_rev = excluded.removal_rev,
+                    score = excluded.score
+                WHERE im_removal_edit.edit_rev = 0
+                """, arguments: [table, revision, table])
         }
         try db.execute(sql: "DELETE FROM \(table)")
         try db.execute(sql: "DELETE FROM im WHERE code = ?", arguments: [table])
