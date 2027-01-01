@@ -3,7 +3,7 @@
 // LimeKeyboard extension) inherit them via the project-level build config, and
 // the Info.plist files read them through $(MARKETING_VERSION) /
 // $(CURRENT_PROJECT_VERSION). Do not hardcode versions anywhere else.
-MARKETING_VERSION = 7.0.0
+MARKETING_VERSION = 7.0.1
 CURRENT_PROJECT_VERSION = 0
 
 // The identity of the app. LIME7Test.xcconfig has another one, so that a test version can live beside the released app.
