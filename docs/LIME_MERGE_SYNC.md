@@ -96,7 +96,9 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 
 - To add and to remove such a word are decisions in the sense of section 4. A removal on one device removes the word on all devices.
 - The row names its table. If a device does not have that table, it keeps the row and uses it when the table is installed.
-- An upgrade of the table keeps these words, as today.
+- An upgrade of the table keeps these words.
+- **Mark (decided):** each table has a user version on top of its base version, and it goes up by one when the user adds a record. lime-core keeps a record of each change by hand with its user version. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`.
+- The bridge takes its rows from that record. The user version counts on one device only, so the sync does not compare it between devices. Section 4 decides.
 - DIME 2 keeps the 自建詞庫 in files. They must also go into `lime.db`, with the files as fallback, before they can sync.
 
 ### Settings
