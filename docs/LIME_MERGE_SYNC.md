@@ -58,6 +58,8 @@ So `main.db` and `outbound.db` can be built again from the bridges at any time. 
 
 **Decided by the owner (January 1, 2027):** `main.db` has the learned records, the removals and, for each installed table, a note with its name, version and source. It has no rows of a table.
 
+**The language model is not in it either (decided).** It comes with the app. In `lime.db` the learning is in the same table `ngram` as the model, so only the rows that the user taught, changed or removed go into the sync files. Each of these rows is complete: the word or pair, its code and its count. So it can be applied on a device that has another version of the language model, or whose model does not have the word. If the user used a pair of the model, only that pair goes in.
+
 A new device reads the notes and gets each table from its source:
 
 | Table | Source |
@@ -362,6 +364,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
 | All | An imported table reaches every device, also a new one; the note arrives before the file; a newer import shows 更新 and changes nothing before the user starts it; a removal removes the table; two different tables in one place: no table is lost |
 | All | A new device gets all tables of the group, from GitHub and from the folder `tables`; GitHub is not reachable: the words arrive and the tables follow |
+| All | Two devices with different versions of the language model: the learned rows arrive on both, and no row of the model that the user never used is in a sync file |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
