@@ -132,6 +132,17 @@ public class LIMEService extends InputMethodService
 
     private static Thread queryThread; // queryThread for no-blocking I/O  Jeremy '15,6,1
 
+    // #253: raised when composing is cleared or a new search starts. A result of an older search is dropped.
+    private volatile int mCandidateGeneration;
+    private final Handler mSearchResultHandler = new Handler(Looper.getMainLooper());
+
+    /** Shows a search result on the UI thread, unless composing was cleared or changed since the search began. */
+    private void showIfCurrent(int generation, Runnable show) {
+        mSearchResultHandler.post(() -> {
+            if (generation == mCandidateGeneration) show.run();
+        });
+    }
+
     static final int KEYCODE_SWITCH_TO_SYMBOL_MODE = -2;
     static final int KEYCODE_SWITCH_TO_ENGLISH_MODE = -9;
     static final int KEYCODE_SWITCH_TO_IM_MODE = -10;
@@ -685,6 +696,7 @@ public class LIMEService extends InputMethodService
      * Send ic.finishComposingText upon composing is about to end
      */
     private void finishComposing() {
+        mCandidateGeneration++;
         if (DEBUG)
             Log.i(TAG, "finishComposing()");
         endInterruptedLD();
@@ -710,6 +722,7 @@ public class LIMEService extends InputMethodService
      * add forceClearComposing parameter to control forced clear the system composing buffer
      */
     private void clearComposing(boolean forceClearComposing) {
+        mCandidateGeneration++;
         if (DEBUG)
             Log.i(TAG, "clearComposing()");
 
@@ -1250,6 +1263,7 @@ public class LIMEService extends InputMethodService
 
                 if (mComposing != null && mComposing.length() > 0) {
 
+                    mCandidateGeneration++;
                     mComposing.setLength(0);
 
 
@@ -4537,6 +4551,7 @@ public class LIMEService extends InputMethodService
      * This will need to be filled in by however you are determining candidates.
      */
     public void updateCandidates(final boolean getAllRecords) {
+        final int generation = ++mCandidateGeneration;
 
         if (DEBUG) Log.i(TAG, "updateCandidate():Update Candidate mComposing:" + mComposing);
 
@@ -4677,14 +4692,15 @@ public class LIMEService extends InputMethodService
                             }
                         }
 
-                        setSuggestions(list, finalHasPhysicalKeyPressed, selkey);
+                        final String shownSelkey = selkey;
+                        showIfCurrent(generation, () -> setSuggestions(list, finalHasPhysicalKeyPressed, shownSelkey));
 
                         if (DEBUG) Log.i(TAG, "updateCandidates(): display selkey:" + selkey
                                 + ", list.size:" + list.size()
                                 + ", mComposing = " + mComposing);
                     } else {
                         //Jeremy '11,8,14
-                        clearSuggestions();
+                        showIfCurrent(generation, LIMEService.this::clearSuggestions);
                     }
 
                     // Show composing window if keyToKeyname got different string. Revised by Jeremy '11,6,4
@@ -4702,7 +4718,9 @@ public class LIMEService extends InputMethodService
                                 // terminate thread here, since it is interrupted and more recent getMappingByCode will update the suggestions.
                                 return;
                             }
-                            mCandidateView.setComposingText(keynameString);
+                            showIfCurrent(generation, () -> {
+                                if (mCandidateView != null) mCandidateView.setComposingText(keynameString);
+                            });
                         }
                     }
                 }
@@ -4719,6 +4737,7 @@ public class LIMEService extends InputMethodService
      * Update English suggestions view
      */
     private void updateEnglishPrediction() {
+        final int generation = ++mCandidateGeneration;
 
         hasChineseSymbolCandidatesShown = false;
         if (mPredictionOn && mLIMEPref.getEnglishPrediction()) {
@@ -4832,14 +4851,17 @@ public class LIMEService extends InputMethodService
 
 
                                     //Log.i("EMOJIbefore:", tempEnglishList.size() + "");
-                                    tempEnglishList.addAll(list);
-                                    setEnglishPredictionSuggestions(list, finalHasPhysicalKeyPressed, selkey);
+                                    final String shownSelkey = selkey;
+                                    showIfCurrent(generation, () -> {
+                                        tempEnglishList.addAll(list);
+                                        setEnglishPredictionSuggestions(list, finalHasPhysicalKeyPressed, shownSelkey);
+                                    });
 
                                     //Log.i("EMOJIafter:", tempEnglishList.size() + "");
 
                                 } else {
                                     //Jeremy '11,8,14
-                                    clearSuggestions();
+                                    showIfCurrent(generation, LIMEService.this::clearSuggestions);
                                 }
                             }
                         };
@@ -4859,6 +4881,7 @@ public class LIMEService extends InputMethodService
      * Update dictionary view
      */
     private void updateRelatedPhrase(final boolean getAllRecords) {
+        final int generation = ++mCandidateGeneration;
         if (DEBUG)
             Log.i(TAG, "updateRelatedPhrase()");
         hasChineseSymbolCandidatesShown = false;
@@ -4905,11 +4928,15 @@ public class LIMEService extends InputMethodService
                                 selkey = "";
                             }
 
-                            setSuggestions(list, finalHasPhysicalKeyPressed && !isFullscreenMode(), selkey);
+                            final String shownSelkey = selkey;
+                            showIfCurrent(generation, () ->
+                                    setSuggestions(list, finalHasPhysicalKeyPressed && !isFullscreenMode(), shownSelkey));
                         } else {
-                            committedCandidate = null;
-                            //Jermy '11,8,14
-                            clearSuggestions();
+                            showIfCurrent(generation, () -> {
+                                committedCandidate = null;
+                                //Jermy '11,8,14
+                                clearSuggestions();
+                            });
                         }
                     }
                 }
@@ -5020,6 +5047,7 @@ public class LIMEService extends InputMethodService
     }
 
     private void showEmptyCandidateToolbar() {
+        mCandidateGeneration++;
         if (DEBUG) Log.i(TAG, "showEmptyCandidateToolbar()");
 
         if (mComposing != null && mComposing.length() > 0)
@@ -5041,6 +5069,7 @@ public class LIMEService extends InputMethodService
     }
 
     private void forceHideCandidateView() {
+        mCandidateGeneration++;
         if (DEBUG) Log.i(TAG, "forceHideCandidateView()");
 
         if (mComposing != null && mComposing.length() > 0)
@@ -5201,6 +5230,7 @@ public class LIMEService extends InputMethodService
             hideCandidateView();
             return;
         }
+        if (mComposing.length() > 0) hasCandidatesShown = true; // #253
         clearComposing(true);
         InputConnection ic = getCurrentInputConnection();
         if (ic != null) ic.finishComposingText();
@@ -5253,6 +5283,7 @@ public class LIMEService extends InputMethodService
             updateCandidates();
         } else if (length == 1) {
             //Jeremy '12,4, 21 force clear the last characacter in composing
+            hasCandidatesShown = true; // #253: also when the search has not answered yet
             clearComposing(true);
             //Jeremy '12,4,29 use mEnglishOnly instead of onIM
         } else if (!mEnglishOnly  // composing length == 0 after here
@@ -6353,6 +6384,7 @@ public class LIMEService extends InputMethodService
 
     @Override
     public void onDestroy() {
+        mCandidateGeneration++;
         if (DEBUG)
             Log.i(TAG, "onDestroy()");
 
@@ -6407,6 +6439,7 @@ public class LIMEService extends InputMethodService
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        mCandidateGeneration++;
         if (DEBUG)
             Log.i(TAG, "onFinishInputView()");
         super.onFinishInputView(finishingInput);

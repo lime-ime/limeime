@@ -5,11 +5,42 @@ Issue: https://github.com/lime-ime/limeime/issues/253
 ## Current status
 
 - **The reported case is not reproduced.** In a normal text field of LIME 6.1.38 with 行列30, the punctuation strip appeared 240 of 240 times: 120 times after the last composing code was deleted, and 120 times after a pick without related words. The issue stays open.
+- **A second fault is confirmed and repaired:** a search that finishes late shows its candidates in an emptied field. See the next section. The repair is in `master` and `lime7` and not in a release yet.
 - **A similar fault is confirmed and repaired.** In a field that starts the input again when its text gets empty, the strip was lost after Backspace and after X. The repair is on the branch that also adds this section. It is not in a release yet.
 - The similar fault does not explain the report. In that field X fails too, and a pick works. The report says the opposite for both.
 - Pull request #255 repairs another fault, a late search that replaces the strip. It does not change the result in the field that starts the input again.
 
 The sections from "Classification" on are the analysis from before these tests.
+
+## Late search: old candidates in an emptied field
+
+### Problem statement
+
+A key is typed and deleted, or closed with X, before its search has answered. Either the candidates of the deleted key appear in the empty field, or the bar stays empty without the punctuation.
+
+### Reproduction and evidence
+
+`master` (LIME 6), downloaded 注音 table, 自動中文標點 on, Android 15 emulator. LIME is stopped, an empty field gets the focus, the file cache is dropped to make the first search slow, and ㄅ and Backspace are tapped at once. Of 12 runs, 6 showed the old candidates and 4 an empty bar; 2 did not show the keyboard or bar in the picture. With the repair, all 12 showed the punctuation. `lime7` (LIME 7) had the same code; there the new test was used, not these device runs.
+
+### Root cause
+
+Clearing the composition did not stop or mark the running search, which then showed its result from its own thread. The punctuation is shown only after a candidate list, and an unanswered search had shown none.
+
+### Fix
+
+The idea comes from pull request #255 by limeimetw. A number is raised when composing is cleared and when a new search starts. Every search result is handed to the UI thread, which shows it only if the number is unchanged. Backspace on the last key and X count as the end of a candidate session even if no answer has come. There is no new delay and no limit on typing.
+
+### Why no regression test found it
+
+The tests called the parts one after another and never held a search back while the composition was cleared.
+
+### Regression tests now
+
+`LIMEServiceStaleCandidateTest` holds a search back, or never answers it, and then clears with X or Backspace. Both cases failed before the repair and pass with it. All tests of `LIMEServiceTest` passed on both branches (298 on `master`).
+
+### Still open
+
+A real phone, and the reported case with 行列30.
 
 ## Similar fault: the strip is lost when a field starts the input again
 
