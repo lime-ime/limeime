@@ -61,7 +61,7 @@ security list-keychains -d user -s "$keychain" ${keychains[@]+"${keychains[@]}"}
 identity=$(security find-identity -v "$keychain" | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -n 1)
 [[ -n "$identity" ]] || { echo "error: LIME_INSTALLER_P12_BASE64 has no valid Developer ID Installer identity" >&2; exit 1; }
 
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist").$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 number=${CI_BUILD_NUMBER:?}
 name=LIME-$version-$number.pkg
 pkg=$work/$name
@@ -121,7 +121,7 @@ json.dump({"content": content, "encoding": "base64"}, sys.stdout)' "$pkg" > "$wo
 api POST git/blobs "$work/blob.json" || api_error "upload the package"
 blob=$(field sha)
 
-# No author and no committer: GitHub takes the owner of the token for both.
+# Author and committer have the public address of the project. Without them, GitHub takes the address of the owner of the token.
 message="LIME 7 macOS nightly $version, build $number
 
 Source commit: $source_commit
@@ -140,7 +140,8 @@ json.dump({"base_tree": base, "tree": [{"path": path, "mode": "100644", "type": 
     tree=$(field sha)
     /usr/bin/python3 -I -c 'import json, sys
 message, tree, parent = sys.argv[1:]
-json.dump({"message": message, "tree": tree, "parents": [parent]}, sys.stdout)' \
+who = {"name": "Jeremy Wu", "email": "limeimetw@gmail.com"}
+json.dump({"message": message, "tree": tree, "parents": [parent], "author": who, "committer": who}, sys.stdout)' \
         "$message" "$tree" "$tip" > "$work/commit.json"
     api POST git/commits "$work/commit.json" || api_error "create the commit"
     commit=$(field sha)
