@@ -40,7 +40,7 @@
       "rule": "Typed tones put matching phrases first, then the characters of the first syllable.",
       "data": "complete", "smart": false,
       "steps": [{"keys": "56j", "first": ["植物", "職務", "職位", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}],
-      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first.", "steps": [{"keys": "56j", "first": ["植物", "職務", "職位", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. lime-core #13: a known phrase with a started last syllable comes before single characters.", "steps": [{"keys": "56j", "first": ["植物", "職務", "職位", "質問", "執委", "直往"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
       "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
     },
     {
@@ -48,7 +48,7 @@
       "rule": "The first key of the next syllable keeps the order.",
       "data": "complete", "smart": false,
       "steps": [{"keys": "56j4w", "first": ["植物", "職務", "植", "職", "直"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}],
-      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. Rule B: with a typed tone, the unfinished 植物體 of the model can be in the first group.", "steps": [{"keys": "56j4w", "first": ["植物", "職務", "植物體", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
+      "core": {"reason": "v0.3.1, order rule A: only with a typed tone, and the first character of the table stays first. Rule B: with a typed tone, the unfinished 植物體 of the model can be in the first group. lime-core #13: a known phrase with a started last syllable comes before single characters.", "steps": [{"keys": "56j4w", "first": ["植物體", "植物", "職務", "直", "植", "職"], "after": {"拓": ["諸", "豬", "列", "主題", "主體"]}}]},
       "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
     },
     {
@@ -442,7 +442,7 @@
       "rule": "A space that is a first tone belongs to its own character. The phrase takes it.",
       "data": "standard", "smart": true,
       "steps": [{"keys": "u.6j ", "first": ["由於"], "taken": {"由於": 5}}],
-      "core": {"reason": "lime-core #13, rule 2: 油汙 has the typed reading, 由於 needs another reading of 於.", "steps": [{"keys": "u.6j ", "first": ["油汙"], "taken": {"油汙": 5}}, {"keys": "u.6m6", "first": ["由於"], "taken": {"由於": 5}}]},
+      "core": {"reason": "lime-core #13, rule 2: 油汙 has the typed reading, 由於 needs another reading of 於.", "steps": [{"keys": "u.6j ", "first": ["油汙"], "taken": {"油汙": 5}}, {"each": ["u.6m6"], "first": ["由於"], "taken": {"由於": 5}}]},
       "tests": ["LdModelTest/theExamplesWithTheRealModel", "LdModelTest/testTheExamplesWithTheRealModel"]
     },
     {
