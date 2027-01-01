@@ -199,14 +199,24 @@ All are **proposed** details.
 - **Not tested:** whether the iCloud folder that an iPhone app can write without a question is visible to DIME on Windows. If not, iCloud serves Apple devices only.
 - **Proposed order:** iCloud and OneDrive first. Google Drive waits until it is known that a phone can read the files that a computer put there.
 
-### Seed or join
+### First device or join
 
-| LIME finds | What it does |
-|---|---|
-| A `main.db` that passes its check | Shows the devices with their last sync date, as far as their bridges have arrived. After the user confirms, it merges `main.db`, writes its own bridge and turns sync on |
-| A bridge without a usable `main.db`, or files that are not downloaded yet | Waits and says so. It never seeds over them. If `main.db` does not come, for example because the first device stopped half way, the user can continue, and LIME builds `main.db` from the bridges |
-| Files of a newer format | Asks for an update of LIME and changes nothing |
-| Nothing | Names the account that it looked in, and asks if this is the first device. If not, the user chooses again, or LIME checks again later |
+**Decided by the owner (January 1, 2027):** the setup is the same on a phone and on a computer, also right after a fresh installation. The user chooses if this is the first device, or if it joins a sync group. A sync group is all devices that use the same sync folder.
+
+1. The user chooses the service and the account.
+2. The user chooses 這是第一部裝置 or 加入現有的同步 (labels **proposed**).
+3. LIME checks the folder and compares it with the choice:
+
+| LIME finds | The user chose "first device" | The user chose "join" |
+|---|---|---|
+| Nothing | Seeds the folder | Names the account that it looked in. The user checks again later, or chooses another account |
+| A sync group | Says so, with its devices, and offers to join. It never seeds over it | Shows the devices with their last sync date, as far as their bridges have arrived. Merges `main.db`, writes its own bridge and turns sync on |
+| A bridge without a usable `main.db`, or files that are not downloaded yet | Waits and says so | Waits and says so. If `main.db` does not come, for example because the first device stopped half way, the user can continue, and LIME builds `main.db` from the bridges |
+| Files of a newer format | Asks for an update of LIME and changes nothing | The same |
+
+- The user can skip the setup and do it later on the 同步 page. Typing works without it.
+- A device that already has learned words keeps them in both cases. They are merged with those of the group.
+- **Proposed:** the group has a random ID inside its files. LIME never merges two groups without a question, for example after a change of the account.
 
 **Seed.** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the upload is complete, where the service can report that, it tells the user to turn on sync on the other devices, with the same service and account.
 
@@ -232,7 +242,7 @@ All labels are **proposed**, except those of 合併.
 | Place | Content |
 |---|---|
 | 同步 page | Off at first. Service and account, 立即同步, last merge, last error, the list of devices with the last sync of each and a way to remove one, and a line that the files hold words that the user typed |
-| First setup of LIME on a new device | Offers to join an existing sync before the other steps |
+| First setup of LIME on each phone and computer | The same sync step: the service, then first device or join. It can be skipped |
 | After 還原 | Sync is paused, and why |
 | An input method was removed by another device | Its name |
 
