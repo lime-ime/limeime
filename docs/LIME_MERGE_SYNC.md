@@ -27,7 +27,7 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | The language model and supplied tables | No. They come with the app or are downloaded again | **Decided** |
 | The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
 | Settings | Decided on December 28: phone to phone and desktop to desktop, each setting by itself. To be confirmed for this design | **Open** |
-| Tables that the user imported | For a new device, in `main.db` only | **Open** |
+| Tables that the user imported | Yes, on the same way as words: bridge, merge, `outbound.db` and `main.db` | **Decided** |
 | Rows that the user added to a supplied table, recent emoji, scores of English words | Not part of the new design so far | **Open** |
 
 ## 2. The files
@@ -36,7 +36,7 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 
 | File | Writer | Readers | Content |
 |---|---|---|---|
-| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, and the version it has applied |
+| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, the tables that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
 | `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
 | claim | The merge runner | All devices | Who is merging |
@@ -50,6 +50,16 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 A bridge has one row for each word, phrase or pair that its device taught or removed, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user, not with each use.
 
 So `main.db` and `outbound.db` can be built again from the bridges at any time. This replaces the earlier rule that a device removes a row after all others have it. That rule could lose words: an old `main.db` that arrived months late could replace the new one when no bridge had the rows any more.
+
+### Imported tables
+
+**Decided by the owner (January 1, 2027):** a table that the user imported, for example 自建, syncs on the same way as words. There is no extra file for it. It cannot be downloaded again, so a device without it would need an import by hand.
+
+- The device that imports the table writes it into its bridge. The runner merges it into `main.db` and `outbound.db`. It leaves `outbound.db` when every active device has it, and stays in the bridge and in `main.db`.
+- A table is one unit. An import, a new import and a removal by the user are decisions in the sense of section 4. The rows of two tables are never mixed.
+- Learned words of the table sync as all other words.
+- **Cost:** the bridge of that device and `main.db` are larger by the table in each upload. The packed tables of LIME have 0.3 to 2 MB each. Unpacked in a database they are larger (**not measured**).
+- **Proposed:** if two devices have different tables in the same place, the later decision wins. The device keeps the replaced table as a copy that the user can bring back, so no table is lost without notice.
 
 ### Old copies and recovery
 
@@ -327,6 +337,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | Wrong clocks on one device: no change in any result |
 | All | A restore of an old backup does not win over newer changes |
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
+| All | An imported table reaches every device, also a new one; a new import replaces it; a removal removes it; two different tables in one place: no table is lost |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
@@ -342,7 +353,6 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-1. Whether the user's own imported tables go into `main.db` for a new device.
-2. Whether settings, added table rows, recent emoji and English scores sync too.
-3. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-4. Whether the Mac keeps 大易 when another device removes it.
+1. Whether settings, added table rows, recent emoji and English scores sync too.
+2. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+3. Whether the Mac keeps 大易 when another device removes it.
