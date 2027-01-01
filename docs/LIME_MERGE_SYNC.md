@@ -92,7 +92,7 @@ A merge is due if a bridge has another change number than `main.db` records for 
 
 **Hold period (decided):** while a device sees a valid claim, it uploads no new bridge. It keeps learning and uploads after the claim ends.
 
-**The claim** has its own random code. Each device saves when it first saw a claim, and counts the limit from then, also over several starts of the program. After the limit the claim is ignored. The limit is **open**. A runner stops if its own time is over when it wants to publish, for example after the computer slept. It removes only its own claim.
+**The claim** has its own random code. Each device saves when it first saw a claim, and counts the limit from then, also over several starts of the program. After the limit the claim is ignored. The limit is **10 minutes** (**decided by the owner, January 1, 2027**). A runner stops if its own time is over when it wants to publish, for example after the computer slept. It removes only its own claim.
 
 ### When
 
@@ -342,8 +342,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-1. How long a claim is valid.
-2. Whether the user's own imported tables go into `main.db` for a new device.
-3. Whether settings, added table rows, recent emoji and English scores sync too.
-4. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-5. Whether the Mac keeps 大易 when another device removes it.
+1. Whether the user's own imported tables go into `main.db` for a new device.
+2. Whether settings, added table rows, recent emoji and English scores sync too.
+3. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+4. Whether the Mac keeps 大易 when another device removes it.
