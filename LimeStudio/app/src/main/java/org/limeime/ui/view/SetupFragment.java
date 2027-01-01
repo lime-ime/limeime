@@ -520,10 +520,14 @@ public class SetupFragment extends Fragment {
         if (ratingCard != null) ratingCard.setVisibility(View.GONE);
     }
 
+    /** The ID LIME is published under on Google Play. */
+    private static final String PLAY_STORE_ID = "org.limeime";
+
     /** Open the Play listing — market:// jumps into the Play app, https is the fallback. */
     private void openPlayStore() {
         if (activity == null) return;
-        String id = activity.getPackageName();
+        // Not getPackageName(): other builds of LIME have IDs with no Play listing.
+        String id = PLAY_STORE_ID;
         try {
             Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + id));
             market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
