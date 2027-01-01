@@ -159,7 +159,7 @@ public class VoiceInputActivity extends ComponentActivity {
             ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (results != null && !results.isEmpty()) {
                 recognizedText = results.get(0);
-                Log.i(TAG, "handleVoiceInputResult(): Recognized text: '" + recognizedText + "'");
+                Log.i(TAG, "handleVoiceInputResult(): Recognized text, length " + recognizedText.length());
             } else {
                 Log.w(TAG, "handleVoiceInputResult(): No results in data");
             }

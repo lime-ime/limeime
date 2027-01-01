@@ -650,11 +650,6 @@ public class LIMEService extends InputMethodService
             stopMonitoringIMEChanges();
         }
         cancelInlineDictation();
-        // Don't unregister voice input receiver if voice input is in progress,
-        // otherwise the broadcast carrying recognized text will be lost.
-        if (!mIsVoiceInputActive) {
-            unregisterVoiceInputReceiver();
-        }
         super.onFinishInput();
 
         // mFixedCandidateViewOn is always true, so this branch is never executed
@@ -867,7 +862,7 @@ public class LIMEService extends InputMethodService
             if (ic != null) {
                 String textToCommit = prepareVoiceTextForCommit(voiceText);
                 ic.commitText(textToCommit, 1);
-                Log.i(TAG, "onStartInputView(): Committed voice text: '" + textToCommit + "'");
+                Log.i(TAG, "onStartInputView(): Committed voice text, length " + textToCommit.length());
             } else {
                 Log.w(TAG, "onStartInputView(): IC still null, storing voice text for retry");
                 mPendingVoiceText = voiceText;
@@ -6387,6 +6382,8 @@ public class LIMEService extends InputMethodService
 
     @Override
     public void onDestroy() {
+        // Registered in onCreate and kept until here: a field that is left and entered again still gets voice text.
+        unregisterVoiceInputReceiver();
         mCandidateGeneration++;
         if (DEBUG)
             Log.i(TAG, "onDestroy()");
@@ -6992,10 +6989,8 @@ public class LIMEService extends InputMethodService
 
     /**
      * Register BroadcastReceiver to receive voice input results from VoiceInputActivity
-     * Note: RECEIVER_NOT_EXPORTED flag is only available on API 33+, so we use conditional registration
      * Android 16+ may have delivery restrictions, so we handle null InputConnection by queuing the text
      */
-    @SuppressLint({"UnspecifiedRegisterReceiverFlag", "RegisterReceiverFlag"})
     private void registerVoiceInputReceiver() {
         if (mVoiceInputReceiver != null) {
             return; // Already registered
@@ -7017,7 +7012,7 @@ public class LIMEService extends InputMethodService
                     if (recognizedText != null && !recognizedText.isEmpty()) {
                         // Clear static field since we received it via broadcast
                         VoiceInputActivity.consumePendingVoiceText();
-                        Log.i(TAG, "registerVoiceInputReceiver().onReceive(): Processing recognized text: " + recognizedText);
+                        Log.i(TAG, "registerVoiceInputReceiver().onReceive(): Processing recognized text, length " + recognizedText.length());
 
                         // Try to commit with retry logic
                         commitVoiceTextWithRetry(recognizedText, 0);
@@ -7030,19 +7025,9 @@ public class LIMEService extends InputMethodService
         };
 
         IntentFilter filter = new IntentFilter(ACTION_VOICE_RESULT);
-        // On API 33+ (TIRAMISU), must specify RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED
-        // This receiver is for internal app communication only, so use RECEIVER_NOT_EXPORTED
-        // For API < 33, the flag doesn't exist, so we register without it (lint warning suppressed above)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(mVoiceInputReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                // RECEIVER_NOT_EXPORTED flag is not available on API < 33
-                // This is safe because the broadcast is internal to the app only
-                // Lint warning suppressed at method level with @SuppressLint
-                // noinspection UnspecifiedRegisterReceiverFlag
-                registerReceiver(mVoiceInputReceiver, filter);
-            }
+            ContextCompat.registerReceiver(this, mVoiceInputReceiver, filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
             Log.i(TAG, "registerVoiceInputReceiver(): Registered receiver successfully on API " + Build.VERSION.SDK_INT);
         } catch (Exception e) {
             Log.e(TAG, "registerVoiceInputReceiver(): Failed to register receiver: " + e.getMessage());
