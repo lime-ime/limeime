@@ -40,6 +40,7 @@ final class LdSearchTest: XCTestCase {
     private typealias Mapping = LimeIME.Mapping
     private typealias SearchServer = LimeIME.SearchServer
     private typealias SuppliedDatabase = LimeIME.SuppliedDatabase
+    private typealias TableSyncEngine = LimeIME.TableSyncEngine
 
     private let shipped = RepositoryFiles.url("Database/lime.db")
 
@@ -253,6 +254,72 @@ final class LdSearchTest: XCTestCase {
             try waitForUses("去哪", index + 1)
             XCTAssertEqual(try rows("SELECT count(*) FROM \(table) WHERE word='去哪'"), ["0"], table)
             XCTAssertNotNil(search(phraseKeys)?.first { $0.word == "去哪" }, table + phraseKeys)
+        }
+    }
+
+    /// The keyboard has its own file. Learning a new phrase changes no row of an input table and leaves nothing of one for the app, and the
+    /// flush of the app brings the phrase only to its `ngram`.
+    func testANewPhraseReachesTheAppOnlyInNgram() throws {
+        try addGoWhere()
+        server = DBServer(_testDatabaseDirectory: folder, tracksHotLearning: true)
+        datasource = try XCTUnwrap(server._datasourceForTesting)
+        let keyboard = phonetic()
+        let inputs = [("phonetic", "fm4", "s83", "fm4s83"), ("dayi", "f;", "obp", "f;obp"),
+                      ("cj", "gi", "rsql", "girsql"), ("array", "rx", ";g", "rx;g")]
+        for (table, _, _, phraseKeys) in inputs { // the phrase that the user added by hand
+            datasource.addOrUpdateMappingRecord(table, phraseKeys, "手詞", 0)
+        }
+        let appGroup = folder.appendingPathComponent("app-group", isDirectory: true)
+        try FileManager.default.createDirectory(at: appGroup, withIntermediateDirectories: true)
+        let app = appGroup.appendingPathComponent("lime.db")
+        let quoted = app.path.replacingOccurrences(of: "'", with: "''")
+        let source = try DatabaseQueue(path: lime.path)
+        try source.writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO '\(quoted)'") }
+        try source.close()
+        try open(app) { db in
+            try db.execute(sql: "CREATE TABLE IF NOT EXISTS sync_meta(key TEXT PRIMARY KEY, value TEXT)")
+            try db.execute(sql: "INSERT OR REPLACE INTO sync_meta(key,value) VALUES('editor_fence_protocol','1')")
+        }
+        func tables(_ file: URL) throws -> [[String]] {
+            let queue = try DatabaseQueue(path: file.path)
+            defer { try? queue.close() }
+            return try queue.read { db in
+                try inputs.map { try String.fetchAll(db, sql: """
+                    SELECT _id||'|'||quote(code)||'|'||quote(word)||'|'||quote(score)||'|'||quote(basescore) FROM \($0.0) ORDER BY _id
+                    """) }
+            }
+        }
+        try open(lime) { try $0.execute(sql: "CREATE TABLE IF NOT EXISTS sync_meta(key TEXT PRIMARY KEY, value TEXT)") }
+        let before = try tables(lime), beforeInApp = try tables(app)
+        XCTAssertEqual(try uses("去哪"), 0)
+        let engine = TableSyncEngine(appGroupBaseURL: appGroup, hotDatabaseURL: lime, dbServer: server)
+        let outbox = try engine.pendingLearningCount() // of the rows that the user added by hand
+
+        for (index, (table, firstKeys, secondKeys, phraseKeys)) in inputs.enumerated() {
+            keyboard.setTableName(table)
+            datasource.setTableName(table)
+            let first = try XCTUnwrap(search(firstKeys)?.first { $0.word == "去" }, table + firstKeys)
+            let second = try XCTUnwrap(search(secondKeys)?.first { $0.word == "哪" }, table + secondKeys)
+            learn(keyboard, first, second)
+            try waitForUses("去哪", index + 1)
+            let offered = try XCTUnwrap(search(phraseKeys), table)
+            XCTAssertTrue(offered.contains { $0.word == "去哪" }, table)
+            XCTAssertTrue(offered.contains { $0.word == "手詞" }, table)
+            print("PHRASE-EVIDENCE \(table): ngram uses \(try uses("去哪")), offered \(offered.map(\.word))")
+        }
+        XCTAssertEqual(try tables(lime), before, "no row of an input table of the keyboard is added or changed")
+        XCTAssertEqual(try engine.pendingLearningCount(), outbox, "no new row waits for the app")
+
+        try engine.flushPendingLearning(hasFullAccess: true)
+        XCTAssertEqual(try engine.pendingLearningCount(), 0)
+        XCTAssertEqual(try uses("去哪", in: app), inputs.count, "the app has the phrase in ngram")
+        let inApp = try tables(app)
+        for (index, (table, _, _, _)) in inputs.enumerated() {
+            // Only the rows that the user added by hand are new in the app, as they were in the keyboard.
+            XCTAssertEqual(inApp[index].filter { !$0.contains("'手詞'") }, beforeInApp[index].filter { !$0.contains("'手詞'") }, table)
+            XCTAssertEqual(inApp[index].filter { $0.contains("'手詞'") }.count, 1, table)
+            XCTAssertFalse(inApp[index].contains { $0.contains("'去哪'") }, table)
+            print("PHRASE-EVIDENCE \(table): app rows \(beforeInApp[index].count)->\(inApp[index].count), app ngram \(try uses("去哪", in: app))")
         }
     }
 
