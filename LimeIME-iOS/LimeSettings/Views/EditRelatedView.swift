@@ -49,7 +49,15 @@ struct EditRelatedView: View {
     }
 
     var body: some View {
-        NavigationView {
+#if os(macOS)
+        // A NavigationView in a sheet of macOS has a second column.
+        form.frame(width: 420, height: 340)
+#else
+        NavigationView { form }
+#endif
+    }
+
+    private var form: some View {
             Form {
                 Section(header: Text("編輯資料列")) {
                     TextField("詞彙", text: $parentWord)
@@ -93,7 +101,6 @@ struct EditRelatedView: View {
             } message: {
                 Text("確定要刪除「\(phrase.parentWord) → \(phrase.childWord)」？")
             }
-        }
     }
 
     private func savePhrase() {

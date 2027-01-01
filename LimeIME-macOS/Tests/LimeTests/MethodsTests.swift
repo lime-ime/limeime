@@ -15,6 +15,7 @@ final class MethodsTests: Fixture {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        MacSettingsHooks.install()
         model = nil
         seed = folder.appendingPathComponent("seed.db")
         try FileManager.default.copyItem(at: database, to: seed)

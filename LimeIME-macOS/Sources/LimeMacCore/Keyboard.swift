@@ -1,24 +1,44 @@
 import Foundation
 import LimeCoreC
 
+/// The input methods of LIME. Each name is also its table. The first four are those of DIME on the Mac so far.
 public enum InputMethod: String, CaseIterable {
     case phonetic, array, cj, dayi
+    case cj4, cj5, scj, ecj, tricode, ez, array10, wb, hs, pinyin, custom
+
     public var title: String {
         switch self {
         case .phonetic: return "注音"
         case .array: return "行列"
         case .cj: return "倉頡"
         case .dayi: return "大易"
+        case .cj4: return "哈哈倉頡"
+        case .cj5: return "倉頡五代"
+        case .scj: return "速成"
+        case .ecj: return "簡易速成"
+        case .tricode: return "三碼"
+        case .ez: return "輕鬆"
+        case .array10: return "行列10"
+        case .wb: return "筆順"
+        case .hs: return "華象"
+        case .pinyin: return "拼音"
+        case .custom: return "自建"
         }
     }
+    /// The start of a learned key, as lime-core has it (phrases.rs).
     var prefix: String {
         switch self {
         case .phonetic: return ""
         case .array: return "#a/"
         case .cj: return "#c/"
         case .dayi: return "#d/"
+        case .custom: return "#g/"
+        default: return "#\(rawValue)/"
         }
     }
+    /// DIME has none of these, so they type as LIME types them: the keys and end keys of the table.
+    public var followsLime: Bool { ![.phonetic, .array, .cj, .dayi].contains(self) }
+    var isCangjie: Bool { [.cj, .cj4, .cj5, .scj, .ecj].contains(self) }
 }
 
 public enum Key: Equatable {
@@ -62,6 +82,8 @@ struct Keyboard {
     let names: [Character: String]
     let endKeys: String
     let symbolKeys: String
+    /// 結束鍵 of a table that DIME does not have (`limeendkey`).
+    let commitKeys: String
 
     init(_ options: Options, model: Model) {
         method = options.method
@@ -77,13 +99,34 @@ struct Keyboard {
         }
         endKeys = method == .phonetic ? model.info(table, "endkey") ?? "3467" : ""
         symbolKeys = method == .phonetic && options.phoneticPunctuation ? model.info("phonetic_symbol", "imkeys") ?? "" : ""
-        let alphabet = model.info(table, "imkeys") ?? (method == .dayi
-            ? "1234567890qwertyuiopasdfghjkl;zxcvbnm,./" : "abcdefghijklmnopqrstuvwxyz")
-        let labels = model.info(table, "imkeynames")?.components(separatedBy: "|")
-            ?? (method == .dayi
-                ? "言牛目四王門田米足金石山一工糸火艸木口耳人革日土手鳥月立女虫心水鹿禾馬魚雨力舟竹"
-                : "日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重").map(String.init)
-        names = Dictionary(zip(alphabet, labels), uniquingKeysWith: { first, _ in first })
+        commitKeys = method.followsLime ? model.info(table, "limeendkey") ?? "" : ""
+        let stored = model.info(table, "imkeys").flatMap { $0.isEmpty ? nil : $0 }
+        let fallback: () -> String = {
+            switch options.method {
+            case .dayi: return "1234567890qwertyuiopasdfghjkl;zxcvbnm,./"
+            case .array10: return "1234567890"
+            // As LIME: the digits and symbols that the codes of the table have, or for 自建 its two switches.
+            case .tricode, .ez, .wb, .hs, .pinyin, .custom:
+                var extra = model.codeCharacters(table)
+                if options.method == .custom {
+                    if options.acceptNumbers { extra.formUnion("1234567890") }
+                    if options.acceptSymbols { extra.formUnion(",./;'[]-=\\`") }
+                }
+                let letters = "abcdefghijklmnopqrstuvwxyz"
+                let others: [Character] = extra.subtracting(Set(letters + "*?")).sorted()
+                return letters + String(others)
+            default: return "abcdefghijklmnopqrstuvwxyz"
+            }
+        }
+        let alphabet: String = stored ?? fallback()
+        let stock: String? = method == .dayi ? "言牛目四王門田米足金石山一工糸火艸木口耳人革日土手鳥月立女虫心水鹿禾馬魚雨力舟竹"
+            : method.isCangjie ? "日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重" : nil
+        let published: [String]? = model.info(table, "imkeynames").flatMap { $0.isEmpty ? nil : $0.components(separatedBy: "|") }
+        let labels: [String] = published ?? (stock ?? alphabet).map { String($0) }
+        var named = Dictionary(zip(alphabet, labels), uniquingKeysWith: { first, _ in first })
+        // A key of the table without a name shows as itself.
+        if method.followsLime { for key in alphabet where named[key] == nil { named[key] = String(key) } }
+        names = named
     }
 
     func display(_ code: String) -> String {
@@ -235,6 +278,8 @@ public struct Options: Equatable {
         case .dayi: return maxCodes ?? 4
         // DIME 2 has no such setting for 行列 and fixes it (SetupCompositionProcesseorEngine.cpp:72).
         case .array, .phonetic: return 5
+        case .cj4, .cj5, .scj, .ecj: return 5
+        case .tricode, .ez, .array10, .wb, .hs, .pinyin, .custom: return 30
         }
     }
     /// 打字時同步組字. Nil: the default of the method, on for 行列 only. 行列30 lists
@@ -279,6 +324,11 @@ public struct Options: Equatable {
     /// 即時選字 of 二碼模式
     public var dayiTwoCodeLiveList = true
     public var twoCode: Bool { method == .dayi && dayiTwoCode }
+    /// 數字字根對應 and 符號字根對應 of 自建, for a table without its keys.
+    public var acceptNumbers = false
+    public var acceptSymbols = false
+    /// 自動上屏 of 行列10: so many codes go out at once. 0: none.
+    public var autoCommit = 0
     public init() {}
 
     var array30: Bool { method == .array && arrayScope != .array40 }

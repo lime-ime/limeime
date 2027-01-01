@@ -42,11 +42,21 @@ struct AddRecordView: View {
     @State private var errorMessage: String = ""
 
     var body: some View {
-        NavigationView {
+#if os(macOS)
+        // A NavigationView in a sheet of macOS has a second column.
+        form.frame(width: 420, height: 340)
+#else
+        NavigationView { form }
+#endif
+    }
+
+    private var form: some View {
             Form {
                 Section(header: Text("新增資料列")) {
                     TextField("字根 (code)", text: $code)
+#if os(iOS)
                         .autocapitalization(.none)
+#endif
                         .disableAutocorrection(true)
                     TextField("文字 (word)", text: $word)
                         .disableAutocorrection(true)
@@ -75,7 +85,6 @@ struct AddRecordView: View {
                     }
                 }
             }
-        }
     }
 
     private func addRecord() {

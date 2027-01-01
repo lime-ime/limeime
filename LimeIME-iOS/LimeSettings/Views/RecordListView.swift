@@ -28,7 +28,9 @@
 // Spec §6.1.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 // MARK: - RecordListView
 
@@ -86,7 +88,9 @@ struct RecordListView: View {
                     .foregroundColor(.secondary)
                 TextField("搜尋", text: $query)
                     .autocorrectionDisabled()
+#if os(iOS)
                     .textInputAutocapitalization(.never)
+#endif
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -100,6 +104,12 @@ struct RecordListView: View {
             .padding(.horizontal)
             .padding(.bottom, 6)
 
+#if os(macOS)
+            // Words can always be edited on a Mac.
+            if !statusMessage.isEmpty {
+                Label(statusMessage, systemImage: "info.circle").font(.footnote).foregroundColor(.secondary)
+            }
+#else
             Label(statusMessage.isEmpty ? capabilityMessage : statusMessage,
                   systemImage: capabilityIcon)
                 .font(.footnote)
@@ -107,6 +117,7 @@ struct RecordListView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
                 .padding(.bottom, 6)
+#endif
 
             List {
                 ForEach(records, id: \.id) { record in
@@ -126,6 +137,14 @@ struct RecordListView: View {
                         }
                         editingRecord = IdentifiableRecord(record: record)
                     }
+#if os(macOS)
+                    .contextMenu {
+                        Button("刪除", role: .destructive) {
+                            deleteCandidate = IdentifiableRecord(record: record)
+                            showDeleteConfirm = true
+                        }
+                    }
+#endif
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if canEdit {
                             Button(role: .destructive) {
@@ -158,6 +177,7 @@ struct RecordListView: View {
         }
         .onChange(of: query) { _ in resetAndLoad() }
         .onChange(of: searchByCode) { _ in resetAndLoad() }
+#if os(iOS)
         .navigationTitle(imLabel)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -169,6 +189,13 @@ struct RecordListView: View {
                 .disabled(!canEdit)
             }
         }
+#else
+        .constrainedDetailLayout(imLabel) {
+            Button { showAdd = true } label: { Image(systemName: "plus").font(.title2.weight(.semibold)) }
+                .buttonStyle(.borderless)
+                .disabled(!canEdit)
+        }
+#endif
         .onAppear { loadRecords() }
         // Amendment A2: capability just flipped to live — the outbox is drained, so
         // reload to guarantee the editable display is post-flush data.

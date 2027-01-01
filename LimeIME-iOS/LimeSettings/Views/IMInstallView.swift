@@ -30,6 +30,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(macOS)
+// The grouped form of macOS is what an inset grouped list is on the iPad.
+private typealias List<Content: View> = Form<Content>
+#endif
+
 // MARK: - IMInstallView
 
 struct IMInstallView: View {
@@ -77,9 +82,10 @@ struct IMInstallView: View {
     }
 
     var filteredFamilies: [IMFamily] {
-        if searchText.isEmpty { return IMCatalog.families }
+        let families = IMCatalog.families
+        if searchText.isEmpty { return families }
         let q = searchText.lowercased()
-        return IMCatalog.families.compactMap { family in
+        return families.compactMap { family in
             let nameMatch = family.chineseName.localizedCaseInsensitiveContains(q) ||
                             family.englishName.localizedCaseInsensitiveContains(q)
             // Keep families with no variants if the family name matches (e.g. 自建)
@@ -109,7 +115,9 @@ struct IMInstallView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField("搜尋輸入法", text: $searchText)
+#if os(iOS)
                         .textInputAutocapitalization(.never)
+#endif
                         .autocorrectionDisabled()
                     if !searchText.isEmpty {
                         Button {
@@ -194,7 +202,9 @@ struct IMInstallView: View {
             }
             .setupMatchedSectionBlock()
         }
+#if os(iOS)
         .listStyle(.insetGrouped)
+#endif
         .setupMatchedGroupedSurface()
         // No manual refresh action: installed state is re-queried automatically
         // on appear and after every download/import (see refreshInstallStates /
@@ -205,9 +215,18 @@ struct IMInstallView: View {
             prepareExternalImportIfNeeded()
             ensureSyncDoneObserver()
         }
+#if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: .limeExternalImport)) { note in
             if let url = note.object as? URL { prepareExternalImport(url) }
         }
+#else
+        .confirmationDialog("取代目前的字根表？", isPresented: Binding(
+            get: { downloadManager.question != nil }, set: { _ in }), titleVisibility: .visible) {
+            ReplaceTableButtons(manager: downloadManager)
+        } message: {
+            Text(ReplaceTableButtons.text(downloadManager))
+        }
+#endif
         .onChange(of: downloadManager.installedTables) { newTables in
             // Expand groups for tables that just became uninstalled
             for family in IMCatalog.families where !newTables.contains(family.id) {
@@ -272,6 +291,7 @@ struct IMInstallView: View {
     /// extension runs its cold→hot sync now — the active IM then shows on the first
     /// keyboard appearance instead of only after a re-open.
     private func triggerSyncProbe() {
+#if os(iOS)
         // Without LIME in the keyboard list of iOS, another keyboard would come and no sync would run.
         guard SetupDetection.isKeyboardInSystemList() else { return }
         probeActive = true
@@ -282,9 +302,11 @@ struct IMInstallView: View {
             probeActive = false
             probeFocused = false
         }
+#endif
     }
 
     private func ensureSyncDoneObserver() {
+#if os(iOS)
         guard syncDoneObserver == nil else { return }
         syncDoneObserver = SyncSignalObserver(signal: .syncScanDone) {
             if probeActive {
@@ -292,6 +314,7 @@ struct IMInstallView: View {
                 probeFocused = false
             }
         }
+#endif
     }
 
     // MARK: - Helpers
@@ -321,7 +344,13 @@ struct IMInstallView: View {
     private func startManualFilePicker(for tableName: String, requestedType: ImportType) {
         pickerType = requestedType
         pendingTableName = tableName
+#if os(macOS)
+        FilePanels.choose(requestedType == .txt ? ["cin", "lime", "txt"] : ["limedb", "db", "zip"]) {
+            handleFileImport(result: .success([$0]))
+        }
+#else
         showFilePicker = true
+#endif
     }
 
     private func usePendingExternalImport(_ choice: PendingExternalImportChoice) {
@@ -420,6 +449,12 @@ struct IMInstallView: View {
                 pendingTableName = ""
             }
             if pickerType == .relatedDb {
+#if os(macOS)
+                switch await setupController.importRelated(url: importURL) {
+                case .success: statusMessage = "關聯字庫匯入完成"
+                case .failure(let error): statusMessage = "匯入失敗：\(error.localizedDescription)"
+                }
+#else
                 let server = DBServer.shared
                 do {
                     try await Task.detached(priority: .userInitiated) {
@@ -429,6 +464,7 @@ struct IMInstallView: View {
                 } catch {
                     statusMessage = "匯入失敗：\(DBServerError.forUser(error).localizedDescription)"
                 }
+#endif
                 manageRelatedController.invalidate()
             } else if ext == "limedb" || ext == "zip" {
                 let restoreLearning = LIMEPreferenceManager.shared.restoreOnImport(for: tableName)
@@ -507,11 +543,17 @@ private struct FamilyInstallGroup: View {
             let candidates: Set<String> = Set(family.variants.map { $0.tableName }).union([family.id])
             let ud = UserDefaults.standard
             let userOpted = candidates.contains { ud.bool(forKey: "user_backed_up_\($0)") }
+#if os(macOS)
+            // The switch of the learned words is always there: lime.db is not read here.
+            hasBackup = true
+            _ = userOpted
+#else
             let backup = await Task.detached(priority: .background) {
                 let ss = DBServer.shared.makeSearchServer()
                 return candidates.contains { ss?.checkBackupTable($0) ?? false }
             }.value
             hasBackup = backup || userOpted
+#endif
             if hasBackup && !isInstalled {
                 isExpanded = true
             }

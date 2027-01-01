@@ -13,6 +13,10 @@ public enum MacTables {
         public var records: Int { variant.recordCount }
         public var size: String { variant.sizeString }
         public var version: String? { variant.version }
+        /// 自建, as `seedCustomIM` of the iPad registers it.
+        static let custom = Source(variant: IMVariant(id: "custom", name: "自建", filename: "", tableName: "custom",
+                                                      imName: "custom", label: "自建", keyboardId: "limenum",
+                                                      recordCount: 0, compressedKB: 0))
     }
 
     public struct Installed: Equatable {
@@ -36,8 +40,8 @@ public enum MacTables {
         }
     }
 
-    /// The methods of the Mac. Each name is also its table.
-    public static let tables = ["phonetic", "array", "cj", "dayi"]
+    /// The methods and tables of the iPad, in its order. Each name is also its table.
+    public static var tables: [String] { IMCatalog.families.map(\.id) }
 
     /// A folder instead of the table branch, for a test. A debug build also takes `LIME_TABLE_FOLDER`.
     public static var folder: URL?

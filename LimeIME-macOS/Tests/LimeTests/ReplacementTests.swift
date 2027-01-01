@@ -723,6 +723,7 @@ final class ReplacementTests: Fixture {
     }
 
     func testTheLastMethodCanBeTurnedOffAndChineseComesBackWhenItIsOnAgain() throws {
+        MacSettingsHooks.install()
         let off = Preferences.offMethods
         defer { Preferences.offMethods = off }
         let page = MethodsModel()

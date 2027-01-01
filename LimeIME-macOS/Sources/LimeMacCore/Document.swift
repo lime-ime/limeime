@@ -611,7 +611,7 @@ public final class Document {
             }
             return (code.isEmpty && "wW".contains(key)) || ((code == "w" || code == "hg") && key.isNumber)
                 || (!code.isEmpty && key == "'")
-        case .phonetic, .cj: return false
+        default: return false
         }
     }
 
@@ -788,6 +788,16 @@ public final class Document {
             guard let standard = PhoneticKeyboard.etenKeys[key] else { return !code.isEmpty }
             key = standard
         }
+        // 結束鍵 of LIME: a code key joins the code and ends it. Another one ends the code and is then typed as itself.
+        if keyboard.commitKeys.contains(key) {
+            let joins = keyboard.names[key] != nil
+            if joins { code.append(key) }
+            if !code.isEmpty {
+                convert(client)
+                if list == .converted { select(selected, client) }
+                if joins { return true }
+            }
+        }
         let wildcard = key == "?" || (method != .phonetic && key == "*")
         if wildcard && code.isEmpty { return false }
         guard wildcard || keyboard.names[key] != nil else { return !code.isEmpty }
@@ -805,7 +815,8 @@ public final class Document {
             }
             code.append(key)
             // 打滿四碼自動上字. The symbol codes of 行列40 start with h or 8.
-            if options.fourCodes && code.count == 4 && !(options.array40 && "h8".contains(code.prefix(1)))
+            if (options.fourCodes && code.count == 4 && !(options.array40 && "h8".contains(code.prefix(1)))
+                || method == .array10 && options.autoCommit > 0 && code.count >= options.autoCommit)
                 && !code.contains(where: { "*?".contains($0) }) {
                 convert(client, automatic: true)
             } else {

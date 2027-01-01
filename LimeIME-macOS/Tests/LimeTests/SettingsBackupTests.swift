@@ -102,7 +102,9 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(flat["phonetic_keyboard_type"] as? String, "et_41")
         XCTAssertEqual(flat["cj_im_reverselookup"] as? String, "phonetic")
         let methods = try XCTUnwrap(root["methods"] as? [String: [String: Any]])
-        XCTAssertEqual(methods.keys.sorted(), ["array", "cangjie", "dayi", "generic", "phonetic"])
+        // The other tables of LIME go under their own names.
+        let others = InputMethod.allCases.filter(\.followsLime).map(\.rawValue)
+        XCTAssertEqual(methods.keys.sorted(), (["array", "cangjie", "dayi", "generic", "phonetic"] + others).sorted())
         let phonetic = try XCTUnwrap(methods["phonetic"])
         for (name, value) in ["PreselectCandidate": 1, "ActivatedKeyboardMode": 0, "DoubleSingleByteMode": 2,
                               "ItemColor": 0x332211, "Big5Filter": 3, "PhoneticKeyboardLayout": 1, "FontWeight": 700,
@@ -120,7 +122,7 @@ final class SettingsBackupTests: XCTestCase {
         new.set(2, forKey: Preferences.key(PreferenceKey.fullHalf, .cj))
         let phone = Data(#"""
         {"schema":1,"sourcePlatform":"ios","preferences":{"han_convert_option":1,"similiar_enable":false,
-        "phonetic_keyboard_type":"et_41","cj_im_reverselookup":"phonetic","dayi_im_reverselookup":"wb","keyboard_theme":2}}
+        "phonetic_keyboard_type":"et_41","cj_im_reverselookup":"phonetic","dayi_im_reverselookup":"boshiamy","keyboard_theme":2}}
         """#.utf8)
         XCTAssertTrue(try SettingsBackup.restore(phone, into: new))
         for method in InputMethod.allCases {
@@ -203,7 +205,7 @@ final class SettingsBackupTests: XCTestCase {
         let new = try defaults()
         let data = Data(#"""
         {"schema":1,"sourcePlatform":"macos","preferences":{"han_convert_option":2,"phonetic_keyboard_type":"hsu"},
-        "methods":{"phonetic":{"PreselectCandidate":7,"ColorMode":9,"FontFaceName":"No Such Font","ReverseLookup":"wb",
+        "methods":{"phonetic":{"PreselectCandidate":7,"ColorMode":9,"FontFaceName":"No Such Font","ReverseLookup":"boshiamy",
         "MacEnglishShortcut":"nothing","FontSize":-3,"ItemColor":-1}}}
         """#.utf8)
         XCTAssertTrue(try SettingsBackup.restore(data, into: new))

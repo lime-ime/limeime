@@ -28,12 +28,20 @@
 // Replaces the old 4-tab version per spec §2.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 // MARK: - Shared UserDefaults for @AppStorage
 
+#if os(macOS)
+// The input method keeps its settings in its standard preferences, and its own name gives no suite.
+let sharedDefaults = UserDefaults.standard
+#else
 let sharedDefaults = UserDefaults(suiteName: LIMEPreferenceManager.suiteName)!
+#endif
 
+#if os(iOS)
 // MARK: - RelayProbeField
 
 /// UIKit-backed probe field for the keyboard→app relay. A SwiftUI `TextField`'s
@@ -451,6 +459,7 @@ private extension View {
         }
     }
 }
+#endif
 
 // MARK: - Constrained detail layout (shared across pushed views)
 
@@ -504,14 +513,26 @@ extension View {
     /// Match SetupTabView's white page with gray grouped blocks for
     /// settings/list-style screens that use SwiftUI List or Form.
     func setupMatchedGroupedSurface() -> some View {
-        self
+        #if os(macOS)
+        // The grouped form of macOS has the blocks of the iPad.
+        return self
+            .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(Color(.systemBackground))
+        #else
+        return self
+            .scrollContentBackground(.hidden)
+            .background(Color(.systemBackground))
+        #endif
     }
 
     /// Apply SetupTabView's gray block fill to rows inside a List/Form.
     func setupMatchedSectionBlock() -> some View {
-        self.listRowBackground(Color(.secondarySystemBackground))
+        #if os(macOS)
+        return self
+        #else
+        return self.listRowBackground(Color(.secondarySystemBackground))
+        #endif
     }
 
     /// Apply the standard constrained-detail layout (chevron + static title

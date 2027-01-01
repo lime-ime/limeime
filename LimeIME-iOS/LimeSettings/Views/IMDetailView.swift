@@ -28,7 +28,14 @@
 // Spec §5.2.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
+
+#if os(macOS)
+// The grouped form of macOS is what an inset grouped list is on the iPad.
+private typealias List<Content: View> = Form<Content>
+#endif
 
 // MARK: - IMDetailView
 
@@ -121,9 +128,15 @@ struct IMDetailView: View {
         _displayName = State(initialValue: im.label)
     }
 
+#if os(macOS)
+    // Read from a copy: see `ManageImController.info`.
+    @State private var server = MethodInfo()
+#else
+    private var server: DBServer { .shared }
+#endif
+
     private var mappingVersion: String {
         let table = im.tableNick
-        let server = DBServer.shared
         let version = server.getImConfig(table, "version")
         if !version.isEmpty { return version }
 
@@ -179,17 +192,30 @@ struct IMDetailView: View {
                         }
                     }
 
+#if os(iOS)
                     Button {
                         beginMetadataEdit(.endkey)
                     } label: {
                         editableMetadataRow(label: "結束鍵", value: displayEndkey)
                     }
                     .buttonStyle(.plain)
+#else
+                    // The four methods of DIME end a code with their own keys.
+                    if !["phonetic", "array", "cj", "dayi"].contains(im.tableNick) {
+                        Button {
+                            beginMetadataEdit(.endkey)
+                        } label: {
+                            editableMetadataRow(label: "結束鍵", value: displayEndkey)
+                        }
+                        .buttonStyle(.plain)
+                    }
+#endif
                 }
                 LabeledContent("筆數", value: totalRecord)
             }
             .setupMatchedSectionBlock()
 
+#if os(iOS)
             if im.tableNick != "related" {
                 Section(header: Text("軟鍵盤配置")) {
                     NavigationLink(destination: KeyboardPickerView(im: im, onSave: onRefresh)) {
@@ -217,6 +243,7 @@ struct IMDetailView: View {
                 }
                 .setupMatchedSectionBlock()
             }
+#endif
 
             // Array10 phone-numpad auto-commit setting
             if im.tableNick == "array10" {
@@ -270,6 +297,13 @@ struct IMDetailView: View {
                 }
             }
             .setupMatchedSectionBlock()
+
+#if os(macOS)
+            // The Mac has no software keyboard. The DIME options of the method follow the table.
+            if im.tableNick != "related" {
+                MacSettings.methodOptions(im.tableNick)
+            }
+#endif
 
             if im.tableNick == "related" {
                 Section {
@@ -350,11 +384,32 @@ struct IMDetailView: View {
         } message: {
             Text("沒有匯出任何檔案。請確認資料表有內容、儲存空間足夠，而且沒有正在匯入或還原，再試一次。")
         }
+#if os(iOS)
         .sheet(isPresented: $showShareSheet, onDismiss: { shareURL = nil }) {
             if let url = shareURL {
                 ShareSheet(activityItems: [url])
             }
         }
+#else
+        .onChange(of: showShareSheet) { show in
+            guard show, let url = shareURL else { return }
+            showShareSheet = false
+            FilePanels.save(url.lastPathComponent) { target in
+                do {
+                    try Data(contentsOf: url).write(to: target, options: .atomic)
+                } catch {
+                    showExportFailure = true
+                }
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            }
+        }
+        .confirmationDialog("取代目前的\(displayName)表？", isPresented: Binding(
+            get: { tables.question != nil }, set: { _ in }), titleVisibility: .visible) {
+            ReplaceTableButtons(manager: tables)
+        } message: {
+            Text(ReplaceTableButtons.text(tables))
+        }
+#endif
         .sheet(item: $editingMetadataField) { field in
             NavigationStack {
                 Form {
@@ -402,21 +457,35 @@ struct IMDetailView: View {
             }
         }
         .task {
+#if os(macOS)
+            server = await manageImController.info(im.tableNick)
+#endif
             refreshMetadataFields()
             if im.tableNick == "related" {
                 let n = await manageImController.countRelated()
                 totalRecord = "\(n)"
             } else {
+#if os(macOS)
+                let n = await manageImController.countRecords(table: im.tableNick)
+#else
                 async let keyboards = manageImController.loadKeyboards(forIM: im.tableNick)
                 async let count = manageImController.countRecords(table: im.tableNick)
                 let (kb, n) = await (keyboards, count)
                 keyboardName = kb.keyboards.first(where: { $0.code == kb.selected })?.desc ?? kb.selected
+#endif
                 totalRecord = "\(n)"
             }
         }
         .onChange(of: tables.olderTables) { [older = tables.olderTables] now in
             guard older.contains(im.tableNick), !now.contains(im.tableNick) else { return } // The update is done.
+#if os(macOS)
+            Task {
+                server = await manageImController.info(im.tableNick)
+                displayVersion = mappingVersion
+            }
+#else
             displayVersion = mappingVersion
+#endif
             onRefresh?()
             Task { totalRecord = "\(await manageImController.countRecords(table: im.tableNick))" }
         }
@@ -450,9 +519,9 @@ struct IMDetailView: View {
         let version = mappingVersion
         displayName = im.label
         displayVersion = version
-        let endkey = DBServer.shared.getImConfig(im.tableNick, "limeendkey")
+        let endkey = server.getImConfig(im.tableNick, "limeendkey")
         displayEndkey = endkey.isEmpty ? "-" : endkey
-        customHasImkeys = !DBServer.shared.getImConfig(im.tableNick, "imkeys").isEmpty
+        customHasImkeys = !server.getImConfig(im.tableNick, "imkeys").isEmpty
         editMetadataValue = ""
     }
 
@@ -513,6 +582,7 @@ struct IMDetailView: View {
         }
     }
 
+#if os(iOS)
     // MARK: - Phonetic helper
 
     /// Mirrors Android's LIMEPreference.onSharedPreferenceChanged — maps the
@@ -544,6 +614,7 @@ struct IMDetailView: View {
             }
         }
     }
+#endif
 
     // MARK: - Remove
 

@@ -51,11 +51,21 @@ struct EditRecordView: View {
     }
 
     var body: some View {
-        NavigationView {
+#if os(macOS)
+        // A NavigationView in a sheet of macOS has a second column.
+        form.frame(width: 420, height: 340)
+#else
+        NavigationView { form }
+#endif
+    }
+
+    private var form: some View {
             Form {
                 Section(header: Text("編輯資料列")) {
                     TextField("字根", text: $code)
+#if os(iOS)
                         .autocapitalization(.none)
+#endif
                         .disableAutocorrection(true)
                     TextField("文字", text: $word)
                         .disableAutocorrection(true)
@@ -96,7 +106,6 @@ struct EditRecordView: View {
             } message: {
                 Text("確定要刪除「\(record.word)」(\(record.code))？")
             }
-        }
     }
 
     private func saveRecord() {

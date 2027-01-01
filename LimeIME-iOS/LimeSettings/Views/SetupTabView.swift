@@ -28,9 +28,12 @@
 // Spec §4.  Gboard-inspired layout: logo → status → step list → CTA → about.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
 import SafariServices
+#endif
 
+#if os(iOS)
 // MARK: - FormSectionGroupBoxStyle
 
 /// Makes a GroupBox look identical to a SwiftUI Form Section (grouped style):
@@ -116,6 +119,7 @@ private struct KeyboardSettingsPreviewRow: View {
         .padding(.horizontal, SettingsMetrics.groupedSectionHorizontalPadding)
     }
 }
+#endif
 
 // MARK: - LinkChip
 
@@ -133,6 +137,14 @@ private struct LinkChip: View {
 
     var body: some View {
         Group {
+#if os(macOS)
+            // 版權說明 opens in a window of LIME, the other two in the browser.
+            if title == "版權說明" {
+                Button { MacSettings.showLicense() } label: { chipLabel(showArrow: false) }.buttonStyle(.plain)
+            } else {
+                Link(destination: destination) { chipLabel(showArrow: true) }.buttonStyle(.plain)
+            }
+#else
             if inApp {
                 // fullScreenCover (not .sheet) so the in-app browser fills the
                 // screen on iPad too — a .sheet shows as a small centered card
@@ -144,6 +156,7 @@ private struct LinkChip: View {
             } else {
                 Link(destination: destination) { chipLabel(showArrow: true) }
             }
+#endif
         }
         .tint(SettingsTheme.accent)
     }
@@ -166,11 +179,18 @@ private struct LinkChip: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, SettingsMetrics.aboutChipVerticalPadding)
         .padding(.horizontal, SettingsMetrics.aboutChipHorizontalPadding)
+#if os(macOS)
+        .background(Color.secondary.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: SettingsMetrics.aboutChipCornerRadius))
+        .contentShape(Rectangle())
+#else
         .background(Color(.quaternarySystemFill),
                     in: RoundedRectangle(cornerRadius: SettingsMetrics.aboutChipCornerRadius))
+#endif
     }
 }
 
+#if os(iOS)
 // MARK: - LicenseLink
 
 /// The sources of the related words, of lime-core or of the language model. The text is in the app, because it must be readable without internet.
@@ -223,6 +243,7 @@ private struct SafariView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
+#endif
 
 // MARK: - SetupTabView
 
@@ -260,6 +281,10 @@ struct SetupTabView: View {
     @State private var activating = false
 
     @State private var pollTimer: Timer?
+#if os(macOS)
+    @State private var source = (added: false, current: false)
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+#endif
 
     // PrimaryLanguage from LimeKeyboard/Info.plist
     private let groupSuite   = LIMEPreferenceManager.suiteName
@@ -300,6 +325,10 @@ struct SetupTabView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
 
+#if os(macOS)
+                    macSteps
+                        .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+#else
                     // ── Full Access status banner ─────────────────────────
                     fullAccessStatusBanner
                         .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
@@ -352,6 +381,7 @@ struct SetupTabView: View {
                     //    the current keyboard. Hidden until the keyboard is enabled.
                     activeKeyboardStatusBanner
                         .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+#endif
 
                     // ── Installed-IM status (§4.3) ────────────────────────
                     imStatusSection
@@ -360,10 +390,12 @@ struct SetupTabView: View {
                     // ── Rating prompt (§4.4) ──────────────────────────────
                     // Only once the keyboard works end-to-end (enabled + current +
                     // an enabled IM) and the user hasn't dismissed/snoozed it.
+#if os(iOS)
                     if showRatingPrompt {
                         ratingPromptCard
                             .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
                     }
+#endif
 
                     // ── About footer ──────────────────────────────────────
                     // Three equal-width link chips (使用手冊 / 版權說明 / 原始碼)
@@ -378,6 +410,8 @@ struct SetupTabView: View {
                             LinkChip(title: "版權說明", systemImage: "doc.text", destination: licenseURL, inApp: true)
                             LinkChip(title: "原始碼", systemImage: "chevron.left.forwardslash.chevron.right", destination: githubURL)
                         }
+// License, credit and copyright text is only on the 版權說明 page of the Mac.
+#if os(iOS)
                         LicenseLink(title: "相關字詞的資料來源與授權", files: ["related_words_license"])
                         LicenseLink(title: "lime-core 的資料來源與授權", files: ["lime_core_license"])
                         if SuppliedDatabase.hasModel {
@@ -393,6 +427,7 @@ struct SetupTabView: View {
                             #if DEBUG
                             .onLongPressGesture { resetRatingPromptForTesting() }
                             #endif
+#endif
                     }
                     .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
                     .padding(.top, SettingsMetrics.aboutFooterTopPadding)
@@ -405,6 +440,11 @@ struct SetupTabView: View {
                 .frame(maxWidth: SettingsMetrics.contentMaxWidth)
                 .frame(maxWidth: .infinity)
             }
+#if os(macOS)
+            .onAppear { refreshSource(); refreshIMStatus() }
+            .onReceive(tick) { _ in refreshSource() }
+            .onChange(of: manageImController.refreshToken) { _ in refreshIMStatus() }
+#else
             .navigationBarHidden(true)
             .onAppear {
                 ensureFAPingObserver()
@@ -452,8 +492,56 @@ struct SetupTabView: View {
                 startPolling()
                 triggerRootRelayIfNeeded()
             }
+#endif
         }
     }
+
+#if os(macOS)
+    // MARK: - The steps of macOS
+
+    private func refreshSource() {
+        let now = MacSettings.inputSource()
+        if now != source { source = now }
+    }
+
+    /// The layout of the iPad's steps: a status, what to do, and a button.
+    @ViewBuilder
+    private var macSteps: some View {
+        VStack(spacing: SettingsMetrics.aboutFooterSpacing) {
+            macStatus(source.added, source.added ? "萊姆輸入法已加入輸入方式" : "尚未加入萊姆輸入法")
+            if !source.added {
+                Label("打開系統設定的「鍵盤」，在「文字輸入方式」按「編輯…」，按「＋」，在「繁體中文」選「LIME」後按「加入」。",
+                      systemImage: "keyboard")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("列表中沒有 LIME 時，請先登出再登入。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Button { MacSettings.openKeyboardSettings() } label: { Text("前往設定") }
+                    .buttonStyle(LimeTonalButtonStyle())
+            } else {
+                macStatus(source.current, source.current ? "萊姆輸入法已啟用且為目前輸入法 ✓" : "已啟用，但尚未切換萊姆輸入法")
+                if !source.current {
+                    Button { MacSettings.selectInputSource(); refreshSource() } label: { Text("選用萊姆輸入法") }
+                        .buttonStyle(LimeTonalButtonStyle())
+                    Text("從選單列的輸入法選單選「LIME」，或用 macOS 切換輸入方式的快速鍵。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private func macStatus(_ done: Bool, _ text: String) -> some View {
+        Label(text, systemImage: done ? "checkmark.circle.fill" : "xmark.circle.fill")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(done ? SettingsTheme.successInk : SettingsTheme.dangerInk)
+            .padding(.vertical, SettingsMetrics.statusVerticalPadding)
+            .padding(.horizontal, SettingsMetrics.statusHorizontalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(done ? SettingsTheme.statusTintGreen : SettingsTheme.statusTintRed)
+            .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.groupedSectionCornerRadius))
+    }
+#endif
 
     // MARK: - Installed-IM status (§4.3)
 
@@ -535,6 +623,7 @@ struct SetupTabView: View {
         }
     }
 
+#if os(iOS)
     // MARK: - Rating prompt (§4.4)
 
     /// Shown only when the keyboard is enabled (Banner 1 orange/green — Full Access
@@ -662,6 +751,7 @@ struct SetupTabView: View {
         ratingSnoozeVersion = nil
     }
     #endif
+#endif
 
     // MARK: - Logo
 
@@ -669,7 +759,12 @@ struct SetupTabView: View {
     private var logoImage: some View {
         // Transparent-background brand logo (adapts to light/dark) — NOT the
         // white-background app icon. Source: Resources/Limeicon/Icon.png.
-        if UIImage(named: "LimeLogo") != nil {
+#if os(macOS)
+        let hasLogo = NSImage(named: "LimeLogo") != nil
+#else
+        let hasLogo = UIImage(named: "LimeLogo") != nil
+#endif
+        if hasLogo {
             Image("LimeLogo")
                 .resizable()
                 .scaledToFit()
@@ -683,11 +778,14 @@ struct SetupTabView: View {
                        height: SettingsMetrics.setupFallbackLogoSize)
                 .padding(SettingsMetrics.setupFallbackLogoPadding)
                 .foregroundColor(.accentColor)
+#if os(iOS)
                 .background(Color(.quaternarySystemFill))
+#endif
                 .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.setupLogoCornerRadius))
         }
     }
 
+#if os(iOS)
     // MARK: - Status banners
 
     // Status banners (§4.2): Banner 1 is Full Access only; Banner 2 is the
@@ -975,6 +1073,7 @@ struct SetupTabView: View {
             }
         }
     }
+#endif
 
     // MARK: - Version
 

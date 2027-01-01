@@ -19,7 +19,7 @@ The script packages the `lime.db` of LIME 7 on a phone, which `scripts/phone_dat
 
 ## Use
 
-Unpack the ZIP and run `Install.command` on the test Mac. In System Settings → Keyboard → Text Input → Edit, add **LIME**. If it is missing, sign out and sign in again. A new installation has no input table: LIME opens 輸入法與資料庫, where you download 注音, 行列, 倉頡 or 大易. Then select one from the input menu or cycle with Control–Shift–Space. With the macOS Caps Lock input-source setting enabled, macOS switches between LIME and the last Latin input source.
+Unpack the ZIP and run `Install.command` on the test Mac. In System Settings → Keyboard → Text Input → Edit, add **LIME**. If it is missing, sign out and sign in again. A new installation has no input table: LIME opens 輸入法與資料庫, where you download or import any method or table of the iPad. Then select one from the input menu or cycle with Control–Shift–Space. With the macOS Caps Lock input-source setting enabled, macOS switches between LIME and the last Latin input source.
 
 Type a code and press Space or Return to convert it. 注音 tones also convert on entry. Use candidate numbers, arrows, or the mouse to select, and Escape to cancel. In an open 注音 list of more than one page, Space turns to the next page; in a list of one page it picks. 行列 shows candidates while typing and accepts `w` or `hg` followed by a digit for symbols. In 大易, the keys `` ` `` `'` `[` `]` `-` and `\` type 巷號路街鄉鎮, or ：，。？、； with 地址鍵輸入符號.
 
@@ -203,7 +203,7 @@ To remove the app, switch to another input source, remove LIME from Keyboard set
 
 ## 輸入法頁
 
-The page lists the tables of 注音, 行列, 倉頡 and 大易. The other input methods of the iPad are not on the Mac yet, and the page says so. The list is that of the iPad (`IMCatalog.swift`, a link in `LimeIME-macOS/Sources/LimeIME`), and the files come from the table branch of `LIMETableBranch` in `Info.plist`. A test, and a debug build with `LIME_TABLE_FOLDER`, takes them from a folder.
+The page lists every method and table of the iPad, 自建 included (see LIME_MACOS_SETTINGS_APP.md). The list is that of the iPad (`IMCatalog.swift`, a link in `LimeIME-macOS/Sources/LimeIME`), and the files come from the table branch of `LIMETableBranch` in `Info.plist`. A test, and a debug build with `LIME_TABLE_FOLDER`, takes them from a folder.
 
 | On the page | What it does |
 |---|---|

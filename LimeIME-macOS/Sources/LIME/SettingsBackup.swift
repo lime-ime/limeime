@@ -16,6 +16,7 @@ enum SettingsBackup {
     private static let fontNames = ["FontFaceName", "FontWeight", "FontItalic", "MacFontName"]
     private static let phoneNames = ["han_convert_option", "similiar_enable", "phonetic_keyboard_type"]
     private static let names: [(InputMethod, String)] = [(.phonetic, "phonetic"), (.array, "array"), (.cj, "cangjie"), (.dayi, "dayi")]
+        + InputMethod.allCases.filter(\.followsLime).map { ($0, $0.rawValue) }
     private static let colors: [(CandidateColor, String)] = [
         (.item, "ItemColor"), (.phrase, "PhraseColor"), (.number, "NumberColor"), (.itemBackground, "ItemBGColor"),
         (.selected, "SelectedItemColor"), (.selectedBackground, "SelectedBGItemColor")]
@@ -35,7 +36,9 @@ enum SettingsBackup {
             "similiar_enable": chosen.suggestNext
         ]
         var methods: [String: Any] = [:]
-        for (method, name) in names {
+        // A table that DIME does not have is in the backup once the user has set something for it.
+        let own = defaults.dictionaryRepresentation().keys
+        for (method, name) in names where !method.followsLime || own.contains(where: { $0.hasSuffix("-" + method.rawValue) }) {
             let options = Preferences.options(from: defaults, for: method)
             preferences[method.rawValue + "_im_reverselookup"] = options.reverseLookup?.rawValue ?? "none"
             if method == .phonetic {
@@ -131,6 +134,8 @@ enum SettingsBackup {
             result["DayiArticleMode"] = flag(options.dayi.addressSymbols)
             result["DayiTwoCode"] = flag(options.dayiTwoCode)
             result["DayiTwoCodeLiveList"] = flag(options.dayiTwoCodeLiveList)
+        default:
+            break
         }
         return result
     }
@@ -293,6 +298,8 @@ enum SettingsBackup {
             }
             flag("DayiTwoCode", PreferenceKey.dayiTwoCode)
             flag("DayiTwoCodeLiveList", PreferenceKey.dayiTwoCodeLiveList)
+        default:
+            break
         }
     }
 

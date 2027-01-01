@@ -117,14 +117,15 @@ public enum MacEditing {
         try use(text) { try $0.importTxtFile(at: file.path, tableName: table, progress: nil) }
         // A new file has an empty table `custom`, which `prepare` would count instead of the imported one.
         let queue = try DatabaseQueue(path: text.path)
-        try queue.write { try $0.execute(sql: "DROP TABLE IF EXISTS custom") }
+        if table != "custom" { try queue.write { try $0.execute(sql: "DROP TABLE IF EXISTS custom") } }
         try queue.close()
         return try MacTables.prepare(text, table: table)
     }
 
     /// The table of the user takes the place of the present one, as a download does.
     public static func install(_ staged: URL, table: String, preserveLearning: Bool, into live: URL) throws {
-        guard let source = MacTables.sources(table).first else { throw MacTables.Failure.file }
+        // 自建 has no file to download.
+        guard let source = MacTables.sources(table).first ?? (table == "custom" ? MacTables.Source.custom : nil) else { throw MacTables.Failure.file }
         try MacTables.install(staged, source, preserveLearning: preserveLearning, into: live)
     }
 

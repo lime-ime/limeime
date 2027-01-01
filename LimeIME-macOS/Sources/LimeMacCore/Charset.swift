@@ -9,7 +9,7 @@ public enum Charset {
         switch method {
         case .phonetic: return ["Big5 繁體中文", "Unicode ExtA", "Unicode ExtAB"]
         case .cj, .dayi: return ["完整字集", "Big5 繁體中文"]
-        case .array: return []
+        default: return []
         }
     }
 
@@ -86,7 +86,7 @@ extension Options {
             let scope = charsetScope
             return (false, { Charset.phonetic($1, scope: scope) })
         case .cj where charsetScope == 1, .dayi where charsetScope == 1: return (false, { Charset.codePage($1) })
-        case .cj, .dayi, .array: return nil
+        default: return nil
         }
     }
 

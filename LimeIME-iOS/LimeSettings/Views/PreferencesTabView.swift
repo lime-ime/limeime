@@ -149,6 +149,10 @@ struct PreferencesTabView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 8)
 
+#if os(macOS)
+                // The iPad rows set the software keyboard. The Mac has the DIME options of each method.
+                MacSettings.preferences()
+#else
                 Form {
                 // MARK: §8.1
                 Section(header: Text("鍵盤外觀")) {
@@ -290,6 +294,7 @@ struct PreferencesTabView: View {
 
                 }
                 .setupMatchedGroupedSurface()
+#endif
             }
             // iPad / wide-screen reading-width cap. Same 560pt width that
             // SetupTabView and DBManagerView use so the Preferences form
@@ -303,6 +308,7 @@ struct PreferencesTabView: View {
             // ReverseLookupSettingsView declare their own nav bar with a
             // back button.
             .toolbar(.hidden, for: .navigationBar)
+#if os(iOS)
             .onAppear(perform: migrateRemovedPreferences)
             // §1.8: these two are keyboard-owned; the keyboard no longer reads them from
             // cold, so push each edit through the one-time app→kb inbox. @AppStorage still
@@ -313,6 +319,7 @@ struct PreferencesTabView: View {
             // Issue #169: integrated iPhone portrait mode + landscape split.
             .onChange(of: phonePortraitMode) { newValue in writeHamburgerPrefInbox(phonePortraitMode: newValue) }
             .onChange(of: phoneLandscapeSplit) { newValue in writeHamburgerPrefInbox(phoneLandscapeSplit: newValue) }
+#endif
         }
     }
 
@@ -355,7 +362,7 @@ struct PreferencesTabView: View {
 
 }
 
-#if DEBUG
+#if DEBUG && os(iOS)
 /// #139 debug harness: one TextField per UIKeyboardType so native-only types (which the
 /// web test page `docs/keyboard-type-field-test.html` cannot express) can be exercised
 /// against LIME on device. Compiled out of Release builds entirely.

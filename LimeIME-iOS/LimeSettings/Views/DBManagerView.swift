@@ -28,7 +28,9 @@
 // Spec §7.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 import UniformTypeIdentifiers
 
 // MARK: - DBManagerView
@@ -70,6 +72,10 @@ struct DBManagerView: View {
 #endif
 
     private let groupSuite = LIMEPreferenceManager.suiteName
+#if os(macOS)
+    @State private var chosen: URL?
+    @State private var chosenIsMerge = false
+#endif
 
     var body: some View {
         NavigationStack {
@@ -93,10 +99,15 @@ struct DBManagerView: View {
 
                     // 還原 — bordered action.
                     dbAction(footer: "還原後鍵盤將重新載入資料庫。") {
-                        Button { showRestoreConfirm = true } label: {
+                        Button { askRestore() } label: {
                             Label("還原資料庫", systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(LimeTonalButtonStyle())
+#if os(macOS)
+                        Text("還原前會先做安全備份，保留最近 \(MacSettings.safetyBackups) 份。")
+                            .font(.footnote).foregroundColor(.secondary)
+                        Button("顯示安全備份") { MacSettings.showSafetyBackups() }.buttonStyle(.link)
+#endif
                     }
 
                     // 初始資料庫 — bordered destructive action + red warning footer.
@@ -118,6 +129,7 @@ struct DBManagerView: View {
                             .padding(.horizontal, SettingsMetrics.formHeaderLeadingPadding)
                     }
 
+#if os(iOS)
                     TextField("", text: $probeText)
                         .focused($probeFocused)
                         .frame(width: SettingsMetrics.invisibleProbeSize,
@@ -126,7 +138,8 @@ struct DBManagerView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .accessibilityHidden(true)
-#if DEBUG
+#endif
+#if DEBUG && os(iOS)
                     uiTestBackupStatusView
 #endif
                 }
@@ -136,6 +149,9 @@ struct DBManagerView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(UIColor.systemBackground).ignoresSafeArea())
+#if os(macOS)
+            .onAppear { statusMessage = MacSettings.pendingNotice() ?? statusMessage }
+#else
             .onAppear {
                 ensureFAPingObserver()
                 ensureSyncDoneObserver()
@@ -159,6 +175,7 @@ struct DBManagerView: View {
                 startFAPolling()
                 triggerProbeIfNeeded()
             }
+#endif
             // Static inline title only (matches the other tab roots). Hide the
             // system nav bar so the title doesn't render twice on iPhone.
             .toolbar(.hidden, for: .navigationBar)
@@ -168,12 +185,21 @@ struct DBManagerView: View {
             } message: {
                 Text("還原後目前所有資料將被取代，確定繼續？")
             }
+#if os(macOS)
+            .alert("確認還原", isPresented: $showRestoreConfirm) {
+                Button("還原", role: .destructive) { if let chosen { performRestore(from: chosen) } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(chosenIsMerge ? "這是 DIME 的備份，資料將併入目前的資料，確定繼續？" : "還原後目前所有資料將被取代，確定繼續？")
+            }
+#else
             .alert("確認還原", isPresented: $showRestoreConfirm) {
                 Button("還原", role: .destructive) { showFilePicker = true }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("還原後目前所有資料將被取代，確定繼續？")
             }
+#endif
             .fileImporter(
                 isPresented: $showFilePicker,
                 allowedContentTypes: [.item],
@@ -183,6 +209,7 @@ struct DBManagerView: View {
                     performRestore(from: url)
                 }
             }
+#if os(iOS)
             .sheet(isPresented: $showShareSheet, onDismiss: {
                 // Sheet dismissed by user — release the overlay we kept up
                 // through UIActivityViewController init (which can block the
@@ -194,6 +221,12 @@ struct DBManagerView: View {
             }) {
                 if let url = backupURL { ShareSheet(activityItems: [url]) }
             }
+#else
+            .overlay {
+                if isWorking { ProgressView("處理中…") }
+            }
+#endif
+#if os(iOS)
             .overlay {
                 if shouldShowLocalWorkingOverlay {
                     ZStack {
@@ -216,6 +249,7 @@ struct DBManagerView: View {
                     }
                 }
             }
+#endif
         }
     }
 
@@ -244,6 +278,54 @@ struct DBManagerView: View {
         }
         .padding(.bottom, SettingsMetrics.dbActionBottomSpacing)
     }
+
+#if os(macOS)
+    private var backupEnabled: Bool { true }
+
+    private var backupFooter: String { "備份包含所有字根、關聯字及喜好設定。備份檔沒有加密，任何取得檔案的人都能讀取內容。" }
+
+    private func performBackup() {
+        FilePanels.save("lime_backup_\(Int(Date().timeIntervalSince1970)).zip") { file in
+            isWorking = true
+            statusMessage = "備份中…"
+            MacSettings.backup(file) { error in
+                isWorking = false
+                statusMessage = error.map { "備份失敗：\($0.localizedDescription)" } ?? "資料庫備份完成"
+            }
+        }
+    }
+
+    private func askRestore() {
+        FilePanels.choose { file in
+            do {
+                chosenIsMerge = try MacSettings.restoreIsMerge(file)
+                chosen = file
+                statusMessage = ""
+                showRestoreConfirm = true
+            } catch { statusMessage = "還原失敗：\(error.localizedDescription)" }
+        }
+    }
+
+    private func performRestore(from file: URL) {
+        isWorking = true
+        statusMessage = "還原中…"
+        MacSettings.restore(file, finished)
+    }
+
+    private func restoreBundledDatabase() {
+        isWorking = true
+        statusMessage = "還原中…"
+        MacSettings.restoreDefault(finished)
+    }
+
+    private func finished(_ status: String) {
+        isWorking = false
+        statusMessage = status
+        manageImController.invalidate()
+        manageRelatedController.invalidate()
+    }
+#else
+    private func askRestore() { showRestoreConfirm = true }
 
     private var backupEnabled: Bool {
 #if DEBUG
@@ -557,8 +639,10 @@ struct DBManagerView: View {
             probeFocused = false
         }
     }
+#endif
 }
 
+#if os(iOS)
 struct BackupSharePresentationState {
     var isWorking = false
     var backupProgress = 0.0
@@ -591,3 +675,4 @@ struct ShareSheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
+#endif

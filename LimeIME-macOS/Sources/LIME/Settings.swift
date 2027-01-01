@@ -106,6 +106,9 @@ enum Preferences {
         result.shiftPunctuation = choice(PreferenceKey.shiftPunctuation) ?? .capsOffBase
         result.fullHalf = choice(PreferenceKey.fullHalf) ?? .halfWidth
         result.defaultInput = choice(PreferenceKey.defaultInput) ?? .chinese
+        result.acceptNumbers = defaults.bool(forKey: "accept_number_index")
+        result.acceptSymbols = defaults.bool(forKey: "accept_symbol_index")
+        result.autoCommit = defaults.integer(forKey: "auto_commit")
         result.dayiTwoCode = own(PreferenceKey.dayiTwoCode) as? Bool ?? false
         result.dayiTwoCodeLiveList = own(PreferenceKey.dayiTwoCodeLiveList) as? Bool ?? true
         readNotices(into: &result, own)
@@ -212,6 +215,8 @@ private extension Stored where Value: RawRepresentable, Value.RawValue == String
 }
 
 struct SettingsForm: View {
+    /// On the page of a method: its sections only, inside the form of that page.
+    var fixed: InputMethod?
     var license = Bundle.main.url(forResource: "版權說明", withExtension: "md")
     var open: (URL) -> Void = LicensePage.show
     @AppStorage(PreferenceKey.method) private var method = InputMethod.phonetic
@@ -221,8 +226,10 @@ struct SettingsForm: View {
 
     private var effectiveMethod: Binding<InputMethod> {
         // No 注音 table is preloaded, so the first installed one stands in.
-        Binding(get: { Preferences.availableMethods.contains(method) ? method : Preferences.availableMethods.first ?? .phonetic },
-                set: { method = $0 })
+        Binding(get: {
+                    if let fixed { return fixed }
+                    return Preferences.availableMethods.contains(method) ? method : Preferences.availableMethods.first ?? .phonetic
+                }, set: { method = $0 })
     }
 
     /// The options that only some methods have, in the order of DIME 2.
@@ -414,21 +421,33 @@ struct SettingsForm: View {
     }
 
     var body: some View {
+        if fixed != nil {
+            sections
+        } else {
+            Form { sections }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .onChange(of: effectiveMethod.wrappedValue) { _ in FontChooser.closePanels() }
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
         let shown = effectiveMethod.wrappedValue
         // The values that the shown method has now, for the controls whose own key is not written yet.
         let values = Preferences.options(from: .standard, for: shown)
         let simplifiedKey = Preferences.key(PreferenceKey.simplified, shown)
         let shortcutKey = Preferences.key(PreferenceKey.englishShortcut, shown)
         let horizontalKey = Preferences.key(PreferenceKey.horizontal, shown)
-        return Form {
-            Section("輸入設定") {
-                Picker("輸入法", selection: effectiveMethod) {
-                    ForEach(Preferences.availableMethods, id: \.self) { Text($0.title).tag($0) }
-                }
-                if !Preferences.availableMethods.contains(.dayi) {
-                    Text("此資料庫不含大易碼表。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        Section("輸入設定") {
+                if fixed == nil {
+                    Picker("輸入法", selection: effectiveMethod) {
+                        ForEach(Preferences.availableMethods, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    if !Preferences.availableMethods.contains(.dayi) {
+                        Text("此資料庫不含大易碼表。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 // 二碼模式 comes first, and hides the options that it does not use, as in DIME 2.
                 let twoCodeKey = Preferences.key(PreferenceKey.dayiTwoCode, shown)
@@ -461,13 +480,9 @@ struct SettingsForm: View {
                 }.id(horizontalKey)
                 AppearanceRows(method: shown).id(shown)
             }
-            if let license {
+            if fixed == nil, let license {
                 DocumentLinkView(title: "版權說明", document: license, open: open).fixedSize()
             }
-        }
-        .formStyle(.grouped)
-        .onChange(of: shown) { _ in FontChooser.closePanels() }
-        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
     }
 }
 

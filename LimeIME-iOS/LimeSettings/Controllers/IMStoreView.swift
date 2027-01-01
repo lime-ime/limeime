@@ -39,6 +39,7 @@ enum IMInstallState: Equatable {
     }
 }
 
+#if os(iOS)
 // MARK: - Download manager (ObservableObject so views can subscribe)
 
 @MainActor
@@ -207,7 +208,9 @@ final class IMDownloadManager: ObservableObject {
         }
     }
 }
+#endif
 
+#if os(iOS)
 // MARK: - IM Store View
 
 struct IMStoreView: View {
@@ -326,6 +329,7 @@ struct FamilyHeader: View {
         .buttonStyle(.plain)
     }
 }
+#endif
 
 // MARK: - Single variant row
 

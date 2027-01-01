@@ -14,6 +14,7 @@ guard let identifier = bundle.bundleIdentifier,
 }
 
 SettingsBackup.register()
+MacSettingsHooks.install()
 let termination = Termination()
 application.delegate = termination
 termination.watchSignal()

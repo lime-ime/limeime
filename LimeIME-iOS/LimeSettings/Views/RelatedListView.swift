@@ -28,7 +28,9 @@
 // Spec §6.2.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 // MARK: - RelatedListView
 
@@ -83,7 +85,9 @@ struct RelatedListView: View {
                         .foregroundColor(.secondary)
                     TextField("搜尋詞彙", text: $query)
                         .autocorrectionDisabled()
+#if os(iOS)
                         .textInputAutocapitalization(.never)
+#endif
                         .onChange(of: query) { _ in resetAndLoad() }
                     if !query.isEmpty {
                         Button { query = "" } label: {
@@ -98,6 +102,11 @@ struct RelatedListView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 6)
 
+#if os(macOS)
+                if !statusMessage.isEmpty {
+                    Label(statusMessage, systemImage: "info.circle").font(.footnote).foregroundColor(.secondary)
+                }
+#else
                 Label(statusMessage.isEmpty ? capabilityMessage : statusMessage,
                       systemImage: capabilityIcon)
                     .font(.footnote)
@@ -105,6 +114,7 @@ struct RelatedListView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     .padding(.bottom, 6)
+#endif
 
                 List {
                     ForEach(phrases, id: \.id) { phrase in
@@ -123,6 +133,14 @@ struct RelatedListView: View {
                             }
                             editingPhrase = IdentifiableRelated(phrase: phrase)
                         }
+#if os(macOS)
+                        .contextMenu {
+                            Button("刪除", role: .destructive) {
+                                deleteCandidate = IdentifiableRelated(phrase: phrase)
+                                showDeleteConfirm = true
+                            }
+                        }
+#endif
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if canEdit {
                                 Button(role: .destructive) {
@@ -153,6 +171,7 @@ struct RelatedListView: View {
                 .padding(.vertical, 8)
                 .background(Color(.systemGroupedBackground))
             }
+#if os(iOS)
             .navigationTitle("關聯字管理")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -164,6 +183,13 @@ struct RelatedListView: View {
                     .disabled(!canEdit)
                 }
             }
+#else
+            .constrainedDetailLayout("關聯字管理") {
+                Button { showAdd = true } label: { Image(systemName: "plus").font(.title2.weight(.semibold)) }
+                    .buttonStyle(.borderless)
+                    .disabled(!canEdit)
+            }
+#endif
             .onAppear { loadPhrases() }
             // Amendment A2: capability just flipped to live — the outbox is drained, so
             // reload to guarantee the editable display is post-flush data.

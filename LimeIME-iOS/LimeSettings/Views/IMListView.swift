@@ -29,6 +29,11 @@
 
 import SwiftUI
 
+#if os(macOS)
+// The grouped form of macOS is what an inset grouped list is on the iPad.
+private typealias List<Content: View> = Form<Content>
+#endif
+
 // MARK: - IMRow
 
 struct IMRow: Identifiable {
@@ -102,18 +107,22 @@ struct IMListView: View {
             }
             .onAppear {
                 loadIMs()
+#if os(iOS)
                 if pendingLimeExternalImportURL != nil { showInstallScreenForExternalImport() }
+#endif
             }
             .onChange(of: manageImController.refreshToken) { _ in loadIMs() }
             .onReceive(NotificationCenter.default.publisher(for: .limeColdDatabaseAccessResumed)) { _ in
                 loadIMs()
             }
+            #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 if errorMessage != nil { loadIMs() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .limeExternalImport)) { _ in
                 showInstallScreenForExternalImport()
             }
+#endif
         }
     }
 
@@ -193,7 +202,16 @@ struct IMListView: View {
                     InstallFAB(empty: imList.isEmpty) { path.append(.install) }
                         .padding([.bottom, .trailing], SettingsMetrics.floatingActionOuterPadding)
                 }
+#if os(iOS)
                 .listStyle(.insetGrouped)
+#else
+                .alert("輸入法", isPresented: Binding(get: { manageImController.failure != nil },
+                                                   set: { if !$0 { manageImController.failure = nil } })) {
+                    Button("確定") {}
+                } message: {
+                    Text(manageImController.failure ?? "")
+                }
+#endif
                 .setupMatchedGroupedSurface()
             }
         }
@@ -339,8 +357,12 @@ private struct IMEmptyState: View {
                 .font(.system(size: 46))
                 .foregroundColor(SettingsTheme.accent)
                 .frame(width: 96, height: 96)
+#if os(macOS)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 28))
+#else
                 .background(Color(.quaternarySystemFill),
                             in: RoundedRectangle(cornerRadius: 28))
+#endif
             Text("尚未安裝任何輸入法")
                 .font(.system(size: 20, weight: .semibold))
             (Text("點選右下角的 ")

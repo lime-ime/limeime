@@ -3,6 +3,7 @@ import Carbon
 import XCTest
 import LimeIME
 @testable import LIME
+@testable import LimeIME
 @testable import LimeMacCore
 
 /// A new installation: the lime.db of LIME 7, without input tables. LIME_MODEL names it, and LIME_TABLES the folder

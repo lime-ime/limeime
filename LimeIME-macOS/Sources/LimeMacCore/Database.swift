@@ -175,6 +175,24 @@ public final class Model {
         return result == 1 ? value : nil
     }
 
+    /// The characters of the first codes of a table, as LIME looks for digits and symbols (detectIMCapabilities).
+    func codeCharacters(_ table: String) -> Set<Character> {
+        var database: OpaquePointer?
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement); sqlite3_close(database) }
+        guard InputMethod(rawValue: table) != nil,
+              sqlite3_open_v2(file.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              sqlite3_prepare_v2(database, "SELECT code FROM \(table) LIMIT 2000", -1, &statement, nil) == SQLITE_OK
+        else { return [] }
+        var result: Set<Character> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let text = sqlite3_column_text(statement, 0) {
+                result.formUnion(String(cString: text).lowercased().filter { $0.isASCII && !$0.isWhitespace })
+            }
+        }
+        return result
+    }
+
     private func collect(codes: Bool, _ call: (LimeDeskTableVisit, UnsafeMutableRawPointer) -> Int32) -> [String] {
         var result: [String] = []
         let word: LimeDeskTableVisit = { context, row in

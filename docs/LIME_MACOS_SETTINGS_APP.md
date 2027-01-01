@@ -2,61 +2,49 @@
 
 ## Shape
 
-One window, `LIME 設定`, with the four tabs of the iPad: 設定, 輸入法, 喜好設定, 資料庫.
+One window, `LIME 設定`, with the four tabs of the iPad: 設定, 輸入法, 喜好設定, 資料庫. The Mac shows the SwiftUI views of the iPad app, compiled from the same source files.
 
-- 設定 is the guided setup. It opens when LIME is opened and is not yet an input source, and when no table is installed (then on 輸入法, to download).
-- The input menu keeps 設定… (opens 喜好設定) and 輸入法與資料庫… (opens 輸入法).
-- All pages use the one engine (lime-core), the one database format and the one `lime.db`. A change of rows is made on a clone that takes the place of `lime.db` (`changeDatabase`). Lists are read from a clone. No table is preloaded.
-- Options, defaults and typing behaviour are those of DIME 2, per input method (see LIME_MACOS.md). This work changes no option and no candidate order.
+- 設定 opens when LIME is opened and is not yet an input source, and when no table is installed (then on 輸入法).
+- The input menu keeps 設定… (喜好設定) and 輸入法與資料庫… (輸入法).
+- One engine (lime-core), one database format, one `lime.db`. A change of rows is made on a clone that takes the place of `lime.db` (`changeDatabase`). Lists are read from a clone.
+- Options, defaults and typing behaviour are those of DIME 2, per input method (see LIME_MACOS.md).
 
 ## Reuse
 
-The iPad views are not shared. They are bound to UIKit, to the iPad controllers and to the keyboard handshake (full access, relay). The Mac shares the data layer and the catalog (`IMCatalog`, `LimeDB`) and uses the iPad wording. No iOS source changes.
+- The Mac links to the files of `LimeIME-iOS/LimeSettings` (as it does for `LimeIME-iOS/Shared`) and builds them in the `LimeIME` library. Phone-only code is behind `#if os(iOS)`; the iPhone and iPad build is not changed.
+- The controllers of the iPad write `lime.db` directly. The Mac has its own controllers with the same names, which write through `changeDatabase`.
 
-## Map
+## Screens
 
-| iPad | Mac |
-|---|---|
-| Setup: keyboard enabled | Done: LIME added as an input source (Text Input Sources). |
-| Setup: open iOS Settings | Done: opens 系統設定 → 鍵盤; the steps name 文字輸入方式 → 編輯. |
-| Setup: LIME is the current keyboard | Done: status and 切換到 LIME. |
-| Setup: install an input method | Done: status and a button to 輸入法. |
-| Setup: full access banner | Phone-only. macOS has no such switch for an input method. |
-| Setup: version, 版權說明, 使用手冊, 原始碼 | Done. License and credit text is on 版權說明 only. |
-| Setup: rating card | Phone-only (App Store). |
-| 輸入法: list, 啟用, 下載, 更新, 移除, learned-record switches | Done (MethodsPage). |
-| 輸入法: import a file into a table (.cin, .lime, .txt, .limedb, .zip) | Done (匯入檔案…). |
-| 輸入法: 名稱, 版本 | Done (字根資料表 page). The menu keeps the method names of the Mac. |
-| 輸入法: 結束鍵 | Missing. The Mac typing code does not read `limeendkey`. |
-| 輸入法: 瀏覽 / 編輯資料表 (search, add, edit, delete) | Done. |
-| 輸入法: 匯出 .lime, .limedb | Done. |
-| 關聯字庫: browse, add, edit, delete, clear, import, export | Done. |
-| 輸入法: 鍵盤佈局 (software keyboard) | Phone-only. |
-| 輸入法: 注音鍵盤類型 | 標準 and 倚天 are 鍵盤對應選擇. 倚天 26 鍵 and 許氏 are missing. |
-| 輸入法: 字根對應設定 (自建), 行列10 自動上屏 | Missing with 自建 and 行列10. |
-| 輸入法: 自建 and the other catalog tables | Missing. The Mac types 注音, 行列, 倉頡 and 大易 only. |
-| 喜好設定: 智慧組詞, 簡繁, 聯想字詞, Emoji, 字根反查 | Done as the DIME 2 rows (智慧選字, 輸出字元, 提示聯想字詞, 候選字包含表情符號, 反查輸入字根). 簡轉繁 is not in DIME 2. |
-| 喜好設定: 自動中文標點模式, 建議字顯示數量, Emoji 位置 | Missing. DIME 2 has no such setting. |
-| 喜好設定: 記憶中英模式 | DIME 2 has 預設輸入模式 instead. |
-| 喜好設定: 自建關聯字, 自動學習新詞 | Always on. |
-| 喜好設定: 啟動選取排序 | Not applicable: desktop candidate order never moves. |
-| 資料庫: backup, restore, default database | Done (DatabasePage). |
+| Screen (iPad) | Reused | Differs on the Mac, and why |
+|---|---|---|
+| 設定 | Logo, title, status cards, buttons, link chips, installed-method status. | Steps are those of macOS (add the input source, choose LIME): there is no keyboard extension and no full access. No rating card (App Store). License rows and © line are not shown: license, credit and copyright text is on 版權說明 only, which opens in a LIME window. |
+| 輸入法 list | Title, sections, badges, switches, 關聯字庫 row, ＋ button. | None. |
+| 下載 / 匯入輸入法 | Search, family groups, rows, import buttons. | Every family of the iPad, 自建 included. Files are chosen in an open panel. |
+| Method detail | 輸入法資訊, 字根資料表, 行列10 自動上屏, 自建 字根對應, 移除輸入法, export button; 結束鍵 for the tables that DIME does not have. | No 鍵盤佈局 or 注音鍵盤類型 (no software keyboard; DIME's 鍵盤對應選擇 takes that place). No 結束鍵 for 注音, 倉頡, 大易 and 行列, which end a code as DIME does. The DIME options of the method are added. Export asks with a save panel. |
+| Records, 關聯字, add and edit | Whole views. | Always editable: no keyboard handshake. Pencil and trash actions come from the context menu and a click. |
+| 喜好設定 | Title and page layout. | The rows are the DIME 2 options of the Mac (per method). The iPad rows set the software keyboard. |
+| 資料庫 | Title, three actions, notes, warning. | Save and open panels. The backup is not encrypted and a safety backup is kept; both are said on the page. |
 
-## Phone-only options (for the owner)
+## Methods and tables
 
-鍵盤樣式, 鍵盤大小, 字型大小 (the Mac has 字型設定), 數字列英文鍵盤, 顯示方向鍵, 分離鍵盤, 直向鍵盤模式, 橫向分離鍵盤, 數字鍵盤位置, 打字震動, 震動強度, 打字音效, 打字音量, 啟用英文字典, 首字自動大寫, 鍵盤佈局, full access, rating card.
+LIME is one input source on the Mac, so each method and table of the iPad can be installed, switched on and off, removed, and chosen in LIME's input menu. There is no limit of slots. The iPad has no reordering, and neither has the Mac: the order is that of `IMCatalog`.
+
+- 注音, 倉頡, 大易 and 行列 type as DIME 2 does.
+- The other tables type as LIME does: the code keys, key names, selection keys and end keys (`limeendkey`) of the table. Without `imkeys`, the digits and symbols of the codes are code keys; 自建 also has its two 字根對應 switches. 行列10 has 自動上屏.
+- Their learned keys start with `#<table>/` (自建: `#g/`), as lime-core has them, in the one `lime.db`.
+- A table that DIME does not have is in the DIME settings manifest of a backup once the user has set something for it.
 
 ## Off, hidden or limited
 
-Compared with the previous Mac build: none. Two windows are now one window with tabs.
+Compared with the previous Mac build: none.
 
-Compared with DIME 2 and the iPad (none of these is new with this work):
+Compared with DIME 2: the four methods are unchanged. 自建 has no 組字區最大長度 (a code takes 30 keys) and no 字集查詢範圍.
 
-- Only 注音, 行列, 倉頡 and 大易. No 自建, 行列10 or other catalog tables.
-- 結束鍵 cannot be edited. A changed 名稱 is stored but the input menu keeps the Mac method names.
-- No 倚天 26 鍵 or 許氏 注音 layouts. No 簡轉繁.
-- Desktop candidate order never moves.
+Compared with the iPad:
 
-## Not yet checked on a running system
-
-Input source status and selection, the link to 系統設定, opening LIME.app to reach 設定, the file panels and the sheet buttons.
+- Software keyboard settings are not on the Mac: 鍵盤佈局, 注音鍵盤類型, and the 喜好設定 groups 鍵盤外觀 and 鍵盤回饋.
+- The 喜好設定 rows of the iPad for the emoji position, the number of suggestions, the English keyboard and 除錯 are not on the Mac. 喜好設定 shows the DIME 2 options.
+- No rating card, no full access notice. License and © text only on 版權說明.
+- No import of a file that another app opens with LIME. Use the import buttons.
+- The added tables have no 字集查詢範圍 and no 組字區最大長度 (5 codes for the 倉頡 family, 30 for the others).

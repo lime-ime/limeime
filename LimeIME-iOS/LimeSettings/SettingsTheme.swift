@@ -28,7 +28,9 @@
 // here so views describe intent instead of choosing final colors inline.
 
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 enum SettingsTheme {
     // LIME-forward re-layout: brand green (lime-fruit app-icon deep green
@@ -55,7 +57,11 @@ enum SettingsTheme {
     // lighter ink and a translucent tint (≈15% of that ink) instead of a solid
     // pastel block; light mode keeps the deep ink over a ≈12% translucent tint.
     private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+        #else
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+        #endif
     }
     // Deep light inks vs. Android's soft dark inks (#9CD67D / #FFB951 / #FFB4AB).
     private static let successInkLight = UIColor(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255, alpha: 1)
@@ -104,10 +110,14 @@ enum SettingsTheme {
     /// `button_tint_primary` / `button_tint_error` selectors. Text/icon use the
     /// solid accent on top.
     static func tonalFill(_ base: Color) -> Color {
+        #if os(macOS)
+        return base.opacity(0.16)
+        #else
         let ui = UIColor(base)
         return Color(uiColor: UIColor { trait in
             ui.withAlphaComponent(trait.userInterfaceStyle == .dark ? 0.28 : 0.14)
         })
+        #endif
     }
 }
 

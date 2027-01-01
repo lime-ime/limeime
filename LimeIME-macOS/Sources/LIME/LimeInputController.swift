@@ -860,10 +860,12 @@ final class LimeInputController: IMKInputController {
         announce(simplified ? "繁轉簡" : "不轉換", input: input)
     }
 
-    @objc private func phonetic(_ sender: Any) { change(.phonetic, input: client()) }
-    @objc private func array(_ sender: Any) { change(.array, input: client()) }
-    @objc private func cangjie(_ sender: Any) { change(.cj, input: client()) }
-    @objc private func dayi(_ sender: Any) { change(.dayi, input: client()) }
+    /// The sender of a menu of an input method is a dictionary with the item.
+    @objc private func chooseMethod(_ sender: Any) {
+        let item = (sender as? NSDictionary)?[kIMKCommandMenuItemName as String] as? NSMenuItem ?? sender as? NSMenuItem
+        guard let name = item?.representedObject as? String, let method = InputMethod(rawValue: name) else { return }
+        change(method, input: client())
+    }
     @objc private func englishMode(_ sender: Any) { toggleEnglish(client()) }
     @objc private func simplifiedOutput(_ sender: Any) { toggleSimplified(client()) }
     @objc private func openSettings(_ sender: Any) {
@@ -888,12 +890,15 @@ final class LimeInputController: IMKInputController {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let options = Preferences.options
-        for (method, action) in zip(InputMethod.allCases, [#selector(phonetic), #selector(array), #selector(cangjie), #selector(dayi)]) {
+        for method in InputMethod.allCases {
             // A method that is off is not in the menu. One without a table says so.
             if Preferences.offMethods.contains(method) { continue }
             let enabled = Preferences.availableMethods.contains(method)
+            // The other tables of LIME are in the menu once they are installed.
+            if method.followsLime && !enabled { continue }
             let title = enabled ? method.title : "\(method.title)（未安裝碼表）"
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            let item = menu.addItem(withTitle: title, action: #selector(chooseMethod), keyEquivalent: "")
+            item.representedObject = method.rawValue
             item.target = self
             item.isEnabled = enabled
             item.state = method == options.method ? .on : .off
