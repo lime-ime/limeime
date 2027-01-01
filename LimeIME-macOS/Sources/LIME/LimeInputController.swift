@@ -156,7 +156,7 @@ final class LimeInputController: IMKInputController {
     static var preparing: Bool { stage != .ready }
 
     /// A new installation has no input table. LIME then opens the page that downloads them, one time.
-    static var offerDownload: () -> Void = { ManagementWindow.show() }
+    static var offerDownload: () -> Void = { SettingsWindow.show(InputSource.current().isAdded ? .methods : .setup) }
     static var offeredDownload = false
     private static func offerIfNoTable() {
         guard !offeredDownload, database != nil, !preparing, Preferences.availableMethods.isEmpty else { return }

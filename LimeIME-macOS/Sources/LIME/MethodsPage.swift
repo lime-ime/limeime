@@ -116,11 +116,15 @@ final class MethodsModel: ObservableObject {
 /// The tables of the four methods.
 struct MethodsPage: View {
     @StateObject private var model = MethodsModel()
+    @State private var phrases = false
 
     var body: some View {
         Form {
             ForEach(InputMethod.allCases, id: \.self) { method in
                 MethodSection(method: method, model: model)
+            }
+            Section("關聯字庫") {
+                Button("瀏覽 / 編輯關聯字庫") { phrases = true }
             }
             Text("目前只列出注音、行列、倉頡和大易。")
                 .font(.footnote)
@@ -128,6 +132,7 @@ struct MethodsPage: View {
         }
         .formStyle(.grouped)
         .onAppear { model.refresh() }
+        .sheet(isPresented: $phrases) { PhrasesPage() }
     }
 }
 
@@ -137,6 +142,8 @@ private struct MethodSection: View {
     /// The names of the iPad: one switch for the removal and for the next download.
     @AppStorage private var keepLearning: Bool
     @State private var removing = false
+    @State private var browsing = false
+    @StateObject private var files = EditModel()
 
     init(method: InputMethod, model: MethodsModel) {
         self.method = method
@@ -175,11 +182,24 @@ private struct MethodSection: View {
             if let message = model.message[table] {
                 Text(message).font(.footnote).foregroundStyle(.red)
             }
+            if present != nil {
+                Button("瀏覽 / 編輯資料表") { browsing = true }
+            }
+            Button("匯入檔案…") {
+                FilePanels.choose { files.importFile($0, table: table, preserveLearning: keepLearning) { model.refresh() } }
+            }
+            .disabled(model.busy != nil || files.busy)
+            if !files.status.isEmpty {
+                Text(files.status).font(.footnote).foregroundStyle(.red)
+            }
             Toggle(present == nil ? "還原已學習記錄" : "刪除時備份已學習記錄", isOn: $keepLearning)
             if present != nil {
                 Button("移除輸入法", role: .destructive) { removing = true }
                     .disabled(model.busy != nil)
             }
+        }
+        .sheet(isPresented: $browsing, onDismiss: { model.refresh() }) {
+            RecordsPage(table: table, label: method.title, keepLearning: keepLearning)
         }
         .alert("移除輸入法", isPresented: $removing) {
             Button("移除", role: .destructive) { model.remove(table, preserveLearning: keepLearning) }

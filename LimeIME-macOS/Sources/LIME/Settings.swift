@@ -169,7 +169,7 @@ final class DocumentLink: NSButton {
     }
 }
 
-private struct DocumentLinkView: NSViewRepresentable {
+struct DocumentLinkView: NSViewRepresentable {
     let title: String
     let document: URL
     let open: (URL) -> Void
@@ -228,7 +228,9 @@ struct SettingsForm: View {
     @AppStorage(DayiPreferences.addressSymbolsKey) private var dayiAddressSymbols = DayiPreferences().addressSymbols
 
     private var effectiveMethod: Binding<InputMethod> {
-        Binding(get: { Preferences.availableMethod(method) }, set: { method = $0 })
+        // No 注音 table is preloaded, so the first installed one stands in.
+        Binding(get: { Preferences.availableMethods.contains(method) ? method : Preferences.availableMethods.first ?? .phonetic },
+                set: { method = $0 })
     }
 
     /// The options that only some methods have, in the order of DIME 2.
@@ -473,21 +475,22 @@ struct SettingsForm: View {
         }
         .formStyle(.grouped)
         .onChange(of: shown) { _ in FontChooser.closePanels() }
-        .frame(width: 480, height: 540)
+        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
     }
 }
 
 enum SettingsWindow {
     static var window: NSWindow?
-    static var makeWindow: () -> NSWindow = { NSWindow(contentViewController: NSHostingController(rootView: SettingsForm())) }
+    static var makeWindow: () -> NSWindow = { NSWindow(contentViewController: NSHostingController(rootView: AppView())) }
     /// macOS 14's cooperative activate() is refused to an input method, which is never the active application (#414).
     static var activate: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
-    static func show() {
+    static func show(_ tab: AppTab = .preferences) {
+        AppSelection.shared.tab = tab
         if window == nil {
             let settings = makeWindow()
             settings.title = "LIME 設定"
-            settings.styleMask = [.titled, .closable]
+            settings.styleMask = [.titled, .closable, .resizable]
             settings.isReleasedWhenClosed = false
             settings.center()
             window = settings

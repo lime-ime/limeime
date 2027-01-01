@@ -15,24 +15,30 @@
 		38880CBE3E10D7FA83973E19 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */; };
 		5407BB9AB1A6368EB0FABAB5 /* NoticeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE43E49D4D62AEC0486728BB /* NoticeSettings.swift */; };
 		740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80541BB7009A66B81C7EE053 /* DatabaseActions.swift */; };
+		785563013092A941C59A1272 /* SetupPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3916534DF76B3EE881EE1B1B /* SetupPage.swift */; };
 		807F69BC0A635CBF034FEB49 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 72C72098F0FC29606429045F /* GRDB */; };
 		9C8F8E11E2138D9B88AB5FA3 /* LimeInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2262FC0549BE706A32A6C244 /* LimeInputController.swift */; };
 		9DA87F5110F1F1FB8300B521 /* LimeIME in Frameworks */ = {isa = PBXBuildFile; productRef = 2AE719A0DD829965B8B62F95 /* LimeIME */; };
 		A32DF63897C1305D00DF5C40 /* Termination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */; };
 		B0AEE64AABE3CE41BCFE9C8F /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E8564D594E9FCBEAFF4C5D /* Appearance.swift */; };
 		D5FC822CB74B9220C7C961E1 /* MethodsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216B579D68F1858174123A70 /* MethodsPage.swift */; };
+		E1FD9B9F0C61CBA01526BB5F /* TablePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 354FB95B302D7DC1464F9AAA /* TablePages.swift */; };
 		E2B79D8BA920DD3C0C472BAE /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A4E4FB5455AC10E420EEC3 /* Settings.swift */; };
+		E3F93FEAA5AB60FE3F0F34A1 /* AppWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */; };
 		EDC309F78831C54D00A21F0C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01A90334884441802804A20 /* main.swift */; };
 		FD2154EF7B27ED96C44B9E0B /* LimeMacCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9C9A0850ABB4004EFB1B8709 /* LimeMacCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		00FE221ECDAF0C1E75E7C0F5 /* LimeIME-macOS */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "LimeIME-macOS"; path = .; sourceTree = SOURCE_ROOT; };
+		0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindow.swift; sourceTree = "<group>"; };
 		10E8564D594E9FCBEAFF4C5D /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		216B579D68F1858174123A70 /* MethodsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MethodsPage.swift; sourceTree = "<group>"; };
 		2262FC0549BE706A32A6C244 /* LimeInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeInputController.swift; sourceTree = "<group>"; };
 		23D108E7BE0AB076717300A3 /* DatabasePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasePage.swift; sourceTree = "<group>"; };
 		2CDACED8E89DD4705FAD3990 /* LIME-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LIME-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		354FB95B302D7DC1464F9AAA /* TablePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TablePages.swift; sourceTree = "<group>"; };
+		3916534DF76B3EE881EE1B1B /* SetupPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupPage.swift; sourceTree = "<group>"; };
 		575FF36493E2DD91CD24F039 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		80541BB7009A66B81C7EE053 /* DatabaseActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseActions.swift; sourceTree = "<group>"; };
 		9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Termination.swift; sourceTree = "<group>"; };
@@ -64,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				10E8564D594E9FCBEAFF4C5D /* Appearance.swift */,
+				0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */,
 				80541BB7009A66B81C7EE053 /* DatabaseActions.swift */,
 				23D108E7BE0AB076717300A3 /* DatabasePage.swift */,
 				2262FC0549BE706A32A6C244 /* LimeInputController.swift */,
@@ -74,6 +81,8 @@
 				D9C7E1227DA41D8B5ADED0FF /* PendingSettings.swift */,
 				E0A4E4FB5455AC10E420EEC3 /* Settings.swift */,
 				E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */,
+				3916534DF76B3EE881EE1B1B /* SetupPage.swift */,
+				354FB95B302D7DC1464F9AAA /* TablePages.swift */,
 				9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */,
 			);
 			path = LIME;
@@ -111,6 +120,14 @@
 				00FE221ECDAF0C1E75E7C0F5 /* LimeIME-macOS */,
 			);
 			name = Packages;
+			sourceTree = "<group>";
+		};
+		"TEMP_761CF059-DAF8-402D-9F37-D2D0728640BB" /* LimeIME-macOS */ = {
+			isa = PBXGroup;
+			children = (
+				575FF36493E2DD91CD24F039 /* Signing.xcconfig */,
+			);
+			path = "LimeIME-macOS";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -225,6 +242,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E3F93FEAA5AB60FE3F0F34A1 /* AppWindow.swift in Sources */,
 				B0AEE64AABE3CE41BCFE9C8F /* Appearance.swift in Sources */,
 				740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */,
 				1AA5851EC29936C4C5DA30E7 /* DatabasePage.swift in Sources */,
@@ -235,6 +253,8 @@
 				0F2D614A2F3FF49E6AA9764E /* PendingSettings.swift in Sources */,
 				E2B79D8BA920DD3C0C472BAE /* Settings.swift in Sources */,
 				38880CBE3E10D7FA83973E19 /* SettingsBackup.swift in Sources */,
+				785563013092A941C59A1272 /* SetupPage.swift in Sources */,
+				E1FD9B9F0C61CBA01526BB5F /* TablePages.swift in Sources */,
 				A32DF63897C1305D00DF5C40 /* Termination.swift in Sources */,
 				EDC309F78831C54D00A21F0C /* main.swift in Sources */,
 			);

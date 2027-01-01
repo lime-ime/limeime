@@ -7,6 +7,17 @@ final class Termination: NSObject, NSApplicationDelegate {
     private var signalled: DispatchSourceSignal?
     /// What follows the last write. A test does not end its process.
     var end: () -> Void = { exit(0) }
+    /// The user opens LIME.app itself, not the input method through macOS.
+    var opened: (_ again: Bool) -> Void = { again in
+        if again || !InputSource.current().isAdded { SettingsWindow.show(.setup) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) { opened(false) }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        opened(true)
+        return false
+    }
 
     /// A logout can end the process with SIGTERM, which does not reach the delegate.
     func watchSignal() {
