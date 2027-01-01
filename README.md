@@ -26,6 +26,19 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 - 版本：v6.1.38
 - APK：[LIMEHD2026-6.1.38.apk](https://github.com/lime-ime/limeime/releases/download/v6.1.38/LIMEHD2026-6.1.38.apk)
 
+<!-- LIME7_NIGHTLY_START -->
+### LIME 7 夜間建置 (nightly build pre-release)（更新日期：2027-01-01）
+
+這是測試版本，安裝前請先備份輸入法資料。
+
+| 平台 | 版本 | 下載 | SHA-256 |
+|------|------|------|---------|
+| Android | (nightly build pre-release) 6.1.38 (7d07b200) | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-Android.apk) | `a0b67e342aa9fb6fbce0184cebc411b10f236864251c61d65a350a2e23f26eb4` |
+| macOS | (nightly build pre-release) 7.0.2 (2) | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-macOS.pkg) | `41b2d6fb2331e82c14951f4947cb596003ce290cc6617ca56f7e5de171c46237` |
+
+macOS：安裝後請登出再登入，才能在系統設定中加入萊姆輸入法。
+<!-- LIME7_NIGHTLY_END -->
+
 ## 版本與相容性
 
 - 套件名稱：net.toload.main.hd2026
