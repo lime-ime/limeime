@@ -1744,7 +1744,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         XCTAssertTrue(source.contains("case .endkey: return \"結束鍵\""))
         XCTAssertTrue(source.contains("case .endkey: return \"編輯結束鍵\""))
         XCTAssertTrue(source.contains("case .endkey: return \"limeendkey\""))
-        XCTAssertTrue(source.contains("DBServer.shared.getImConfig(im.tableNick, \"limeendkey\")"))
+        XCTAssertTrue(source.contains("server.getImConfig(im.tableNick, \"limeendkey\")"))
         XCTAssertTrue(source.contains("beginMetadataEdit(.endkey)"))
         XCTAssertTrue(source.contains("editableMetadataRow(label: \"結束鍵\", value: displayEndkey)"))
     }

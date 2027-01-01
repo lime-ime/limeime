@@ -73,6 +73,8 @@ public final class LdSearch {
         <T> T readNow(BiFunction<SQLiteDatabase, CancellationSignal, T> query);
     }
 
+    /** The texts of the inputs with several picks that went into the learning here, until the search server takes them. Only on ENDS. */
+    private final List<String> counted = new ArrayList<>();
     private static final ExecutorService ENDS = Executors.newSingleThreadExecutor(work -> new Thread(work, TAG));
     /** The list is there before lime-core returns, so the thread of the list does not wait for the rest. */
     private static final ExecutorService RESULTS = Executors.newSingleThreadExecutor(work -> new Thread(work, TAG + " results"));
@@ -374,7 +376,8 @@ public final class LdSearch {
         this.switches = switches;
         LimeLd current;
         String phrase;
-        boolean hasPhrase, isOnePick;
+        String whole;
+        boolean hasPhrase, isOnePick, isOwn;
         synchronized (input) {
             newest.incrementAndGet();
             current = session;
@@ -383,16 +386,48 @@ public final class LdSearch {
             phrase = isForeign && (picks > 1 || isComplete && !wasFirst) ? committed.toString() : null;
             isOnePick = picks == 1;
             hasPhrase = picks > 0 && !isForeign || picks > 1;
+            whole = picks > 1 ? committed.toString() : null;
+            isOwn = !isForeign;
             forgetInput();
             if (current != null) current.end();
         }
         if (current != null) current.cancel();
         ENDS.execute(() -> {
             if (current != null) current.freeMemory();
-            if (current != null && hasPhrase) keep(current.finish(switches));
-            if (phrase != null) keep(new Use(phrase, (String) null, isOnePick, switches));
+            boolean isCounted = false;
+            if (current != null && hasPhrase) {
+                LimeLearn batch = current.finish(switches);
+                isCounted = batch != null && isOwn;
+                keep(batch);
+            }
+            if (phrase != null) {
+                keep(new Use(phrase, (String) null, isOnePick, switches));
+                isCounted = true;
+            }
+            if (isCounted && whole != null) counted.add(whole);
             write();
         });
+    }
+
+    /**
+     * The inputs with several picks that ended are in the learning already. LIME must not count their texts again.
+     *
+     * @param taking forget them, at the end of the text field
+     */
+    @WorkerThread
+    List<String> countedInputs(boolean taking) {
+        try {
+            return ENDS.submit(() -> {
+                List<String> inputs = new ArrayList<>(counted);
+                if (taking) counted.clear();
+                return inputs;
+            }).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            Log.e(TAG, "counted inputs", e);
+        }
+        return new ArrayList<>();
     }
 
     private void forgetInput() {

@@ -7037,6 +7037,11 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         else commitText.run();
     }
 
+    /** See {@link LdSearch#countedInputs}. */
+    public List<String> countedLdInputs(boolean taking) {
+        return learnsWithLimeCore() ? LD_SEARCH.countedInputs(taking) : new ArrayList<>();
+    }
+
     /** See {@link LdSearch#learn}. It never waits. */
     public void learnLdPhrases(List<String> phrases, boolean picked) {
         if (learnsWithLimeCore()) LD_SEARCH.learn(phrases, picked, learningSwitches());

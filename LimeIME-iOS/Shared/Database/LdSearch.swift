@@ -94,6 +94,8 @@ final class LdSearch {
         var isFirst = false
     }
     private var input = Input()
+    /// The texts of the inputs with several picks that went into the learning here, until the search server takes them. Only on `ends`.
+    private var counted: [String] = []
     /// The switches of the user that are off, as the last input had them
     private var off: LimeLearn.Off = []
 
@@ -284,11 +286,29 @@ final class LdSearch {
             #if LD_MEASURE
             Self.logMemory("after the end of the input")
             #endif
-            if last.picks > 1 || last.picks == 1 && !last.isForeign { keep(current?.finish(off)) }
+            var isCounted = false
+            if last.picks > 1 || last.picks == 1 && !last.isForeign {
+                let batch = current?.finish(off)
+                isCounted = batch != nil && !last.isForeign
+                keep(batch)
+            }
             // As in lime-core: one pick counts only if it took all keys, and not for the first result, because the user only confirmed the order.
-            if last.isForeign, last.picks > 1 || last.isComplete && !last.isFirst { keep(last.committed, isPicked: last.picks == 1, off) }
+            if last.isForeign, last.picks > 1 || last.isComplete && !last.isFirst {
+                keep(last.committed, isPicked: last.picks == 1, off)
+                isCounted = true
+            }
+            if isCounted, last.picks > 1 { counted.append(last.committed) }
             write()
             prepare()
+        }
+    }
+
+    /// The inputs with several picks that ended are in the learning already. LIME must not count their texts again. Not on the main thread.
+    /// - Parameter taking: forget them, at the end of the text field
+    func countedInputs(taking: Bool) -> [String] {
+        Self.ends.sync {
+            defer { if taking { counted = [] } }
+            return counted
         }
     }
 

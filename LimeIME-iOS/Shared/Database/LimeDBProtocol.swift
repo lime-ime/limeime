@@ -61,6 +61,8 @@ protocol LimeDBProtocol: AnyObject {
     func learnLdPhrases(_ phrases: [String], isPicked: Bool, _ off: LimeLearn.Off)
     /// Returns when the inputs that ended are in the database, or when this is not possible now. Not on the main thread.
     func finishLdWriting()
+    /// The texts of the ended inputs with several picks, which lime-core has counted. Not on the main thread.
+    func countedLdInputs(taking: Bool) -> [String]
 
     // MARK: Related phrases
     func isRelatedPhraseExist(_ pword: String?, _ cword: String?) -> Mapping?
@@ -158,6 +160,7 @@ extension LimeDBProtocol {
     func endLdInput(_ off: LimeLearn.Off) {}
     func commitLd(_ picked: Mapping, isFirst: Bool, _ commitText: () -> Void) { commitText() }
     func learnLdPhrases(_ phrases: [String], isPicked: Bool, _ off: LimeLearn.Off) {}
+    func countedLdInputs(taking: Bool) -> [String] { [] }
     var keepsPairsInCore: Bool { false }
     func removeLearned(_ candidate: Mapping) -> Bool { false }
     func remember(_ units: [LimePhrases.Unit]) -> Bool { false }

@@ -50,7 +50,6 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedList;
@@ -689,11 +688,13 @@ public class SearchServer {
         ArrayList<List<Mapping>> phrases = takeFinishedPhrases();
         // The user can switch the table before the worker runs.
         final String table = tablename;
+        endLdInput(); // Before the thread, which asks for the inputs that ended.
         new Thread(() -> {
-            phrases.addAll(learnRelatedPhrase(scores));
-            learnLDPhrase(phrases, table);
+            // The pairs and the phrases of continuous typing are two ways to the same input, so each has the whole list.
+            List<String> counted = countedLdInputs(true);
+            learnRelatedPhrase(scores, new ArrayList<>(counted));
+            learnLDPhrase(phrases, table, counted);
         }).start();
-        endLdInput();
     }
 
     /** × in the keyboard. False: nothing changed. Not in the main thread. */
@@ -775,7 +776,12 @@ public class SearchServer {
             LDPhraseList = null;
         }
         ArrayList<List<Mapping>> phrases = takeFinishedPhrases();
-        if (!phrases.isEmpty()) new Thread(() -> learnLDPhrase(phrases, table)).start();
+        if (!phrases.isEmpty()) new Thread(() -> learnLDPhrase(phrases, table, countedLdInputs(false))).start();
+    }
+
+    private List<String> countedLdInputs(boolean taking) {
+        LimeDB db = dbadapter;
+        return db == null ? new ArrayList<>() : db.countedLdInputs(taking);
     }
 
     /**
@@ -783,8 +789,11 @@ public class SearchServer {
      *
      * @param localScorelist The list of mappings selected during the session.
      */
-    private List<List<Mapping>> learnRelatedPhrase(List<Mapping> localScorelist) {
-        List<List<Mapping>> pairs = new ArrayList<>();
+    private void learnRelatedPhrase(List<Mapping> localScorelist) {
+        learnRelatedPhrase(localScorelist, new ArrayList<>());
+    }
+
+    private void learnRelatedPhrase(List<Mapping> localScorelist, List<String> counted) {
         List<String> phrases = new ArrayList<>();
         if (localScorelist != null) {
             if (DEBUG)
@@ -829,18 +838,16 @@ public class SearchServer {
                             if (DEBUG)
                                 Log.i(TAG, "learnRelatedPhrase(), the return score = " + score);
                             //Jeremy '12,6,7 learn LD phrase if the score of userdic is > 20
+                            // One input with these two picks is in the learning of lime-core already.
+                            if (counted.remove(unit.getWord() + unit2.getWord())) continue;
                             // lime-core needs no code for a phrase, and it knows some phrases also if LIME learns no new ones.
                             if (score > 20) phrases.add(unit.getWord() + unit2.getWord());
-                            if (score > 20 && mLIMEPref.getLearnPhrase() && !unit2.isChinesePunctuationSymbolRecord()) {
-                                pairs.add(Arrays.asList(unit, unit2));
-                            }
                         }
                     }
                 }
             }
         }
         if (dbadapter != null) dbadapter.learnLdPhrases(phrases, false);
-        return pairs;
     }
 
     private void learnLDPhrase(ArrayList<List<Mapping>> phrases) {
@@ -848,9 +855,17 @@ public class SearchServer {
     }
 
     private void learnLDPhrase(ArrayList<List<Mapping>> phrases, String table) {
+        learnLDPhrase(phrases, table, new ArrayList<>());
+    }
+
+    /** Each of {@code counted}, the inputs that lime-core has counted, takes the place of one phrase here. */
+    private void learnLDPhrase(ArrayList<List<Mapping>> phrases, String table, List<String> counted) {
         if (phrases == null) return;
         for (List<Mapping> phrase : phrases) {
             Set<String> saved = new HashSet<>();
+            StringBuilder whole = new StringBuilder();
+            for (Mapping part : phrase) if (part != null) whole.append(part.getWord());
+            if (counted.remove(whole.toString())) continue;
             PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(table),
                     word -> dbadapter.getMappingByWord(word, table),
                     (code, word) -> {

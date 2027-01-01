@@ -358,6 +358,72 @@ public class LdSearchTest {
         }
     }
 
+    /** Issue 467: above the pair score of 20, each use of the pair counts the joined phrase one time, with and without 自動學習新詞. */
+    @Test(timeout = 90000)
+    public void aUseOfALearnedPairCountsThePhraseOneTime() throws Exception {
+        // Without 自動學習新詞 only a phrase that the model knows counts.
+        datasource.whileClosed(live -> change(live, "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','尼號',-3)"));
+        try {
+            for (boolean learnsNew : new boolean[]{true, false}) {
+                settings.edit().putBoolean("learn_phrase", learnsNew).commit();
+                SearchServer server = phonetic();
+                String first = learnsNew ? "妳" : "尼";
+                for (int use = 1; use <= 23; use++) {
+                    for (String[] one : new String[][]{{first, "su3"}, {"號", "cl4"}}) {
+                        Mapping picked = new Mapping();
+                        picked.setId("1");
+                        picked.setCode(one[1]);
+                        picked.setWord(one[0]);
+                        picked.setExactMatchToCodeRecord();
+                        server.learnRelatedPhraseAndUpdateScore(picked);
+                    }
+                    server.postFinishInput();
+                    String pair = "SELECT userscore FROM ngram WHERE context='" + first + "' AND word='號'";
+                    waitFor(pair, Collections.singletonList(String.valueOf(use)));
+                    assertEquals("use " + use + ", 自動學習新詞 " + learnsNew, Math.max(use - 20, 0), uses(first + "號"));
+                }
+            }
+        } finally {
+            settings.edit().remove("learn_phrase").commit();
+        }
+    }
+
+    /**
+     * Issue 467: one input with two picks counts the phrase one time, below and above the pair score of 20. The session of lime-core counts it,
+     * and LIME counts it if a pick is not from the session. The keyboard also gives each pick to the list of continuous typing and to the pairs.
+     */
+    @Test(timeout = 120000)
+    public void aContinuousInputCountsThePhraseOneTime() throws Exception {
+        // Without 自動學習新詞 only a phrase that the model knows counts.
+        datasource.whileClosed(live -> change(live, "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','尼號',-3)"));
+        datasource.addRecord("phonetic", row("cl4", "cl", "號"));
+        try {
+            for (boolean learnsNew : new boolean[]{true, false}) {
+                settings.edit().putBoolean("learn_phrase", learnsNew).commit();
+                SearchServer server = phonetic();
+                String first = learnsNew ? "妳" : "尼";
+                for (int use = 1; use <= 23; use++) {
+                    String keys = "su3cl4";
+                    for (int index = 0; index < 2; index++) {
+                        Mapping picked = find(search(keys), index == 0 ? first : "號");
+                        assertNotNull(keys, picked);
+                        int length = server.getRealCodeLength(picked, keys);
+                        if (index == 1 && use % 2 == 0) picked.setFound(null); // As a candidate that is not from the session
+                        server.commit(picked, true, false, () -> { });
+                        if (learnsNew) server.addLDPhrase(picked, index == 1);
+                        server.learnRelatedPhraseAndUpdateScore(picked);
+                        keys = keys.substring(length);
+                    }
+                    server.postFinishInput();
+                    waitFor("SELECT userscore FROM ngram WHERE context='" + first + "' AND word='號'", Collections.singletonList(String.valueOf(use)));
+                    assertEquals("use " + use + ", 自動學習新詞 " + learnsNew, use, uses(first + "號"));
+                }
+            }
+        } finally {
+            settings.edit().remove("learn_phrase").commit();
+        }
+    }
+
     private static void learn(SearchServer server, Mapping first, Mapping second) throws Exception {
         assertNotNull(first);
         assertNotNull(second);

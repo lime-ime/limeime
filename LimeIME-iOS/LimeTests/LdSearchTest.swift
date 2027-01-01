@@ -463,6 +463,54 @@ final class LdSearchTest: XCTestCase {
     private var placesAtStart: [String] { ["su3cl3 你好 3", "su6 尼 2"] }
     private let everything = "SELECT context||'|'||word||'|'||userscore||'|'||ifnull(customorder,'') FROM ngram ORDER BY 1"
 
+    /// Issue 467: above the pair score of 20, each use of the pair counts the joined phrase one time, with and without 自動學習新詞.
+    func testAUseOfALearnedPairCountsThePhraseOneTime() throws {
+        add("cl4", "cl", "號", 1)
+        // Without 自動學習新詞 only a phrase that the model knows counts.
+        try datasource.whileClosed { try open(lime) { try $0.execute(sql: "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','尼號',-3)") } }
+        for learnsNew in [true, false] {
+            let server = phonetic(), first = learnsNew ? "妳" : "尼"
+            server.applyPrefsToDatabase()
+            server.learnPhrasePref = learnsNew
+            for use in 1...23 {
+                for (word, code) in [(first, "su3"), ("號", "cl4")] {
+                    server.learnRelatedPhraseAndUpdateScore(Mapping(id: 1, code: code, word: word, score: 0, baseScore: 1,
+                                                                    recordType: Mapping.RecordType.exactMatchToCode))
+                }
+                finish(server)
+                XCTAssertEqual(try uses(first + "號"), max(use - 20, 0), "use \(use), 自動學習新詞 \(learnsNew)")
+            }
+        }
+    }
+
+    /// Issue 467: one input with two picks counts the phrase one time, below and above the pair score of 20. The session of lime-core counts it,
+    /// and LIME counts it if a pick is not from the session. The keyboard also gives each pick to the list of continuous typing and to the pairs.
+    func testAContinuousInputCountsThePhraseOneTime() throws {
+        add("cl4", "cl", "號", 1)
+        // Without 自動學習新詞 only a phrase that the model knows counts.
+        try datasource.whileClosed { try open(lime) { try $0.execute(sql: "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','尼號',-3)") } }
+        for learnsNew in [true, false] {
+            let server = phonetic(), first = learnsNew ? "妳" : "尼"
+            server.applyPrefsToDatabase()
+            server.learnPhrasePref = learnsNew
+            for use in 1...23 {
+                var keys = "su3cl4"
+                for (index, word) in [first, "號"].enumerated() {
+                    var picked = try XCTUnwrap(search(keys)?.first { $0.word == word }, keys + word)
+                    let length = server.getRealCodeLength(mapping: picked, composing: keys)
+                    if index == 1 && use % 2 == 0 { picked.found = nil } // As a candidate that is not from the session
+                    server.commit(picked, hasKeys: true) {}
+                    server.addLDPhrase(picked, ending: index == 1)
+                    server.learnRelatedPhraseAndUpdateScore(picked)
+                    keys = String(keys.dropFirst(length))
+                }
+                server.endLdInput()
+                finish(server)
+                XCTAssertEqual(try uses(first + "號"), use, "use \(use), 自動學習新詞 \(learnsNew)")
+            }
+        }
+    }
+
     private func places() throws -> [String] {
         try rows("SELECT substr(context,12)||' '||word||' '||userscore FROM ngram WHERE context LIKE '@#phonetic/%' ORDER BY context,word")
     }

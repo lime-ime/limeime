@@ -305,7 +305,7 @@ final class SearchServerTest: XCTestCase {
         }
         spy.onUpdateScore = { appendEvent("score") }
         spy.onAddOrUpdateRelatedPhraseRecord = { appendEvent("related") }
-        spy.onAddOrUpdateMappingRecord = { appendEvent("ld") }
+        spy.onLearnLdPhrases = { appendEvent("ld") }
         let finished = expectation(description: "postFinishInput completion")
 
         ss.learnRelatedPhraseAndUpdateScore(first)
@@ -324,10 +324,7 @@ final class SearchServerTest: XCTestCase {
         XCTAssertEqual(spy.relatedPhraseRecordCallArgs.count, 1)
         XCTAssertEqual(spy.relatedPhraseRecordCallArgs.first?.pword, "蘋")
         XCTAssertEqual(spy.relatedPhraseRecordCallArgs.first?.cword, "果")
-        XCTAssertEqual(spy.mappingRecordCallArgs.count, 1)
-        XCTAssertEqual(spy.mappingRecordCallArgs.first?.tableName, LIME.DB_TABLE_DAYI)
-        XCTAssertEqual(spy.mappingRecordCallArgs.first?.code, "ab")
-        XCTAssertEqual(spy.mappingRecordCallArgs.first?.word, "蘋果")
+        XCTAssertEqual(spy.learnedPhrases, ["蘋果"])
     }
 
     /// The second text of a pair is a picked one, and nothing stands between the two.
@@ -2537,8 +2534,7 @@ final class SearchServerTest: XCTestCase {
         ss.addLDPhrase(girl, ending: false)
         ss.addLDPhrase(child, ending: true)
         ss.learnLDPhrase()
-        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code }, ["smc9", "sc"])
-        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.word }, ["女孩", "女孩"])
+        XCTAssertEqual(spy.learnedPhrases, ["女孩"])
         XCTAssertEqual(spy.readings["女"]?.map { $0.code }, ["bj3", "sm3"])
     }
 
@@ -2561,7 +2557,7 @@ final class SearchServerTest: XCTestCase {
                     ss.addLDPhrase(ni, ending: false)
                     ss.addLDPhrase(hao, ending: true)
                     ss.learnLDPhrase()
-                    XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word }, ["sucl你好", "sc你好"])
+                    XCTAssertEqual(spy.learnedPhrases, ["你好"])
                 }
             }
         }
@@ -2591,7 +2587,7 @@ final class SearchServerTest: XCTestCase {
         let done = expectation(description: "worker finished")
         ss.postFinishInput { done.fulfill() }
         wait(for: [done], timeout: 5)
-        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word }, ["sucl你好", "sc你好"])
+        XCTAssertEqual(spy.learnedPhrases, ["你好"])
     }
 
     /// Review 6: a pick of an old candidate must not lower the score that is saved now.
@@ -2636,8 +2632,7 @@ final class SearchServerTest: XCTestCase {
         let second = expectation(description: "second worker")
         ss.postFinishInput { second.fulfill() }
         wait(for: [second], timeout: 5)
-        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code + $0.word },
-                       ["sucl你好", "sc你好", "wu0j0天晚", "wj天晚"])
+        XCTAssertEqual(spy.learnedPhrases, ["你好", "天晚"])
     }
 
     /// A phrase is saved in the table it was typed in, even if the user switches the table first.
@@ -2657,8 +2652,7 @@ final class SearchServerTest: XCTestCase {
             ss.addLDPhrase(hao, ending: true)
             ss.postFinishInput { done.fulfill() }
             wait(for: [done], timeout: 5)
-            XCTAssertEqual(spy.mappingRecordCallArgs.map { "\($0.tableName) \($0.code) \($0.word)" },
-                           ["phonetic sucl 你好", "phonetic sc 你好"], "finishFirst=\(finishFirst)")
+            XCTAssertEqual(spy.learnedPhrases, ["你好"], "finishFirst=\(finishFirst)")
         }
     }
 
@@ -2668,7 +2662,7 @@ final class SearchServerTest: XCTestCase {
         ss.addLDPhrase(Mapping(id: 1, code: "u", word: "一", score: 0, baseScore: 1), ending: false)
         ss.addLDPhrase(Mapping(id: 2, code: "j3", word: "五", score: 0, baseScore: 1), ending: true)
         ss.learnLDPhrase()
-        XCTAssertEqual(spy.mappingRecordCallArgs.map { $0.code }, ["uj"])
+        XCTAssertEqual(spy.learnedPhrases, ["一五"])
     }
 
     // MARK: - Spy-based helpers
@@ -2726,6 +2720,9 @@ final class SpyLimeDB: LimeDBProtocol {
     var onAddOrUpdateRelatedPhraseRecord: (() -> Void)? = nil
     /// Called each time an add/update mapping write is requested.
     var onAddOrUpdateMappingRecord: (() -> Void)? = nil
+    /// The phrases that went to lime-core, and a call for each time.
+    private(set) var learnedPhrases: [String] = []
+    var onLearnLdPhrases: (() -> Void)? = nil
 
     /// Resets all call-tracking state. Use in tests to establish a clean baseline
     /// after setup side-effects (e.g. background prefetch) have settled.
@@ -2738,6 +2735,7 @@ final class SpyLimeDB: LimeDBProtocol {
         relatedPhraseRecordCallArgs.removeAll()
         addOrUpdateMappingRecordCallCount = 0
         mappingRecordCallArgs.removeAll()
+        learnedPhrases.removeAll()
         spyLock.unlock()
     }
 
@@ -2803,6 +2801,13 @@ final class SpyLimeDB: LimeDBProtocol {
         mappingRecordCallArgs.append((table, code, word))
         spyLock.unlock()
         onAddOrUpdateMappingRecord?()
+    }
+
+    func learnLdPhrases(_ phrases: [String], isPicked: Bool, _ off: LimeLearn.Off) {
+        spyLock.lock()
+        learnedPhrases += phrases
+        spyLock.unlock()
+        onLearnLdPhrases?()
     }
 
     // MARK: LimeDBProtocol — emoji / misc lookups

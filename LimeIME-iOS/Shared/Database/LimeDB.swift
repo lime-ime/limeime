@@ -1882,6 +1882,9 @@ final class LimeDB {
         if learnsWithLimeCore { ldSearch.learn(phrases, isPicked: isPicked, off) }
     }
 
+    /// See `LdSearch.countedInputs`.
+    func countedLdInputs(taking: Bool) -> [String] { learnsWithLimeCore ? ldSearch.countedInputs(taking: taking) : [] }
+
     /// See `LdSearch.finishWriting`.
     func finishLdWriting() { if learnsWithLimeCore { ldSearch.finishWriting() } }
 

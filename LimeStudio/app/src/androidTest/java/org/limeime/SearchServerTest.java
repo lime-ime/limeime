@@ -3615,8 +3615,8 @@ public class SearchServerTest {
             Object originalActive = getStatic("LDPhraseList", Object.class);
             try {
                 setStatic("LDPhraseList", active);
-                Object pairs = invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
-                assertEquals(Collections.singletonList(mockScorelist), pairs);
+                invokePrivate("learnRelatedPhrase", new Class[]{List.class}, new Object[]{mockScorelist});
+                assertEquals("the joined phrase counts one time", Collections.singletonList("appleball"), stub.learnedPhrases);
                 assertSame(active, getStatic("LDPhraseList", Object.class));
             } finally {
                 setStatic("LDPhraseList", originalActive);
@@ -5372,6 +5372,7 @@ public class SearchServerTest {
         public int getMappingByWordCallCount = 0;
         public String lastRelatedPhrase = null;
         public String lastLearnedLDPhrase = null;
+        public final List<String> learnedPhrases = new ArrayList<>();
         
         // For reverse lookup simulation
         protected Map<String, Mapping> reverseLookupMap = new HashMap<>();
@@ -5410,6 +5411,7 @@ public class SearchServerTest {
 
         @Override
         public void learnLdPhrases(List<String> phrases, boolean picked) {
+            learnedPhrases.addAll(phrases);
             for (String phrase : phrases) {
                 ldPhraseAddCount++;
                 lastLearnedLDPhrase = phrase;

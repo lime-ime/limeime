@@ -383,13 +383,13 @@ final class SearchServer {
     /// Batch related-phrase learning over the session's committed word pairs.
     /// Mirrors Android SearchServer.learnRelatedPhrase(List<Mapping>) lines 1272-1322.
     /// Called from postFinishInput via background task.
-    /// Returns the pairs that became phrases. The worker must not touch the live phrase list,
-    /// because the user can already be picking the next phrase.
-    private func learnRelatedPhrase(_ localScorelist: [Mapping]) -> [[Mapping]] {
-        var phrases: [[Mapping]] = []
+    /// A pair with a score above 20 counts its joined phrase here, and only here. The worker must not touch
+    /// the live phrase list, because the user can already be picking the next phrase.
+    private func learnRelatedPhrase(_ localScorelist: [Mapping], _ counted: [String]) {
+        var counted = counted
         var texts: [String] = []
         defer { db.learnLdPhrases(texts, isPicked: false, switchesOff) }
-        guard candidateSuggestion && localScorelist.count > 1 else { return phrases }
+        guard candidateSuggestion && localScorelist.count > 1 else { return }
         for i in 0..<localScorelist.count - 1 {
             let unit  = localScorelist[i]
             let unit2 = localScorelist[i + 1]
@@ -411,11 +411,14 @@ final class SearchServer {
             relatedCache.removeValue(forKey: "I|" + unit.word)
             relatedCache.removeValue(forKey: "F|" + unit.word)
             cacheLock.unlock()
+            // One input with these two picks is in the learning of lime-core already.
+            if let index = counted.firstIndex(of: unit.word + unit2.word) {
+                counted.remove(at: index)
+                continue
+            }
             // lime-core needs no code for a phrase, and it knows some phrases also if LIME learns no new ones.
             if score > 20 { texts.append(unit.word + unit2.word) }
-            if score > 20 && learnPhrasePref && LimePhrases.hasChinese(unit2.word) { phrases.append([unit, unit2]) }
         }
-        return phrases
     }
 
     // MARK: - LD Learning (spec §9 addLDPhrase / learnLDPhrase)
@@ -434,7 +437,8 @@ final class SearchServer {
 
     /// Called from postFinishInput — drains current ldPhraseListArray (deprecated direct path).
     func learnLDPhrase() {
-        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName, switchesOff)
+        var counted = db.countedLdInputs(taking: false)
+        learnLDPhraseList(takeFinishedPhrases(), tableName: currentTableName, switchesOff, &counted)
     }
 
     private func takeFinishedPhrases() -> [[Mapping]] {
@@ -454,7 +458,10 @@ final class SearchServer {
         guard !phrases.isEmpty else { return }
         let tableName = currentTableName
         let off = switchesOff
-        learningQueue.async { [self] in learnLDPhraseList(phrases, tableName: tableName, off) }
+        learningQueue.async { [self] in
+            var counted = db.countedLdInputs(taking: false)
+            learnLDPhraseList(phrases, tableName: tableName, off, &counted)
+        }
     }
 
     /// Only for `learningQueue`. If another connection writes for a long time, wait and try once more.
@@ -472,7 +479,8 @@ final class SearchServer {
 
     /// Port of Android SearchServer.learnLDPhrase(ArrayList<List<Mapping>>) lines 1333-1491.
     /// Each phraselist is a sequence of committed mappings forming a multi-char phrase.
-    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String, _ off: LimeLearn.Off) {
+    /// - Parameter counted: the inputs that lime-core has counted. Each of them takes the place of one phrase here.
+    private func learnLDPhraseList(_ toLearn: [[Mapping]], tableName: String, _ off: LimeLearn.Off, _ counted: inout [String]) {
         let tones: Set<Character> = ["3", "4", "6", "7", " "]
         /// A character can have several readings. The right one is the one that the user typed.
         func code(of unit: Mapping, at index: Int, _ character: Character) -> String? {
@@ -482,6 +490,10 @@ final class SearchServer {
 
         for phrase in toLearn {
             var saved = Set<String>()
+            if let index = counted.firstIndex(of: phrase.map(\.word).joined()) {
+                counted.remove(at: index)
+                continue
+            }
             guard phrase.count > 1, phrase.count < 5 else { continue }
             guard let unit1 = phrase.first, !unit1.word.isEmpty,
                   unit1.code != unit1.word else { continue }
@@ -785,8 +797,10 @@ final class SearchServer {
             }
             if snapshot.count > 1 { db.waitForOtherWriter() }
             // Mirrors Android postFinishInput ordering: related pairs first.
-            let pairs = self.learnRelatedPhrase(snapshot)
-            self.learnLDPhraseList(continuousLD + pairs, tableName: tableName, off)
+            // The pairs and the phrases of continuous typing are two ways to the same input, so each has the whole list.
+            var counted = db.countedLdInputs(taking: true)
+            self.learnRelatedPhrase(snapshot, counted)
+            self.learnLDPhraseList(continuousLD, tableName: tableName, off, &counted)
         }
     }
 
