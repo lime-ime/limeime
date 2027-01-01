@@ -1,5 +1,6 @@
 #!/bin/bash
-# Xcode Cloud, after xcodebuild: the signed, notarized .pkg of the macOS archive, in a draft GitHub prerelease.
+# Xcode Cloud, after xcodebuild: the signed, notarized .pkg of the macOS archive, committed to branch lime7.
+# A nightly is not a release: no GitHub release, draft or tag.
 # See docs/LIME_MACOS_INSTALLER.md. Never add `set -x`: it would print secrets.
 set -euo pipefail
 
@@ -84,20 +85,79 @@ xcrun stapler staple "$pkg"
 xcrun stapler validate "$pkg"
 spctl --assess --type install --verbose "$pkg"
 
-# A draft prerelease. A person publishes it.
+# The package replaces installer/LIME7-macOS.pkg on lime7, through the Git data API: no clone, and the package is
+# larger than the contents API reads inline. "[ci skip]" stops Xcode Cloud and GitHub Actions for this commit.
 repository=${LIME_RELEASE_REPOSITORY:-lime-ime/limeime}
+branch=lime7
+target=installer/LIME7-macOS.pkg
+source_commit=${CI_COMMIT:?}
+sha256=$(shasum -a 256 "$pkg")
+sha256=${sha256%% *}
 printf 'Authorization: Bearer %s\nAccept: application/vnd.github+json\n' "$LIME_RELEASE_TOKEN" > "$work/header"
-/usr/bin/python3 -I -c 'import json, sys
-tag, commit = sys.argv[1:]
-body = {"tag_name": tag, "name": tag, "draft": True, "prerelease": True}
-if commit:
-    body["target_commitish"] = commit
-print(json.dumps(body))' "lime7-macos-$version-$number" "${CI_COMMIT:-}" > "$work/release.json"
-curl --fail-with-body --silent --show-error -H "@$work/header" --data-binary "@$work/release.json" \
-    -o "$work/created.json" "https://api.github.com/repos/$repository/releases" ||
-    { echo "error: cannot create the draft release. Check LIME_RELEASE_TOKEN." >&2; cat "$work/created.json" >&2 || true; exit 1; }
-id=$(plutil -extract id raw "$work/created.json")
-curl --fail-with-body --silent --show-error -H "@$work/header" -H 'Content-Type: application/octet-stream' \
-    --data-binary "@$pkg" -o "$work/asset.json" "https://uploads.github.com/repos/$repository/releases/$id/assets?name=$name" ||
-    { echo "error: cannot upload $name" >&2; cat "$work/asset.json" >&2 || true; exit 1; }
-echo "uploaded $name to the draft release $(plutil -extract html_url raw "$work/created.json")"
+
+# api METHOD PATH [BODY]: the answer is in $work/answer.json. The token is only in the header file.
+api() {
+    rm -f "$work/answer.json"
+    curl --fail-with-body --silent --show-error --max-time 600 -X "$1" -H "@$work/header" \
+        ${3:+--data-binary "@$3"} -o "$work/answer.json" "https://api.github.com/repos/$repository/$2"
+}
+api_error() {
+    echo "error: GitHub API: cannot $1. Check LIME_RELEASE_TOKEN (Contents: read and write)." >&2
+    cat "$work/answer.json" >&2 2>/dev/null || true
+    exit 1
+}
+field() {
+    plutil -extract "$1" raw "$work/answer.json" || { echo "error: GitHub API: no $1 in the answer" >&2; exit 1; }
+}
+tip_of_branch() {
+    api GET "git/ref/heads/$branch" || api_error "read branch $branch"
+    field object.sha
+}
+
+/usr/bin/python3 -I -c 'import base64, json, sys
+with open(sys.argv[1], "rb") as package:
+    content = base64.b64encode(package.read()).decode("ascii")
+json.dump({"content": content, "encoding": "base64"}, sys.stdout)' "$pkg" > "$work/blob.json"
+api POST git/blobs "$work/blob.json" || api_error "upload the package"
+blob=$(field sha)
+
+# No author and no committer: GitHub takes the owner of the token for both.
+message="LIME 7 macOS nightly $version, build $number
+
+Source commit: $source_commit
+SHA-256: $sha256
+
+[ci skip]"
+tip=$(tip_of_branch)
+for attempt in 1 2 3 4 5; do
+    api GET "git/commits/$tip" || api_error "read commit $tip"
+    base=$(field tree.sha)
+    /usr/bin/python3 -I -c 'import json, sys
+base, path, blob = sys.argv[1:]
+json.dump({"base_tree": base, "tree": [{"path": path, "mode": "100644", "type": "blob", "sha": blob}]}, sys.stdout)' \
+        "$base" "$target" "$blob" > "$work/tree.json"
+    api POST git/trees "$work/tree.json" || api_error "create the tree"
+    tree=$(field sha)
+    /usr/bin/python3 -I -c 'import json, sys
+message, tree, parent = sys.argv[1:]
+json.dump({"message": message, "tree": tree, "parents": [parent]}, sys.stdout)' \
+        "$message" "$tree" "$tip" > "$work/commit.json"
+    api POST git/commits "$work/commit.json" || api_error "create the commit"
+    commit=$(field sha)
+    printf '{"sha": "%s", "force": false}\n' "$commit" > "$work/ref.json"
+    if api PATCH "git/refs/heads/$branch" "$work/ref.json"; then
+        echo "committed $target to $branch: commit $commit, SHA-256 $sha256"
+        exit 0
+    fi
+    # Only a branch that moved is a reason to try again, on its new tip.
+    cp "$work/answer.json" "$work/refused.json" 2>/dev/null || true
+    new_tip=$(tip_of_branch)
+    if [[ "$new_tip" == "$tip" ]]; then
+        cp "$work/refused.json" "$work/answer.json" 2>/dev/null || true
+        api_error "update branch $branch"
+    fi
+    echo "$branch moved (attempt $attempt)"
+    tip=$new_tip
+done
+echo "error: $branch moved during every attempt; $target is not committed" >&2
+exit 1

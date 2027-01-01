@@ -2,8 +2,8 @@
 
 ## Goal
 
-Xcode Cloud archives the LIME 7 input method from branch `lime7`, makes a signed and notarized `.pkg`, and uploads it to a
-draft GitHub prerelease. A local script makes the same `.pkg` unsigned, without secrets.
+Xcode Cloud archives the LIME 7 input method from branch `lime7`, makes a signed and notarized `.pkg`, and commits it
+to branch `lime7` as `installer/LIME7-macOS.pkg`. A local script makes the same `.pkg` unsigned, without secrets.
 
 ## Design
 
@@ -71,7 +71,7 @@ The installer does not read or change `~/Library/Application Support/LIME`.
   pinned Rust, gets the submodule `native/lime-core`, and runs `scripts/phone_database.py`.
 - `ci_post_xcodebuild.sh`: acts only for the macOS archive of `LIME-macOS`. It takes
   `CI_DEVELOPER_ID_SIGNED_APP_PATH`, builds the package, signs it with the Developer ID Installer identity from a
-  temporary keychain, notarizes it, staples it and uploads it.
+  temporary keychain, notarizes it, staples it and commits it.
 - `build_macos_pkg.sh` and `postinstall` there are symbolic links. Apple says that the source code may not be
   there when a custom script runs, and that linked files are.
 - `secrets.sh`: the names of the variables.
@@ -81,9 +81,16 @@ The iPhone has its own `ci_post_clone.sh` (branch `lime7`). The few lines that i
 
 A missing variable stops the build with its name. There is no unsigned fallback. Values are never printed.
 
-The upload is a file in a **draft** prerelease with the tag `lime7-macos-<version>-<build number>`.
-Nothing is published and GitHub makes no tag until a person publishes the draft. A script is necessary because
-Xcode Cloud deletes the files of custom scripts and does not put them into its artifacts.
+A nightly is not a release: the script creates no GitHub release, draft or tag. It replaces
+`installer/LIME7-macOS.pkg` on `lime7` of `lime-ime/limeime` (`LIME_RELEASE_REPOSITORY` names another repository)
+through the Git data API, with the token `LIME_RELEASE_TOKEN` (Contents: read and write). The owner of the token is
+the author and committer. The commit message has the version, build number, source commit and SHA-256; the log has
+the new commit and SHA-256. If `lime7` moves during the run, the script commits on the new tip; it never forces.
+Each API error fails the build.
+
+The commit changes only the package and ends with `[ci skip]`, so that it starts no Xcode Cloud build and no GitHub
+Actions run. Xcode Cloud deletes the files of custom scripts and does not put them into its artifacts, so the script
+must deliver the package.
 
 ## What stays unchanged
 
