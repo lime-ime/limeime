@@ -41,7 +41,7 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 | `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
 | claim | The merge runner | All devices | Who is merging |
 
-- **Decided:** the databases are plain SQLite with fixed names. They need no version in the file name, no day code and no kept copies.
+- **Decided:** the databases are plain SQLite with fixed names. The current files need no version in the name and no day code.
 - **Decided (January 1, 2027):** versions decide, not dates. A date can be wrong, and an old file that arrives late has a new date.
 - **Proposed:** `<id>` is a random device ID. The name of the device is inside the database.
 
@@ -50,6 +50,27 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 A bridge has one row for each word, phrase or pair that its device taught or removed, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user, not with each use.
 
 So `main.db` and `outbound.db` can be built again from the bridges at any time. This replaces the earlier rule that a device removes a row after all others have it. That rule could lose words: an old `main.db` that arrived months late could replace the new one when no bridge had the rows any more.
+
+### Old copies and recovery
+
+**Decided by the owner (January 1, 2027):** some old versions stay, and the next merge runner finds a fault and does the recovery. The user does nothing.
+
+| File | Old copies |
+|---|---|
+| Bridge | **Proposed:** 3, made and deleted by its own device only |
+| `main.db` | **Proposed:** 3, made and deleted by the merge runner |
+| `outbound.db` | None. It holds the changes of several versions already, and can be made again from `main.db` |
+
+- The name of an old copy has its version, for example `main-109.db`. A device never reads an old copy in a normal run.
+- Copies are counted by version, not by days. A group of computers that was off for a holiday keeps all its copies.
+
+The runner checks each file before it merges: it can be opened, it passes the SQLite check, and its version and number of rows fit what was recorded before.
+
+1. **`main.db` is damaged, missing or old:** the runner starts from the newest good file among `main.db` and its old copies. It then merges all bridges and makes a new version, higher than each one that it knows.
+2. **A bridge is damaged, or has fewer rows than `main.db` recorded for it:** the runner also merges the newest good old copy of that bridge. To merge a row twice changes nothing. The device writes its bridge again in its next run.
+3. **No good `main.db` at all:** the runner builds it from the bridges and its own `lime.db`.
+
+Old copies do not undo what a merge already wrote into the `lime.db` of a device. The safety backup on each device is for that.
 
 ### Versions
 
@@ -131,7 +152,7 @@ This works also if the laptop itself is the next runner, and if the devices that
 
 All are **proposed** details.
 
-1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner builds it again from the bridges.
+1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 2).
 2. **No live database in the cloud folder.** A file is built locally, closed, and then put in place. To read, LIME first copies the file and checks it. A damaged file changes nothing in `lime.db`.
 3. **Conflict copies.** The runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A conflict copy of a bridge that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
 4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their old versions, so an old backup does not win over newer changes.
@@ -271,6 +292,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | An old `main.db`, an old `outbound.db` or both come back after months, with each device as the next runner and no typing: nothing is lost, and a removed phrase stays removed |
 | All | `main.db` not downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two different runs |
 | All | A runner stops after each step; its claim ends also if the program starts only once a day |
+| All | A damaged `main.db`, a damaged bridge and a bridge with missing rows: the next runner recovers each one without a question to the user |
 | All | Wrong clocks on one device: no change in any result |
 | All | A restore of an old backup does not win over newer changes |
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
