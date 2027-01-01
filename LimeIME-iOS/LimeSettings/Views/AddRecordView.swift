@@ -29,6 +29,10 @@
 
 import SwiftUI
 
+#if os(macOS)
+private typealias Section = LimeSection
+#endif
+
 // MARK: - AddRecordView
 
 struct AddRecordView: View {
@@ -44,7 +48,7 @@ struct AddRecordView: View {
     var body: some View {
 #if os(macOS)
         // A NavigationView in a sheet of macOS has a second column.
-        form.frame(width: 420, height: 340)
+        LimeSheet(title: "新增資料列", cancel: { presentationMode.wrappedValue.dismiss() }) { form }
 #else
         NavigationView { form }
 #endif
@@ -77,6 +81,7 @@ struct AddRecordView: View {
                     .disabled(code.isEmpty || word.isEmpty)
                 }
             }
+#if os(iOS)
             .navigationTitle("新增資料列")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -85,6 +90,7 @@ struct AddRecordView: View {
                     }
                 }
             }
+#endif
     }
 
     private func addRecord() {

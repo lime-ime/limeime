@@ -183,6 +183,7 @@ private struct LinkChip: View {
         .background(Color.secondary.opacity(0.1),
                     in: RoundedRectangle(cornerRadius: SettingsMetrics.aboutChipCornerRadius))
         .contentShape(Rectangle())
+        .foregroundStyle(SettingsTheme.accent)
 #else
         .background(Color(.quaternarySystemFill),
                     in: RoundedRectangle(cornerRadius: SettingsMetrics.aboutChipCornerRadius))
@@ -512,17 +513,18 @@ struct SetupTabView: View {
             if !source.added {
                 Label("打開系統設定的「鍵盤」，在「文字輸入方式」按「編輯…」，按「＋」，在「繁體中文」選「LIME」後按「加入」。",
                       systemImage: "keyboard")
+                    .labelStyle(LimeRowLabelStyle())
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("列表中沒有 LIME 時，請先登出再登入。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
                 Button { MacSettings.openKeyboardSettings() } label: { Text("前往設定") }
-                    .buttonStyle(LimeTonalButtonStyle())
+                    .buttonStyle(LimeCapsuleButtonStyle(wide: true))
             } else {
                 macStatus(source.current, source.current ? "萊姆輸入法已啟用且為目前輸入法 ✓" : "已啟用，但尚未切換萊姆輸入法")
                 if !source.current {
                     Button { MacSettings.selectInputSource(); refreshSource() } label: { Text("選用萊姆輸入法") }
-                        .buttonStyle(LimeTonalButtonStyle())
+                        .buttonStyle(LimeCapsuleButtonStyle(wide: true))
                     Text("從選單列的輸入法選單選「LIME」，或用 macOS 切換輸入方式的快速鍵。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -570,7 +572,11 @@ struct SetupTabView: View {
 
             if let cta = imStatusCTA {
                 Button { navManager.selectTab(1) } label: { Text(cta) }
+#if os(macOS)
+                    .buttonStyle(LimeCapsuleButtonStyle(wide: true))
+#else
                     .buttonStyle(LimeTonalButtonStyle())
+#endif
             }
         }
     }

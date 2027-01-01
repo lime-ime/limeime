@@ -94,6 +94,9 @@ struct RelatedListView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.secondary)
                         }
+#if os(macOS)
+                        .buttonStyle(.plain)
+#endif
                     }
                 }
                 .padding(8)
@@ -154,6 +157,11 @@ struct RelatedListView: View {
                     }
                 }
                 .listStyle(.plain)
+#if os(macOS)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 12)
+            .environment(\.defaultMinListRowHeight, 48)
+#endif
 
                 // Pagination bar
                 HStack {
@@ -167,6 +175,9 @@ struct RelatedListView: View {
                     Button("下頁 >") { changePage(page + 1) }
                         .disabled(isLastPage)
                 }
+#if os(macOS)
+                .buttonStyle(LimeTextButtonStyle())
+#endif
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .background(Color(.systemGroupedBackground))
@@ -184,11 +195,7 @@ struct RelatedListView: View {
                 }
             }
 #else
-            .constrainedDetailLayout("關聯字管理") {
-                Button { showAdd = true } label: { Image(systemName: "plus").font(.title2.weight(.semibold)) }
-                    .buttonStyle(.borderless)
-                    .disabled(!canEdit)
-            }
+            .modifier(LimeBarPage(title: "關聯字管理", canAdd: canEdit, add: { showAdd = true }))
 #endif
             .onAppear { loadPhrases() }
             // Amendment A2: capability just flipped to live — the outbox is drained, so

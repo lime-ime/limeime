@@ -35,6 +35,8 @@ import UIKit
 #if os(macOS)
 // The grouped form of macOS is what an inset grouped list is on the iPad.
 private typealias List<Content: View> = Form<Content>
+private typealias Section = LimeSection
+private typealias Picker = LimePicker
 #endif
 
 // MARK: - IMDetailView
@@ -83,7 +85,6 @@ struct IMDetailView: View {
     @EnvironmentObject private var manageImController: ManageImController
     @EnvironmentObject private var manageRelatedController: ManageRelatedController
     @EnvironmentObject private var setupController: SetupImController
-    @EnvironmentObject private var relayActiveState: RelayActiveState
 
     private let sharedUD = UserDefaults(suiteName: LIMEPreferenceManager.suiteName)
 
@@ -104,7 +105,6 @@ struct IMDetailView: View {
     @State private var keyboardName: String = ""
     @State private var showRemoveAlert = false
     @State private var isRemoving = false
-    @State private var showClearRelatedAlert = false
     @State private var showSharePicker = false
     @State private var isExporting = false
     @State private var shareURL: URL?
@@ -161,9 +161,6 @@ struct IMDetailView: View {
     private var backupOnDeleteBinding: Binding<Bool> {
         Binding(get: { backupOnDelete }, set: { backupOnDelete = $0 })
     }
-    private var relatedEditingCapability: RecordEditingCapability { relayActiveState.editingCapability }
-    private var canClearRelated: Bool { relatedEditingCapability == .live }
-    private var relatedUnlockHint: String { "開啟完整取用以編輯關聯字庫" }
 
     var body: some View {
         List {
@@ -305,27 +302,6 @@ struct IMDetailView: View {
             }
 #endif
 
-            if im.tableNick == "related" {
-                Section {
-                    Button(role: .destructive) {
-                        showClearRelatedAlert = true
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("清除關聯字庫")
-                            Spacer()
-                        }
-                    }
-                    .disabled(!canClearRelated)
-                    if !canClearRelated {
-                        Text(relatedUnlockHint)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .setupMatchedSectionBlock()
-            }
-
             if im.tableNick != "related" {
                 Section(header: Text("選項")) {
                     Toggle("刪除時備份已學習記錄", isOn: backupOnDeleteBinding)
@@ -333,6 +309,15 @@ struct IMDetailView: View {
                 .setupMatchedSectionBlock()
             }
 
+#if os(macOS)
+            if im.tableNick != "related" {
+                Button { showRemoveAlert = true } label: {
+                    if isRemoving { ProgressView() } else { Text("移除輸入法") }
+                }
+                .buttonStyle(LimeCapsuleButtonStyle(wide: true, destructive: true))
+                .disabled(isRemoving)
+            }
+#else
             if im.tableNick != "related" {
                 // Full-width bordered destructive button at the bottom of the
                 // detail screen (spec §5.2 — was a plain destructive list row).
@@ -359,6 +344,7 @@ struct IMDetailView: View {
                 }
                 .setupMatchedSectionBlock()
             }
+#endif
         }
         .setupMatchedGroupedSurface()
         .constrainedDetailLayout(displayName) {
@@ -411,6 +397,19 @@ struct IMDetailView: View {
         }
 #endif
         .sheet(item: $editingMetadataField) { field in
+#if os(macOS)
+            LimeSheet(title: field.title, cancel: { editingMetadataField = nil },
+                      confirm: ("儲存", isSavingMetadata, { saveMetadataField(field) })) {
+                Form {
+                    Section(header: Text("輸入法資訊")) {
+                        TextField(field.label, text: $editMetadataValue)
+                    }
+                    if let metadataError {
+                        Text(metadataError).foregroundColor(SettingsTheme.destructive)
+                    }
+                }
+            }
+#else
             NavigationStack {
                 Form {
                     Section(header: Text("輸入法資訊")) {
@@ -443,6 +442,7 @@ struct IMDetailView: View {
                     }
                 }
             }
+#endif
         }
         .overlay {
             if isExporting {
@@ -498,18 +498,6 @@ struct IMDetailView: View {
             Text(backupOnDelete
                 ? "此操作將清除「\(displayName)」的所有對應資料。\n已學習記錄將先備份，可在重新匯入時還原。確定繼續？"
                 : "此操作將清除「\(displayName)」的所有對應資料，無法還原。確定繼續？")
-        }
-        .alert("清除關聯字庫", isPresented: $showClearRelatedAlert) {
-            Button("清除", role: .destructive) {
-                guard canClearRelated else { return }
-                Task {
-                    _ = await manageRelatedController.clearRelated()
-                    totalRecord = "0"
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("此操作將清除所有關聯字資料，無法還原。確定繼續？")
         }
     }
 

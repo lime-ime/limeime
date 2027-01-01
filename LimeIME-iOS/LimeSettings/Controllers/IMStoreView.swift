@@ -401,7 +401,11 @@ struct TableUpdateView: View {
                 case .importing: ProgressView()
                 default:
                     Button("更新") { manager.update(variant.tableName) }
+#if os(macOS)
+                        .buttonStyle(LimeCapsuleButtonStyle())
+#else
                         .buttonStyle(.borderless)
+#endif
                         .accessibilityIdentifier("update_table_\(variant.tableName)")
                 }
             }
@@ -453,7 +457,11 @@ struct InstallButton: View {
                     .foregroundColor(SettingsTheme.destructive)
             }
         }
+#if os(macOS)
+        .buttonStyle(LimeCapsuleButtonStyle())
+#else
         .buttonStyle(.bordered)
+#endif
         .disabled(state == .importing)
         .animation(.default, value: stateTag)
     }

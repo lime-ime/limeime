@@ -60,6 +60,7 @@ targets:
             "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH" "$SRCROOT/../build/macos"
     settings:
       base:
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         PRODUCT_NAME: LIME
         PRODUCT_MODULE_NAME: LIME
         PRODUCT_BUNDLE_IDENTIFIER: org.limeime.inputmethod.LIME

@@ -1,7 +1,10 @@
 import AppKit
 import CandidateUI
 import LimeMacCore
+import LimeIME
 import SwiftUI
+
+private typealias Picker = LimePicker
 
 extension PreferenceKey {
     static let colorMode = "colorMode"
@@ -162,7 +165,7 @@ struct AppearanceRows: View {
                     .fixedSize()
             }
             LabeledContent {
-                Button("變更字型") { FontChooser.shared.show(for: method) }
+                Button("變更字型") { FontChooser.shared.show(for: method) }.buttonStyle(LimeCapsuleButtonStyle())
             } label: {
                 Text("字型設定 — \(style.fontName.isEmpty ? "系統字型" : font.displayName ?? style.fontName), \(Int(style.fontSize.rounded()))pt")
                 Text("候選字視窗顯示字型")
@@ -183,7 +186,7 @@ struct AppearanceRows: View {
                 }
             }
             LabeledContent {
-                Button("還原預設值") { Preferences.resetAppearance(of: method, in: defaults) }
+                Button("還原預設值") { Preferences.resetAppearance(of: method, in: defaults) }.buttonStyle(LimeCapsuleButtonStyle())
             } label: {
                 Text("還原預設值")
                 Text("將所有外觀設定還原為預設值")

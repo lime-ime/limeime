@@ -74,6 +74,11 @@ struct RecordListView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Search-mode picker
+#if os(macOS)
+            LimeSegments(selection: $searchByCode, options: [(true, "字根"), (false, "文字")])
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+#else
             Picker("搜尋模式", selection: $searchByCode) {
                 Text("字根").tag(true)
                 Text("文字").tag(false)
@@ -83,6 +88,8 @@ struct RecordListView: View {
             .padding(.vertical, 6)
 
             // Inline search field
+#endif
+
             HStack {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.secondary)
@@ -96,6 +103,9 @@ struct RecordListView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.secondary)
                     }
+#if os(macOS)
+                    .buttonStyle(.plain)
+#endif
                 }
             }
             .padding(8)
@@ -158,6 +168,11 @@ struct RecordListView: View {
                 }
             }
             .listStyle(.plain)
+#if os(macOS)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 12)
+            .environment(\.defaultMinListRowHeight, 48)
+#endif
 
             // Pagination bar
             HStack {
@@ -171,6 +186,9 @@ struct RecordListView: View {
                 Button("下頁 >") { changePage(page + 1) }
                     .disabled(isLastPage)
             }
+#if os(macOS)
+            .buttonStyle(LimeTextButtonStyle())
+#endif
             .padding(.horizontal)
             .padding(.vertical, 8)
             .background(Color(.systemGroupedBackground))
@@ -190,11 +208,7 @@ struct RecordListView: View {
             }
         }
 #else
-        .constrainedDetailLayout(imLabel) {
-            Button { showAdd = true } label: { Image(systemName: "plus").font(.title2.weight(.semibold)) }
-                .buttonStyle(.borderless)
-                .disabled(!canEdit)
-        }
+        .modifier(LimeBarPage(title: imLabel, canAdd: canEdit, add: { showAdd = true }))
 #endif
         .onAppear { loadRecords() }
         // Amendment A2: capability just flipped to live — the outbox is drained, so

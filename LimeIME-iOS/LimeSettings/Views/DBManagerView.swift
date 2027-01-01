@@ -92,8 +92,12 @@ struct DBManagerView: View {
                             Label("備份資料庫", systemImage: "square.and.arrow.up")
                                 .frame(maxWidth: .infinity)
                         }
+#if os(macOS)
+                        .buttonStyle(LimeCapsuleButtonStyle(fills: true, wide: true))
+#else
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+#endif
                         .disabled(isWorking || !backupEnabled)
                     }
 
@@ -102,15 +106,21 @@ struct DBManagerView: View {
                         Button { askRestore() } label: {
                             Label("還原資料庫", systemImage: "arrow.down.circle")
                         }
-                        .buttonStyle(LimeTonalButtonStyle())
 #if os(macOS)
-                        Text("還原前會先做安全備份，保留最近 \(MacSettings.safetyBackups) 份。")
-                            .font(.footnote).foregroundColor(.secondary)
-                        Button("顯示安全備份") { MacSettings.showSafetyBackups() }.buttonStyle(.link)
+                        .buttonStyle(LimeCapsuleButtonStyle(wide: true))
+#else
+                        .buttonStyle(LimeTonalButtonStyle())
 #endif
                     }
 
                     // 初始資料庫 — bordered destructive action + red warning footer.
+#if os(macOS)
+                    dbAction(footer: "還原前會先做安全備份，保留最近 \(MacSettings.safetyBackups) 份。") {
+                        Button { MacSettings.showSafetyBackups() } label: { Label("顯示安全備份", systemImage: "folder") }
+                            .buttonStyle(LimeCapsuleButtonStyle(wide: true))
+                    }
+#endif
+
                     dbAction(
                         footer: "警告：將清除目前所有輸入法資料表，還原為萊姆內建的空白預設資料庫，此動作無法復原。",
                         warning: true
@@ -118,7 +128,11 @@ struct DBManagerView: View {
                         Button { showInitConfirm = true } label: {
                             Label("還原預設資料庫", systemImage: "arrow.counterclockwise.circle")
                         }
+#if os(macOS)
+                        .buttonStyle(LimeCapsuleButtonStyle(wide: true, destructive: true))
+#else
                         .buttonStyle(LimeTonalButtonStyle(tint: SettingsTheme.destructive))
+#endif
                     }
 
                     if !statusMessage.isEmpty {

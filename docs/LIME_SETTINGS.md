@@ -738,10 +738,7 @@ NavigationStack (continued)
         │          ├── markKeyboardCacheDirty
         │          └── invalidate (triggers IMListView reload)
         │       → dismiss IMDetailView; onRefresh()
-        └── Section (no header)  (shown only when im.tableNick == "related")
-            └── Button "清除關聯字庫" role: .destructive
-                → confirmAlert("此操作將清除所有關聯字資料，無法還原。確定繼續？")
-                → manageRelatedController.clearRelated()
+        └── (關聯字庫 has no 清除 button on LIME 7 iPhone, iPad or Mac)
 ```
 
 **Editable metadata rows**:

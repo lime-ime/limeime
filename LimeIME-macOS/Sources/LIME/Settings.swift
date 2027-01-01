@@ -1,6 +1,10 @@
 import AppKit
 import LimeMacCore
+import LimeIME
 import SwiftUI
+
+private typealias Section = LimeSection
+private typealias Picker = LimePicker
 
 enum PreferenceKey {
     static let method = "method"
@@ -425,8 +429,7 @@ struct SettingsForm: View {
             sections
         } else {
             Form { sections }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+                .formStyle(LimeFormStyle())
                 .onChange(of: effectiveMethod.wrappedValue) { _ in FontChooser.closePanels() }
         }
     }
@@ -497,7 +500,14 @@ enum SettingsWindow {
         if window == nil {
             let settings = makeWindow()
             settings.title = "LIME 設定"
-            settings.styleMask = [.titled, .closable, .resizable]
+            // The proportion of the iPad in landscape, as far as the screen allows.
+            settings.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+            settings.titlebarAppearsTransparent = true
+            settings.titleVisibility = .hidden
+            settings.backgroundColor = .textBackgroundColor
+            let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+            let height = min(900, screen.height - 20)
+            settings.setContentSize(NSSize(width: min(screen.width, max(840, height * 4 / 3)), height: height))
             settings.isReleasedWhenClosed = false
             settings.center()
             window = settings

@@ -66,9 +66,14 @@ typealias UIColor = NSColor
 
 extension NSColor {
     static var systemBackground: NSColor { .textBackgroundColor }
-    static var secondarySystemBackground: NSColor { .labelColor.withAlphaComponent(0.05) }
-    static var systemGroupedBackground: NSColor { .windowBackgroundColor }
-    static var systemGray6: NSColor { .labelColor.withAlphaComponent(0.06) }
+    static var secondarySystemBackground: NSColor {
+        NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0.17, alpha: 1)
+                : NSColor(srgbRed: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF7 / 255, alpha: 1)
+        }
+    }
+    static var systemGroupedBackground: NSColor { .secondarySystemBackground }
+    static var systemGray6: NSColor { .secondarySystemBackground }
 }
 
 extension Color {
@@ -93,22 +98,27 @@ public struct MacSettingsRoot: View {
     public init(tab: Binding<Int>) { _tab = tab }
 
     public var body: some View {
-        TabView(selection: $tab) {
-            SetupTabView()
-                .tabItem { Label("設定", systemImage: "gearshape") }
-                .tag(0)
-            IMListView()
-                .tabItem { Label("輸入法", systemImage: "list.bullet") }
-                .tag(1)
-            PreferencesTabView()
-                .tabItem { Label("喜好設定", systemImage: "slider.horizontal.3") }
-                .tag(2)
-            DBManagerView()
-                .tabItem { Label("資料庫", systemImage: "archivebox") }
-                .tag(3)
+        HStack(spacing: 0) {
+            LimeSidebar(tab: $tab)
+            TabView(selection: $tab) {
+                SetupTabView().tag(0)
+                IMListView().tag(1)
+                PreferencesTabView().tag(2)
+                DBManagerView().tag(3)
+            }
+            .background(HiddenTabs())
+            .clipped()
+            .padding(.top, 36)
+            .background(Color(nsColor: .textBackgroundColor))
         }
+        .ignoresSafeArea()
+        .font(.system(size: 17))
         .tint(SettingsTheme.accent)
-        .toggleStyle(.switch)
+        .toggleStyle(LimeSwitchStyle())
+        .formStyle(LimeFormStyle())
+        .disclosureGroupStyle(LimeDisclosureStyle())
+        .labeledContentStyle(LimeLabeledStyle())
+        .textFieldStyle(.plain)
         .environmentObject(navigation)
         .environmentObject(setup)
         .environmentObject(methods)
@@ -120,8 +130,7 @@ public struct MacSettingsRoot: View {
             if selected != -1 { tab = selected }
             if selected != -1 { navigation.selectedTab = -1 }
         }
-        .padding(12)
-        .frame(minWidth: 620, minHeight: 640)
+        .frame(minWidth: 840, minHeight: 560)
     }
 }
 #endif

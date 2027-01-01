@@ -30,8 +30,9 @@
 import SwiftUI
 
 #if os(macOS)
-// The grouped form of macOS is what an inset grouped list is on the iPad.
+// The form of the Mac in the style of the iPad is what an inset grouped list is on the iPad.
 private typealias List<Content: View> = Form<Content>
+private typealias Section = LimeSection
 #endif
 
 // MARK: - IMRow
@@ -165,6 +166,25 @@ struct IMListView: View {
                                         toggleIM(imName: row.imName, enabled: newVal)
                                     }
                                 )
+#if os(macOS)
+                                // A switch inside the button of a link takes no click on the Mac.
+                                HStack(spacing: 12) {
+                                    SwiftUI.NavigationLink(value: DetailSelection.im(row.tableNick)) {
+                                        HStack(spacing: SettingsMetrics.imRowSpacing) {
+                                            IMBadge(character: representativeCharacter(for: row))
+                                            Text(row.label)
+                                            Spacer()
+                                        }
+                                        .opacity(row.enabled ? 1.0 : 0.5)
+                                    }
+                                    .buttonStyle(LimePlainRowStyle())
+                                    Toggle(row.label, isOn: enabledBinding)
+                                        .toggleStyle(LimeSwitchStyle(bare: true))
+                                    SwiftUI.NavigationLink(value: DetailSelection.im(row.tableNick)) { LimeChevron() }
+                                        .buttonStyle(LimePlainRowStyle())
+                                        .accessibilityHidden(true)
+                                }
+#else
                                 NavigationLink(value: DetailSelection.im(row.tableNick)) {
                                     HStack(spacing: SettingsMetrics.imRowSpacing) {
                                         IMBadge(character: representativeCharacter(for: row))
@@ -177,6 +197,7 @@ struct IMListView: View {
                                             .labelsHidden()
                                     }
                                 }
+#endif
                             }
                             // No drag-to-reorder: the installed list is not
                             // editable and has no Edit affordance (spec §5.1).

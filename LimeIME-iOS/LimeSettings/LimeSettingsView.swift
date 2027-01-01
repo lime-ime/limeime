@@ -486,6 +486,9 @@ struct ConstrainedDetailLayout<Trailing: View>: ViewModifier {
                         .foregroundStyle(.tint)
                 }
                 .accessibilityIdentifier("detail_back_button")
+#if os(macOS)
+                .buttonStyle(.plain)
+#endif
                 Spacer()
             }
             .padding(.horizontal, 20)
@@ -497,6 +500,10 @@ struct ConstrainedDetailLayout<Trailing: View>: ViewModifier {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 trailing()
+#if os(macOS)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(SettingsTheme.accent)
+#endif
             }
                 .frame(height: titleSectionHeight)
                 .padding(.horizontal, 20)
@@ -505,6 +512,9 @@ struct ConstrainedDetailLayout<Trailing: View>: ViewModifier {
         }
         .frame(maxWidth: SettingsMetrics.contentMaxWidth)
         .frame(maxWidth: .infinity)
+#if os(macOS)
+        .navigationBarBackButtonHidden()
+#endif
         .toolbar(.hidden, for: .navigationBar)
     }
 }
@@ -514,9 +524,9 @@ extension View {
     /// settings/list-style screens that use SwiftUI List or Form.
     func setupMatchedGroupedSurface() -> some View {
         #if os(macOS)
-        // The grouped form of macOS has the blocks of the iPad.
+        // The form of the Mac has the blocks of the iPad.
         return self
-            .formStyle(.grouped)
+            .formStyle(LimeFormStyle())
             .scrollContentBackground(.hidden)
             .background(Color(.systemBackground))
         #else

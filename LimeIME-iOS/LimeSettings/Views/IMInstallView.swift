@@ -33,6 +33,7 @@ import UniformTypeIdentifiers
 #if os(macOS)
 // The grouped form of macOS is what an inset grouped list is on the iPad.
 private typealias List<Content: View> = Form<Content>
+private typealias Section = LimeSection
 #endif
 
 // MARK: - IMInstallView

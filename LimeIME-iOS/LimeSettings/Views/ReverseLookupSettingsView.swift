@@ -29,6 +29,11 @@
 
 import SwiftUI
 
+#if os(macOS)
+private typealias Section = LimeSection
+private typealias Picker = LimePicker
+#endif
+
 // MARK: - ReverseLookupSettingsView
 
 struct ReverseLookupSettingsView: View {
