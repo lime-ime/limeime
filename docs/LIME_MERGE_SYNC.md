@@ -4,7 +4,7 @@ LIME 7 and DIME 2 share one engine (lime-core), one database format and one live
 
 The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERGE_SYNC.md) in lime-core. DIME 2 has its own page for Windows. This page has the design as the owner decided it, and the LIME parts.
 
-**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: not answered by the owner yet. **Open**: not decided. **Code**: a fact read in the source of `lime7` at `70645726a`.
+**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: a technical choice, not a decision of the owner. **Code**: a fact read in the source of `lime7` at `70645726a`.
 
 **State: design only.** Nothing of the daily sync is built or tested.
 
@@ -352,7 +352,7 @@ The keyboard has its own database, and the app has another one. The exchange bet
 - Files must be readable in a background run on a locked iPhone. The restore path uses complete protection, which does not allow that.
 - **To build:** the exchange must also carry lower counts, removed words, removed input methods, changed tables and the versions of the rows. **Code:** today it only raises counts, except after a reset, so the keyboard would keep an old high count.
 - The app and the keyboard keep their own copies, because without Full Access iOS does not let the keyboard write to the shared one, and learning there would stop.
-- **Open:** words that the keyboard learned before the user allowed Full Access go to the app after that, and then into the sync.
+- **Proposed:** words that the keyboard learned before the user allowed Full Access go to the app after that, and then into the sync.
 
 ### 10.3 macOS
 
