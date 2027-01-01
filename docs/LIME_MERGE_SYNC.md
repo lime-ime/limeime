@@ -27,7 +27,8 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | The language model and supplied tables | No. They come with the app or are downloaded again | **Decided** |
 | The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
 | Settings | Decided on December 28: phone to phone and desktop to desktop, each setting by itself. To be confirmed for this design | **Open** |
-| Tables that the user imported | Yes, on the same way as words: bridge, merge, `outbound.db` and `main.db` | **Decided** |
+| Tables that the user imported | Yes. The table is a `.limedb` file in the folder `tables`. A note about it goes through bridge, merge, `outbound.db` and `main.db` | **Decided** |
+| The upgrade of a table to a newer version | No. The user does it on each device with 更新 | **Decided** |
 | Rows that the user added to a supplied table, recent emoji, scores of English words | Not part of the new design so far | **Open** |
 
 ## 2. The files
@@ -36,9 +37,10 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 
 | File | Writer | Readers | Content |
 |---|---|---|---|
-| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, the tables that it imported, and the version it has applied |
+| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, a note for each table that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
 | `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
+| `tables/<name>.limedb` | The device that imported the table | All devices, read-only | One imported table |
 | claim | The merge runner | All devices | Who is merging |
 
 - **Decided:** the databases are plain SQLite with fixed names. The current files need no version in the name and no day code.
@@ -53,13 +55,20 @@ So `main.db` and `outbound.db` can be built again from the bridges at any time. 
 
 ### Imported tables
 
-**Decided by the owner (January 1, 2027):** a table that the user imported, for example 自建, syncs on the same way as words. There is no extra file for it. It cannot be downloaded again, so a device without it would need an import by hand.
+**Decided by the owner (January 1, 2027):** a table that the user imported, for example 自建, syncs as a file of its own, as the tables of LIME on GitHub. It cannot be downloaded from anywhere else, so a device without it would need an import by hand.
 
-- The device that imports the table writes it into its bridge. The runner merges it into `main.db` and `outbound.db`. It leaves `outbound.db` when every active device has it, and stays in the bridge and in `main.db`.
-- A table is one unit. An import, a new import and a removal by the user are decisions in the sense of section 4. The rows of two tables are never mixed.
+| Part | Way |
+|---|---|
+| The table | One `.limedb` in the folder `tables`. The device that imports the table writes it once, and a new file for each new import |
+| The note: name, version, check sum, there or removed | Bridge, merge, `outbound.db` and `main.db`, as a word. An import and a removal are decisions in the sense of section 4 |
+
+- A device that reads a note of a table that it does not have downloads the file, checks it against the check sum and installs it, as a table from GitHub. If the file is not there yet, it tries again in the next run.
+- A removal removes the table on every device.
+- There is no list file in the folder, because it would have many writers. The notes are the list.
+- **Proposed:** each import has its own file name, so two devices never replace the file of each other. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays, so no table is lost.
 - Learned words of the table sync as all other words.
-- **Cost:** the bridge of that device and `main.db` are larger by the table in each upload. The packed tables of LIME have 0.3 to 2 MB each. Unpacked in a database they are larger (**not measured**).
-- **Proposed:** if two devices have different tables in the same place, the later decision wins. The device keeps the replaced table as a copy that the user can bring back, so no table is lost without notice.
+
+**The upgrade is not part of the sync (decided).** LIME keeps the mechanism of its own tables: it compares the version, shows 更新, and the user starts the update on each device. The rows, the picks and the settings of the user stay. A newer import of an own table is offered with the same button. The sync never changes the version of an installed table by itself.
 
 ### Old copies and recovery
 
@@ -337,7 +346,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | Wrong clocks on one device: no change in any result |
 | All | A restore of an old backup does not win over newer changes |
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
-| All | An imported table reaches every device, also a new one; a new import replaces it; a removal removes it; two different tables in one place: no table is lost |
+| All | An imported table reaches every device, also a new one; the note arrives before the file; a newer import shows 更新 and changes nothing before the user starts it; a removal removes the table; two different tables in one place: no table is lost |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
