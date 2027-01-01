@@ -171,8 +171,8 @@ android {
 
         minSdkVersion 25
         targetSdkVersion 37
-        versionCode 202661380
-        versionName 'v6.1.38'
+        versionCode 202770000
+        versionName 'v7.0.0'
         // A nightly build says so before the version number: ./gradlew -PlimeNightly ...
         if (project.hasProperty('limeNightly')) versionName = "(nightly build pre-release) ${versionName}"
         // Each build is LIME 7: it has lime-core and the lime.db with the language model.
