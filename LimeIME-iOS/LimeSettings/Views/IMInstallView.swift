@@ -473,9 +473,7 @@ struct IMInstallView: View {
                                                            restoreLearning: restoreLearning)
                 switch r {
                 case .success(let table):
-                    if seedCustomAfter {
-                        try? DBServer.shared.seedCustomIM()
-                    }
+                    if seedCustomAfter { registerOwnTable() }
                     statusMessage = "已成功匯入 \(table)"
                     downloadManager.refreshInstalledTables()
                     onRefresh?()
@@ -489,9 +487,7 @@ struct IMInstallView: View {
                                                             restoreLearning: restoreLearning)
                 switch r {
                 case .success(let count):
-                    if seedCustomAfter {
-                        try? DBServer.shared.seedCustomIM()
-                    }
+                    if seedCustomAfter { registerOwnTable() }
                     statusMessage = "文字檔匯入完成，共 \(count) 筆"
                     downloadManager.refreshInstalledTables()
                     onRefresh?()
@@ -501,6 +497,14 @@ struct IMInstallView: View {
             }
         }
     }
+}
+
+/// What follows an import into 自建. Nothing on the Mac: `MacTables.install` registers it. `DBServer.shared` there
+/// would open the lime.db of the input method a second time and keep it open, and then nothing could take its place (#455).
+@MainActor func registerOwnTable() {
+#if os(iOS)
+    try? DBServer.shared.seedCustomIM()
+#endif
 }
 
 // MARK: - FamilyInstallGroup

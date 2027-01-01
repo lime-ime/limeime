@@ -194,6 +194,8 @@ public enum MacTables {
                 keepsRowsOfUser: true)
             try database.registerIM(imName: source.variant.imName, tableName: table,
                                     label: source.variant.label, keyboardId: source.variant.keyboardId)
+            // 自建 also gets a keyboard for the phones, as the iPad gives it after an import.
+            if table == "custom" { try database.seedCustomIM() }
             if wasOff { database.updateIMEnabled(imName: table, enabled: false) }
         }
         try SuppliedInputTables.copy(from: prepared, table: source.table, into: live.path)

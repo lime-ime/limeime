@@ -368,6 +368,88 @@ final class DatabasePageTests: Fixture {
         report("移除")
     }
 
+    /// #455. In the app the input method and `DBServer.shared` have the same folder, so lime.db is loaded from the folder
+    /// of the Mac host. Import into 自建 as the page does, type two words with it, then change lime.db in each way of the
+    /// window, with typing before each change.
+    func testLIMEDatabaseIsChangedAfterTypingAndAnImportIntoTheOwnTable() throws {
+        chooseSmartPhonetic()
+        MacSettingsHooks.install()
+        let directory = MacDatabaseHost.standard
+        try? FileManager.default.removeItem(at: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        LimeInputController.database = nil
+        LimeInputController.load(seed: seed, directory: directory, queue: queue, failed: { XCTFail("not prepared") })
+        wait("ready") { LimeInputController.database != nil }
+        queue.sync {}
+        let live = try XCTUnwrap(LimeInputController.database)
+        let host = TestHost(), controller = LimeInputController()
+        defer { controller.commitComposition(host) }
+        func type(_ keys: [(Int, String)] = [(kVK_ANSI_Q, "q"), (kVK_ANSI_A, "a"), (kVK_Space, " "),
+                                              (kVK_ANSI_Q, "q"), (kVK_ANSI_B, "b"), (kVK_Space, " ")]) throws {
+            for (code, key) in keys {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
+                    isARepeat: false, keyCode: UInt16(code)))
+                XCTAssertTrue(controller.handle(event, client: host))
+            }
+        }
+        func page<T>(_ what: String, _ work: @escaping @MainActor () async -> T) throws -> T {
+            var result: T?
+            Task { @MainActor in result = await work() }
+            wait(what) { result != nil }
+            return try XCTUnwrap(result)
+        }
+        func succeeded<T>(_ what: String, _ result: Result<T, Error>) {
+            if case .failure(let error) = result { XCTFail("\(what): \(error.localizedDescription)") }
+        }
+
+        try type([(kVK_ANSI_S, "s"), (kVK_ANSI_U, "u"), (kVK_ANSI_3, "3"), (kVK_Return, "\r")])
+        let own = folder.appendingPathComponent("own.lime")
+        try "@version@|test\nqa|甲\nqb|乙\n".write(to: own, atomically: true, encoding: .utf8)
+        succeeded("import into 自建", try page("imported") {
+            let result = await SetupImController().importTxtFile(url: own, tableName: "custom")
+            registerOwnTable()
+            return result
+        })
+        XCTAssertEqual(try Database.sql(live, ["SELECT keyboard FROM im WHERE code='custom' AND title='keyboard'"]), "limenum")
+
+        UserDefaults.standard.set("custom", forKey: PreferenceKey.method)
+        UserDefaults.standard.set("manual", forKey: Preferences.key(PreferenceKey.selection, .custom))
+        try type()
+        XCTAssertTrue(host.text.hasSuffix("甲乙"), host.text)
+        succeeded("removal", try page("removed") { await ManageImController().clearTable(tableNick: "array", backupLearning: true) })
+        try type()
+        succeeded("a second removal", try page("removed again") {
+            await ManageImController().clearTable(tableNick: "cj", backupLearning: false)
+        })
+
+        let file = folder.appendingPathComponent("array.limedb")
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        try Database.sql(file, ["ATTACH '\(seed.path.replacingOccurrences(of: "'", with: "''"))' AS seed",
+            "CREATE TABLE array(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer)",
+            "INSERT INTO array(code,code3r,word,related,score,basescore) SELECT code,code3r,word,related,score,basescore FROM seed.array"])
+        let source = try XCTUnwrap(MacTables.sources("array").first)
+        let prepared = try MacTables.prepare(file, table: "array")
+        defer { try? FileManager.default.removeItem(at: prepared.deletingLastPathComponent()) }
+        try type()
+        XCTAssertNil(run("downloaded") { done in
+            LimeInputController.changeDatabase(queue: self.queue, write: {
+                try MacTables.install(prepared, source, preserveLearning: true, into: $0)
+            }, completion: done)
+        }, "download")
+
+        try type()
+        succeeded("import", try page("imported again") { await SetupImController().importTxtFile(url: own, tableName: "cj") })
+
+        try type()
+        let saved = folder.appendingPathComponent("backup.zip")
+        XCTAssertNil(run("backed up") { DatabaseActions.backup(to: saved, completion: $0) }, "backup")
+        try type()
+        XCTAssertNil(try restore(saved), "restore")
+        try type()
+        XCTAssertNil(run("default") { DatabaseActions.restoreDefault(completion: $0) }, "restore of the default")
+    }
+
     /// C3: the data is restored, and the page says that the settings are not.
     func testSettingsThatCannotBeRestoredAreSaid() throws {
         try add("甲", to: database)
