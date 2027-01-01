@@ -608,7 +608,6 @@
     <string name="l3_im_download_from_pinyin_gb_install">開始安裝拼音字根簡體字集版本</string>
 
 
-    <string name="l3_im_download_from_hs">華象完整版\n華象直覺輸入法發明人陳華偉製作\nTel:(07)2223133 手機：0933616029\nhs.h123@msa.hinet.net</string>
     <string name="l3_im_download_from_hs_v1">華象一版</string>
     <string name="l3_im_download_from_hs_v2">華象二版</string>
     <string name="l3_im_download_from_hs_v3">華象三版</string>
@@ -748,7 +747,6 @@
 
 
     <!-- AD Message -->
-    <string name="ad_zippy">藍芽鍵盤測試支援\nZIPPY BT-540 藍芽一對六鍵盤 - http://www.zippy.com (Sam Lin/sam_lin@hotmail.com)</string>
 
 
     <!-- Version 3 UI and Theme String Set -->
