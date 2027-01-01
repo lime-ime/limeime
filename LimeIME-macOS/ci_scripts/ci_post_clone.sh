@@ -20,9 +20,11 @@ fi
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
 git submodule update --init native/lime-core
 
-# The developer team, from a variable of the workflow. A file of the clone reaches xcodebuild; an export does not.
-if [ -n "${LIME_DEVELOPMENT_TEAM:-}" ]; then
-    printf 'DEVELOPMENT_TEAM = %s\n' "$LIME_DEVELOPMENT_TEAM" > LimeIME-macOS/Local.xcconfig
+# The developer team: CI_TEAM_ID of Xcode Cloud, or the variable LIME_DEVELOPMENT_TEAM instead of it.
+# A file of the clone reaches xcodebuild; an export does not.
+team=${LIME_DEVELOPMENT_TEAM:-${CI_TEAM_ID:-}}
+if [ -n "$team" ]; then
+    printf 'DEVELOPMENT_TEAM = %s\n' "$team" > LimeIME-macOS/Local.xcconfig
 fi
 
 # lime.db with the language model, made as for the iPhone.

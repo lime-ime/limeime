@@ -9,12 +9,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 . ./secrets.sh
-root=$(cd ../.. && pwd)
+# Xcode Cloud promises only this folder to the scripts. build_macos_pkg.sh and postinstall here are symbolic links.
+scripts=$PWD
 require_secrets $archive_secrets
 
 path=${CI_DEVELOPER_ID_SIGNED_APP_PATH:-}
 if [[ -z "$path" || ! -d "$path" ]]; then
-    echo "error: CI_DEVELOPER_ID_SIGNED_APP_PATH is empty. The team needs Developer ID signing for this workflow." >&2
+    echo "error: CI_DEVELOPER_ID_SIGNED_APP_PATH is empty. The workflow needs the Notarize post-action and Developer ID signing." >&2
     exit 1
 fi
 app=$path
@@ -60,7 +61,10 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 number=${CI_BUILD_NUMBER:?}
 name=LIME-$version-$number.pkg
 pkg=$work/$name
-"$root/scripts/build_macos_pkg.sh" --app "$app" --out "$pkg" --sign "$identity" --keychain "$keychain"
+mkdir "$work/scripts"
+cp "$scripts/postinstall" "$work/scripts/postinstall"
+chmod 755 "$work/scripts/postinstall"
+"$scripts/build_macos_pkg.sh" --scripts "$work/scripts" --app "$app" --out "$pkg" --sign "$identity" --keychain "$keychain"
 pkgutil --check-signature "$pkg"
 
 notary=(--key "$work/notary.p8" --key-id "$LIME_NOTARY_KEY_ID" --issuer "$LIME_NOTARY_ISSUER_ID")

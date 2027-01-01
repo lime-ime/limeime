@@ -2,16 +2,20 @@
 # The installer package of LIME for the Mac. See docs/LIME_MACOS_INSTALLER.md.
 #   build_macos_pkg.sh                      archives the app (ad hoc) and writes an unsigned package
 #   build_macos_pkg.sh --app LIME.app --out FILE.pkg --sign IDENTITY --keychain KEYCHAIN
+#   --scripts DIR                           the folder with postinstall, instead of LimeIME-macOS/Installer
 # JOBS limits the build jobs.
 set -euo pipefail
+# The modes of the folders in the package. The release script has a private umask.
+umask 022
 root=$(cd "$(dirname "$0")/.." && pwd)
-app='' pkg='' identity='' keychain=''
+app='' pkg='' identity='' keychain='' scripts=$root/LimeIME-macOS/Installer
 while [[ $# -gt 0 ]]; do
     case $1 in
         --app) app=$2 ;;
         --out) pkg=$2 ;;
         --sign) identity=$2 ;;
         --keychain) keychain=$2 ;;
+        --scripts) scripts=$2 ;;
         *) echo "error: unknown argument $1" >&2; exit 2 ;;
     esac
     shift 2
@@ -52,6 +56,6 @@ sign=()
 if [[ -n "$identity" ]]; then sign=(--sign "$identity" --timestamp); fi
 if [[ -n "$keychain" ]]; then sign+=(--keychain "$keychain"); fi
 COPYFILE_DISABLE=1 pkgbuild --root "$work/root" --component-plist "$work/components.plist" \
-    --scripts "$root/LimeIME-macOS/Installer" --identifier org.limeime.inputmethod.LIME.pkg --version "$version" \
+    --scripts "$scripts" --identifier org.limeime.inputmethod.LIME.pkg --version "$version" \
     --install-location "/Library/Input Methods" ${sign[@]+"${sign[@]}"} "$pkg"
 echo "package: $pkg"
