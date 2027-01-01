@@ -149,7 +149,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
 
     //private final static Boolean fuzzySearch = false;
     // hold database connection when database is in maintainable. Jeremy '15,5,23
-    private static boolean databaseOnHold = false;
+    private static volatile boolean databaseOnHold = false; // learning threads poll it
 
     //Jeremy '11,8,5
     private final static String INITIAL_RESULT_LIMIT = "15";
@@ -1088,6 +1088,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         boolean unavailable = checkDBConnection();
         if (unavailable) Log.w(TAG, "a word or score was not saved, because the database is not available");
         return unavailable;
+    }
+
+    /**
+     * Learning calls this before it reads or writes, and waits here as long as the database is held. The caller
+     * must not hold a lock then, because the holder or the main thread can need it. The main thread never waits.
+     */
+    public void waitForDatabaseToLearn() {
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper != null && Looper.myLooper() == mainLooper) return;
+        while (databaseOnHold && Thread.currentThread() != importThread) SystemClock.sleep(SLEEP_DELAY_100_MS);
     }
 
     /**

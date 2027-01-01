@@ -39,6 +39,7 @@ import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import android.system.Os;
 import android.util.Log;
+import android.util.Pair;
 
 import android.view.View;
 import android.widget.EditText;
@@ -58,6 +59,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.hamcrest.Matcher;
 import org.junit.After;
 import org.junit.AfterClass;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -1831,6 +1833,253 @@ public class DataSafetyTest {
             LimeDB.clearDamageNotice(context);
             assertEquals(0, LimeDB.damageNoticeText(context));
         });
+    }
+
+    // ---------------------------------------------------------------- learning during a long hold
+
+    private static final long LONG_HOLD = 6_000, SHORT_HOLD = 1_000;
+
+    @Test
+    public void word_learnedDuringALongHold_isSaved() throws Exception {
+        withLearningOn(search -> learnAWord(search, LONG_HOLD));
+    }
+
+    @Test
+    public void score_learnedDuringALongHold_isSaved() throws Exception {
+        withLearningOn(search -> learnAScore(search, LONG_HOLD));
+    }
+
+    @Test
+    public void pairAtTheEndOfAnInput_duringALongHold_isSaved() throws Exception {
+        withLearningOn(search -> learnAPair(search, LONG_HOLD));
+    }
+
+    @Test
+    public void phrase_learnedDuringALongHold_isSaved() throws Exception {
+        withLearningOn(search -> learnAPhrase(search, LONG_HOLD));
+    }
+
+    /** The same four steps with a hold that is shorter than 5 seconds. */
+    @Test
+    public void learning_duringAShortHold_isSaved() throws Exception {
+        withLearningOn(search -> {
+            learnAWord(search, SHORT_HOLD);
+            learnAScore(search, SHORT_HOLD);
+            learnAPair(search, SHORT_HOLD);
+            learnAPhrase(search, SHORT_HOLD);
+        });
+    }
+
+    /**
+     * The real path: a text import holds the database while it works, and the user picks a related word then.
+     * A first import measures the device, so that the second one holds the database for about 12 seconds.
+     */
+    @Test
+    public void pickDuringALongTextImport_isSaved() throws Exception {
+        // A text import clears this mark of LIME. It is put back at the end.
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        boolean had = prefs.contains("startup_config_version");
+        long old = prefs.getLong("startup_config_version", 0L);
+        try {
+            importAndPick();
+        } finally {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (had) editor.putLong("startup_config_version", old);
+            else editor.remove("startup_config_version");
+            assertTrue(editor.commit());
+        }
+    }
+
+    private void importAndPick() throws Exception {
+        withLearningOn(search -> {
+            int probeRows = 50_000;
+            long probe = importWhileHeld(generatedTable(probeRows), probeRows, null);
+            int rowCount = (int) Math.min(1_500_000, probeRows * 12_000L / Math.max(probe, 200));
+            Mapping pair = datasource.isRelatedPhraseExist("萊", "姆");
+            long held = importWhileHeld(generatedTable(rowCount), rowCount,
+                    () -> search.learnRelatedPhraseAndUpdateScore(pair));
+            Assume.assumeTrue("the import of " + rowCount + " rows held the database for only " + held + " ms",
+                    held > 5_500);
+            assertEquals("a pick during the import", Collections.singletonList("10"),
+                    rows("select score from related where pword = '萊' and cword = '姆'"));
+        });
+    }
+
+    /** A runtime built phrase that the user picks becomes a word of the table. */
+    private void learnAWord(SearchServer search, long hold) throws Exception {
+        Mapping built = new Mapping();
+        built.setWord("詞組");
+        built.setCode("zzr");
+        built.setRuntimeBuiltPhraseRecord();
+        List<Pair<Mapping, String>> chain = new ArrayList<>();
+        chain.add(new Pair<>(built, "zzr"));
+        List<List<Pair<Mapping, String>>> chains = new ArrayList<>();
+        chains.add(chain);
+        List<List<Pair<Mapping, String>>> old = SearchServer.suggestionLoL;
+        SearchServer.suggestionLoL = chains;
+        try {
+            learnWhileHeld(hold, () -> {
+                search.getRealCodeLength(built, "zzr");
+                return null;
+            });
+        } finally {
+            SearchServer.suggestionLoL = old;
+        }
+        assertEquals("a word learned during the hold", Collections.singletonList("詞組"),
+                rows("select word from custom where code = 'zzr'"));
+    }
+
+    /** The pick of a word raises its score. */
+    private void learnAScore(SearchServer search, long hold) throws Exception {
+        Mapping picked = picked(search, "測試");
+        learnWhileHeld(hold, () -> {
+            search.learnRelatedPhraseAndUpdateScore(picked);
+            return null;
+        });
+        endInput(search);
+        assertEquals("a score learned during the hold", Collections.singletonList("8"),
+                rows("select score from custom where word = '測試'"));
+    }
+
+    /** The input ends while the database is held. */
+    private void learnAPair(SearchServer search, long hold) throws Exception {
+        Mapping first = picked(search, "龘"), second = picked(search, "靐");
+        join(startedBy(() -> {
+            search.learnRelatedPhraseAndUpdateScore(first);
+            search.learnRelatedPhraseAndUpdateScore(second);
+            return null;
+        }), 20_000);
+        learnWhileHeld(hold, () -> {
+            search.postFinishInput();
+            return null;
+        });
+        assertEquals("a pair learned during the hold", Collections.singletonList("靐|1"),
+                rows("select cword || '|' || score from related where pword = '龘'"));
+    }
+
+    /** Two words without a row number, so the phrase learning has to look up their codes. */
+    private void learnAPhrase(SearchServer search, long hold) throws Exception {
+        try (SQLiteDatabase db = openLive()) {
+            db.execSQL("insert into custom (code, word, score, basescore) values ('zza', '齾', 0, 0), ('zzb', '齉', 0, 0)");
+        }
+        Mapping first = picked(search, "齾"), second = picked(search, "齉");
+        search.addLDPhrase(first, false);
+        search.addLDPhrase(second, true);
+        learnWhileHeld(hold, () -> {
+            search.postFinishInput();
+            return null;
+        });
+        assertEquals("a phrase learned during the hold", Collections.singletonList("齾齉"),
+                rows("select word from custom where code = 'zzazzb'"));
+    }
+
+    private interface LearningSteps {
+        void run(SearchServer search) throws Exception;
+    }
+
+    /** Switches both kinds of learning on for the steps, and puts the settings back. */
+    private void withLearningOn(LearningSteps steps) throws Exception {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String[] keys = {"candidate_suggestion", "learn_phrase"};
+        boolean[] had = new boolean[keys.length], old = new boolean[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            had[i] = prefs.contains(keys[i]);
+            old[i] = prefs.getBoolean(keys[i], true);
+        }
+        try {
+            for (String key : keys) assertTrue(prefs.edit().putBoolean(key, true).commit());
+            SearchServer search = new SearchServer(context);
+            search.setTableName(TABLE, false, false);
+            search.clear();
+            search.initialCache();
+            search.addLDPhrase(null, true); // Picks and phrases that an earlier test left.
+            endInput(search);
+            try {
+                steps.run(search);
+            } finally {
+                endInput(search); // A pick of the steps must not make a pair in a later test.
+            }
+        } finally {
+            SharedPreferences.Editor editor = prefs.edit();
+            for (int i = 0; i < keys.length; i++) {
+                if (had[i]) editor.putBoolean(keys[i], old[i]);
+                else editor.remove(keys[i]);
+            }
+            assertTrue(editor.commit());
+        }
+    }
+
+    private static void endInput(SearchServer search) throws Exception {
+        join(startedBy(() -> {
+            search.postFinishInput();
+            return null;
+        }), 20_000);
+    }
+
+    /** Holds the database for the given time while the step starts its learning. */
+    private void learnWhileHeld(long millis, java.util.concurrent.Callable<Void> step) throws Exception {
+        List<Thread> learners;
+        datasource.holdDBConnection();
+        try {
+            learners = startedBy(step);
+            SystemClock.sleep(millis);
+        } finally {
+            datasource.unHoldDBConnection();
+        }
+        join(learners, 20_000);
+    }
+
+    /** The threads without a name that the step started and that still run. */
+    private static List<Thread> startedBy(java.util.concurrent.Callable<Void> step) throws Exception {
+        Set<Thread> before = Thread.getAllStackTraces().keySet();
+        step.call();
+        List<Thread> started = new ArrayList<>();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (!before.contains(thread) && thread.getName().startsWith("Thread-")) started.add(thread);
+        }
+        return started;
+    }
+
+    private static void join(List<Thread> threads, long millis) throws InterruptedException {
+        for (Thread thread : threads) {
+            thread.join(millis);
+            assertFalse("the thread must end", thread.isAlive());
+        }
+    }
+
+    private File generatedTable(int rowCount) throws IOException {
+        File source = new File(dir, "generated" + rowCount + ".lime");
+        try (java.io.Writer out = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                new FileOutputStream(source), StandardCharsets.UTF_8))) {
+            for (int i = 0; i < rowCount; i++) out.write("c" + i + "\t詞" + i + "\n");
+        }
+        return source;
+    }
+
+    /** Imports the file, runs the pick as soon as the database is held, and returns how long the hold lasted. */
+    private long importWhileHeld(File source, int rowCount, Runnable pick) throws Exception {
+        List<Thread> importers = startedBy(() -> {
+            server.importTxtTable(source, TABLE, false, null);
+            return null;
+        });
+        long end = SystemClock.elapsedRealtime() + 60_000;
+        while (!datasource.isDatabaseOnHold() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(5);
+        assertTrue("the import must hold the database", datasource.isDatabaseOnHold());
+        long start = SystemClock.elapsedRealtime();
+        List<Thread> learners = new ArrayList<>();
+        if (pick != null) {
+            learners = startedBy(() -> {
+                pick.run();
+                return null;
+            });
+        }
+        end = start + 600_000;
+        while (datasource.isDatabaseOnHold() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(10);
+        long held = SystemClock.elapsedRealtime() - start;
+        join(learners, 20_000);
+        join(importers, 600_000);
+        assertEquals(Collections.singletonList(String.valueOf(rowCount)), rows("select count(*) from custom"));
+        return held;
     }
 
     // ---------------------------------------------------------------- helpers for the files that are set aside

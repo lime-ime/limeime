@@ -1570,6 +1570,7 @@ public class SearchServer {
             final String table = tablename;
             new Thread(() -> {
                 for (Pair<Mapping, String> entry : entries) {
+                    dbadapter.waitForDatabaseToLearn();
                     dbadapter.addOrUpdateMappingRecord(table, entry.second, entry.first.getWord(), -1);
                     evictLearned(entry.second, table);
                 }
@@ -1643,6 +1644,7 @@ public class SearchServer {
 
         // Learning scores a runtime phrase itself. Its candidate has no row, so its score means nothing here.
         if (cachedMapping.isRuntimeBuiltPhraseRecord()) return;
+        dbadapter.waitForDatabaseToLearn();
         dbadapter.addScore(cachedMapping, table);
         if (!table.equals(tablename)) {
             if (!cachedMapping.isRelatedPhraseRecord()) evictPicked(cachedMapping, table);
@@ -1771,6 +1773,7 @@ public class SearchServer {
                             int score;
 
                             //if (unit.getId() != null && unit2.getId() != null) //Jeremy '12,7,2 eliminate learning english words.
+                            dbadapter.waitForDatabaseToLearn();
                             score = dbadapter.addOrUpdateRelatedPhraseRecord(unit.getWord(), unit2.getWord());
                             // Invalidate related cache (both stage keys) — mirrors iOS.
                             if (relatedcache != null) {
@@ -1799,8 +1802,12 @@ public class SearchServer {
         if (phrases == null) return;
         for (List<Mapping> phrase : phrases) {
             PhraseLearning.learn(phrase, LIME.DB_TABLE_PHONETIC.equals(table),
-                    word -> dbadapter.getMappingByWord(word, table),
+                    word -> {
+                        dbadapter.waitForDatabaseToLearn();
+                        return dbadapter.getMappingByWord(word, table);
+                    },
                     (code, word) -> {
+                        dbadapter.waitForDatabaseToLearn();
                         dbadapter.addOrUpdateMappingRecord(table, code, word, -1);
                         evictLearned(code, table);
                     });

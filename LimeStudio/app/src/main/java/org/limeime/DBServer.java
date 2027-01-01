@@ -552,8 +552,12 @@ public class  DBServer {
         } finally {
             // Reopen DB
             if (datasource != null) {
-                datasource.unHoldDBConnection(); //Jeremy '15,5,23
-                datasource.openDBConnection(true);
+                // Reopen first and release after that, so that no waiting writer meets the closed database.
+                try {
+                    datasource.openDBConnection(true);
+                } finally {
+                    datasource.unHoldDBConnection(); //Jeremy '15,5,23
+                }
             }
             if (fileSharedPrefsBackup.exists() && !fileSharedPrefsBackup.delete()) Log.w(TAG, "Failed to delete shared preferences backup file in finally");
             if (filePreferenceManifest.exists() && !filePreferenceManifest.delete()) Log.w(TAG, "Failed to delete preference manifest in finally");
