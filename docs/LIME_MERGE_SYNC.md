@@ -1,162 +1,244 @@
-# Backup, restore and sync in LIME (Android, iPhone, macOS)
+# Daily sync, backup and restore in LIME 7 (Android, iPhone, iPad, macOS)
 
-The shared design is [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERGE_SYNC.md) in lime-core: the file, restore, 合併, the daily run, the user's table rows, removal, what the small file does not carry, and the open questions. **It is the single source. This page has only the LIME parts.** The link works after the submodule `native/lime-core` moves to a commit that has that document. The submodule pin is `0b8545a` today.
+LIME 7 and DIME 2 share one engine (lime-core), one database format and one live `lime.db` on each device. The input tables, the language model and the learning are all in it. The sync only carries rows of `lime.db` between devices. It adds no second live database and no schema for one platform.
 
-**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided. **Code**: a fact read in the source. **To build**: does not exist. Nothing was run or tested.
+The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERGE_SYNC.md) in lime-core. DIME 2 has its own page for Windows. This page has the design as the owner decided it, and the LIME parts.
 
-## Off or limited
+**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: not answered by the owner yet. **Open**: not decided. **Code**: a fact read in the source of `lime7` at `70645726a`.
 
-Nothing on this page is built. With the design as proposed:
+**State: design only.** Nothing of the daily sync is built or tested.
 
-- **iPhone without Full Access:** words learned in the keyboard do not leave it, so they are not in the file.
-- **iPhone:** no guaranteed daily run.
-- **Android:** the system can delay the daily run; a force stop stops it until the app opens. If the process ends during a merge, the uses of that time are lost.
-- **macOS:** no run while the input method does not run.
-- Uses on two devices are not added: the larger count wins.
-- A rejected first result comes back after a sync (a proposed solution is unverified).
-- Rows that the user deleted in a table before the record of edits exists come back on a new device.
-- Without a network, a restore or a new device has no tables until it is online.
-- No clear action travels to other devices.
-- The learning that a user clears with a table (import or removal without 還原已學習記錄) comes back with the sync on: no record of it travels.
-- A removal of an input method travels by the daily sync, but a later installation does not bring the table to another device: it comes from a download, a backup or an import.
-- The storage services and a locked iPhone are not tested.
+**History.** January 1, 2027: the daily sync with bridge databases replaces two older designs of December 28, 2026: one small shared ZIP file, and immutable snapshots under unique names.
 
-## 1. Today
+## 1. Goals
 
-- **Code:** `LimeCore.merge` and `LimeCore.writePackage` wrap lime-core (`LimeCore.swift`, `LimeCore.java`). No screen calls a merge.
-- **Code:** 備份 writes a ZIP without `manifest.json`, with a copy of `lime.db` and the settings files (`DBServer.java:507-550`, `DBServer.swift:1184-1290`). On the iPhone the keyboard must answer with a copy of its database first (`TableSyncEngine.processBackupExportRequestIfNeeded`).
-- **Code:** 還原 needs an entry `lime.db` (`DBServer.java:682`, `DBServer.swift` `restoreDatabase`), so it refuses the new file. Reading the new file is **to build**. Large LIME 6 and present LIME 7 backups stay readable (**Proposed**).
+- **Decided:** what the user taught LIME or DIME reaches all of the user's devices, about once a day.
+- **Decided:** there is no server of ours. The user's own cloud storage carries files.
+- **Decided:** a clash of files must not lose learned words. It may delay them by a run.
+- **Decided:** the sync is off until the user turns it on. Typing and learning work the same with and without it.
 
-## 2. Screens **[to build]**
+### What the sync carries
 
-| Screen | Content | Mark |
+| Data | In the sync | Mark |
 |---|---|---|
-| 合併 beside 備份 and 還原 | The texts in the shared design | **Decided** (texts) |
-| 同步 page | Off at first; 建立同步檔, 選擇同步檔, 立即同步, 上次同步, the last error, a line that the file has words that the user typed | **Proposed** (labels not approved) |
-| After 還原 | Says that sync is paused and why. Not after the setup of a new device from the shared file | **Proposed** (text not written) |
-| Report | Each table that could not come, by name | **Proposed** |
-| First setup on a new device | Offers the shared file before the other steps | **Proposed** |
-| Removed by another device | Names the input method and offers the safety backup | **Proposed** |
-| Newer format | Asks the user to update LIME (**Decided**); the text is not written | |
+| Learned words and phrases, their counts and their order | Yes | **Decided** |
+| Removed words, phrases and pairs | Yes | **Decided** |
+| A removed input method | Yes, it is removed on all devices | **Decided** |
+| The language model and supplied tables | No. They come with the app or are downloaded again | **Decided** |
+| The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
+| Settings | Decided on December 28: phone to phone and desktop to desktop, each setting by itself. To be confirmed for this design | **Open** |
+| Tables that the user imported | For a new device, in `main.db` only | **Open** |
+| Rows that the user added to a supplied table, recent emoji, scores of English words | Not part of the new design so far | **Open** |
 
-- **Code:** the 設定 tab of both phones has 尚未安裝任何輸入法 and 安裝輸入法 (`SetupFragment`, `SetupTabView`). The new action goes before them.
-- **Proposed:** if the removed input method is the active one, the keyboard changes to the first enabled one, as `syncIMActivatedState` and `ensureActiveIMInActivatedList` do today.
+## 2. The files
 
-## 3. Password **[to build]**
+Cloud storage works on whole files, and each device works on a local copy. A file lock on one device is not visible on another. So the design does not depend on locks.
 
-- **Decided:** a ZIP password for backup, restore and sync, optional, off by default.
-- **Proposed:** a warning before it is set; a changed password pauses the sync and the app asks again; safety backups have none.
-- **Proposed:** the iPhone and the Mac keep the sync password in the Keychain (on the iPhone for the app only, readable after the first unlock), Android protects it with the Keystore. It is never in `lime.db`, synced settings or logs.
+| File | Writer | Readers | Content |
+|---|---|---|---|
+| `bridge-<id>.db` | That device only | The merge runner | The changes of this device (inbound delta), and what it has applied |
+| `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
+| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
+| claim | The merge runner | All devices | Who is merging, and since when |
 
-## 3.1 Daily check and safety backups
+- **Decided:** the databases are plain SQLite with fixed names. They need no version in the file name, no day code and no kept copies. Versions are on the rows.
+- **Decided:** each row has its source device, the running number of that device and the time of the change.
+- **Decided:** the running base is the oldest version that any active device has. `outbound.db` starts there. It is one number for each source device, not one number for all.
+- **Proposed:** `<id>` is a random device ID. The name of the device is inside the database, because a file name is visible to others who share the folder.
 
-All **Proposed**. The steps are in the shared design.
+## 3. The daily run
 
-- The date and size of the shared file, without a download: `COLUMN_LAST_MODIFIED` and `COLUMN_SIZE` on Android, resource values of the picked file on the iPhone, file attributes on the Mac. **Not tested** for any storage service; a service without a usable date needs the download.
-- LIME keeps three safety backups. A copy of the database with the model rows is about 40 MB before ZIP (figure of DIME); a package without them is smaller.
+1. A device reads `outbound.db` if it has changed. It merges the rows it lacks into its own `lime.db`, and records what it has applied in the same transaction.
+2. It writes its changes, and what it has applied, into its own bridge, and uploads it once a day.
+3. If a merge is due and there is no valid claim, it becomes the merge runner. Any active device can do this; none is fixed. It writes the claim.
+4. The runner merges the bridges into `main.db`, updates `outbound.db` from the running base, and removes the claim.
 
-## 4. Downloads **[to build]**
+**Hold period (decided):** while a device sees a valid claim, it uploads no new bridge. It keeps learning into its own `lime.db` and uploads after the claim ends. Two runners then usually read the same bridges and get the same result.
 
-- **Decided:** input tables come from GitHub, as in `LIME_TABLE_UPDATE.md` (branch `jrywu/docs-table-update`).
-- **Proposed:** 還原 and a new device download the tables of the list with the present download code (`SetupImController.downloadAndImportZippedDb`, `IMStoreView.download`), then apply the user's rows. The apps record if a table was downloaded or imported.
-- **Proposed:** the download works in the app only, never in the keyboard.
+**Time limit:** a claim ends after a limit, so a runner that was closed or cut off stops nobody. The length is **open**. **Proposed:** each device counts the limit from the moment when it first saw the claim, because the clock of another device can be wrong.
 
-## 5. Android **[to build]**
+### When
 
-All **Proposed**.
+**Decided:** phones are on all the time, computers only for part of the day. Computers send during the day and a phone merges at night.
 
-- One WorkManager job each day, a run when the app opens, and 立即同步. Android can delay the job; a force stop stops it until the app opens.
-- The shared file is a document from the system picker, with a persisted read and write permission.
-- Merge into a copy of `lime.db` and swap it under `FILE_LOCK` of `LimeDB`, without `lime_learning_restored`. From the copy to the swap the keyboard keeps its writes in memory. **If Android ends the process then, those uses are lost.**
-- The safety backup comes first. After the swap, clear the caches.
+| When | What happens |
+|---|---|
+| A computer starts or wakes | It reads `outbound.db` and sends its bridge right away |
+| During the day | Phones read and send when the system lets LIME run |
+| At night | A phone claims and merges, if possible while charging |
+| In the morning | The first active device looks for the merge of last night. If there is none, it claims and merges. This can be a computer |
 
-## 6. iPhone
+- Sending and merging are each due once per calendar day. Nothing is sent or merged if nothing changed. A new "applied" record is a change too, so that a device that only reads still reports.
+- **Proposed:** the first device in the morning waits a few minutes, so that the cloud service can deliver a merge of last night.
+- **Proposed:** 立即同步 reads, sends and merges at once, and waits while another claim is valid.
+- Expected delay: most words arrive the next day. Words typed on a computer after it has sent go out the next day it is on.
 
-All **Proposed** or **to build**; facts of today are marked.
+## 4. Two runners at the same time
 
-The keyboard has its database (hot), the app has its database (cold). The exchange between them stays. Only cold and the sync file are part of the sync.
+A device does not know that it is disconnected, and it can miss a claim. So two devices can merge at the same time, and the cloud service can replace the file of one with the file of the other. **Decided: this is accepted.**
 
-### 6.1 Triggers
+- **Same bridges, same result.** The replacement changes nothing.
+- **Different bridges.** The file that stays can lack rows that only the other runner saw. They are still in the bridge of their device. The next run merges them again, and devices that already have them skip them.
+
+Example: A starts at minute 0 and loses its connection. Its claim ends, B merges and finishes at minute 12. The files of A arrive at minute 15 and replace those of B. Rows that only B had read come back with the next run.
+
+### Rules that make this safe
+
+1. **The same merge gives the same result,** in any order and when repeated. For the same record the later change wins; with equal times, the device ID and then the running number decide. A removal is a change and stays as a row.
+2. **Proposed:** a device removes a row from its bridge only after every active device has applied it. `outbound.db` carries what each device has applied, so that a device can know this.
+3. **Proposed:** a runner never publishes less than it knows. It merges `main.db`, all bridges and its own `lime.db`. If `main.db` or a bridge is there but cannot be read, for example because it is not downloaded yet, the runner does not publish.
+4. **Proposed:** no gaps. Each file states, for each source device, which range it covers. A device that lacks an earlier part does not mark a later part as applied. It takes `main.db`, or waits for the next run.
+5. **Proposed:** `main.db` keeps each removal and each device's last merged number without a time limit.
+6. **Proposed:** no live database in the cloud folder. A file is built locally, closed, and then put in place. To read, LIME first copies the file. A damaged file changes nothing in `lime.db`.
+7. **Proposed:** the runner may delete conflict copies of `main.db` and `outbound.db` after it has merged every bridge. A conflict copy of a bridge means that two devices use one ID. Its rows are merged first, and one device gets a new ID.
+8. **Proposed:** a restore gives the device a new ID and makes it read `main.db`, because its old numbers no longer fit.
+
+## 5. Absent, dead and removed devices
+
+- **Decided:** a device can be away for months or years and still sync correctly. No device expires.
+- **Decided:** a device that is too far behind for `outbound.db` takes `main.db` once, merges it, and sends what it learned.
+- **Proposed:** the limit is 14 missed merges for every device. It counts merges, not days, because no merge runs while all devices are off. After that a device no longer holds the running base back.
+- **Decided:** a dead device stops nobody, and its bridge can stay forever. Its rows are merged already and the file never changes. What it had not sent is lost with it.
+- **Decided:** LIME keeps the list of devices itself, from the bridges in the folder. The user can remove a device and never has to. There is no separate list file, because every device would write to it.
+- **Proposed:** to remove a device, another device writes the removal into its own bridge. The next runner merges the last rows of the removed device, notes the removal in `main.db` and `outbound.db`, and deletes its bridge.
+- **Proposed:** a removed device that comes back stops its sync and says so. The user can turn sync on again there.
+
+## 6. Setup
+
+**Decided:** the user chooses a cloud service, not a folder. LIME finds the services that are present and creates its folder. The first device seeds it. Every other device chooses the service, and LIME checks if the seeded database is there.
+
+### Choose the service
+
+| | Computers | Phones |
+|---|---|---|
+| How LIME finds it | The synced folder of iCloud Drive, OneDrive, Google Drive or Dropbox. Not the program: it can be installed without an account | The installed apps come first in the list. That gives no access to the files |
+| Access | A folder on the disk | iCloud on iPhone without a sign-in. The others probably need a sign-in inside LIME (**open**) |
+
+- **Proposed:** computers also offer 其他資料夾, for example for a network disk.
+- A synced folder does not prove that an account is signed in. A service can also have more than one account. The user confirms the account, and LIME shows when the last file of another device arrived.
+- LIME and DIME 2 must use the same folder name and place in each service. The name is **open**.
+- **Not tested:** whether the iCloud folder that an iPhone app can write without a question is visible to DIME on Windows. If not, iCloud serves Apple devices only.
+- **Proposed order:** iCloud and OneDrive first. Google Drive waits until it is known that a phone can read the files that a computer put there.
+
+### Seed or join
+
+| LIME finds | What it does |
+|---|---|
+| A `main.db` that passes its check | Shows the devices with their last sync date, as far as their bridges have arrived. After the user confirms, it merges `main.db`, writes its own bridge and turns sync on |
+| Any bridge, or a `main.db` that is not complete or not downloaded yet | Waits and says so. It never seeds over it |
+| Files of a newer format | Asks for an update of LIME and changes nothing |
+| Nothing | Asks if this is the first device. If not, the user chooses again, or LIME checks again later |
+
+**Seed.** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the upload is complete, where the service can report that, it tells the user to turn on sync on the other devices, with the same service and account.
+
+- Which device is first makes no difference. Each later device keeps its data and adds it.
+- If two devices seed at the same time, the next merge adds the rest from the bridges. A second `main.db` that the service kept as a conflict copy is not deleted before both bridges have arrived.
+- "Nothing" and "not downloaded yet" can look the same just after a sign-in. This is why LIME asks, and does not decide by itself.
+
+## 7. Backup, restore and 合併
+
+These are separate from the daily sync and use a file that the user keeps.
+
+- **Decided:** the texts of 合併 in the shared design. 合併 keeps the data of the device and adds the backup.
+- **Decided:** an optional password for backup and restore, off by default. It does not protect the sync files, which are plain SQLite. Whether the sync files need protection is **open**. They hold words that the user typed.
+- **Proposed:** 還原 pauses the sync on that device until the user turns it on again, and says why. Else the next run brings back what the restore removed.
+- **Proposed:** LIME makes a safety backup before 還原, before 合併 and before the first merge of `main.db`. The daily runs keep their own, so that they do not push out the others.
+- **Code:** the Mac makes a safety backup before 還原 and keeps three (`SafetyBackup`). Android and iPhone make none.
+- **Code:** no screen on a phone offers 合併. `lime_merge_files` is wrapped on all platforms.
+
+## 8. Screens [to build]
+
+All labels are **proposed**, except those of 合併.
+
+| Place | Content |
+|---|---|
+| 同步 page | Off at first. Service and account, 立即同步, last merge, last error, the list of devices with the last sync of each and a way to remove one, and a line that the files hold words that the user typed |
+| First setup of LIME on a new device | Offers to join an existing sync before the other steps |
+| After 還原 | Sync is paused, and why |
+| An input method was removed by another device | Its name |
+
+If another device removes the active input method, LIME changes to the first enabled one.
+
+## 9. Platforms [to build]
+
+### 9.1 Android
+
+- One WorkManager job each day, if possible at night and while charging, a run when the app opens, and 立即同步. The system can delay the job. A force stop ends it until the app opens.
+- Access to the cloud files is **open** (section 6). If a phone cannot read and write all files of the folder, it cannot be a merge runner.
+- After a merge into `lime.db` the keyboard reads its caches again.
+
+### 9.2 iPhone and iPad
+
+The keyboard has its own database, and the app has another one. The exchange between them stays as it is. Only the app syncs.
 
 | | With Full Access | Without Full Access |
 |---|---|---|
-| Keyboard closes | Sends its learning to cold (`flushPendingLearning`, `lime_learn_transfer`) (**Code**). If the last sync is older than one day, asks iOS for a background run **to build**. | Nothing leaves the keyboard |
-| Who can ask for a run | Keyboard and app | Only the app |
-| Words learned in the keyboard | Reach the sync file | **Do not leave the keyboard** |
-| Merged words from other devices | Arrive when the keyboard opens (`lime_learn_take`) (**Code**) | Arrive too (**Code**) |
+| Words learned in the keyboard | Reach the app when the keyboard closes (**Code**), and then the bridge | Do not leave the keyboard, so they are not in the sync |
+| Words from other devices | Arrive when the keyboard opens (**Code**) | Arrive too (**Code**) |
+| Who can ask iOS for a run | The keyboard and the app | Only the app |
 
-`BGTaskScheduler` accepts a request from a keyboard with open access; Apple's page for `BGTaskScheduler.Error.Code.unavailable` names a missing open access as a reason for the error. Only the app is launched **[not tested]**. The app asks for its next run in each run. The app can never read the keyboard database.
+- iOS promises no run each night. The morning rule of section 3 covers a missed one. A test of one week on a real iPhone comes before any promise.
+- The merge holds the lock between keyboard and app. If iOS ends the time of a background run, the merge stops, changes nothing and releases the lock.
+- Files must be readable in a background run on a locked iPhone. The restore path uses complete protection, which does not allow that.
+- The keyboard must also get removed words, removed input methods and changed tables. Whether the present exchange brings removed words is **not checked**.
 
-iOS gives **no guarantee of a daily run**. A force quit of the app, Background App Refresh off, Low Power Mode and rare use reduce the runs. LIME promises no interval before a one-week trial on a real iPhone.
+### 9.3 macOS
 
-The background identifiers and modes are not in the `Info.plist` files today **to build**.
+- The input method runs while the user types with LIME. A timer in it, and the wake of the Mac, start a run. If LIME does not run, there is no sync that day.
+- The Mac has one `lime.db`. The merge is a transaction in it while the user can type.
+- macOS can ask the user once for access to a cloud folder.
+- **Proposed:** the built-in 行列, 注音 and 倉頡 stay when another device removes them, as in DIME. Whether 大易 stays is **open**.
 
-### 6.2 The merge into cold **[to build]**
+## 10. What must be built first in lime-core
 
-1. Make the safety backup. Take `keyboard.flush.lock` (`KeyboardFlushLock`) and hold the database of the app (`DBServer.alone`).
-2. Copy cold, merge the copy, check it.
-3. Swap it in with the existing `replaceLiveDatabase` and `isOtherData: false`. Do not use `installRestoredDatabase`: it gives a new epoch, and the keyboard would replace its database as after a restore.
-4. Release the lock, then publish (`ColdPublisher`).
+This list comes from a reading of lime-core by DIME. The shared design has the details.
 
-The keyboard asks for the lock without a wait. While the app holds it, the keyboard sends nothing, and its waiting words stay in hot. It sends them after the next close, into the new file. So words that it learns during a merge are in the result. In the app, edits wait.
+- `ngram` has no source device, running number or change time. They need a place, and every writer of `ngram` must keep them.
+- Removals are not all recorded today. Some writers delete the row.
+- Today's merge keeps the larger count, not the later one, and its result for the order of phrases depends on the order of the merges. Rule 1 needs a change.
+- **Open:** a count that was lowered because the user rejected a word. "The later change wins" keeps it low. The older proposal, where the side with more rejections wins, does not fit rule 1.
+- The records of what a device has applied, a count of merges, the device ID, the four files, and the replacement of a file under a fixed name.
 
-The background run must cancel the merge (the progress callback) and release the lock when iOS says that the time ends. iOS can stop an app that is suspended with a lock in the shared folder **[not tested]**.
+LIME must also record each installation and removal of an input method by the user with `lime_table_decide`. The wrappers exist (**Code**).
 
-The restore path sets complete file protection on its files. A run on a locked iPhone cannot read such a file. The sync files need a protection that allows a background run **[not tested]**.
+## 11. Off or limited
 
-### 6.3 What the keyboard must get **[to build]**
+Nothing of the sync exists yet, so nothing is switched off. With this design:
 
-- Learned words and phrases: `lime_learn_take` (**Code**), without Full Access too.
-- Removed words and pairs: whether the take brings them is **not checked**.
-- Changed tables (user rows, 合併): mark each as replaced (`DBServer.markTableReplaced`), keep its waiting row learning (**Code:** today only for `related`, `TableSyncEngine.applyFencedTable`), publish `im.json`, call `syncIMActivatedState`.
-- Words that wait in the keyboard must reach the app before the file is written. **Without Full Access they cannot**, so they are not in the file.
+- Words learned on an iPhone without Full Access do not leave its keyboard.
+- No platform guarantees a run each day.
+- Uses of one word on two devices are not added.
+- A wrong clock can make an older change win.
+- A device without its cloud service cannot sync.
 
-## 7. macOS **[to build]**
-
-LIME for macOS is on the branch `jrywu/lime7-macos` (not in `lime7`, not pushed). The facts were read at `2e59fb9a`.
-
-**Code:**
-
-- It is an input method for macOS 13 or later with four methods: 注音, 行列, 倉頡 and 大易 (`Keyboard.swift:4-12`).
-- One database, `~/Library/Application Support/LIME/lime.db`. It comes from the database in the app, and a damaged one is renamed, not deleted (`LimeMacCore/Database.swift`). `Remove.command` keeps it.
-- 大易 comes from a prepared database at build time. **If the user's `lime.db` has no 大易 table, a start adds it again** (`Database.prepare`, `needsDayi`, `addDayi`).
-- A newer model of the app comes into `lime.db` with `lime_model_upgrade`; learning stays.
-- lime-core is built with the `backup` feature, but the app calls no merge or package function. It has no backup, restore, sync, table download, 自建 or first setup.
-- 設定 opens from the input menu or with Control–Backslash.
-
-**Proposed:**
-
-- A timer in the running input method does the daily run. If it does not run, there is no sync.
-- After the first start, the 設定 window opens once and offers the shared file.
-- **Removal:** the Mac keeps its built-in 行列, 注音 and 倉頡 when another device removes them, as DIME does. (**Code:** lime-core `876940c` keeps 行列, 行列40, 注音, 倉頡 and 大易 on a Mac, `table_decision.rs:55-65`.) Whether it keeps 大易 stays **Open**. If 大易 is to be removed, the start of the app must not add it again.
-- Other tables are used through 自建, which does not exist yet. With several, how the user picks one is **Open**.
-- Rows that 合併 adds go after the present rows of the same code, so that no candidate moves. This needs work in lime-core.
-
-## 8. File access and App Review
-
-- **Not tested:** writing the same picked file later and in the background, for iCloud Drive, OneDrive, Google Drive and a local folder, on Android and iPhone. A service that fails cannot carry the daily sync, and the page shows the error.
-- **Not tested:** file protection on a locked iPhone. The restore path sets complete protection today, which a background run cannot read.
-- App Review rule 4.4.1: a keyboard collects user activity only to enhance the keyboard on the device, and works without Full Access. The sync is off by default, goes only to the user's own storage, and the keyboard works without it. Apple can still refuse it. This is a risk until a review.
-
-## 9. Platform tests
-
-Added to the tests of the shared design. All **to build**.
+## 12. Tests [to build]
 
 | Platform | Test |
 |---|---|
-| iPhone | Type during a merge. Stop the app at each step. Locked phone. Full Access off, then on. Force quit and Background App Refresh off. One week of daily use, with the times of the runs |
-| iPhone | A table that arrives by 還原 or 合併 appears in the keyboard; waiting learning stays |
-| Android | Type during a merge. Stop the process. Battery saver. Permission of the file after a restart |
-| macOS | Input method not running for days. A table that 自建 reads |
-| Each | Each storage service: write the same file, in the background, and offline |
-| Each | A new device from the file: with and without a network, and with a password |
-| Pairs | Android and iPhone, Android and macOS, iPhone and macOS, each with DIME |
+| All | Two runners at once; the late file replaces the newer one; all rows are on all devices after the next run |
+| All | The same bridges in each order, and twice: the same rows |
+| All | A removed phrase stays removed after a device returns from a long absence |
+| All | A gap in `outbound.db`; `main.db` not downloaded; a damaged file; a newer format |
+| All | Seed, join, two seeds at once, wrong account |
+| All | Remove a device; it comes back; a dead device stays in the list |
+| iPhone | Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
+| Android | Typing during a merge, battery saver, force stop, a restart |
+| macOS | The input method not running for days; typing during the first merge of `main.db` |
+| Each service | Delay of a small file, two uploads of one name, files that are not downloaded, offline use |
+| Pairs | Each LIME platform with each other and with DIME 2 |
 
-## 10. Other work in LIME for this lime-core **[to build]**
+### Not checked
 
-The submodule of LIME has an older lime-core, so it must move first.
+- How long each cloud service needs to deliver a file, and what it does when two devices upload one name.
+- The size of the files with real learned data.
+- The access of a phone to each service, and the limited permission that each service offers.
 
-- **Cleared learning of a table.** **Code:** LIME runs its own SQL, the statements of `lime_learn.h`, in the transaction that replaces or empties the table (`LimeLearn.swift:111-112`, `LearnedWords.java:100-101`). They do not raise the change counter of the sync. LIME calls `lime_learning_forget_table` in place of them, or `lime_data_changed` after the commit. The function opens the file itself, so it cannot run inside that transaction (`lime_learn.h:199`). Where the two must be one transaction, LIME keeps its statements and either calls `lime_data_changed` or runs the counter statement of `lime_files.h:251-255` in the same transaction, which is safer against a stop.
-- **A next word with a line break** is shown with a visible sign and committed unchanged.
-- **Removal and installation of an input method.** Android, iPhone and macOS call `lime_table_decide` at each installation and removal by the user: before the rows come at an installation, also an import over a present table, and after the rows went away at a removal (`lime_files.h:169-183`). Not for a merge, a restore, 還原預設資料庫 or a table of the first start. The call alone starts a sync. No LIME app calls it today.
-- **The "removed" lines.** After `lime_bridge_merge` and `lime_merge_files`, a line with the name and "removed" names each input method that went away. Android, iPhone and macOS then read their list of input methods again (`lime_files.h:238-241`). On the iPhone the keyboard must get the new list too (section 6.3).
+## 13. Open for the owner
+
+1. How long a claim is valid.
+2. Whether a sign-in on phones is acceptable, and for which service first.
+3. Whether the user's own imported tables go into `main.db` for a new device.
+4. Whether settings, added table rows, recent emoji and English scores sync too.
+5. Which rule decides for a word that the user rejected.
+6. Whether the sync files need a password.
+7. Whether the Mac keeps 大易 when another device removes it.
