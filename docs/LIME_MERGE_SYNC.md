@@ -188,8 +188,11 @@ All are **proposed** details.
 
 | | Computers | Phones |
 |---|---|---|
-| How LIME finds it | The synced folder of iCloud Drive, OneDrive, Google Drive or Dropbox. Not the program: it can be installed without an account | The installed apps come first in the list. That gives no access to the files |
-| Access | A folder on the disk | iCloud on iPhone without a sign-in. The others probably need a sign-in inside LIME (**open**) |
+| How LIME finds it | The synced folder of iCloud Drive, OneDrive, Google Drive or Dropbox. Not the program: it can be installed without an account | The cloud apps that are installed and already set up |
+| Access | A folder on the disk | iCloud on iPhone needs no further step. For the others the user picks the sync folder once in the file picker of the system, and the cloud app does the rest |
+
+- **Decided by the owner (January 1, 2027):** no sign-in inside LIME. The phone uses the cloud service that the user has already set up.
+- **Not tested:** whether each cloud app lets another app pick a folder, or single files only. With single files, the user picks `outbound.db` and `main.db` and saves the bridge of the phone. Such a phone syncs, but it cannot be a merge runner, because it does not see the other bridges. A group needs at least one device that sees the whole folder.
 
 - **Proposed:** computers also offer 其他資料夾, for example for a network disk.
 - A synced folder does not prove that an account is signed in. LIME shows when the last file of another device arrived.
@@ -332,7 +335,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 ## 14. Open for the owner
 
 1. How long a claim is valid.
-2. Whether a sign-in on phones is acceptable, and for which service first.
+2. Which service comes first, after the trial on phones (section 7).
 3. Whether the user's own imported tables go into `main.db` for a new device.
 4. Whether settings, added table rows, recent emoji and English scores sync too.
 5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
