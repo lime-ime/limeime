@@ -88,7 +88,7 @@ Old copies do not undo what a merge already wrote into the `lime.db` of a device
 3. If a merge is due and there is no valid claim, it becomes the merge runner. Any active device can do this; none is fixed. It writes the claim.
 4. The runner merges the bridges and its own published rows into `main.db`, updates `outbound.db`, applies the result to its own `lime.db`, and removes the claim.
 
-A merge is due if a bridge has a higher change number than `main.db` records for it, or if the version or code of `main.db` and `outbound.db` do not match, or if one of them is missing or older than a version that the device knows. So an overwrite is also repaired on a day when nobody typed.
+A merge is due if a bridge has another change number than `main.db` records for it, or if the version or code of `main.db` and `outbound.db` do not match, or if one of them is missing or older than a version that the device knows. So an overwrite is also repaired on a day when nobody typed.
 
 **Hold period (decided):** while a device sees a valid claim, it uploads no new bridge. It keeps learning and uploads after the claim ends.
 
@@ -112,30 +112,38 @@ A merge is due if a bridge has a higher change number than `main.db` records for
 
 ## 4. Which change wins
 
-Each row has the version that its device knew when the user made the change, a step, the device ID and the change number.
+A decision of the user and a normal use are different things. Only decisions have a version.
 
-For the same word, this order decides. The first difference wins:
+Each row has two marks and a count:
 
-1. The higher version. That device knew more.
-2. The higher step. A decision of the user (remove, add again, reject) gets one step more than the row that it changes, if both have the same version. A normal use gets no step.
-3. A removal over a use.
-4. The higher count.
-5. The device ID, then the change number.
+- **The decision mark:** the last time the user added, removed, moved or added the word again. It has the version that the device knew, a step, and the state: there or removed.
+- **The rejection mark:** the last time the user rejected the word, so that its count went down. It has the version and a step.
+- **The count** of uses. A normal use changes only the count, and keeps both marks.
+
+A new decision or rejection takes the version that the device knows now. If the row has a mark of the same or a higher version, it takes that version and one step more. So a later change on one device is always higher than the one before.
+
+For the same word this order decides. The first difference wins:
+
+1. The decision mark: higher version, then higher step, then removed over there.
+2. The rejection mark: higher version, then higher step.
+3. The higher count.
+4. The device ID, then the change number.
 
 | The same word | Result |
 |---|---|
-| Removed on the PC at version 90, used on a laptop that stayed at version 20 | Removed |
-| Removed on the PC and used on the phone, both at version 90 | Removed |
-| Removed and added again on one device at version 90 | There, by the step |
-| Rejected on the PC, so that its count goes from 10 to 5, and used on the phone, both at version 90 | 5, by the step |
-| Used on two devices at version 90, counts 7 and 9 | 9. Uses are not added |
+| Removed on the PC at version 90, used on the phone at version 91 | Removed. A normal use never brings back a removed word |
+| Removed at version 90 and added again on the same device, then used | There |
+| Rejected and used again on the phone, removed on the PC | Removed |
+| Removed on two devices, and added again on one of them later | There, if that device knew the other removal or made the last step at the same version |
+| Rejected on the PC, count from 10 to 5; used on a laptop that was offline, count 12 | 5 |
+| Used on two devices, counts 7 and 9, one of them offline for months | 9. Uses are not added |
 
-The result is the same in any order and when repeated. It needs no clock. It also answers the question of a rejected word.
+The result is the same in any order and when repeated, and it needs no clock. A row that a device writes is never lower in this order than the row that it replaces. So the latest rows of all bridges always give the same result as all changes one after another.
 
 - A decision about a phrase counts for all its key codes. A pair and its count travel together.
-- A new language model, an upgrade or a local clearing of the learning is no change of the user. It makes no row and no removal.
-- **Joining:** the records from before the sync have no version. Once, the device compares them with `main.db`: a removal wins, else the larger count. What the device keeps from its own side is sent as a new change.
-- **The limit:** if a device was offline and two devices changed the same word, the change of the device with the older version is lost for that word, also if it was made later.
+- A new language model, an upgrade or a local clearing of the learning is no change of the user. It makes no row, no mark and no removal.
+- Records from before the sync have no marks, so they are the lowest. A removal without a version wins over a word without a version. A new device needs no other rule.
+- **The limit:** if two devices decide differently about one word and do not know of each other, one decision wins. The user can decide again.
 
 ## 5. Two runners at the same time
 
@@ -157,7 +165,7 @@ All are **proposed** details.
 1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 2).
 2. **No live database in the cloud folder.** A file is built locally, closed, and then put in place. To read, LIME first copies the file and checks it. A damaged file changes nothing in `lime.db`.
 3. **Conflict copies.** The runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A conflict copy of a bridge that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
-4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their old versions, so an old backup does not win over newer changes.
+4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
 5. **A newer file format** of any file stops the sync of an older program before it writes anything.
 6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped.
 
@@ -266,7 +274,7 @@ The keyboard has its own database, and the app has another one. The exchange bet
 
 This list comes from a reading of lime-core by DIME. The shared design has the details.
 
-- `ngram` has no place for the source device, the known version, the step or the change number. Every writer of `ngram` must keep them, for changes of the user only.
+- `ngram` has no place for the two marks, the source device or the change number. Every writer of `ngram` must keep them, for changes of the user only.
 - Removals are not all recorded today. Some writers delete the row.
 - Today's merge keeps the larger count, and its result for the order of phrases depends on the order of the merges. Section 4 replaces it.
 - The records of what a device has applied, the device ID, the four files, and the replacement of a file under a fixed name.
@@ -281,7 +289,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 - Words learned on an iPhone without Full Access do not leave its keyboard.
 - No platform guarantees a run each day.
 - Uses of one word on two devices are not added.
-- If two devices change the same word while one is offline, one of the changes is lost for that word (section 4).
+- If two devices decide differently about the same word and do not know of each other, one decision is lost (section 4).
 - A device without its cloud service cannot sync.
 
 ## 13. Tests [to build]
