@@ -1,6 +1,6 @@
 # Daily sync, backup and restore in LIME 7 (Android, iPhone, iPad, macOS)
 
-LIME 7 and DIME 2 share one engine (lime-core), one database format and one live `lime.db` on each device. The input tables, the language model and the learning are all in it. The sync only carries rows of `lime.db` between devices. It adds no second live database and no schema for one platform.
+LIME 7 and DIME 2 share one engine (lime-core), one database format and one live `lime.db` on each device. The input tables, the language model and the learning are all in it. The sync carries rows of `lime.db` between devices, and an imported table as a `.limedb` file. It adds no second live database and no schema for one platform.
 
 The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native/lime-core/docs/DESIGN_MERGE_SYNC.md) in lime-core. DIME 2 has its own page for Windows. This page has the design as the owner decided it, and the LIME parts.
 
@@ -23,7 +23,7 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 |---|---|---|
 | Learned words and phrases, their counts and their order | Yes | **Decided** |
 | Removed words, phrases and pairs | Yes | **Decided** |
-| A removed input method | Yes, it is removed on all devices | **Decided** |
+| A removed input method | Yes, it is removed on all devices. On Windows the four methods that come with DIME 2 stay | **Decided** |
 | The language model | No. It comes with the app | **Decided** |
 | Supplied tables | Only a note with name and version. The table is downloaded from GitHub | **Decided** |
 | The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
@@ -35,7 +35,7 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 
 ## 2. The files
 
-Cloud storage works on whole files, and each device works on a local copy. A file lock on one device is not visible on another. So the design does not depend on locks.
+Cloud storage works on whole files. Each device downloads a file from the service, works on its local copy and uploads the result. A file lock on one device is not visible on another. So the design does not depend on locks.
 
 | File | Writer | Readers | Content |
 |---|---|---|---|
@@ -161,6 +161,8 @@ A merge is due if a bridge has another change number than `main.db` records for 
 
 **The claim** has its own random code. Each device saves when it first saw a claim, and counts the limit from then, also over several starts of the program. After the limit the claim is ignored. The limit is **10 minutes** (**decided by the owner, January 1, 2027**). A runner stops if its own time is over when it wants to publish, for example after the computer slept. It removes only its own claim.
 
+**Check before the upload (proposed):** LIME talks to the service directly, so the runner reads the version of `main.db` at the service again right before it uploads. If it is not the version that it started from, another runner was faster. It then uploads nothing and starts again in its next run. This makes an overwrite rare. Section 5 covers what is left.
+
 ### When
 
 **Decided:** phones are on all the time, computers only for part of the day. Computers send during the day and a phone merges at night.
@@ -231,7 +233,7 @@ All are **proposed** details.
 
 1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 2).
 2. **No live database in the cloud folder.** A file is built locally, closed, and then put in place. To read, LIME first copies the file and checks it. A damaged file changes nothing in `lime.db`.
-3. **Conflict copies.** The runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A conflict copy of a bridge that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
+3. **Two files for one name.** Google Drive allows two files with the same name, and a service can make a conflict copy. LIME updates a file by its ID and does not create a second one if one exists. If there are two, the runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A second bridge with the same device ID that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
 4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
 5. **A newer file format** of any file stops the sync of an older program before it writes anything.
 6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped.
@@ -297,7 +299,7 @@ All are **proposed** details.
 - A device that already has learned words keeps them in both cases. They are merged with those of the group.
 - **Proposed:** the group has a random ID inside its files. LIME never merges two groups without a question, for example after a change of the account.
 
-**Seed.** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the upload is complete, where the service can report that, it tells the user to turn on sync on the other devices, with the same service and account.
+**Seed.** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the service confirms the upload, it tells the user to turn on sync on the other devices, with the same service and account.
 
 - Which device is first makes no difference. Each later device keeps its data and adds it.
 - If two devices seed at the same time, the next merge adds the rest from the bridges.
@@ -357,7 +359,7 @@ The keyboard has its own database, and the app has another one. The exchange bet
 - The input method runs while the user types with LIME. A timer in it, and the wake of the Mac, start a run. If LIME does not run, there is no sync that day.
 - The Mac has one `lime.db`. The merge is a transaction in it while the user can type.
 - The sign-in is made in the settings app. The input method must be able to use it, because it does the daily run.
-- **Proposed:** the built-in 行列, 注音 and 倉頡 stay when another device removes them, as in DIME. Whether 大易 stays is **open**.
+- **Decided by the owner (January 1, 2027):** the Mac follows the removals of other devices as the phones do, for 大易 and for every other input method. The user can download a removed one again. Only on Windows do 行列, 注音, 倉頡 and 大易 stay, because they are installed with DIME 2 and registered in Windows.
 
 ## 11. What must be built first in lime-core
 
@@ -379,7 +381,10 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 - No platform guarantees a run each day.
 - Uses of one word on two devices are not added.
 - If two devices decide differently about the same word and do not know of each other, one decision is lost (section 4).
-- A device without its cloud service cannot sync.
+- A device that is not signed in cannot sync. A build from the source has no sync without an own registration.
+- iCloud, Dropbox and other folders are not offered.
+- Until DIME 2 has the own tables and the 自建詞庫 of the user in `lime.db`, these do not sync with Windows.
+- On the iPhone, synced English scores have no effect until LIME 7 replaces the suggestions of iOS.
 
 ## 13. Tests [to build]
 
@@ -392,7 +397,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | `main.db` not downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two different runs |
 | All | A runner stops after each step; its claim ends also if the program starts only once a day |
 | All | A damaged `main.db`, a damaged bridge and a bridge with missing rows: the next runner recovers each one without a question to the user |
-| All | Wrong clocks on one device: no change in any result |
+| All | Wrong clocks on one device: no change in any result, except the order of the recent emoji |
 | All | A restore of an old backup does not win over newer changes |
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
 | All | An imported table reaches every device, also a new one; the note arrives before the file; a newer import shows 更新 and changes nothing before the user starts it; a removal removes the table; two different tables in one place: no table is lost |
@@ -403,6 +408,9 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
+| All | A removed input method disappears on phones and the Mac, and stays on Windows if it came with DIME 2 |
+| All | Two runners: the slower one finds a newer `main.db` at the service and uploads nothing; two files with one name on Google Drive |
+| Each service | LIME on a phone sees the files of LIME on a computer and of DIME 2; the authorization ends and is renewed |
 | macOS | The input method not running for days; typing during the first merge of `main.db` |
 | Each service | Delay of a small file, two uploads of one name, files that are not downloaded, offline use |
 | Pairs | Each LIME platform with each other and with DIME 2 |
@@ -411,8 +419,8 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 - How long each cloud service needs to deliver a file, and what it does when two devices upload one name.
 - The size of the files with real learned data.
-- The access of a phone to each service, and the limited permission that each service offers.
+- The limited permission of each service, and if all LIME and DIME programs see the same files with it. This is the first thing to try before anything else is built.
 
 ## 14. Open for the owner
 
-1. Whether the Mac keeps 大易 when another device removes it.
+Nothing. All questions to the owner are answered. What is marked **proposed** is a technical choice that LIME and DIME 2 settle while they build and test it.
