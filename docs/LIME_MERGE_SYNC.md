@@ -26,11 +26,11 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | A removed input method | Yes, it is removed on all devices. On Windows the four methods that come with DIME 2 stay | **Decided** |
 | The language model | No. It comes with the app | **Decided** |
 | Supplied tables | Only a note with name and version. The table is downloaded from GitHub | **Decided** |
-| The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
+| The 大易 of Windows | The supplied table: no. Words that the user added to it by hand (DIME 自建詞庫) sync, also from Windows, only the added words. Its pick counts (`@#dayi/`) and keyed words (`#d/`, `#e/`) are still open, and DIME does not send them until this is decided. The 大易 of LIME syncs between LIME devices | **Decided**, except the open point |
 | Settings | Yes, phone to phone and desktop to desktop, each setting by itself | **Decided** |
 | Tables that the user imported | Yes. The table is a `.limedb` file in the folder `tables`. A note about it goes through bridge, merge, `outbound.db` and `main.db` | **Decided** |
 | The upgrade of a table to a newer version | No. The user does it on each device with 更新 | **Decided** |
-| Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db` | **Decided** |
+| Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db`. Also those of the 大易 of Windows, whose supplied table stays out | **Decided** |
 | Recent emoji, scores of English words | Yes, as rows of the same databases, with no file of their own | **Decided** |
 
 ## 2. The files
@@ -39,9 +39,9 @@ Cloud storage works on whole files. Each device downloads a file from the servic
 
 | File | Writer | Readers | Content |
 |---|---|---|---|
-| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, a note for each table that it imported, and the version it has applied |
+| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, its rows of user tables, its settings, recent emoji and English scores, a note for each table that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
-| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records, and the notes of the installed tables. No table and no language model |
+| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records, among them the rows of user tables, the settings, recent emoji and English scores, and the notes of the installed tables. No full table and no language model |
 | `tables/<name>.limedb` | The device that imported the table | All devices, read-only | One imported table |
 | claim | The merge runner | All devices | Who is merging |
 
@@ -57,7 +57,7 @@ So `main.db` and `outbound.db` can be built again from the bridges at any time. 
 
 ### `main.db` is not a full `lime.db`
 
-**Decided by the owner (January 1, 2027):** `main.db` has the learned records, the removals and, for each installed table, a note with its name, version and source. It has no rows of a table.
+**Decided by the owner (January 1, 2027):** `main.db` has the learned records, the removals and, for each installed table, a note with its name, version and source. It has no full table. It also carries what else this page syncs inside the databases: the settings, the recent emoji, the English scores and the rows that the user added, edited or removed in a table.
 
 **The language model is not in it either (decided).** It comes with the app. In `lime.db` the learning is in the same table `ngram` as the model, so only the rows that the user taught, changed or removed go into the sync files. Each of these rows is complete: the word or pair, its code and its count. So it can be applied on a device that has another version of the language model, or whose model does not have the word. If the user used a pair of the model, only that pair goes in.
 
@@ -84,7 +84,7 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - This is the same on every platform, also in DIME 2. lime-core must be able to write and read a `.limedb`, which it cannot do today, so that there is one common way.
 - A removal removes the table on every device.
 - There is no list file in the folder, because it would have many writers. The notes are the list.
-- **A table from before LIME 7 that the user changed (decided):** it is a user table and syncs in this way (`LIME_TABLE_UPDATE.md`, section 5). **Proposed:** this is no decision of the user, so it never replaces the table of another device.
+- **User tables (decided):** every table without a valid version code, except the 大易 of Windows (section 2), is a user table and syncs in this way, not only a table from before LIME 7 that the user changed (`LIME_TABLE_UPDATE.md`, section 5). **Proposed:** for a table from before LIME 7 this is no decision of the user, so it never replaces the table of another device.
 - **Later changes (decided):** the file of a table is uploaded once. A word that is added, edited or removed afterwards goes as a row, as in the next part. Only a new import makes a new file.
 - **Proposed:** each import has its own file name, so two devices never replace the file of each other. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays, so no table is lost.
 - Learned words of the table sync as all other words.
@@ -99,7 +99,7 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - To add and to remove such a word are decisions in the sense of section 4. A removal on one device removes the word on all devices.
 - The row names its table. If a device does not have that table, it keeps the row and uses it when the table is installed.
 - An upgrade of the table keeps these words.
-- **Marks (decided):** each table has a user version on top of its base version, and it goes up by one when the user changes a record. `basescore` says whose row it is: above 0 is the table, 0 or empty is the user, below 0 is removed by the user. The new column `userversion` says at which user version the row changed on this device. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`, section 6.
+- **Marks (decided):** each table has a user version on top of its base version, and it goes up by one when the user changes a record. `basescore` says whose row it is: above 0 is the table, 0 or empty is the user, below 0 is removed by the user. The new column `userversion` says at which user version the row changed on this device. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`, section 6. Current code does not follow the `basescore` rule yet and must change: the Windows 大易 build writes `basescore` 0 for supplied rows, and `cj` uses -1 rows for later additions.
 - **Same way as the language model (decided):** `ngram` gets the same column. A device sends the rows with a `userversion` above that of its last upload. So it does not compare all rows, and the base stays out. A new device gets the base from GitHub or from the folder `tables`, and then these rows on top.
 - A row that comes from another device has no `userversion` here, so it is not sent back.
 - If the user imports a file over a supplied table, it is no supplied table any more and syncs as an imported table.
@@ -276,7 +276,7 @@ All are **proposed** details.
 - The sign-in page is opened in the browser of the system. LIME never sees the password. The sign-in is stored in the protected storage of each system, never in `lime.db`, in a sync file or in a backup.
 - The sign-in is in the settings app. The keyboard itself does not sign in.
 - LIME and DIME 2 use one common registration at each service, so that both see the same files (**not tested**). **Decided:** the registration is new. The one of the old LIME for Android is not used again.
-- The terms of Google do not allow developer credentials in an open source project. So they are not in the repository. The official builds add them at build time. Who builds LIME from the source needs an own registration for the sync, and everything else works without one.
+- The terms of Google do not allow developer credentials in an open source project. So they are not in the repository. The official builds add them at build time. It is not established that this meets the terms of Google. Who builds LIME from the source needs an own registration for the sync, and everything else works without one.
 - **Cost:** none for the user. Google says that the standard level of the Drive API has no cost and needs no billing account. The charges from April 1, 2027 apply only to projects that choose the paid level. Above the limit of the standard level, requests are slowed down, so LIME tries again later. The limit is 1,000,000 units in a minute for all users together. A daily sync of one device needs about 1,500 (**estimate**), so devices start at different minutes.
 - **Decided:** a service can have more than one account. The user chooses the account at the sign-in. LIME shows its name on the 同步 page. All devices must use the same account.
 - OneDrive of a company or school: the documents of Microsoft disagree on whether the folder access works there (**not tested**). A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
@@ -432,4 +432,4 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-Nothing. All questions to the owner are answered. What is marked **proposed** is a technical choice that LIME and DIME 2 settle while they build and test it.
+One point is still open: whether the pick counts (`@#dayi/`) and keyed words (`#d/`, `#e/`) of the 大易 of Windows sync. DIME does not send them until this is decided. What is marked **proposed** is a technical choice that LIME and DIME 2 settle while they build and test it.
