@@ -97,8 +97,10 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - To add and to remove such a word are decisions in the sense of section 4. A removal on one device removes the word on all devices.
 - The row names its table. If a device does not have that table, it keeps the row and uses it when the table is installed.
 - An upgrade of the table keeps these words.
-- **Mark (decided):** each table has a user version on top of its base version, and it goes up by one when the user adds a record. lime-core keeps a record of each change by hand with its user version. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`.
-- The bridge takes its rows from that record. The user version counts on one device only, so the sync does not compare it between devices. Section 4 decides.
+- **Mark (decided):** each table has a user version on top of its base version, and it goes up by one when the user adds a record. Each input table gets a column `userversion` that marks the rows that the user added, changed or removed. **Code:** today nothing marks such a row, so this must be built first. It is described in `LIME_TABLE_UPDATE.md`.
+- **Same way as the language model (decided):** as only the rows of `ngram` that the user taught go into the sync, only the marked rows of a table do. The base of the table stays out. A new device gets the base from GitHub and then these rows on top.
+- If the user imports a file over a supplied table, it is no supplied table any more and syncs as an imported table.
+- The bridge takes its rows from that column. The user version counts on one device only, so the sync does not compare it between devices. Section 4 decides.
 - DIME 2 keeps the 自建詞庫 in files. They must also go into `lime.db`, with the files as fallback, before they can sync.
 
 ### Settings
