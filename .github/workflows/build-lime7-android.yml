@@ -1,7 +1,10 @@
 name: Build LIME 7 Android
 
 # Start it by hand, then download the APK from the run page. It publishes nothing.
-# The APK is the debug build of org.limeime with the language model, signed with the debug key of the runner.
+# The nightly is the release build (R8, not debuggable) with the language model, as its own app beside the store
+# version: ID APPLICATION_ID, name APP_NAME. It is signed with the permanent nightly key, not the release key.
+# The job "build" runs the code of the chosen ref and has no secret. The job "sign" has the key of the
+# environment android-nightly (only master may deploy), and checks out and runs no code of the ref.
 on:
   workflow_dispatch:
     inputs:
@@ -13,12 +16,21 @@ on:
 permissions:
   contents: read
 
+env:
+  APPLICATION_ID: org.limeime.nightly # The ID of the nightly: change it only here.
+  APP_NAME: 萊姆輸入法N
+
 # No cache is saved: the built commit can be any commit, and the gate uses the caches of master.
 jobs:
   build:
     name: Build the APK
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.apk.outputs.version }}
+      commit: ${{ steps.apk.outputs.commit }}
+      core: ${{ steps.apk.outputs.core }}
+      database: ${{ steps.apk.outputs.database }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,75 +71,175 @@ jobs:
             sleep "$wait"
           done
           exit 1
-      # The debug build takes its tables from master, which has no Database/lime7 yet. Use the branch lime7, as lime7Test does.
+      # ID, version code, tables and app name of the nightly, without a commit on the ref.
       - name: Build the APK
         run: |
-          cat > "$RUNNER_TEMP/tables.gradle" <<'EOF'
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nightly-res/values"
+          cat > "$RUNNER_TEMP/nightly-res/values/strings.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">$APP_NAME</string>
+          </resources>
+          EOF
+          cat > "$RUNNER_TEMP/nightly.gradle" <<EOF
           allprojects {
               pluginManager.withPlugin('com.android.application') {
                   androidComponents.finalizeDsl { android ->
-                      android.buildTypes.getByName('debug').buildConfigField('String', 'TABLE_BRANCH', '"lime7"')
+                      android.defaultConfig.applicationId = '$APPLICATION_ID'
+                      android.defaultConfig.versionCode = $((300000000 + GITHUB_RUN_NUMBER))
+                      android.buildTypes.getByName('release').buildConfigField('String', 'TABLE_BRANCH', '"lime7"')
+                      android.sourceSets.getByName('release').res.srcDir('$RUNNER_TEMP/nightly-res')
                   }
               }
           }
           EOF
-          LimeStudio/gradlew -p LimeStudio --offline -I "$RUNNER_TEMP/tables.gradle" -Plime7Model="$PWD/LimeIME-iOS/Model" :app:assembleDebug
-      - name: Check the APK
+          # Not offline: the download step leaves out what only a release build needs.
+          LimeStudio/gradlew -p LimeStudio -I "$RUNNER_TEMP/nightly.gradle" -PlimeNightly -Plime7Model="$PWD/LimeIME-iOS/Model" :app:assembleRelease
+      - name: Check the database and collect the unsigned APK
         id: apk
         run: |
           set -euo pipefail
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
           version=$(sed -n "s/^ *versionName '\(.*\)'.*/\1/p" LimeStudio/app/build.gradle)
-          code=$(sed -n "s/^ *versionCode \([0-9]*\).*/\1/p" LimeStudio/app/build.gradle)
-          commit=$(git rev-parse HEAD)
-          mkdir -p "$RUNNER_TEMP/out"
-          apk="$RUNNER_TEMP/out/LIME7-$version-${commit:0:8}.apk"
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          apk="$RUNNER_TEMP/unsigned/unsigned.apk"
           # cp fails if there is more than one file.
-          cp LimeStudio/app/build/outputs/apk/debug/*.apk "$apk"
+          cp LimeStudio/app/build/outputs/apk/release/*.apk "$apk"
+          unzip -p "$apk" assets/lime.db > "$RUNNER_TEMP/lime.db"
+          python3 scripts/phone_database.py --check "$RUNNER_TEMP/lime.db"
+          {
+            echo "version=$version"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "core=$(git -C native/lime-core rev-parse HEAD)"
+            echo "database=$(sha256sum "$RUNNER_TEMP/lime.db" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-do-not-install
+          path: ${{ runner.temp }}/unsigned
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Sign and check the APK
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-nightly
+    env:
+      # The certificate of the nightly key
+      CERTIFICATE: "31:D8:8A:1B:94:9A:76:20:BC:DA:EE:B9:DC:2C:A5:74:D0:77:FC:26:1A:06:E6:37:01:9D:5A:66:5C:2E:55:E1"
+      # These come from the job that ran the code of the ref. Use them only as data.
+      VERSION: ${{ needs.build.outputs.version }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      CORE: ${{ needs.build.outputs.core }}
+      DATABASE: ${{ needs.build.outputs.database }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-do-not-install
+          path: ${{ runner.temp }}/unsigned
+      # The key alias is not passed: apksigner takes it only on the command line, and the keystore has one key.
+      - name: Sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIME_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.LIME_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.LIME_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^v[0-9][0-9A-Za-z._-]*$ ]]
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          mkdir -p "$RUNNER_TEMP/out"
+          "$tools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/unsigned/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nightly.p12")
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/nightly.p12" --ks-type PKCS12 \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/out/LIME7-nightly-$VERSION-$((300000000 + GITHUB_RUN_NUMBER))-${COMMIT:0:8}.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+      - name: Delete the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nightly.p12"
+      - name: Check the signed APK
+        id: apk
+        run: |
+          set -euo pipefail
+          [[ $CORE =~ ^[0-9a-f]{40}$ ]]
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
+          code=$((300000000 + GITHUB_RUN_NUMBER))
+          label="(nightly build pre-release) $VERSION"
+          # There is exactly one file.
+          apk=$(find "$RUNNER_TEMP/out" -name '*.apk')
+
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          echo "$signature"
+          certificate=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$signature" | sort -u)
+          [ "$certificate" = "$(tr -d ':' <<<"$CERTIFICATE" | tr 'A-F' 'a-f')" ]
 
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -E "^package:|^application-label:" <<<"$badging"
-          grep -qF "package: name='org.limeime' versionCode='$code' versionName='$version' " <<<"$badging"
-          grep -qFx "application-label:'萊姆輸入法'" <<<"$badging"
+          grep -qF "package: name='$APPLICATION_ID' versionCode='$code' versionName='$label' " <<<"$badging"
+          grep -qFx "application-label:'$APP_NAME'" <<<"$badging"
+          # No language may have another name.
+          if grep "^application-label" <<<"$badging" | grep -vF ":'$APP_NAME'"; then exit 1; fi
+          if grep -q "^application-debuggable" <<<"$badging"; then echo "the APK is debuggable"; exit 1; fi
 
-          # Every ABI of lime-core, the dex with the table address, and the database with the model.
-          APK="$apk" python3 - <<'EOF'
-          import os, sqlite3, subprocess, sys, tempfile, zipfile
-          sys.path.insert(0, "scripts")
-          from build_lime_core import ANDROID
+          # The label of the keyboard service, every ABI, the table address and the database with the model.
+          APK="$apk" TOOLS="$tools" python3 -I - <<'EOF'
+          import hashlib, os, re, sqlite3, subprocess, tempfile, zipfile
+
+          def dump(*arguments):
+              command = [os.environ["TOOLS"] + "/aapt2", "dump", *arguments, os.environ["APK"]]
+              return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+          manifest = subprocess.run([os.environ["TOOLS"] + "/aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml",
+                                     os.environ["APK"]], check=True, capture_output=True, text=True).stdout
+          services = [part.split("E: ")[0] for part in manifest.split("E: service ")[1:]]
+          keyboard = [part for part in services if re.search(r':name\(0x01010003\)="(org\.limeime)?\.LIMEService"', part)]
+          assert len(keyboard) == 1, "the keyboard service was not found"
+          label = re.search(r":label\(0x01010001\)=@(0x[0-9a-f]+)", keyboard[0])
+          assert label, "the keyboard service has no label from a resource"
+          block = re.search(rf"^ *resource {label[1]} .*\n((?: +\(.*\n?)+)", dump("resources"), re.M)
+          names = re.findall(r'"(.*)"', block[1])
+          assert names and set(names) == {os.environ["APP_NAME"]}, f"keyboard service label: {names}"
+          print("keyboard service label:", names[0])
 
           with zipfile.ZipFile(os.environ["APK"]) as apk, tempfile.TemporaryDirectory() as folder:
-              names = apk.namelist()
-              found = {name.split("/")[1] for name in names if name.startswith("lib/") and name.endswith("/liblimecore.so")}
-              assert found == set(ANDROID), f"liblimecore.so: {sorted(found)}"
+              entries = apk.namelist()
+              found = {name.split("/")[1] for name in entries if name.startswith("lib/") and name.endswith("/liblimecore.so")}
+              assert found == {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}, f"liblimecore.so: {sorted(found)}"
               address = b"/raw/lime7/Database/lime7/phonetic.limedb"
-              assert any(address in apk.read(name) for name in names if name.endswith(".dex")), "the tables are not from lime7"
+              assert any(address in apk.read(name) for name in entries if name.endswith(".dex")), "the tables are not from lime7"
               rows = {}
-              for name in [name for name in names if name.rsplit("/", 1)[-1] == "lime.db"]:
-                  file = apk.extract(name, folder)
+              for number, name in enumerate(name for name in entries if name.rsplit("/", 1)[-1] == "lime.db"):
+                  data = apk.read(name)
+                  file = os.path.join(folder, f"{number}.db")
+                  with open(file, "wb") as out:
+                      out.write(data)
                   db = sqlite3.connect(file)
                   has = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ngram'").fetchone()
                   rows[name] = db.execute("SELECT count(*) FROM ngram").fetchone()[0] if has else 0
                   db.close()
+                  if name == "assets/lime.db":
+                      assert hashlib.sha256(data).hexdigest() == os.environ["DATABASE"], "not the database that was checked"
               print("rows of ngram:", rows)
               assert [name for name in rows if rows[name]] == ["assets/lime.db"], "not exactly assets/lime.db has the model"
-              subprocess.run([sys.executable, "scripts/phone_database.py", "--check", os.path.join(folder, "assets/lime.db")], check=True)
           EOF
 
-          signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
-          echo "$signature"
-          certificate=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$signature" | head -n 1)
           sha=$(sha256sum "$apk" | cut -d ' ' -f 1)
           echo "$sha  $(basename "$apk")" > "$apk.sha256"
-          echo "name=lime7-android-$version-${commit:0:8}" >> "$GITHUB_OUTPUT"
+          echo "name=lime7-android-nightly-$VERSION-$code-${COMMIT:0:8}" >> "$GITHUB_OUTPUT"
           {
-            echo "### LIME 7 Android"
-            echo "- Source commit: $commit"
-            echo "- lime-core commit: $(git -C native/lime-core rev-parse HEAD)"
-            echo "- Version: $version ($code)"
+            echo "### LIME 7 Android nightly"
+            echo "- Source commit: $COMMIT"
+            echo "- lime-core commit: $CORE"
+            echo "- Package: $APPLICATION_ID, name $APP_NAME"
+            echo "- Version: $label"
+            echo "- versionCode: $code"
             echo "- APK size: $(stat -c %s "$apk") bytes"
             echo "- SHA-256: $sha"
-            echo "- Signing: Android debug key of this runner (debug build), certificate SHA-256 $certificate"
+            echo "- Signing: nightly key (release build), certificate SHA-256 $certificate"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
