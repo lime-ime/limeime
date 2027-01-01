@@ -75,10 +75,12 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 
 | Part | Way |
 |---|---|
-| The table | One `.limedb` in the folder `tables`. The device that imports the table writes it once, and a new file for each new import |
+| The table | One `.limedb` in the folder `tables`. The sync of the device that imported the table makes it from the table in `lime.db`, once for each import |
 | The note: name, version, check sum, there or removed | Bridge, merge, `outbound.db` and `main.db`, as a word. An import and a removal are decisions in the sense of section 4 |
 
 - A device that reads a note of a table that it does not have downloads the file, checks it against the check sum and installs it, as a table from GitHub. If the file is not there yet, it tries again in the next run.
+- **Order (decided: the sync makes the file):** in its next run after an import, the device makes the `.limedb`, uploads it, and then writes the note into its bridge. So a note normally has its file already.
+- This is the same on every platform, also in DIME 2. lime-core must be able to write and read a `.limedb`, which it cannot do today, so that there is one common way.
 - A removal removes the table on every device.
 - There is no list file in the folder, because it would have many writers. The notes are the list.
 - **Proposed:** each import has its own file name, so two devices never replace the file of each other. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays, so no table is lost.
