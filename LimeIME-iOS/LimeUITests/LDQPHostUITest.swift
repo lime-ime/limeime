@@ -260,6 +260,29 @@ final class LDQPHostUITest: XCTestCase {
         }
     }
 
+    /// #421: on a dual layout the first Space shows the characters of the first tone and the second one takes
+    /// the marked candidate. With the table that the app downloads today.
+    func testDualLayoutFirstToneSpaceOnScreen() throws {
+        try importDictionary("phonetic.limedb")
+        for (layout, inputs) in [("hsu", [("bm", "班"), ("jn", "真"), ("jew", "交")]), ("eten26", [("bm", "班")])] {
+            try configure(type: layout)
+            for (input, word) in inputs {
+                startSession()
+                type(input)
+                let space = try XCTUnwrap(keys[" "])
+                tap(space)
+                XCTAssertTrue(waitUntil(5) { self.candidates().prefix(10).contains(word) },
+                              "\(layout) \(input): \(candidates())")
+                XCTAssertEqual(text(), input + " ", "the first Space commits nothing")
+                record("\(layout) \(input) and a space")
+                let marked = try XCTUnwrap(candidates().first)
+                tap(space)
+                XCTAssertTrue(waitUntil(5) { self.text() == marked }, "\(layout) \(input) gave \(text())")
+                endInput()
+            }
+        }
+    }
+
     /// The page of the layouts must not change how 許氏 is read, and the page of 注音 must not take the picked layout back.
     func testHsuWithAnotherLayoutIsStillReadAsHsu() throws {
         try configure(type: "hsu_symbol")

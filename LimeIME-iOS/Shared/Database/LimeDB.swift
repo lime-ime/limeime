@@ -3361,6 +3361,11 @@ final class LimeDB {
                 }
             }
 
+            // Android trims each generated dual-code variant before querying. The main
+            // lookup also trims a trailing first-tone Space; keep that same code/column
+            // choice for HSU/ETEN dual alternatives so e.g. `rul ` still queries `rul`.
+            queryCode = queryCode.trimmingCharacters(in: .whitespaces)
+
             let escapedCode = queryCode.replacingOccurrences(of: "'", with: "''")
             guard !escapedCode.isEmpty else { continue }
 

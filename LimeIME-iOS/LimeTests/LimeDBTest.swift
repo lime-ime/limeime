@@ -3317,6 +3317,38 @@ final class LimeDBTest: XCTestCase {
         XCTAssertTrue(very.contains { $0.word == "很" })
     }
 
+    /// #421: on HSU and ETEN26 the first-tone Space must query the character rows of both meanings of a key,
+    /// not only those of the typed key. phonetic.limedb is the table that the app downloads today.
+    func testDualLayoutFirstToneSpaceOffersTheCharacters() throws {
+        let layouts = [
+            (type: "hsu", toned: [("bm", "班"), ("jn", "真"), ("jew", "交")],
+             controls: [("jew3", "腳"), ("jew4", "叫"), ("jew6", "嚼"), ("xmf", "晚"), ("hnf", "很")]),
+            (type: "eten26", toned: [("bm", "班"), ("gn", "真"), ("gez", "交")], controls: [(String, String)]()),
+        ]
+        var missing: [String] = []
+        for (name, rows) in [("phonetic.limedb", 90_000), ("phonetic.zip", 30_000), ("phoneticcomplete.zip", 90_000)] {
+            let (db, _) = try dictionaryServer(name, rows: rows)
+            func check(_ input: String, _ word: String) throws {
+                let found = try XCTUnwrap(db.getMappingByCode(input, softKeyboard: true, getAllRecords: true))
+                    .prefix(10).map { $0.word }
+                if !found.contains(word) { missing.append("\(name) \(db.phoneticKeyboardType) [\(input)] \(word): \(found)") }
+            }
+            for layout in layouts {
+                db.phoneticKeyboardType = layout.type
+                for (input, word) in layout.toned {
+                    // As on the keyboard: the keys first, then the Space.
+                    _ = db.getMappingByCode(input, softKeyboard: true, getAllRecords: true)
+                    try check(input + " ", word)
+                }
+                for (input, word) in layout.controls { try check(input, word) }
+            }
+            // Standard phonetic keeps its own first-tone path.
+            db.phoneticKeyboardType = "phonetic"
+            try check("rul ", "交")
+        }
+        XCTAssertEqual(missing, [], missing.joined(separator: "\n"))
+    }
+
     private func mappingRows(_ table: String) throws -> [String] {
         try withRawDB { raw in
             try Row.fetchAll(raw, sql: "SELECT code, code3r, word, score FROM \(table) ORDER BY _id").map {

@@ -1318,7 +1318,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\nmkdir -p \"$D/Database\"\ncp -f ../Database/*.zip \"$D/Database/\"\n";
+			shellScript = "D=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\ncd \"${SRCROOT}\" || exit 0\nfor ext in swift plist json; do\n  find LimeKeyboard LimeSettings Shared -name \"*.$ext\" | while read f; do\n    mkdir -p \"$D/$(dirname \"$f\")\"\n    cp -f \"$f\" \"$D/$f\"\n  done\ndone\nmkdir -p \"$D/Database\"\ncp -f ../Database/*.zip ../Database/phonetic.limedb \"$D/Database/\"\n";
 		};
 		7773AA62913279E155050F6F /* Copy emoji.db to bundle */ = {
 			isa = PBXShellScriptBuildPhase;
