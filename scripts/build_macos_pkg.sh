@@ -44,18 +44,37 @@ if [[ -z "$pkg" ]]; then pkg=$root/build/macos/LIME-$version-unsigned.pkg; fi
 mkdir -p "$(dirname "$pkg")" "$work/root"
 ditto --norsrc --noextattr "$app" "$work/root/LIME.app"
 
-# Without this, Installer can write over another copy of LIME.app instead of the one in /Library/Input Methods.
+# Without the first, Installer can write over another copy of LIME.app instead of the one in /Library/Input Methods.
+# Without the second, it keeps an installed copy that has a higher version, and still reports success.
 pkgbuild --analyze --root "$work/root" "$work/components.plist"
 index=0
 while plutil -extract "$index" xml1 -o /dev/null "$work/components.plist" 2>/dev/null; do
     plutil -replace "$index.BundleIsRelocatable" -bool NO "$work/components.plist"
+    plutil -replace "$index.BundleIsVersionChecked" -bool NO "$work/components.plist"
     index=$((index + 1))
 done
+
+# Only a product package can show text. The component keeps the identifier and so the receipt.
+COPYFILE_DISABLE=1 pkgbuild --root "$work/root" --component-plist "$work/components.plist" \
+    --scripts "$scripts" --identifier org.limeime.inputmethod.LIME.pkg --version "$version" \
+    --install-location "/Library/Input Methods" "$work/LIME-component.pkg"
+mkdir "$work/resources"
+cat > "$work/resources/conclusion.html" <<'HTML'
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>body { font: 13px -apple-system; } @media (prefers-color-scheme: dark) { body { color: #eee; } }</style></head>
+<body>
+<p>已安裝 LIME。請在「系統設定」→「鍵盤」→「輸入方式」→「編輯」按 ＋，加入 LIME。</p>
+<p>若未顯示 LIME，請登出再登入。</p>
+</body></html>
+HTML
+productbuild --synthesize --package "$work/LIME-component.pkg" "$work/distribution.xml"
+sed -i '' 's|</installer-gui-script>|    <title>LIME</title>\
+    <conclusion file="conclusion.html" mime-type="text/html"/>\
+</installer-gui-script>|' "$work/distribution.xml"
 
 sign=()
 if [[ -n "$identity" ]]; then sign=(--sign "$identity" --timestamp); fi
 if [[ -n "$keychain" ]]; then sign+=(--keychain "$keychain"); fi
-COPYFILE_DISABLE=1 pkgbuild --root "$work/root" --component-plist "$work/components.plist" \
-    --scripts "$scripts" --identifier org.limeime.inputmethod.LIME.pkg --version "$version" \
-    --install-location "/Library/Input Methods" ${sign[@]+"${sign[@]}"} "$pkg"
+productbuild --distribution "$work/distribution.xml" --package-path "$work" --resources "$work/resources" \
+    ${sign[@]+"${sign[@]}"} "$pkg"
 echo "package: $pkg"

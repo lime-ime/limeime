@@ -199,7 +199,7 @@ LIME learns in every application. A text counts as committed when LIME sends it,
 
 LIME keeps the database at `~/Library/Application Support/LIME/lime.db`. It creates a missing one from the bundled database and renames a damaged one to `lime.db.damaged-…` before it creates a new one.
 
-To remove the app, switch to another input source, remove LIME from Keyboard settings, and run `Remove.command`. The script keeps `~/Library/Application Support/LIME/lime.db`, which contains the shared tables, language model, and learning.
+To remove the app, switch to another input source, remove LIME from Keyboard settings, and run `Remove.command`. It removes the copy of the account and that of the package (administrator password) and the rows that would stay in Input Sources; restart the Mac after it. It keeps `~/Library/Application Support/LIME/lime.db`, which contains the shared tables, language model, and learning.
 
 ## 輸入法頁
 

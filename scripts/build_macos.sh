@@ -39,6 +39,8 @@ iconutil -c icns -o "$res/AppIcon.icns" "$work/AppIcon.iconset"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 cp "$package"/{Install,Remove}.command "$work/"
+mkdir "$work/scripts"
+cp "$package/scripts/remove_orphans.sh" "$work/scripts/"
 (
     cd "$work"
     # Mark the UTF-8 filename for extractors that default to CP437.
@@ -46,7 +48,7 @@ cp "$package"/{Install,Remove}.command "$work/"
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 with ZipFile("LIME.zip", "x", ZIP_DEFLATED) as archive:
-    for path in [Path("Install.command"), Path("Remove.command"), *sorted(Path("LIME.app").rglob("*"))]:
+    for path in [Path("Install.command"), Path("Remove.command"), Path("scripts/remove_orphans.sh"), *sorted(Path("LIME.app").rglob("*"))]:
         if path.is_file():
             archive.write(path)
 '

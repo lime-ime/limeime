@@ -55,11 +55,18 @@ Differences from the `build_macos.sh` bundle:
 user folder depends on the choice of destination in Installer. The bundle is not relocatable, so Installer does
 not follow another copy of LIME.app.
 
+A package always replaces the installed `LIME.app`, whatever its version, and no other copy on the disk.
+
 `LimeIME-macOS/Installer/postinstall`:
 
 1. A copy in `~/Library/Input Methods` of the signed-in user (from `LIME.zip`) has the same identifier.
    It is renamed to `LIME-replaced-<time>.app-backup` in the same folder. Nothing is deleted.
-2. A running LIME gets `SIGTERM`. It writes the waiting learned words, then ends. macOS starts the new one.
+2. A running LIME gets `SIGTERM`. It writes the waiting learned words, then ends. The new one is started with
+   `--background` (no window): macOS does not start it again for the apps that are open.
+3. It runs `LIME --register` as root and as the signed-in user, so that Input Sources lists LIME without a new
+   login (#454). The list of Keyboard settings comes from the cache of the system, which needs the root call.
+
+The package is a product package (`productbuild`): its last page says to log out and in if LIME is not listed.
 
 The installer does not read or change `~/Library/Application Support/LIME`.
 
@@ -95,7 +102,7 @@ must deliver the package.
 ## What stays unchanged
 
 `LimeIME-iOS` (project, scripts, build), the shared sources, the database format,
-`Install.command`, `Remove.command`, the features of the app, the GitHub workflows.
+`Install.command`, the features of the app, the GitHub workflows.
 
 ## Tests
 
@@ -136,6 +143,6 @@ Not documented; only the first build shows it:
 ## Open points
 
 - `CFBundleVersion` is fixed at 3 in `Info.plist`, so two packages can have the same version. Raise it for a release.
-- `Remove.command` removes only the copy in the user folder. There is no remover for `/Library/Input Methods`.
+- `Remove.command` is in `LIME.zip`, not in the package.
 - The postinstall handles the user folder of the signed-in user only.
 - The package has no check for macOS 13. The app itself needs it.

@@ -16,5 +16,27 @@ if [[ -n "$user" && "$user" != root ]]; then
 fi
 
 # SIGTERM lets LIME write its waiting learned words. macOS starts the new one when it is needed.
-pkill -TERM -f '/Library/Input Methods/LIME\.app/Contents/MacOS/LIME' || true
+running=false
+if pkill -TERM -f '/Library/Input Methods/LIME\.app/Contents/MacOS/LIME'; then
+    running=true
+    # Until it has ended, at most 5 seconds.
+    for _ in {1..25}; do
+        pgrep -f '/Library/Input Methods/LIME\.app/Contents/MacOS/LIME' >/dev/null || break
+        sleep 0.2
+    done
+fi
+
+# Without these two, macOS lists LIME only after a restart (#454). As root: the input source cache of the system,
+# which Keyboard settings reads. As the user, in the user's session: the cache of the user.
+lime="/Library/Input Methods/LIME.app/Contents/MacOS/LIME"
+env "$lime" --register || echo "LIME: not registered; log out and in if LIME is not listed"
+if [[ -n "$user" && "$user" != root && "$user" != loginwindow ]]; then
+    launchctl asuser "$(id -u "$user")" sudo -u "$user" "$lime" --register ||
+        echo "LIME: not registered; log out and in if LIME is not listed"
+    # macOS does not start it again for the apps that are open: without this they type plain letters.
+    if $running; then
+        launchctl asuser "$(id -u "$user")" sudo -u "$user" open -g "/Library/Input Methods/LIME.app" --args --background ||
+            echo "LIME: not started; log out and in"
+    fi
+fi
 exit 0

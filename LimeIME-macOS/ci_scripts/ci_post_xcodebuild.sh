@@ -54,7 +54,7 @@ password=$(uuidgen)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
-security import "$work/installer.p12" -k "$keychain" -P "$LIME_INSTALLER_P12_PASSWORD" -T /usr/bin/pkgbuild -T /usr/bin/productsign ||
+security import "$work/installer.p12" -k "$keychain" -P "$LIME_INSTALLER_P12_PASSWORD" -T /usr/bin/pkgbuild -T /usr/bin/productbuild -T /usr/bin/productsign ||
     { echo "error: cannot import LIME_INSTALLER_P12_BASE64 with LIME_INSTALLER_P12_PASSWORD" >&2; exit 1; }
 security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" ${keychains[@]+"${keychains[@]}"}
