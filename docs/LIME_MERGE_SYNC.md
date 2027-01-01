@@ -83,6 +83,7 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - There is no list file in the folder, because it would have many writers. The notes are the list.
 - **Proposed:** each import has its own file name, so two devices never replace the file of each other. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays, so no table is lost.
 - Learned words of the table sync as all other words.
+- **DIME 2 (decided):** a `.cin` that the user imports goes into the table of that input method in `lime.db`, and DIME types from there. The `.cin` stays as fallback, as for the built-in tables. Today DIME reads an imported `.cin` from the file, so this must be built before its tables can sync.
 
 **The upgrade is not part of the sync (decided).** LIME keeps the mechanism of its own tables: it compares the version, shows 更新, and the user starts the update on each device. The rows, the picks and the settings of the user stay. A newer import of an own table is offered with the same button. The sync never changes the version of an installed table by itself.
 
