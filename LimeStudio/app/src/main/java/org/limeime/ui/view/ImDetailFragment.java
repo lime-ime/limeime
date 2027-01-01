@@ -29,6 +29,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
+import org.limeime.BuildConfig;
 import org.limeime.R;
 import org.limeime.SearchServer;
 import org.limeime.data.ImConfig;
@@ -298,9 +299,13 @@ public class ImDetailFragment extends Fragment {
             });
         }
 
-        // 移除輸入法 button (also available for related — lets users clear and reload their own table)
+        // 移除輸入法 button. LIME 7 has none on the page of 關聯字庫; LIME 6 has, to clear and reload it.
         MaterialButton btnRemove = rootView.findViewById(R.id.btn_remove_im);
-        btnRemove.setOnClickListener(v -> showRemoveConfirmDialog());
+        if (isRelated && BuildConfig.LIME7) {
+            btnRemove.setVisibility(View.GONE);
+        } else {
+            btnRemove.setOnClickListener(v -> showRemoveConfirmDialog());
+        }
 
         showVersionAndEndkey();
         showUpdate(rootView);

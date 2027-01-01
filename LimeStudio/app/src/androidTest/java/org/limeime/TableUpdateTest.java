@@ -290,6 +290,23 @@ public class TableUpdateTest {
         }
     }
 
+    /** LIME 7 does not remove 關聯字庫. The other tables keep their button. */
+    @Test
+    public void onlyThePageOfTheRelatedWordsHasNoRemoveButton() {
+        try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+            scenario.onActivity(activity -> {
+                for (String code : new String[]{"related", "cj"}) {
+                    ImConfig im = new ImConfig();
+                    im.setCode(code);
+                    ImDetailFragment page = ImDetailFragment.newInstance(im);
+                    activity.getSupportFragmentManager().beginTransaction().replace(android.R.id.content, page).commitNow();
+                    assertEquals(code, code.equals("related") ? View.GONE : View.VISIBLE,
+                            page.requireView().findViewById(R.id.btn_remove_im).getVisibility());
+                }
+            });
+        }
+    }
+
     private static void setController(LIMESettings activity, String name, Object controller) {
         try {
             Field field = LIMESettings.class.getDeclaredField(name);
