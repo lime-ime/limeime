@@ -208,19 +208,22 @@ All are **proposed** details.
 
 ### First device or join
 
-**Decided by the owner (January 1, 2027):** the setup is the same on a phone and on a computer, also right after a fresh installation. The user chooses if this is the first device, or if it joins a sync group. A sync group is all devices that use the same sync folder.
+**Decided by the owner (January 1, 2027):** the setup is the same on a phone and on a computer, also right after a fresh installation. LIME finds out by itself if this is the first device. The user is not asked. A sync group is all devices that use the same account and service.
 
-1. The user chooses the service and the account.
-2. The user chooses 這是第一部裝置 or 加入現有的同步 (labels **proposed**).
-3. LIME checks the folder and compares it with the choice:
+1. The user chooses the service and signs in.
+2. LIME asks the service for the list of its files. This is the real state at the service, not that of a local folder that may still be downloading.
+3. LIME shows the account and what it found, with one button to start:
 
-| LIME finds | The user chose "first device" | The user chose "join" |
-|---|---|---|
-| Nothing | Seeds the folder | Names the account that it looked in. The user checks again later, or chooses another account |
-| A sync group | Says so, with its devices, and offers to join. It never seeds over it | Shows the devices with their last sync date, as far as their bridges have arrived. Merges `main.db`, writes its own bridge and turns sync on |
-| A bridge without a usable `main.db`, or files that are not downloaded yet | Waits and says so | Waits and says so. If `main.db` does not come, for example because the first device stopped half way, the user can continue, and LIME builds `main.db` from the bridges |
-| Files of a newer format | Asks for an update of LIME and changes nothing | The same |
+| LIME finds | What it does |
+|---|---|
+| No files | This is the first device. LIME says that this account has no sync data yet, and seeds the folder |
+| A sync group | LIME shows its devices with their last sync date and joins: it merges `main.db` and writes its own bridge. It never seeds over a group |
+| Bridges without a usable `main.db`, for example because the first device stopped half way | LIME joins and builds `main.db` from the bridges |
+| Files of a newer format | LIME asks for an update and changes nothing |
+| No answer from the service | LIME does not decide. It tries again later and never takes this as "no files" |
 
+- The name of the account is shown before the start, because a wrong account looks like a first device. The user can then sign in with the other one.
+- This needs a sign-in on computers too. A synced folder cannot tell "no files" from "not downloaded yet".
 - The user can skip the setup and do it later on the 同步 page. Typing works without it.
 - A device that already has learned words keeps them in both cases. They are merged with those of the group.
 - **Proposed:** the group has a random ID inside its files. LIME never merges two groups without a question, for example after a change of the account.
@@ -229,7 +232,6 @@ All are **proposed** details.
 
 - Which device is first makes no difference. Each later device keeps its data and adds it.
 - If two devices seed at the same time, the next merge adds the rest from the bridges.
-- "Nothing" and "not downloaded yet" can look the same just after a sign-in. This is why LIME asks, and does not decide by itself.
 
 ## 8. Backup, restore and 合併
 
@@ -249,7 +251,7 @@ All labels are **proposed**, except those of 合併.
 | Place | Content |
 |---|---|
 | 同步 page | Off at first. Service and account, 立即同步, last merge, last error, the list of devices with the last sync of each and a way to remove one, and a line that the files hold words that the user typed |
-| First setup of LIME on each phone and computer | The same sync step: the service, then first device or join. It can be skipped |
+| First setup of LIME on each phone and computer | The same sync step: the service, the sign-in, then what LIME found. It can be skipped |
 | After 還原 | Sync is paused, and why |
 | An input method was removed by another device | Its name |
 
