@@ -68,3 +68,6 @@
     int mColumns;
 }
 -keep class org.sqlite.database.sqlite.*Exception { <init>(java.lang.String); }
+
+# --- lime-core keeps reading the mapped emoji.bin through this buffer, which Java only writes (#463) ---
+-keepclassmembers class org.limeime.core.LimeEmoji { private final java.nio.ByteBuffer data; }
