@@ -76,9 +76,12 @@ The installer does not read or change `~/Library/Application Support/LIME`.
 
 - `ci_post_clone.sh`: for an archive, checks that all secrets are there. Installs `rustup` with Homebrew and the
   pinned Rust, gets the submodule `native/lime-core`, and runs `scripts/phone_database.py`.
+- `ci_pre_xcodebuild.sh`: for the archive of `LIME-macOS` only, writes `CI_BUILD_NUMBER` into `CFBundleVersion` of
+  `Info.plist` before the build, so before signing. In git the number is 0, and so it is in a local build.
 - `ci_post_xcodebuild.sh`: acts only for the macOS archive of `LIME-macOS`. It takes
   `CI_DEVELOPER_ID_SIGNED_APP_PATH`, builds the package, signs it with the Developer ID Installer identity from a
-  temporary keychain, notarizes it, staples it and commits it.
+  temporary keychain, notarizes it, staples it and commits it. It stops if `CFBundleVersion` of the app is not
+  `CI_BUILD_NUMBER`.
 - `build_macos_pkg.sh` and `postinstall` there are symbolic links. Apple says that the source code may not be
   there when a custom script runs, and that linked files are.
 - `secrets.sh`: the names of the variables.
@@ -142,7 +145,6 @@ Not documented; only the first build shows it:
 
 ## Open points
 
-- `CFBundleVersion` is fixed at 3 in `Info.plist`, so two packages can have the same version. Raise it for a release.
 - `Remove.command` is in `LIME.zip`, not in the package.
 - The postinstall handles the user folder of the signed-in user only.
 - The package has no check for macOS 13. The app itself needs it.

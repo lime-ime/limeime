@@ -411,6 +411,11 @@ struct SetupTabView: View {
                             LinkChip(title: "版權說明", systemImage: "doc.text", destination: licenseURL, inApp: true)
                             LinkChip(title: "原始碼", systemImage: "chevron.left.forwardslash.chevron.right", destination: githubURL)
                         }
+                        Text("萊姆輸入法 \(appVersion())")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, SettingsMetrics.aboutCopyrightTopPadding)
 // License, credit and copyright text is only on the 版權說明 page of the Mac.
 #if os(iOS)
                         LicenseLink(title: "相關字詞的資料來源與授權", files: ["related_words_license"])

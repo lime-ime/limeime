@@ -862,6 +862,8 @@
     <string name="about_core_license">lime-core 的資料來源與授權</string>
     <string name="about_model_license">選字詞庫的資料來源與授權</string>
     <string name="about_source_label">原始碼</string>
+    <!-- Version line: "萊姆輸入法 7.0.1 (202770010)" -->
+    <string name="about_version_format">%1$s %2$s (%3$d)</string>
     <!-- One-line copyright banner: "© LIME 萊姆輸入法 6.1.15 - 2026" -->
     <string name="about_copyright_format">© LIME 萊姆輸入法 %1$s - %2$d</string>
     <string name="setup_im_privacy_note">萊姆輸入法不會收集任何輸入內容或個人資料。</string>

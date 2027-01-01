@@ -182,15 +182,18 @@ public class SetupFragment extends Fragment {
             ratingDismiss.setOnClickListener(v -> showRatingDismissDialog());
         }
 
-        // One-line copyright banner in the About footer:
-        // "© LIME 萊姆輸入法 <versionName> - <year>". Same view/code path as
-        // before — only the displayed copy changed to match the design footer.
+        // Two lines in the About footer: "<app name> <versionName> (<versionCode>)",
+        // then "© LIME 萊姆輸入法 <versionName> - <year>".
         try {
             PackageInfo pInfo = requireActivity().getPackageManager()
                     .getPackageInfo(requireActivity().getPackageName(), 0);
             int year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
             TextView txtVersion = rootView.findViewById(R.id.txtVersion);
-            txtVersion.setText(getString(R.string.about_copyright_format, pInfo.versionName, year));
+            String version = getString(R.string.about_version_format,
+                    pInfo.applicationInfo.loadLabel(requireActivity().getPackageManager()),
+                    pInfo.versionName, PackageInfoCompat.getLongVersionCode(pInfo));
+            txtVersion.setText(version + "\n"
+                    + getString(R.string.about_copyright_format, pInfo.versionName, year));
             if (isDebugBuild()) {
                 // Debug-only: long-press the © banner to clear the rating dismiss/snooze
                 // so the card can be re-tested. Present only in debuggable builds.

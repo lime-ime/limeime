@@ -28,6 +28,9 @@ signature=$(codesign -dvv "$app" 2>&1)
 grep -E '^(Authority|Signature)=' <<<"$signature" || echo "codesign shows no authority"
 grep '^Authority=Developer ID Application:' <<<"$signature" >/dev/null ||
     { echo "error: LIME.app is not signed with a Developer ID Application certificate" >&2; exit 1; }
+built=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+[[ "$built" == "${CI_BUILD_NUMBER:?}" ]] ||
+    { echo "error: CFBundleVersion of LIME.app is $built, not the Xcode Cloud build number $CI_BUILD_NUMBER" >&2; exit 1; }
 
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/lime-release.XXXXXX")
