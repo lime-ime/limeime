@@ -31,7 +31,7 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | Tables that the user imported | Yes. The table is a `.limedb` file in the folder `tables`. A note about it goes through bridge, merge, `outbound.db` and `main.db` | **Decided** |
 | The upgrade of a table to a newer version | No. The user does it on each device with 更新 | **Decided** |
 | Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db` | **Decided** |
-| Recent emoji, scores of English words | Not part of the new design so far | **Open** |
+| Recent emoji, scores of English words | Yes, as rows of the same databases, with no file of their own | **Decided** |
 
 ## 2. The files
 
@@ -108,6 +108,14 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - A new device takes the settings of its group when it joins. If it is the first of its group, its own settings are the start.
 - Not in the sync: the sign-in, the name and ID of the device, and what belongs to one device only.
 - A device ignores a setting that it does not know, and keeps the row for the others. LIME for macOS and DIME 2 need common names for the same setting (**to build**).
+
+### Recent emoji and English words
+
+**Decided by the owner (January 1, 2027):** both stay inside the database and have no file of their own. They go through bridge, merge, `outbound.db` and `main.db`.
+
+- **Code:** both are in `lime.db` today. The recent emoji are in `emoji_user` (last use and number of uses), and the English scores are in `dictionary` (`score`).
+- Only rows that the user used go into the sync, not the list of English words.
+- An English word follows section 4, as a learned word. For an emoji, the later last use and the higher number of uses win. This is the only place where a time decides. A wrong clock can change the order of the recent emoji and nothing else.
 
 ### Old copies and recovery
 
@@ -405,6 +413,5 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-1. Whether recent emoji and English scores sync too.
-2. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-3. Whether the Mac keeps 大易 when another device removes it.
+1. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+2. Whether the Mac keeps 大易 when another device removes it.
