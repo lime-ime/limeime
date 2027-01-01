@@ -125,6 +125,8 @@ final class SharedDatabase {
     private var openedInode: Int?
     /// Why the database stays closed after the restore of a wrong file.
     private var repairError: Error?
+    /// The check for damage runs once, because it reads the whole file.
+    private var isChecked = false
     private let lock = NSLock()
     /// Only one publication at a time. Whoever needs more than one lock takes this one first.
     private let publicationLock = NSRecursiveLock()
@@ -284,8 +286,14 @@ final class SharedDatabase {
 
     private func openDatasource() -> LimeDB? {
         let dbURL: URL
+#if os(iOS)
+        var recovered = false
+#endif
         do {
             dbURL = try ensureDatabaseFile()
+#if os(iOS)
+            recovered = try recoverIfDamaged(dbURL)
+#endif
             // If this fails, the database stays closed, because LIME would publish it. The next call tries again.
             do {
                 try DatabaseFile.undoForeignRestore(dbURL)
@@ -305,8 +313,66 @@ final class SharedDatabase {
             db.repairKeyboardCatalogIfNeeded(from: bundledURL)
         }
         openedInode = number ?? nil
+#if os(iOS)
+        if recovered {
+            db.checkAndUpdateRelatedTable()
+            db.createMissingCodeIndexes()
+        }
+#endif
         return db
     }
+
+#if os(iOS)
+    /// A damaged lime.db of the app is set aside. The newest safety copy that passes the check takes its place, else the
+    /// supplied database. True if the file is another one now.
+    private func recoverIfDamaged(_ live: URL) throws -> Bool {
+        guard !tracksHotLearning, !isChecked else { return false }
+        let size = (try FileManager.default.attributesOfItem(atPath: live.path))[.size] as? Int
+        // A busy file or another error of the moment throws here. The next open checks again.
+        guard try size == 0 || DatabaseFile.isDamaged(live) else {
+            isChecked = true
+            return false
+        }
+        let lock = try KeyboardFlushLock.shared(baseURL: live.deletingLastPathComponent())
+        guard try lock.lock(timeout: 5) else { throw DBServerError.databaseBusy }
+        defer { try? lock.unlock() }
+
+        let temporary = URL(fileURLWithPath: live.path + ".restore_tmp_recover")
+        defer { DatabaseFile.discard(temporary) }
+        var used: URL?
+        for copy in SafetyBackup.list(of: live).reversed() where used == nil {
+            DatabaseFile.discard(temporary)
+            do {
+                let archive = try Archive(url: copy, accessMode: .read)
+                guard let entry = archive.first(where: {
+                    $0.type == .file && (DBServer.backupEntryName($0.path) as NSString).lastPathComponent == Self.databaseName
+                }) else { throw DBServerError.missingDatabaseInRestoreArchive }
+                try archive.extractChecked(entry, to: temporary)
+                try DatabaseFile.checkBackup(temporary)
+                try makeLimeDB(path: temporary.path).closeForReplacement()
+                used = copy
+            } catch {
+                NSLog("DBServer: a safety copy cannot be used: \(error)")
+            }
+        }
+        if used == nil {
+            DatabaseFile.discard(temporary)
+            try copyBundledDatabase(to: temporary)
+        }
+        // A new epoch: the keyboard takes over the whole database.
+        _ = try SyncMetaStore(databaseURL: temporary).replaceEpochUUID()
+        try DatabaseFile.putAside(live)
+        // What waits in the keyboard from before has no effect, as after a restore.
+        do { try LearnedRows.restored(temporary, live: live) } catch { NSLog("DBServer: \(error)") }
+        try DatabaseFile.replace(live, with: temporary)
+        FirstStart.endPause(live: live)
+        let folder = live.deletingLastPathComponent()
+        try? Data(SafetyBackup.recoveryNotice(copy: used).utf8).write(to: DatabaseFile.recoveryNotice(folder))
+        try? Data().write(to: DatabaseFile.unpublishedRecovery(folder))
+        isChecked = true
+        return true
+    }
+#endif
 
     /// True when lime.db on disk is a different inode than the one the cached datasource
     /// was opened against — i.e. another process ran a full-replace (move) while we stayed
@@ -1468,7 +1534,11 @@ final class DBServer {
             }
             try validateRestoreFile(at: tempDBPath.path)
             try DatabaseFile.checkBackup(tempDBPath)
+#if os(iOS)
+            try installWithSafetyCopy(tempDBPath)
+#else
             try installRestoredDatabase(tempDBPath)
+#endif
         } catch {
             print("[DBServer] restoreDatabase: the old database stays — \(error)")
             throw error
@@ -1522,6 +1592,73 @@ final class DBServer {
         return name.hasPrefix("/") ? String(name.dropFirst()) : name
     }
 
+#if os(iOS)
+    // MARK: - Safety copy
+
+    /// `installRestoredDatabase` after a safety copy of the present data. Without the copy, nothing changes.
+    private func installWithSafetyCopy(_ newFile: URL) throws {
+        try database.alone {
+            let copy = try makeSafetyCopy()
+            let live = dataDirURL.appendingPathComponent(Self.databaseName)
+            do {
+                try installRestoredDatabase(newFile)
+            } catch {
+                // The old data is still there, so its new copy must not push out an older one. If lime.db cannot be
+                // used now, the copy can be the only good one.
+                if let copy, datasource != nil, (try? DatabaseFile.isDamaged(live)) == false {
+                    try? FileManager.default.removeItem(at: copy)
+                }
+                throw error
+            }
+            SafetyBackup.trim(of: live)
+        }
+    }
+
+    /// A backup package of lime-core with the settings. Nil: LIME keeps the database closed and asks for a backup, so
+    /// there are no data of LIME to copy.
+    private func makeSafetyCopy() throws -> URL? {
+        guard let datasource else {
+            if case DBServerError.repairNeedsBackup = database.unavailableError { return nil }
+            throw DBServerError.noSafetyCopy(database.unavailableError.localizedDescription)
+        }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("limehd_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let settings = folder.appendingPathComponent("lime_prefs.json")
+            let defaults = UserDefaults(suiteName: DBServer.appGroupID) ?? UserDefaults.standard
+            try writeProtected(try DatabaseHosting.current.preferenceManifest(from: defaults), to: settings)
+            let live = URL(fileURLWithPath: datasource.dbPath())
+            let copy = try SafetyBackup.next(of: live)
+            do {
+                try LimeCore.writePackage(database: live, settings: settings, output: copy).orThrow()
+            } catch {
+                try? FileManager.default.removeItem(at: copy)
+                throw error
+            }
+            return copy
+        } catch let failure as LimeCore.Failure {
+            throw DBServerError.noSafetyCopy("錯誤代碼 \(failure.result.code)")
+        } catch {
+            throw DBServerError.noSafetyCopy(DBServerError.forUser(error).localizedDescription)
+        }
+    }
+
+    /// After a damaged lime.db, the keyboard takes over the data that is there now, as after a restore.
+    private func publishRecoveredDatabase() {
+        let marker = DatabaseFile.unpublishedRecovery(dataDirURL)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        do {
+            try publishColdSnapshot()
+            markDatabaseReplaced()
+            try FileManager.default.removeItem(at: marker)
+        } catch {
+            print("[DBServer] the recovered database is not published yet: \(error)")
+        }
+    }
+#endif
+
     /// Brings a checked database to the present version and puts it in the place of the live one.
     /// Not private, for the tests.
     func installRestoredDatabase(_ newFile: URL) throws {
@@ -1567,6 +1704,12 @@ final class DBServer {
 
     /// The message that LIME put its old data back, until the user has seen it.
     func foreignRestoreNotice() -> String? {
+#if os(iOS)
+        if datasource != nil, !database.tracksHotLearning {
+            publishRecoveredDatabase()
+            if let text = try? String(contentsOf: DatabaseFile.recoveryNotice(dataDirURL), encoding: .utf8) { return text }
+        }
+#endif
         guard datasource != nil,
               FileManager.default.fileExists(atPath: DatabaseFile.foreignRestoreNotice(dataDirURL).path) else { return nil }
         return "先前還原的檔案不是萊姆的備份，萊姆已恢復還原前的資料。之後安裝的輸入法和新增的詞請重新加入。"
@@ -1574,6 +1717,7 @@ final class DBServer {
 
     func clearForeignRestoreNotice() {
         try? FileManager.default.removeItem(at: DatabaseFile.foreignRestoreNotice(dataDirURL))
+        try? FileManager.default.removeItem(at: DatabaseFile.recoveryNotice(dataDirURL))
     }
 
     private func validateRestoreFile(at path: String) throws {
@@ -1586,21 +1730,6 @@ final class DBServer {
             print("[DBServer] restoreDatabase: file is empty at \(path)")
             throw DBServerError.emptyRestoreFile(path)
         }
-    }
-
-    // MARK: - Restore bundled DB (factory reset — copies lime.db from app bundle to App Group)
-    func restoreBundledDatabase() throws {
-        guard let bundledURL = SuppliedDatabase.url else {
-            throw DBServerError.fileNotFound("lime.db (bundled)")
-        }
-        let tempDBPath = dataDirURL.appendingPathComponent(DBServer.databaseName + ".restore_tmp")
-        DatabaseFile.discard(tempDBPath)
-        defer { DatabaseFile.discard(tempDBPath) }
-        try FileManager.default.copyItem(at: bundledURL, to: tempDBPath)
-        try? FileManager.default.setAttributes(
-            [.protectionKey: FileProtectionType.complete], ofItemAtPath: tempDBPath.path)
-        try installRestoredDatabase(tempDBPath)
-        markDatabaseReplaced()
     }
 
     // MARK: - 12. backupDefaultSharedPreference
@@ -2276,6 +2405,7 @@ enum DBServerError: Error {
     case invalidRestoreArchive(String)
     case missingDatabaseInRestoreArchive
     case severalDatabasesInRestoreArchive
+    case noSafetyCopy(String)
     case damagedArchive
     case unusableBackup(String)
     case backupIsNewer
@@ -2340,6 +2470,8 @@ extension DBServerError: LocalizedError {
             return "備份檔內找不到 lime.db"
         case .severalDatabasesInRestoreArchive:
             return "無法還原：檔案內有兩個以上的 lime.db，無法確定要還原哪一個。原有資料沒有變更。"
+        case .noSafetyCopy(let cause):
+            return "無法建立安全備份（\(cause)），沒有進行還原。原有資料沒有變更。"
         case .damagedArchive:
             return "檔案已毀損或不完整。原有資料沒有變更。"
         case .unusableBackup:

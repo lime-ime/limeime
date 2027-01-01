@@ -925,7 +925,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         try {
             // Use the helper's own close() rather than a raw db.close(): a raw close
             // leaves this SQLiteOpenHelper holding a stale handle, so a later
-            // getWritableDatabase() (e.g. restoredToDefault deletes + recreates the DB
+            // getWritableDatabase() (e.g. a restore replaces the DB
             // file) can hand back a dead connection and throw "attempt to re-open an
             // already-closed object". close() drops the cached connection so the
             // getWritableDatabase() below opens the (new) file fresh.
@@ -7126,31 +7126,13 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         return LimeDatabaseFile.damageNoticeText(context);
     }
 
+    /** The message with its date, or null. */
+    public static String damageNoticeMessage(Context context) {
+        return LimeDatabaseFile.damageNoticeMessage(context);
+    }
+
     /** The user has seen it. */
     public static void clearDamageNotice(Context context) {
         LimeDatabaseFile.clearDamageNotice(context);
-    }
-
-    /**
-     * Resets all LIME settings to factory defaults.
-     * 
-     * <p>This method:
-     * <ul>
-     *   <li>Replaces the main database with the one from the raw resource</li>
-     *   <li>Reopens database connections</li>
-     * </ul>
-     * 
-     * <p>This is a destructive operation that will erase all user data including
-     * learned mappings and related phrases.
-     */
-    public void restoredToDefault(){
-        if(DEBUG)
-            Log.i(TAG,"restoredToDefault");
-
-        try {
-            replaceDatabase(live -> LimeDatabaseFile.installDefault(mContext, live));
-        } catch (IOException e) {
-            throw new LimeFileException(R.string.error_restore_failed, "cannot install the default database", e);
-        }
     }
 }

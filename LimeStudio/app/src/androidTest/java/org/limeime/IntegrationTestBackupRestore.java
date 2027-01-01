@@ -561,8 +561,8 @@ public class IntegrationTestBackupRestore {
     }
 
     /**
-     * Test 5.6.9: backupDatabase/restoreDatabase pair using restoredToDefault
-     * Backs up the entire database, clears all data using restoredToDefault,
+     * Test 5.6.9: backupDatabase/restoreDatabase pair with a new database in between
+     * Backs up the entire database, clears all data with a new database,
      * restores the database, and checks that the IM list and record counts are identical before and after.
      */
     @Test
@@ -588,15 +588,16 @@ public class IntegrationTestBackupRestore {
             setupController.performBackup(backupUri);
             assertTrue("Backup file should exist", backupFile.exists());
 
-            // Clear all data using restoredToDefault
-            setupController.restoredToDefault();
+            // Clear all data: LIME installs the default database again
+            org.limeime.DBServer.getInstance(context).datasource.whileClosed(live -> assertTrue(live.delete()));
+            org.limeime.SearchServer.resetCache(true);
             awaitFirstStart();
 
-            // Factory reset restores the schema-only bundled seed. Installed IMs are
-            // user-selected downloads/imports, so the reset intentionally clears them.
+            // The default database is the schema-only bundled seed. Installed IMs are
+            // user-selected downloads/imports, so the new one does not have them.
             java.util.List<ImConfig> defaultImConfigList = setupController.getImConfigList();
             for (ImConfig config : defaultImConfigList) {
-                assertTrue("Factory reset should retain only bundled payload metadata",
+                assertTrue("The default database should have only bundled payload metadata",
                         "emoji".equals(config.getCode()) || "dictionary".equals(config.getCode()));
             }
 

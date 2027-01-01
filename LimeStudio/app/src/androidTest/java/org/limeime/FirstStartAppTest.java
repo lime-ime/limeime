@@ -47,6 +47,7 @@ import org.limeime.global.LIME;
 import org.limeime.data.ImConfig;
 import org.limeime.limedb.FirstStart;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.SafetyBackup;
 import org.limeime.limedb.SuppliedDatabase;
 import org.limeime.ui.controller.DataTask;
 import org.limeime.ui.controller.FirstStartTask;
@@ -329,13 +330,30 @@ public class FirstStartAppTest {
         assertEquals(LEARNED_AT_START, learned());
     }
 
-    @Test(timeout = 120000)
-    public void aResetForgetsTheLearning() throws Exception {
+    @Test(timeout = 240000)
+    public void aDamagedDatabaseComesBackFromTheSafetyCopyWithTheLearnedWords() throws Exception {
         finish();
-        datasource.restoredToDefault();
-        assertTrue(needed());
-        finish();
-        assertEquals(Collections.emptyList(), learned());
+        File backup = new File(dir, "backup.zip");
+        server.backupDatabase(Uri.fromFile(backup));
+        File aside = new File(context.getNoBackupFilesDir(), "lime.db.damaged");
+        assertFalse(aside.exists());
+        try {
+            FirstStart.enabled = true;
+            server.restoreDatabase(backup.getPath()); // The safety copy is a package of lime-core.
+            datasource.close();
+            write(live(), new byte[20_000]);
+            assertTrue(datasource.openDBConnection(true));
+            FirstStart.enabled = false;
+            assertTrue(aside.exists());
+            assertTrue(LimeDB.damageNoticeMessage(context).contains("安全備份"));
+            finish();
+            assertEquals(LEARNED_AT_START, learned());
+        } finally {
+            FirstStart.enabled = false;
+            LimeDB.clearDamageNotice(context);
+            aside.delete();
+            for (File copy : SafetyBackup.list(context)) copy.delete();
+        }
     }
 
     // Import: rows 13b to 13j of section 5

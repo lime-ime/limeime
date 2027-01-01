@@ -3,7 +3,7 @@ import LimeIME
 import LimeMacCore
 
 /// What a step of a backup or a restore works on.
-enum Part { case file, safety, present, seed, output }
+enum Part { case file, safety, present, output }
 
 /// An error that is not one of the chosen file: it names what failed.
 struct DatabaseFailure: LocalizedError {
@@ -21,7 +21,6 @@ struct DatabaseFailure: LocalizedError {
     var errorDescription: String? {
         switch part {
         case .safety: return "無法建立安全備份（\(cause)），沒有進行還原。原有資料沒有變更。"
-        case .seed: return "無法使用內建的預設資料庫（\(cause)）。原有資料沒有變更。"
         case .output: return "無法寫入備份檔（\(cause)）。"
         case .present, .file: return "無法處理目前的資料庫（\(cause)）。原有資料沒有變更。"
         }
@@ -149,18 +148,6 @@ enum DatabaseActions {
         })
     }
 
-    /// 還原預設資料庫: the lime.db of the installation, after a safety backup. The settings stay, as on the iPad.
-    static func restoreDefault(completion: @escaping (Error?) -> Void) {
-        let seed = LimeInputController.seed
-        // A sentence that is still open was typed before the button: it is learned by the present file.
-        LimeInputController.commitOpenText()
-        replace(base: .other, make: { _, _, blame in
-            blame(.seed)
-            guard let seed else { throw LimeInputController.ChangeFailure.noDatabase }
-            return seed
-        }, meanwhile: { _, _, _ in }, applied: {}, completion: completion)
-    }
-
     private static func replace(step: @escaping (Replacement.Step) throws -> Void = { _ in },
                                 base: LimeInputController.Base, make: @escaping (_ live: URL, _ folder: URL, _ blame: (Part) -> Void) throws -> URL,
                                 meanwhile: @escaping (_ safety: URL, _ staged: URL, _ blame: (Part) -> Void) throws -> Void,
@@ -230,5 +217,17 @@ enum DatabaseActions {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         return folder
+    }
+}
+
+extension LimeInputController {
+    /// `Database.prepare` with the safety copies of 還原, and a notice for the user about a damaged file.
+    static func openDatabase(seed: URL, directory: URL) throws -> URL {
+        try Database.prepare(seed: seed, directory: directory,
+                             extract: { try MacDatabasePackage.extract(from: $0, into: $1) },
+                             recovered: { copy in
+            UserDefaults.standard.set(SafetyBackup.recoveryNotice(copy: copy), forKey: PendingSettings.noticeKey)
+            DispatchQueue.main.async { showRecovery() }
+        })
     }
 }

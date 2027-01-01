@@ -17,7 +17,9 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
@@ -290,11 +292,41 @@ final class LimeDatabaseFile {
         }
     }
 
+    /** LIME uses a safety backup. The notice says its date. */
+    static void leaveRecoveredNotice(Context context, String date) {
+        try (OutputStream output = new FileOutputStream(damageNotice(context))) {
+            output.write(('c' + date).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot leave a notice about the damaged database", e);
+        }
+    }
+
     /** The message for the user, or 0 if there is none. */
     static int damageNoticeText(Context context) {
         File notice = damageNotice(context);
         if (!notice.exists()) return 0;
-        return notice.length() > 0 ? R.string.database_foreign_notice : R.string.database_damaged_notice;
+        String content = noticeContent(notice);
+        if (content.startsWith("c")) return R.string.database_recovered_notice;
+        return content.isEmpty() ? R.string.database_damaged_notice : R.string.database_foreign_notice;
+    }
+
+    /** The message with its date, or null if there is none. */
+    static String damageNoticeMessage(Context context) {
+        int text = damageNoticeText(context);
+        if (text == 0) return null;
+        if (text != R.string.database_recovered_notice) return context.getString(text);
+        return context.getString(text, noticeContent(damageNotice(context)).substring(1));
+    }
+
+    private static String noticeContent(File notice) {
+        try (InputStream input = new FileInputStream(notice)) {
+            ByteArrayOutputStream content = new ByteArrayOutputStream();
+            copy(input, content);
+            return new String(content.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.w(TAG, "Cannot read " + notice, e);
+            return "";
+        }
     }
 
     static void clearDamageNotice(Context context) {

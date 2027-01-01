@@ -231,13 +231,6 @@ final class FirstStartAppTest: XCTestCase {
         for table in tables { XCTAssertEqual(try rows(cold, "SELECT word FROM [\(table)]"), ["桌面"], "a second backup, \(table)") }
     }
 
-    func testAResetForgetsTheLearning() throws {
-        try finish(app)
-        try app.restoreBundledDatabase()
-        try finish(app)
-        XCTAssertEqual(try learned(cold), [])
-    }
-
     func testARefusedRestoreKeepsBothFiles() throws {
         try finish(app)
         let bad = try zip("bad.zip", "lime.db", Data(repeating: 7, count: 20_000))

@@ -185,20 +185,6 @@ public class LimeDB105IntegrationTest {
         assertCj4SchemaExists();
     }
 
-    @Test
-    public void factoryResetRestores105Seed() throws Exception {
-        replaceAppDatabaseWith(createSeedVariant("lime_factory_103_no_emoji.db", 103, true, false));
-
-        LimeDB db = new LimeDB(appContext);
-        db.restoredToDefault();
-        db.close();
-
-        assertEquals(105, queryUserVersion());
-        assertEquals("factory reset restores the schema-only IM seed", 0,
-                queryInt("SELECT COUNT(*) FROM im WHERE code NOT IN ('emoji', 'dictionary')"));
-        assertCj4SchemaExists();
-    }
-
     private static List<String> panel(LimeDB db, String word) {
         return words(db.searchEmoji(word, LimeDB.EmojiLocale.TW, 200));
     }

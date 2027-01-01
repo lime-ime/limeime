@@ -31,6 +31,7 @@ import org.sqlite.database.sqlite.SQLiteDatabase;
 import org.sqlite.database.sqlite.SQLiteDatabaseCorruptException;
 import android.util.Log;
 
+import org.limeime.R;
 import org.limeime.global.LIME;
 import org.limeime.global.LIMEPreferenceManager;
 import org.limeime.global.LIMEUtilities;
@@ -107,6 +108,16 @@ public abstract class LimeSQLiteOpenHelper {
         return moved;
     }
 
+    /** Only after damage of a database of LIME. The notice stays if LIME is stopped in between, so the next start does this again. */
+    private boolean recoverFromSafetyBackup(File live) {
+        int notice = LimeDatabaseFile.damageNoticeText(mContext);
+        if (notice == 0 || notice == R.string.database_foreign_notice) return false;
+        String date = SafetyBackup.recover(mContext, live, mNewVersion, this::onUpgrade);
+        if (date == null) return false;
+        LimeDatabaseFile.leaveRecoveredNotice(mContext, date);
+        return true;
+    }
+
     /** The file is intact, but it does not have the tables of LIME. */
     private static class ForeignDatabaseException extends SQLiteDatabaseCorruptException {
         ForeignDatabaseException(String message) {
@@ -146,7 +157,7 @@ public abstract class LimeSQLiteOpenHelper {
                 else if (!setAside(dbPath, false)) return null;
             }
 
-            try {
+            if (!recoverFromSafetyBackup(dbPath)) try {
                 LimeDatabaseFile.installDefault(mContext, dbPath);
 
                 // The preloaded database has new column user_score in the table related

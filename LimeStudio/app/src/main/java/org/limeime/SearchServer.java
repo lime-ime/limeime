@@ -1625,23 +1625,6 @@ public class SearchServer {
     }
 
     /**
-     * Resets all LIME settings to factory defaults.
-     * 
-     * <p>This method delegates to LimeDB.resetLimeSetting() to reset all databases
-     * (main, emoji, han converter) to factory defaults. This is a destructive operation
-     * that will erase all user data including learned mappings and related phrases.
-     * 
-     * <p>UI components should use this method instead of directly accessing LimeDB.
-     */
-    public void restoredToDefault() {
-        if (dbadapter == null) {
-            Log.e(TAG, "resetLimeSetting(): dbadapter is null");
-            return;
-        }
-        dbadapter.restoredToDefault();
-    }
-
-    /**
      * Gets keyboard information for a specific field.
      * 
      * <p>This method delegates to LimeDB.getKeyboardInfo() to retrieve keyboard

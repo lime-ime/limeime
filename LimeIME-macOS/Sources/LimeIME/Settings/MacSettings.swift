@@ -33,7 +33,6 @@ public enum MacSettings {
     /// A file that 還原 can take: true for a DIME backup, which is merged.
     public static var restoreIsMerge: (URL) throws -> Bool = { _ in false }
     public static var restore: (URL, @escaping (String) -> Void) -> Void = { _, done in done("") }
-    public static var restoreDefault: (@escaping (String) -> Void) -> Void = { $0("") }
     public static var showSafetyBackups: () -> Void = {}
     public static var pendingNotice: () -> String? = { nil }
     public static var safetyBackups = 0

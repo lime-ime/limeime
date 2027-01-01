@@ -41,6 +41,7 @@ import org.limeime.global.LIMEProgressListener;
 import org.limeime.global.LIMEUtilities;
 import org.limeime.limedb.FirstStart;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.SafetyBackup;
 import org.limeime.limedb.LimeFileException;
 import org.limeime.ui.LIMESettings;
 
@@ -157,6 +158,9 @@ public class  DBServer {
 			deleteFile(new File(data, LIME.SHARED_PREFS_BACKUP_NAME));
 			deleteFile(new File(data, PreferenceBackupAdapter.MANIFEST_PATH));
 		}
+		// A safety copy that LIME could not finish.
+		File[] parts = SafetyBackup.folder(context).listFiles((folder, name) -> name.endsWith(".part"));
+		if (parts != null) for (File part : parts) deleteFile(part);
 		File cache = context.getCacheDir();
 		deleteFile(new File(cache, LIME.DATABASE_BACKUP_NAME));
 		deleteTree(new File(cache, BACKUP_FOLDER));
@@ -196,6 +200,11 @@ public class  DBServer {
 	/** See {@link LimeDB#damageNoticeText(Context)} */
 	public static int damageNoticeText(Context context) {
 		return LimeDB.damageNoticeText(context);
+	}
+
+	/** See {@link LimeDB#damageNoticeMessage(Context)} */
+	public static String damageNoticeMessage(Context context) {
+		return LimeDB.damageNoticeMessage(context);
 	}
 
 	/** See {@link LimeDB#clearDamageNotice(Context)} */
@@ -513,27 +522,11 @@ public class  DBServer {
         if (DEBUG)
             Log.i(TAG, "backupDatabase()");
 
-        // Everything that goes into the ZIP, with the same paths as in the folder of the app
-        File folder = new File(appContext.getCacheDir(), BACKUP_FOLDER);
-        String databasePath = "/databases/" + LIME.DATABASE_NAME;
-        List<String> backupFileList = Arrays.asList(databasePath, LIME.SHARED_PREFS_BACKUP_NAME, PreferenceBackupAdapter.MANIFEST_PATH);
-
         File tempZip = new File(appContext.getCacheDir(), LIME.DATABASE_BACKUP_NAME);
         boolean backupSucceeded = false;
 
         try {
-            deleteTree(folder);
-            for (String path : backupFileList) {
-                File parent = new File(folder, path).getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("cannot make " + parent);
-            }
-            backupDefaultSharedPreference(new File(folder, LIME.SHARED_PREFS_BACKUP_NAME));
-            backupPreferenceCompatibilityManifest(new File(folder, PreferenceBackupAdapter.MANIFEST_PATH));
-            datasource.writeBackup(new File(folder, databasePath));
-            LIMEUtilities.zip(tempZip.getAbsolutePath(), backupFileList, folder.getPath(), true);
-            if (!tempZip.exists() || tempZip.length() == 0) {
-                throw new IOException("Backup archive was not created or is empty");
-            }
+            writeBackupPackage(tempZip);
             // Copy temp zip to the User selected URI
             LIMEUtilities.writeDocument(appContext.getContentResolver(), tempZip, uri);
             backupSucceeded = true;
@@ -544,7 +537,6 @@ public class  DBServer {
             showNotificationMessage(appContext.getText(R.string.l3_initial_backup_error) + "");
             throw new RemoteException(appContext.getString(R.string.error_backup_not_written));
         } finally {
-            deleteTree(folder);
             if (tempZip.exists() && !tempZip.delete()) Log.w(TAG, "Failed to delete temp zip file in finally");
 
             if (backupSucceeded) {
@@ -554,6 +546,30 @@ public class  DBServer {
 
 
 
+    }
+
+    /** The database and the settings, as a package that a restore reads. */
+    private void writeBackupPackage(File zip) throws Exception {
+        // Everything that goes into the ZIP, with the same paths as in the folder of the app
+        File folder = new File(appContext.getCacheDir(), BACKUP_FOLDER);
+        String databasePath = "/databases/" + LIME.DATABASE_NAME;
+        List<String> backupFileList = Arrays.asList(databasePath, LIME.SHARED_PREFS_BACKUP_NAME, PreferenceBackupAdapter.MANIFEST_PATH);
+        try {
+            deleteTree(folder);
+            for (String path : backupFileList) {
+                File parent = new File(folder, path).getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("cannot make " + parent);
+            }
+            backupDefaultSharedPreference(new File(folder, LIME.SHARED_PREFS_BACKUP_NAME));
+            backupPreferenceCompatibilityManifest(new File(folder, PreferenceBackupAdapter.MANIFEST_PATH));
+            datasource.writeBackup(new File(folder, databasePath));
+            LIMEUtilities.zip(zip.getAbsolutePath(), backupFileList, folder.getPath(), true);
+            if (!zip.exists() || zip.length() == 0) {
+                throw new IOException("Backup archive was not created or is empty");
+            }
+        } finally {
+            deleteTree(folder);
+        }
     }
 
     public void restoreDatabase(Uri uri) throws IOException {
@@ -596,6 +612,17 @@ public class  DBServer {
 			throw new FileNotFoundException("Restore source file not found: " + srcFilePath);
 		}
 
+		// Without a copy of the present data, nothing starts.
+		File safety;
+		try {
+			safety = SafetyBackup.write(appContext, this::writeBackupPackage);
+		} catch (Exception e) {
+			Log.e(TAG, "Error making the safety backup, no restore", e);
+			String message = appContext.getString(R.string.error_safety_backup);
+			showNotificationMessage(message);
+			throw new IOException(message, e);
+		}
+
 		//restore shared preference
 		File sharedPref = new File(dataDir, LIME.SHARED_PREFS_BACKUP_NAME);
 		File preferenceManifest = new File(dataDir, PreferenceBackupAdapter.MANIFEST_PATH);
@@ -608,11 +635,17 @@ public class  DBServer {
 			restoreFullBackupEntries(check, copy, sharedPref, preferenceManifest);
 			datasource.restoreFrom(copy);
 			restoreSucceeded = true;
+			SafetyBackup.trim(appContext);
 		} catch (Exception e) {
 			Log.e(TAG, "Error restoring the database, the old one stays", e);
 			int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId
 					: isDamagedZip(e) ? R.string.error_restore_file : R.string.error_restore_failed;
 			showNotificationMessage(appContext.getString(message));
+			// The old data is still there, so the new copy must not push out an older one later. If the new file does not
+			// open, this copy has the only good data of now.
+			if (message != R.string.error_restore_not_opened && safety.exists() && !safety.delete()) {
+				Log.w(TAG, "Failed to delete " + safety);
+			}
 			throw new IOException(appContext.getString(message), e);
 		} finally {
 			if (!restoreSucceeded) deleteRestoreFiles(copy, sharedPref, preferenceManifest);

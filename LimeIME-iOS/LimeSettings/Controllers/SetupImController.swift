@@ -158,24 +158,6 @@ final class SetupImController: BaseController {
         return result
     }
 
-    // MARK: - Restore bundled database (factory reset)
-
-    func restoreBundledDatabase() async -> Result<String, Error> {
-        await MainActor.run { progress.show(status: "還原預設資料庫…") }
-        let server = self.dbServer
-        let result: Result<String, Error> = await Task.detached(priority: .userInitiated) {
-            do {
-                try server.restoreBundledDatabase()
-                try publishRestoredCold(server: server)
-                return .success("已還原預設資料庫")
-            } catch {
-                return .failure(mapSetupImError(error))
-            }
-        }.value
-        await MainActor.run { progress.dismiss() }
-        return result
-    }
-
     // MARK: - After LIME 6.1.38 restored the database of another app
 
     func foreignRestoreNotice() async -> String? {

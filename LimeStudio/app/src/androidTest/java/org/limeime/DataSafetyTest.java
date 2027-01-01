@@ -71,6 +71,7 @@ import org.limeime.global.LIMEUtilities;
 import org.limeime.global.PreferenceBackupAdapter;
 import org.limeime.limedb.FirstStart;
 import org.limeime.limedb.LimeDB;
+import org.limeime.limedb.SafetyBackup;
 import org.limeime.limedb.SuppliedDatabase;
 import org.limeime.ui.IntentHandler;
 import org.limeime.ui.LIMESettings;
@@ -187,6 +188,7 @@ public class DataSafetyTest {
         server = DBServer.getInstance(context);
         datasource = server.datasource;
         replaceLive(context, datasource, defaultDatabase());
+        deleteSafetyCopies();
 
         datasource.addOrUpdateMappingRecord(TABLE, "zzq", "測試", 7);
         datasource.setImConfig(TABLE, LIME.IM_FULL_NAME, "我的輸入法");
@@ -226,6 +228,102 @@ public class DataSafetyTest {
 
         assertUserDataComplete();
         assertNoError();
+    }
+
+    // ---------------------------------------------------------------- the safety copy before a restore, and the recovery
+
+    @Test
+    public void safety_restoreMakesACopyThatBringsTheOldDataBackAndThreeStay() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        datasource.addOrUpdateMappingRecord(TABLE, "old", "舊詞", 3);
+
+        controller.performRestore(Uri.fromFile(backup));
+
+        assertUserDataComplete();
+        File[] copies = SafetyBackup.list(context);
+        assertEquals(1, copies.length);
+        controller.performRestore(Uri.fromFile(copies[0]));
+        assertTrue(words().toString(), words().contains("old|舊詞|3"));
+
+        for (int i = 0; i < 3; i++) controller.performRestore(Uri.fromFile(backup));
+        List<String> kept = names(SafetyBackup.list(context));
+        assertEquals(kept.toString(), 3, kept.size());
+        assertTrue(kept.toString(), kept.get(0).startsWith("lime_safety_00000003_"));
+        assertTrue(kept.toString(), kept.get(2).startsWith("lime_safety_00000005_"));
+
+        // A failed restore does not push out an older copy.
+        assertThrows(Exception.class, () -> controller.performRestore(Uri.fromFile(file("bad.zip", noise(20_000)))));
+        assertEquals(kept, names(SafetyBackup.list(context)));
+        assertNothingAside();
+    }
+
+    @Test
+    public void safety_noRestoreWithoutTheCopy() throws Exception {
+        File backup = new File(dir, "backup.zip");
+        controller.performBackup(Uri.fromFile(backup));
+        datasource.addOrUpdateMappingRecord(TABLE, "old", "舊詞", 3);
+        List<String> before = words();
+        File folder = SafetyBackup.folder(context);
+        assertTrue(!folder.exists() || folder.delete());
+        assertTrue(folder.createNewFile()); // A file is in the way of the folder.
+        try {
+            assertThrows(IOException.class, () -> controller.performRestore(Uri.fromFile(backup)));
+            settle();
+            assertEquals(before, words());
+            assertTrue(view.errors.toString(), view.errors.contains(context.getString(R.string.error_safety_backup)));
+        } finally {
+            assertTrue(folder.delete());
+        }
+    }
+
+    @Test
+    public void safety_damagedDatabaseComesBackFromTheNewestGoodCopy() throws Exception {
+        withoutFilesAside(() -> {
+            File backup = new File(dir, "backup.zip");
+            controller.performBackup(Uri.fromFile(backup));
+            datasource.addOrUpdateMappingRecord(TABLE, "one", "一版", 1);
+            controller.performRestore(Uri.fromFile(backup)); // The first copy has 一版.
+            datasource.addOrUpdateMappingRecord(TABLE, "two", "二版", 2);
+            controller.performRestore(Uri.fromFile(backup)); // The second copy has 二版.
+            File[] copies = SafetyBackup.list(context);
+            assertEquals(2, copies.length);
+
+            byte[] damaged = noise(20_001);
+            damage(damaged);
+            assertTrue(words().toString(), words().contains("two|二版|2"));
+            assertArrayEquals("the damaged file stays", damaged, readFile(asideFile("damaged")));
+            String message = LimeDB.damageNoticeMessage(context);
+            String day = copies[1].getName().split("_")[3].substring(0, 4);
+            assertTrue(message, message.contains(day + "/") && message.contains("安全備份"));
+
+            write(copies[1], noise(3_000));
+            damage(noise(20_002));
+            assertTrue(words().toString(), words().contains("one|一版|1"));
+            assertFalse(words().toString(), words().contains("two|二版|2"));
+
+            write(copies[0], noise(3_000));
+            damage(noise(5_000)); // A cut off file
+            assertEquals(Collections.emptyList(), words());
+            assertTrue(Integer.parseInt(rows("select count(*) from related").get(0)) > 60_000);
+            assertEquals(context.getString(R.string.database_damaged_notice), LimeDB.damageNoticeMessage(context));
+        });
+    }
+
+    private void damage(byte[] content) throws IOException {
+        datasource.close();
+        write(liveFile(), content);
+        assertTrue("LIME must start", datasource.openDBConnection(true));
+    }
+
+    private static List<String> names(File[] files) {
+        List<String> names = new ArrayList<>();
+        for (File file : files) names.add(file.getName());
+        return names;
+    }
+
+    private void deleteSafetyCopies() {
+        for (File file : SafetyBackup.list(context)) assertTrue(file.delete());
     }
 
     @Test
@@ -330,26 +428,6 @@ public class DataSafetyTest {
             assertFalse("the place must never be empty: " + events, events.contains(gone));
         }
         assertUserDataComplete();
-    }
-
-    @Test
-    public void failedResetToTheDefaultKeepsTheOldDataAndIsNoSuccess() throws Exception {
-        // A folder that is not empty is in the way of the new file.
-        File inTheWay = new File(liveFile().getPath() + ".default_tmp");
-        File content = new File(inTheWay, "x");
-        assertTrue(inTheWay.mkdir() && content.createNewFile());
-        try {
-            assertFalse(controller.restoredToDefault());
-            settle();
-            assertUserDataComplete();
-            assertFalse("the user must see an error", view.errors.isEmpty());
-            assertEquals("no success message", Collections.emptyList(), view.messages);
-        } finally {
-            assertTrue(content.delete());
-            inTheWay.delete();
-        }
-        assertTrue(controller.restoredToDefault());
-        assertEquals(Collections.emptyList(), words());
     }
 
     /** The database of LIME until 6.1.38 has cj5, ecj and wb without an index, so an old backup has none either. */
@@ -2035,10 +2113,8 @@ public class DataSafetyTest {
             assertNotNull("the new screen shows the running import", DataTask.state().getValue().progress);
             for (Runnable second : new Runnable[]{
                     () -> newScreen.startRestore(Uri.fromFile(backup)),
-                    newScreen::startReset,
                     () -> newScreen.startDefaultRelatedImport(() -> fail("must be refused")),
                     () -> assertFalse(newScreen.importZippedDb(good, TABLE, false)),
-                    () -> assertFalse(newScreen.restoredToDefault()),
                     () -> newScreen.importTxtTable(good, TABLE, false),
                     () -> assertNull(newScreen.copyForImport(Uri.fromFile(good), "good.limedb")),
                     () -> assertThrows(IOException.class, () -> newScreen.performRestore(Uri.fromFile(backup))),
@@ -2199,21 +2275,6 @@ public class DataSafetyTest {
             assertNull(LIMEUtilities.downloadRemoteFile("https://127.0.0.1:" + silent.getLocalPort() + "/x.limedb",
                     null, context.getCacheDir(), null, null));
         }
-    }
-
-    @Test
-    public void task_failedResetSaysWhy() throws Exception {
-        File blocker = new File(liveFile().getPath() + ".default_tmp/x");
-        assertTrue(blocker.mkdirs());
-        try {
-            onMain(controller::startReset);
-            waitForTask();
-        } finally {
-            assertTrue(blocker.delete());
-            assertTrue(blocker.getParentFile().delete());
-        }
-        assertEquals(failed(R.string.error_restore_failed), DataTask.takeResult());
-        assertUserDataComplete();
     }
 
     private String failed(int reason) {

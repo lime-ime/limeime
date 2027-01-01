@@ -479,8 +479,6 @@
     <string name="l3_initial_restore_confirm">請在按確認後點選將還原之備份檔</string>
     <string name="l3_initial_restore_start">開始還原資料庫</string>
     <string name="l3_initial_restore_end">資料庫還原完成</string>
-    <string name="l3_restore_default_confirm">確定要還原為預設資料庫嗎？所有自訂字根將會被覆蓋。</string>
-    <string name="db_restore_default_warning">警告：將清除目前所有輸入法資料表，還原為萊姆內建的空白預設資料庫，此動作無法復原。</string>
     <string name="han_convert_none">無</string>
     <string name="han_convert_t2s">繁→簡</string>
     <string name="han_convert_s2t">簡→繁</string>
@@ -922,7 +920,6 @@
     <string name="setup_rating_cancel">取消</string>
     <string name="db_status_backup_ok">✅ 備份完成</string>
     <string name="db_status_restore_ok">✅ 還原完成</string>
-    <string name="db_status_default_ok">✅ 已還原預設資料庫</string>
     <string name="db_status_backup_fail">❌ 備份失敗：%1$s</string>
     <string name="db_status_restore_fail">❌ %1$s</string>
     <string name="im_reverse_lookup_screen_title">字根反查設定</string>

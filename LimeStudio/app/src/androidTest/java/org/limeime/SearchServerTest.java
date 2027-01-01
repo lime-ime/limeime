@@ -2189,28 +2189,6 @@ public class SearchServerTest {
         }
     }
 
-    // 3.5.9: restoredToDefault
-    @Test(timeout = 5000)
-    public void test_3_5_9_1_restoredToDefault_no_changes() throws Exception {
-        // restoredToDefault returns void, so just ensure no exception
-        searchServer.restoredToDefault();
-        assertTrue("restoredToDefault handles no changes", true);
-    }
-
-    @Test(timeout = 5000)
-    public void test_3_5_9_2_restoredToDefault_after_reset() throws Exception {
-        Object original = getStatic("dbadapter", Object.class);
-        StubLimeDBRecords stub = new StubLimeDBRecords(appContext);
-        setStatic("dbadapter", stub);
-        try {
-            searchServer.resetImConfig("phonetic");
-            searchServer.restoredToDefault();
-            assertTrue("restoredToDefault works after reset", true);
-        } finally {
-            setStatic("dbadapter", original);
-        }
-    }
-
     // 3.5.10: getTablename
     @Test(timeout = 5000)
     public void test_3_5_10_1_getTablename_returns_current_table() throws Exception {
@@ -2398,19 +2376,6 @@ public class SearchServerTest {
             // Should not crash with null dbadapter
             searchServer.resetImConfig("phonetic");
             assertTrue("resetImConfig should handle null dbadapter without crashing", true);
-        } finally {
-            setStatic("dbadapter", original);
-        }
-    }
-
-    @Test(timeout = 5000)
-    public void test_3_5_9_3_restoredToDefault_null_dbadapter() throws Exception {
-        Object original = getStatic("dbadapter", Object.class);
-        setStatic("dbadapter", null);
-        try {
-            // Should not crash with null dbadapter
-            searchServer.restoredToDefault();
-            assertTrue("restoredToDefault should handle null dbadapter without crashing", true);
         } finally {
             setStatic("dbadapter", original);
         }

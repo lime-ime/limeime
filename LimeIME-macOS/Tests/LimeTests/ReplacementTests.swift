@@ -602,21 +602,6 @@ final class ReplacementTests: Fixture {
         wait("learned") { (try? count("妳")) != "0" }
     }
 
-    /// A2: 還原預設資料庫 takes a sentence that is still open as typed before the button.
-    func testASentenceOpenAtTheButtonDoesNotGoIntoTheDefaultDatabase() throws {
-        let before = try count("妳", in: seed)
-        DatabaseActions.queue = queue
-        defer { DatabaseActions.queue = .global(qos: .userInitiated) }
-        try pickAWord()
-        var failure: Error??
-        DatabaseActions.restoreDefault { failure = .some($0) }
-        wait("ended") { failure != nil }
-        XCTAssertNil(failure ?? nil)
-        XCTAssertEqual(first.text, "妳好")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(try count("妳"), before)
-    }
-
     /// A3.
     func testASwapThatCannotBeTakenBackKeepsThePreviousFileAndTheSafetyBackup() throws {
         struct Stop: Error {}

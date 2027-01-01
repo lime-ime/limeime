@@ -6,8 +6,12 @@ public enum Database {
     public enum Failure: Error { case version, open, query(String), merge }
 
     /// The writable lime.db of the user. A missing file comes from the seed. A file that
-    /// cannot be used gets another name, so that typing goes on. Nothing is deleted.
-    public static func prepare(seed: URL, directory: URL) throws -> URL {
+    /// cannot be used gets another name, so that typing goes on. Nothing is deleted. Then the newest safety copy that
+    /// passes the check takes its place, else the seed.
+    /// - Parameter extract: takes lime.db out of a safety copy into a folder. Without it, no copy is used.
+    /// - Parameter recovered: a damaged file was replaced, by this copy or by the seed (nil).
+    public static func prepare(seed: URL, directory: URL, extract: ((URL, URL) throws -> URL)? = nil,
+                               recovered: (URL?) -> Void = { _ in }) throws -> URL {
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
@@ -17,7 +21,15 @@ public enum Database {
         var folder: ObjCBool = false
         if manager.fileExists(atPath: file.path, isDirectory: &folder) {
             if !folder.boolValue { try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
-            if damaged(file) { try moveAside(file) }
+            if damaged(file) {
+                // The copy is ready before the damaged file goes, so that a stop in between does not lose it.
+                let used = extract.flatMap { stageSafetyCopy(of: file, seed: seed, extract: $0) }
+                try moveAside(file)
+                if used != nil, Darwin.rename(Replacement.staged(file).path, file.path) != 0 {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                recovered(used)
+            }
         }
         if !manager.fileExists(atPath: file.path) {
             // A journal without its database must not be applied to the new one.
@@ -32,6 +44,22 @@ public enum Database {
             }
         }
         return file
+    }
+
+    /// The newest good safety copy, ready at `Replacement.staged(live)`.
+    private static func stageSafetyCopy(of live: URL, seed: URL, extract: (URL, URL) throws -> URL) -> URL? {
+        let manager = FileManager.default
+        for copy in SafetyBackup.list(of: live).reversed() {
+            let folder = manager.temporaryDirectory.appendingPathComponent("LIME-" + UUID().uuidString)
+            defer { try? manager.removeItem(at: folder) }
+            do {
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
+                _ = try Replacement.stage(try extract(copy, folder), live: live, seed: seed)
+                return copy
+            } catch { NSLog("LIME cannot use a safety backup: %@", String(describing: error)) }
+        }
+        return nil
     }
 
     /// Run SQL on a file. The result is the first value of the last statement.

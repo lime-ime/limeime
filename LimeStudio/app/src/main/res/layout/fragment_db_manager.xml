@@ -73,49 +73,6 @@
             android:layout_marginTop="6dp"
             android:layout_marginBottom="16dp" />
 
-        <!-- Restore default — error (12% red tinted fill, no stroke) -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnDbRestoreDefault"
-            style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
-            app:cornerRadius="20dp"
-            app:backgroundTint="@color/button_tint_error"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="16dp"
-            android:text="還原預設資料庫"
-            android:textAllCaps="false"
-            android:textColor="@color/setup_status_fg_red"
-            app:icon="@drawable/ic_refresh"
-            app:iconTint="@color/setup_status_fg_red"
-            app:iconGravity="textStart"
-            app:iconPadding="8dp"
- />
-
-        <!-- Red warning with a leading triangle glyph: this action is irreversible -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="6dp">
-
-            <ImageView
-                android:layout_width="15dp"
-                android:layout_height="15dp"
-                android:layout_marginTop="2dp"
-                android:layout_marginEnd="6dp"
-                android:src="@drawable/ic_warning_15"
-                app:tint="@color/setup_status_fg_red"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/db_restore_default_warning"
-                android:textAppearance="@style/LIME.Footnote"
-                android:textColor="@color/setup_status_fg_red" />
-
-        </LinearLayout>
-
         <!-- Status section (hidden when empty) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/dbStatusCard"

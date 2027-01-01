@@ -189,7 +189,7 @@ final class LimeInputController: IMKInputController {
 
     /// Prepare the database off the typing thread. Keys typed meanwhile are held and composed when it is ready.
     static func load(seed: URL, directory: URL, queue: DispatchQueue = .global(qos: .userInitiated),
-                     open: @escaping (URL, URL) throws -> URL = { try Database.prepare(seed: $0, directory: $1) },
+                     open: @escaping (URL, URL) throws -> URL = { try LimeInputController.openDatabase(seed: $0, directory: $1) },
                      failed: @escaping () -> Void) {
         stage = .opening
         Self.seed = seed
@@ -216,6 +216,9 @@ final class LimeInputController: IMKInputController {
             if !Database.upgradeModel(file, seed: seed) { NSLog("LIME could not update the language model; it tries at the next start") }
         }
     }
+
+    /// Shows the notice about a damaged database. The tests give another one.
+    static var showRecovery: () -> Void = { SettingsWindow.show(.database) }
 
     private static func opened(_ file: URL?, failed: () -> Void) {
         guard let file, let methods = try? Model(file: file).availableInputMethods else {
@@ -378,11 +381,6 @@ final class LimeInputController: IMKInputController {
         }, meanwhile: { _, _ in throw ChangeFailure.busy }, queue: queue, completion: completion)
     }
 
-    /// Commit every open composition, as a loss of the focus does.
-    static func commitOpenText() {
-        for session in sessions.allObjects { session.end() }
-    }
-
     /// `prepare` leaves the new file at `Replacement.staged`. Keys are held for the swap only. If lime.db changed for a
     /// reason other than learning, `meanwhile` brings that change into the staged file while keys are held. `applied`
     /// runs after the new file has opened, before the held keys.
@@ -543,7 +541,7 @@ final class LimeInputController: IMKInputController {
     static func prepareDatabase() {
         guard stage != .replacing, let seed, let database else { return }
         do {
-            Self.database = try Database.prepare(seed: seed, directory: database.deletingLastPathComponent())
+            Self.database = try Self.openDatabase(seed: seed, directory: database.deletingLastPathComponent())
             Database.useWAL(database)
             if stage == .ready {
                 Preferences.availableMethods = try Model(file: database).availableInputMethods

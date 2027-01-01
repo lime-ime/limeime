@@ -104,11 +104,9 @@ public class DbManagerFragment extends Fragment {
 
         MaterialButton btnBackup = root.findViewById(R.id.btnDbBackup);
         MaterialButton btnRestore = root.findViewById(R.id.btnDbRestore);
-        MaterialButton btnRestoreDefault = root.findViewById(R.id.btnDbRestoreDefault);
 
         btnBackup.setOnClickListener(v -> { if (!isBusy()) backupLocalDrive(); });
         btnRestore.setOnClickListener(v -> { if (!isBusy()) restoreLocalDrive(); });
-        btnRestoreDefault.setOnClickListener(v -> { if (!isBusy()) confirmRestoreDefault(); });
 
         DataTask.state().observe(getViewLifecycleOwner(), state -> {
             String result = DataTask.takeResult();
@@ -280,21 +278,6 @@ public class DbManagerFragment extends Fragment {
             return;
         }
         setupImController.startRestore(uri);
-    }
-
-    // -----------------------------------------------------------------------
-    // Restore default
-    // -----------------------------------------------------------------------
-
-    private void confirmRestoreDefault() {
-        new AlertDialog.Builder(requireActivity())
-                .setMessage(R.string.l3_restore_default_confirm)
-                .setCancelable(false)
-                .setPositiveButton(R.string.dialog_confirm, (d, w) -> {
-                    if (setupImController != null) setupImController.startReset();
-                })
-                .setNegativeButton(R.string.dialog_cancel, (d, w) -> {})
-                .show();
     }
 
     // -----------------------------------------------------------------------

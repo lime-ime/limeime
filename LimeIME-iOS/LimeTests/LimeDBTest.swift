@@ -3915,20 +3915,6 @@ final class LimeDBTest: XCTestCase {
         XCTAssertEqual(stats.cjKeyboardRows, 1)
     }
 
-    func testDB103DBServerFactoryResetCopiesBundled103Seed() throws {
-        let liveDB = dbServerLiveDatabaseURLForTest()
-        let backup = try backupLiveDBForTest(liveDB)
-        defer { restoreLiveDBForTest(liveDB, backup: backup) }
-
-        try DBServer().restoreBundledDatabase()
-
-        let stats = try rawDB103Stats(liveDB)
-        XCTAssertEqual(stats.version, 105)
-        XCTAssertEqual(stats.coreNameRows, 0, "the user installs the input methods")
-        XCTAssertEqual(stats.cj4KeyboardRows, 0)
-        XCTAssertEqual(stats.cjKeyboardRows, 1)
-    }
-
     /// The three tests here work on the real database of the app. The keyboard tests need it as it was.
     func testLiveDatabaseComesBackWithItsNewestData() throws {
         let db = try makeLimeDB()

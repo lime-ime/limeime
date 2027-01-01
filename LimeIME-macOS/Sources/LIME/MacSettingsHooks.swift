@@ -73,7 +73,6 @@ enum MacSettingsHooks {
                 }
             } catch { done(status(DatabaseActions.forUser(error), "")) }
         }
-        MacSettings.restoreDefault = { done in DatabaseActions.restoreDefault { done(status($0, "已還原預設資料庫")) } }
         MacSettings.safetyBackups = SafetyBackup.kept
         MacSettings.showSafetyBackups = {
             guard let live = LimeInputController.database else { return }

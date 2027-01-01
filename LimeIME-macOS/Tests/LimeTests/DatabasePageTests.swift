@@ -29,6 +29,7 @@ final class DatabasePageTests: Fixture {
         wait("ready") { LimeInputController.database != nil }
         queue.sync {}
         DatabaseActions.queue = queue
+        LimeInputController.showRecovery = {}
     }
 
     override func tearDownWithError() throws {
@@ -233,7 +234,7 @@ final class DatabasePageTests: Fixture {
         // A file where the folder of the safety backups belongs.
         try? FileManager.default.removeItem(at: SafetyBackup.folder(of: database))
         try Data().write(to: SafetyBackup.folder(of: database))
-        for error in [try restore(file), run("default") { DatabaseActions.restoreDefault(completion: $0) }] {
+        for error in [try restore(file)] {
             let text = try XCTUnwrap(error).localizedDescription
             XCTAssertTrue(text.hasPrefix("無法建立安全備份"), text)
         }
@@ -251,15 +252,59 @@ final class DatabasePageTests: Fixture {
         XCTAssertEqual(SafetyBackup.list(of: database), before)
     }
 
-    func testTheDefaultDatabaseKeepsTheSettingsAndASafetyBackup() throws {
-        try add("甲", to: database)
-        UserDefaults.standard.set(true, forKey: simplified)
+    private func damage(_ file: URL) throws {
+        for suffix in ["-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: file.path + suffix) }
+        try Data(repeating: 7, count: 20_000).write(to: file)
+    }
 
-        XCTAssertNil(run("default") { DatabaseActions.restoreDefault(completion: $0) })
-        XCTAssertEqual(try added(in: database), [])
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: simplified))
-        XCTAssertNil(try restore(try XCTUnwrap(SafetyBackup.list(of: database).first)))
-        XCTAssertEqual(try added(in: database), ["甲"])
+    /// lime.db as at a start: the words of the added rows, and the notice.
+    private func start() throws -> (words: Set<String>, notice: String?) {
+        UserDefaults.standard.removeObject(forKey: PendingSettings.noticeKey)
+        let file = try LimeInputController.openDatabase(seed: seed, directory: folder)
+        XCTAssertFalse(Database.damaged(file))
+        return (try added(in: file), UserDefaults.standard.string(forKey: PendingSettings.noticeKey))
+    }
+
+    private func keptFiles() throws -> Int {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasPrefix("lime.db.damaged-") && !$0.hasSuffix("-wal") && !$0.hasSuffix("-shm") }.count
+    }
+
+    /// #456: the newest good copy, else the next older one, else the supplied database. The damaged files stay.
+    func testADamagedDatabaseGetsTheNewestGoodSafetyBackup() throws {
+        try add("甲", to: database)
+        _ = try SafetyBackup.write(of: database, settings: nil)
+        try add("乙", to: database)
+        let newest = try SafetyBackup.write(of: database, settings: nil)
+
+        try damage(database)
+        var result = try start()
+        XCTAssertEqual(result.words, ["甲", "乙"])
+        XCTAssertTrue(result.notice?.contains("的安全備份") == true, String(describing: result.notice))
+        XCTAssertEqual(try keptFiles(), 1)
+
+        try Data("damaged".utf8).write(to: newest)
+        try damage(database)
+        result = try start()
+        XCTAssertEqual(result.words, ["甲"])
+        XCTAssertEqual(try keptFiles(), 2)
+
+        try FileManager.default.removeItem(at: SafetyBackup.folder(of: database))
+        try damage(database)
+        result = try start()
+        XCTAssertEqual(result.words, [])
+        XCTAssertTrue(result.notice?.contains("內建的預設資料庫") == true, String(describing: result.notice))
+        XCTAssertEqual(try keptFiles(), 3)
+    }
+
+    func testTheDatabasePageHasNoButtonForTheDefaultDatabase() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let page = try String(contentsOf: root.appendingPathComponent("LimeIME-iOS/LimeSettings/Views/DBManagerView.swift"),
+                              encoding: .utf8)
+        XCTAssertFalse(page.contains("還原預設資料庫"))
+        XCTAssertTrue(page.contains("顯示安全備份"))
+        XCTAssertTrue(page.contains("MacSettings.showSafetyBackups()"))
     }
 
     /// Neither the new lime.db nor the old one opens: the safety backup is the only good copy.
@@ -340,9 +385,6 @@ final class DatabasePageTests: Fixture {
         try open()
         XCTAssertNil(try restore(own))
         report("還原")
-        try open()
-        XCTAssertNil(run("default") { DatabaseActions.restoreDefault(completion: $0) })
-        report("還原預設資料庫")
 
         let file = folder.appendingPathComponent("array.limedb")
         XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
@@ -446,8 +488,6 @@ final class DatabasePageTests: Fixture {
         XCTAssertNil(run("backed up") { DatabaseActions.backup(to: saved, completion: $0) }, "backup")
         try type()
         XCTAssertNil(try restore(saved), "restore")
-        try type()
-        XCTAssertNil(run("default") { DatabaseActions.restoreDefault(completion: $0) }, "restore of the default")
     }
 
     /// C3: the data is restored, and the page says that the settings are not.

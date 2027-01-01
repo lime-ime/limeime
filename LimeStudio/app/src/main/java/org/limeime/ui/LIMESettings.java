@@ -286,8 +286,8 @@ public class LIMESettings extends AppCompatActivity implements LIMESettingsView 
 
     /** LIME starts with the default database if its own is damaged or not one of LIME. The user must know why the words are gone. */
     private void showDamageNotice() {
-        int text = DBServer.damageNoticeText(this);
-        if (text == 0) return;
+        String text = DBServer.damageNoticeMessage(this);
+        if (text == null) return;
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setMessage(text)
                 .setCancelable(false)

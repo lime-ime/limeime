@@ -222,6 +222,86 @@ final class DataSafetyTest: XCTestCase {
         }
     }
 
+    // MARK: - Safety copies (#456)
+
+    private var copies: [URL] { LimeIME.SafetyBackup.list(of: coldURL) }
+
+    private func restoreOtherData() throws {
+        try server.restoreDatabase(srcFilePath: zip("other-\(UUID().uuidString).zip", [("lime.db", try otherLimeDatabase())]).path)
+    }
+
+    func testRestoreMakesASafetyCopyThatBringsTheOldDataBackAndThreeStay() throws {
+        try useNoModel()
+        try restoreOtherData()
+        XCTAssertEqual(copies.count, 1)
+        let first = try XCTUnwrap(copies.first)
+        try server.restoreDatabase(srcFilePath: first.path)
+        XCTAssertEqual(try tableRows(coldURL), userTable, "the learned word is back")
+        XCTAssertEqual(try relatedRows(coldURL), userRelated)
+        try restoreOtherData()
+        try restoreOtherData()
+        XCTAssertEqual(copies.count, 3)
+        XCTAssertFalse(copies.contains(first))
+    }
+
+    func testRefusedRestoreLeavesNoNewSafetyCopy() async throws {
+        try useNoModel()
+        try restoreOtherData()
+        let before = copies
+        let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
+        let result = await FailingMove.whileMoving(to: coldURL) { await self.makeController().restoreDB(from: backup) }
+        assertFailure(result)
+        XCTAssertEqual(copies, before)
+    }
+
+    func testRestoreWithoutASafetyCopyDoesNotStart() async throws {
+        // A file where the folder of the copies belongs.
+        try Data().write(to: LimeIME.SafetyBackup.folder(of: coldURL))
+        let result = await makeController().restoreDB(from: try zip("good.zip", [("lime.db", try otherLimeDatabase())]))
+        guard case .failure(let error) = result else { return XCTFail("the restore started") }
+        XCTAssertTrue(error.localizedDescription.contains("無法建立安全備份"), error.localizedDescription)
+        try assertUserDataComplete()
+    }
+
+    func testDamagedDatabaseGetsTheNewestGoodSafetyCopyAndTheKeyboardTakesIt() throws {
+        try useNoModel()
+        let hotServer = try makeHotCopy()
+        try restoreOtherData() // a copy of the data of the user
+        try restoreOtherData() // a copy of the other data
+        XCTAssertEqual(copies.count, 2)
+
+        func damageAndStart() throws -> String? {
+            waitForFirstStarts()
+            server = nil
+            for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: coldURL.path + suffix) }
+            try noise(20_000).write(to: coldURL)
+            server = DBServer(_testDatabaseDirectory: coldDir)
+            let notice = server.foreignRestoreNotice()
+            try engine(hotServer).scanAndApply(hasFullAccess: false)
+            return notice
+        }
+
+        var notice = try damageAndStart()
+        XCTAssertTrue(notice?.contains("的安全備份") == true, String(describing: notice))
+        XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
+        XCTAssertEqual(try tableRows(hotURL), ["other|別|1"], "the keyboard has the recovered data")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: coldURL.path + ".damaged"))
+
+        try noise(100).write(to: try XCTUnwrap(copies.last))
+        notice = try damageAndStart()
+        XCTAssertEqual(try tableRows(coldURL), userTable, "the older copy")
+        XCTAssertEqual(try tableRows(hotURL), userTable)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: coldURL.path + ".damaged2"))
+
+        try FileManager.default.removeItem(at: LimeIME.SafetyBackup.folder(of: coldURL))
+        notice = try damageAndStart()
+        XCTAssertTrue(notice?.contains("內建的預設資料庫") == true, String(describing: notice))
+        XCTAssertEqual(try tableRows(coldURL), [])
+        XCTAssertEqual(try tableRows(hotURL), [])
+        server.clearForeignRestoreNotice()
+        XCTAssertNil(server.foreignRestoreNotice())
+    }
+
     // MARK: - Failed move: fault 3
 
     func testFault3RestoreWithFailedMoveKeepsTheOldData() async throws {
@@ -236,14 +316,6 @@ final class DataSafetyTest: XCTestCase {
         try assertUserDataComplete()
         // A new epoch makes the keyboard replace its own data as well.
         XCTAssertEqual(try SyncMetaStore(databaseURL: coldURL).epochUUID(), epoch)
-    }
-
-    func testFault3ResetToDefaultWithFailedMoveKeepsTheOldData() async throws {
-        let result = await FailingMove.whileMoving(to: coldURL) {
-            await self.makeController().restoreBundledDatabase()
-        }
-        assertFailure(result)
-        try assertUserDataComplete()
     }
 
     func testFault3KeyboardWithFailedMoveKeepsItsOldData() async throws {
@@ -294,26 +366,17 @@ final class DataSafetyTest: XCTestCase {
         let backup = try zip("good.zip", [("lime.db", try otherLimeDatabase())])
         ColdPublisher.testHook = { if $0 == .isPublishing { throw DBServerError.writeFailed } }
 
-        for reset in [false, true] {
-            let controller = await makeController()
-            let failure: Error?
-            if reset {
-                if case .failure(let error) = await controller.restoreBundledDatabase() { failure = error } else { failure = nil }
-            } else {
-                if case .failure(let error) = await controller.restoreDB(from: backup) { failure = error } else { failure = nil }
-                XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], "the restore itself worked")
-            }
-            guard case LimeIME.DBServerError.restoredButNotPublished? = failure else {
-                XCTFail("wrong message: \(String(describing: failure))")
-                continue
-            }
+        let result = await makeController().restoreDB(from: backup)
+        XCTAssertEqual(try tableRows(coldURL), ["other|別|1"], "the restore itself worked")
+        guard case .failure(LimeIME.DBServerError.restoredButNotPublished) = result else {
+            return XCTFail("wrong message: \(result)")
         }
 
         ColdPublisher.testHook = nil
         try execute("INSERT INTO custom (code, word, score) VALUES ('later', '後', 2)", in: coldURL)
         try server.publishPendingEditorChanges()
         try engine(hotServer).scanAndApply(hasFullAccess: false)
-        XCTAssertEqual(try tableRows(hotURL), ["later|後|2"])
+        XCTAssertEqual(try tableRows(hotURL), ["later|後|2", "other|別|1"])
     }
 
     /// The tables of an Android backup can have more columns than those that this app has published.
@@ -2177,10 +2240,6 @@ final class DataSafetyTest: XCTestCase {
         try server.restoreDatabase(srcFilePath: zip("other.zip", [("lime.db", Data(contentsOf: backup))]).path)
         XCTAssertEqual(try tableRows(coldURL), ["other|別|1"])
         XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "restore")
-
-        try server.restoreBundledDatabase()
-        XCTAssertEqual(try tableRows(coldURL), [])
-        XCTAssertEqual(try strings(mode, in: coldURL), ["wal"], "reset")
     }
 
     /// Runs `first` in the background until `step`. Then `second` runs, and `first` goes on when it has ended. If `second`

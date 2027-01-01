@@ -545,40 +545,6 @@ public class SetupImController extends BaseController implements ImportDialog.On
         downloadAndImportZippedDb(tableName, url, true, onSuccess);
     }
 
-    /** @return true if the default database is in place. If not, the user has seen an error. */
-    public boolean restoredToDefault() {
-        DataTask task = begin(R.string.setup_progress_reset);
-        if (task == null) return false;
-        try {
-            return reset() == null;
-        } finally {
-            task.end();
-        }
-    }
-
-    /** Like {@link #restoredToDefault}, in the background. The page of the database shows the result. */
-    public void startReset() {
-        run(begin(R.string.setup_progress_reset), () -> {
-            String reason = reset();
-            return reason == null ? context.getString(R.string.db_status_default_ok)
-                    : context.getString(R.string.db_status_restore_fail, reason);
-        });
-    }
-
-    /** @return null, or why the old database is still in place */
-    private String reset() {
-        try {
-            searchServer.restoredToDefault();
-            showToast(settingsView, "Settings reset to defaults", android.widget.Toast.LENGTH_SHORT);
-            refreshNavigationMenu();
-            return null;
-        } catch (Exception e) {
-            int message = e instanceof LimeFileException ? ((LimeFileException) e).messageId : R.string.error_restore_failed;
-            handleError(settingsView, context.getString(message), e);
-            return context.getString(message);
-        }
-    }
-
     // ---------------------------------------------------------------- one task at a time
 
     /** @return true if an import or restore runs. The user has then seen that. */

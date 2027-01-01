@@ -611,6 +611,11 @@ enum DatabaseFile {
             number += 1
         }
         try FileManager.default.moveItem(atPath: url.path, toPath: kept)
+        // A journal or a WAL is a part of the file, and must not go to another one.
+        for suffix in ["-wal", "-journal", "-shm"] where FileManager.default.fileExists(atPath: url.path + suffix) {
+            try? FileManager.default.removeItem(atPath: kept + suffix)
+            try FileManager.default.moveItem(atPath: url.path + suffix, toPath: kept + suffix)
+        }
         NSLog("DatabaseFile: kept a damaged file as %@", (kept as NSString).lastPathComponent)
     }
 
@@ -669,6 +674,12 @@ enum DatabaseFile {
         try Data().write(to: foreignRestoreNotice(base))
         try replace(live, with: copy)
     }
+
+    /// The text about a damaged database, until the user has seen it.
+    static func recoveryNotice(_ base: URL) -> URL { base.appendingPathComponent("lime.db.recovered") }
+
+    /// The keyboard does not have the recovered database yet.
+    static func unpublishedRecovery(_ base: URL) -> URL { base.appendingPathComponent("lime.db.unpublished") }
 
     /// This file exists until the user has seen that LIME put its old data back.
     static func foreignRestoreNotice(_ base: URL) -> URL {

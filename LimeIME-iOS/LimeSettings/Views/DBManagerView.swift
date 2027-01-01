@@ -45,7 +45,6 @@ struct DBManagerView: View {
     @State private var statusMessage: String = ""
     @State private var isWorking = false
     @State private var showRestoreConfirm = false
-    @State private var showInitConfirm = false
     @State private var showFilePicker = false
     @State private var backupURL: URL?
     @State private var showShareSheet = false
@@ -113,27 +112,12 @@ struct DBManagerView: View {
 #endif
                     }
 
-                    // 初始資料庫 — bordered destructive action + red warning footer.
 #if os(macOS)
                     dbAction(footer: "還原前會先做安全備份，保留最近 \(MacSettings.safetyBackups) 份。") {
                         Button { MacSettings.showSafetyBackups() } label: { Label("顯示安全備份", systemImage: "folder") }
                             .buttonStyle(LimeCapsuleButtonStyle(wide: true))
                     }
 #endif
-
-                    dbAction(
-                        footer: "警告：將清除目前所有輸入法資料表，還原為萊姆內建的空白預設資料庫，此動作無法復原。",
-                        warning: true
-                    ) {
-                        Button { showInitConfirm = true } label: {
-                            Label("還原預設資料庫", systemImage: "arrow.counterclockwise.circle")
-                        }
-#if os(macOS)
-                        .buttonStyle(LimeCapsuleButtonStyle(wide: true, destructive: true))
-#else
-                        .buttonStyle(LimeTonalButtonStyle(tint: SettingsTheme.destructive))
-#endif
-                    }
 
                     if !statusMessage.isEmpty {
                         Label(statusMessage, systemImage: "info.circle")
@@ -193,12 +177,6 @@ struct DBManagerView: View {
             // Static inline title only (matches the other tab roots). Hide the
             // system nav bar so the title doesn't render twice on iPhone.
             .toolbar(.hidden, for: .navigationBar)
-            .alert("確認還原", isPresented: $showInitConfirm) {
-                Button("還原", role: .destructive) { restoreBundledDatabase() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("還原後目前所有資料將被取代，確定繼續？")
-            }
 #if os(macOS)
             .alert("確認還原", isPresented: $showRestoreConfirm) {
                 Button("還原", role: .destructive) { if let chosen { performRestore(from: chosen) } }
@@ -267,28 +245,20 @@ struct DBManagerView: View {
         }
     }
 
-    /// A DB action: a full-width button above a supporting footer. The
-    /// 還原預設資料庫 footer is a red warning carrying a leading triangle glyph.
+    /// A DB action: a full-width button above a supporting footer.
     /// Mirrors the design kit's DBTab `Action` (button + footer, no grouped
     /// section header — the button labels are self-explanatory).
     @ViewBuilder
     private func dbAction<Content: View>(
         footer: String,
-        warning: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             content()
-            HStack(alignment: .top, spacing: 6) {
-                if warning {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                }
-                Text(footer)
-            }
-            .font(.footnote)
-            .foregroundColor(warning ? SettingsTheme.destructive : .secondary)
-            .padding(.horizontal, SettingsMetrics.formHeaderLeadingPadding)
+            Text(footer)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, SettingsMetrics.formHeaderLeadingPadding)
         }
         .padding(.bottom, SettingsMetrics.dbActionBottomSpacing)
     }
@@ -324,12 +294,6 @@ struct DBManagerView: View {
         isWorking = true
         statusMessage = "還原中…"
         MacSettings.restore(file, finished)
-    }
-
-    private func restoreBundledDatabase() {
-        isWorking = true
-        statusMessage = "還原中…"
-        MacSettings.restoreDefault(finished)
     }
 
     private func finished(_ status: String) {
@@ -561,27 +525,6 @@ struct DBManagerView: View {
         }
     }
 #endif
-
-    // MARK: - Init DB
-
-    private func restoreBundledDatabase() {
-        isWorking = true
-        statusMessage = "還原中…"
-        Task {
-            let result = await setupController.restoreBundledDatabase()
-            switch result {
-            case .success(let msg):
-                statusMessage = msg
-                manageImController.invalidate()
-                manageRelatedController.invalidate()
-                pushRestoredPrefsToInbox()
-                triggerSyncProbe()
-            case .failure(let error):
-                showRestoreFailure(error)
-            }
-            isWorking = false
-        }
-    }
 
     private func showRestoreFailure(_ error: Error) {
         guard case DBServerError.restoredButNotPublished = error else {
