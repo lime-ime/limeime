@@ -115,6 +115,7 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 
 - **Code:** both are in `lime.db` today. The recent emoji are in `emoji_user` (last use and number of uses), and the English scores are in `dictionary` (`score`).
 - Only rows that the user used go into the sync, not the list of English words.
+- **Code:** the keyboard of the iPhone still takes its English suggestions from iOS and does not learn them. Until LIME 7 replaces them, as decided, synced English scores change nothing there.
 - An English word follows section 4, as a learned word. For an emoji, the later last use and the higher number of uses win. This is the only place where a time decides. A wrong clock can change the order of the recent emoji and nothing else.
 
 ### Old copies and recovery
@@ -306,7 +307,8 @@ All are **proposed** details.
 These are separate from the daily sync and use a file that the user keeps.
 
 - **Decided:** the texts of 合併 in the shared design. 合併 keeps the data of the device and adds the backup.
-- **Decided:** an optional password for backup and restore, off by default. It does not protect the sync files, which are plain SQLite. Whether the sync files need protection is **open**. They hold words that the user typed, also removed ones. The cloud service and everyone with access to the folder can read them.
+- **Decided:** an optional password for backup and restore, off by default. It does not protect the sync files, which are plain SQLite.
+- **Decided by the owner (January 1, 2027):** the sync files have no password and no encryption of their own. They are in the account of the user, which has its own sign-in. They hold words that the user typed, also removed ones. The cloud service and everyone with access to the account can read them, and the 同步 page says so. LIME never learns in password fields.
 - **Proposed:** 還原 pauses the sync on that device until the user turns it on again, and says why. Else the next run brings back what the restore removed.
 - **Proposed:** LIME makes a safety backup before 還原, before 合併 and before the first merge of `main.db`. The daily runs keep their own, so that they do not push out the others.
 - **Code:** the Mac makes a safety backup before 還原 and keeps three (`SafetyBackup`). Android and iPhone make none.
@@ -413,5 +415,4 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-1. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-2. Whether the Mac keeps 大易 when another device removes it.
+1. Whether the Mac keeps 大易 when another device removes it.
