@@ -12,7 +12,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - **[owner]** The model is the firmware update of Zigbee. A package has two version codes:
   - **Offer code:** decides if a table gets the package. `0xFFFFFFFF` means all versions.
   - **Table version:** what the table reports after the update. It can differ from the offer code. It is always a real number, never `0xFFFFFFFF`. A diff package has it in its `manifest.json`; a full table package has it in its database (**Before the LIME 7 release**). LIME writes it into `lime.db` in the same transaction as the rows.
-- **[owner]** A table without a valid version code is legacy and is always upgraded. If its data did not change, this first upgrade can be only the schema or the version code.
+- **[owner]** (January 1, 2027) A table without a valid version code is a user table and is not upgraded (section 5). This replaces the earlier rule that such a table is always upgraded.
 - **[owner]** 大易 never changes, so it gets no data updates.
 - **[owner]** The user's own words, edits, deletions and learning stay.
 
@@ -45,13 +45,13 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 
 ## 2. Version codes **[proposed]**
 
-- A valid code is a whole number from 1 to 4294967294, for example `2026122601` (date and a number of that day). It only grows. Anything else is legacy.
+- A valid code is a whole number from 1 to 4294967294, for example `2026122601` (date and a number of that day). It only grows. A table with anything else has no version.
 - LIME stores two rows of the table `im` for each table: `tableversion` and `tablepackage` (the SHA-256 of the last applied package). No schema change. The rows travel with the table.
 - The text 版本 on the page of an input method stays a text. The user can edit it, so it is not the version code.
 
 | The table | Gets the package |
 |---|---|
-| Has no valid code | Yes |
+| Has no valid code | No. It is a user table (section 5) |
 | The offer code is `0xFFFFFFFF` | Yes, unless this package is the last applied one |
 | Its version is lower than the offer code | Yes |
 | Else | No |
@@ -64,7 +64,7 @@ A table is updated only if its `source` is one of the supplied tables. A table t
 
 ### Version texts today
 
-None of these is a valid code, so **each installed table is legacy at first**. No `.zip` package has a version text, and no table package has a `manifest.json`.
+None of these is a valid code, so **each table that was installed before this design is a user table**. No `.zip` package has a version text, and no table package has a `manifest.json`.
 
 | Package in `Database/` (`origin/master`) | `version` in `im` |
 |---|---|
@@ -124,9 +124,8 @@ The diff is only the short way. The full table and the diff are two ways of the 
 | The installed table | Takes |
 |---|---|
 | Has a valid code, not lower than `base.table_version` | The diff |
-| Is legacy, and its rows are those of the base (section 5) | The diff |
 | Any other table of LIME | The full table |
-| Is a user table with the name of a LIME table, and the user taps 更新 | The full table with `old_rows` |
+| Has no version (section 5) | Nothing. It is a user table. The user can install the table of LIME |
 
 The owner's rule stays: a table without a valid code is always upgraded. A full table has its table version in its database and in the index; its offer code is in the index.
 
@@ -140,52 +139,13 @@ The owner's rule stays: a table without a valid code is always upgraded. A full 
 
 ## 5. Tables from before LIME 7
 
-**[owner]** (January 1, 2027) A table without a version can have changes of the user, and one changed word changes the checksum. So the checksum can only say if a table is an untouched one of LIME. **A table that does not match is a user table.** LIME does not guess which version it was.
+**[owner]** (January 1, 2027) LIME does no versioning of tables from before LIME 7. It does not try to find out which release such a table was, or which rows the user changed.
 
-LIME 7 converts each table once:
-
-| The table | Becomes |
-|---|---|
-| Its rows are those of a known release | A LIME table. It gets the version code and is upgraded as any other |
-| Its rows are not those of any known release | A user table. Nothing in it changes. It syncs as a file of its own (`LIME_MERGE_SYNC.md`, section 2) |
-
-- This check uses only code and word, sorted, and no score, because picks change scores **[proposed]**. It is not `rows_sha256`, which also has the order.
-- **[owner]** On Android, rows with an empty `basescore` are left out of the check. They are the user's: no present package of LIME has such a row in its main table (counted on January 1, 2027, in all packages of `master` and `lime7`). So a LIME table with only added words or learned phrases is still found. Its added rows become user records (section 6).
-- On the iPhone an added word has `basescore` 0, as many rows of LIME, so this is not possible there.
-- **[owner]** All rows that are in the table at the conversion, except the user records above, get a `basescore` above 0, in the same order as before. So in a user table too, a word that is added later can be told apart.
-- **Many tables will become user tables**, because LIME 6 also saves learned phrases in the input table. They get no corrections by themselves.
-- **[owner]** So a user table with the name of a LIME table, for example 倉頡, still offers 更新. Nothing changes before the user taps it. Then the user gets the LIME table, by the rules below.
-- **[proposed]** The conversion is no decision of the user. A table that became a user table in this way never replaces the table of another device in the sync.
-- **[to build]** Each app or package needs the checksums of the known releases.
-
-### 更新 on a user table with the name of a LIME table
-
-| The row is | It is | Action |
-|---|---|---|
-| In the new table | Official | Set to the new state |
-| Only in an older release | An old official row | Removed |
-| In neither | The user's | Kept as a user record |
-
-This is what LIME 7 does today for 倉頡, 注音 and 行列: the file has a table `old_rows`, made by `scripts/list_old_rows.py` from the git history **[exists]** (branch `lime7-table-downloads` and `lime7`). The script lists only these three tables. Each other table needs the same list.
-
-Different versions of each file in the git history of `master` and `lime7` (some can differ only in packing):
-
-| Table | `.zip` | `.limedb` | Table | `.zip` | `.limedb` |
-|---|---|---|---|---|---|
-| array (and `lime7/` 1) | 4 | 5 | hs, hs1, hs2, hs3 | 6, 2, 2, 2 | 0 |
-| array10 | 4 | 3 | phonetic (and `lime7/` 1) | 3 | 1 |
-| cj (and `lime7/` 1) | 5 | 1 | phoneticbig5, complete, completebig5 | 1, 3, 1 | 0 |
-| cj5 | 3 | 1 | pinyin, pinyingb | 3, 3 | 0 |
-| cjbig5, cjhk | 1, 5 | 1, 1 | scj | 3 | 1 |
-| dayi, dayiuni, dayiunip | 3, 3, 3 | 0 | tricode | 0 | 7 |
-| ecj, ecjhk | 6, 5 | 0 | wb | 3 | 0 |
-| ez | 3 | 3 | hahacj | 0 | 4 |
-
-**What cannot be known:**
-
-- An official row that the user deleted looks like a row that the user never had, so it comes back with 更新.
-- A row that the user added and that an old release also had is taken as official.
-- Releases that were never committed to git are unknown, so their rows look like the user's.
+- **Each table that has no version is a user table.** LIME 7 leaves it as it is, and it syncs as a file of its own (`LIME_MERGE_SYNC.md`, section 2).
+- All its rows get a `basescore` above 0 once, in the same order as before. So a word that is added later can be told apart (section 6).
+- This is no decision of the user. **[proposed]** So such a table never replaces the table of another device in the sync.
+- If the user wants the table of LIME, they install it. **[owner]** That replaces the whole table by their own choice, and the words in the old one go with it.
+- 更新 of 倉頡, 注音 and 行列 in LIME 7 stays as it is today: those files have a list `old_rows`, and the rows of the user stay **[exists]**. No such list is made for other tables.
 
 ## 6. The rows of the user
 
@@ -203,7 +163,6 @@ Different versions of each file in the git history of `master` and `lime7` (some
 - An edit is a removal and an addition: the row of the table becomes negative, and a new row gets 0. Both get the new user version.
 - A row that comes from another device has an empty `userversion` here, so it is not sent back.
 - The next sync sends only the rows with a `userversion` above that of the last upload. So a user table of many thousand rows is uploaded once, and then only its changes.
-- User records that the conversion finds (section 5) get `userversion` 1, so the first sync sends them.
 - If the user imports a newer file of an own table, that file is the new base.
 - **[owner]** The language model (`ngram`) gets the same column `userversion`, for the same question. Who made a row is known there already: a learned row has a `userscore` above 0, and `customorder` says that the user added, removed or replaced it. lime-core defines how the column is added, because an older program refuses a file with a higher `ngram` version **[open for lime-core]**.
 
@@ -311,17 +270,15 @@ First 三碼 and 行列.
 | Test | Expected |
 |---|---|
 | Upgrade from each release in the git history | The official rows equal the new full table, in order |
-| Valid code at or above the base; legacy equal to the base | The diff is used |
-| Valid code below the base; other legacy table | The full table is used, with the same codes and no visible difference |
+| Valid code at or above the base | The diff is used |
+| Valid code below the base | The full table is used, with the same codes and no visible difference |
 | The result of a diff differs from `rows_sha256` | Rolled back, then the full table |
 | Two tables with the same rows in another order in one code | Different `rows_sha256` |
 | A changed code that has a row of the user | The new official list; the user's row keeps its place |
 | An existing candidate changes its place | It is in the list for the owner before publication |
 | Apply the diff twice | No change the second time |
 | A row added in one release and removed in the next | Gone after the upgrade, by the diff and by the full table |
-| Table without a version, equal to a release | A LIME table with the code; only the official changes |
-| The same with one word added, edited or removed on the iPhone | A user table; no word changes; 更新 is offered |
-| The same with added words on Android | A LIME table; the added words are user records |
+| A table without a version | A user table; no word changes |
 | A conversion | The same candidates in the same order, for each table |
 | A user table converted on one of two synced devices | The table of the other device stays |
 | A word added after the conversion, in a LIME table and in a user table | `basescore` 0 and the next user version |
@@ -356,6 +313,8 @@ First 三碼 and 行列.
 
 ## Before the LIME 7 release
 
+**Replaced (January 1, 2027):** the owner decided that tables from before LIME 7 get no versioning. So the packages that LIME 6 downloads from `master` stay as they are, and only the packages of LIME 7 get a version code and the new base scores. The rest of this part is kept as a record of what was checked in LIME 6.
+
 **[owner]** "We may need to update all im packages on master before the lime7 release. The new format has to be compatible with lime6."
 
 ### The new editions
@@ -385,8 +344,8 @@ So a new edition **adds only `im` rows** (and `old_rows` where needed). It keeps
 ### A table from LIME 6 when LIME 7 opens it
 
 - Both phones copy the `im` rows, so a user who installs a new edition with LIME 6 has a valid code in LIME 7.
-- A clear or a new text import in LIME 6 removes the `im` rows (`LimeDB.java:1179`), so the table is legacy again.
-- **An edit in LIME 6 keeps the code, but the rows differ and there is no record.** So LIME 7 must not trust a code alone. **[proposed]** Before the first update of a table, LIME 7 makes the check of section 5 with the release of that code. If they differ, it removes `tableversion`, and the table is a user table. 更新 stays there.
+- A clear or a new text import in LIME 6 removes the `im` rows (`LimeDB.java:1179`), so the table has no version again.
+- **An edit in LIME 6 keeps the code, but the rows differ and there is no record.** So LIME 7 must not trust a code alone. **[proposed]** Before the first update of a table, LIME 7 compares its rows with `rows_sha256` of that version. If they differ, it removes `tableversion`, and the table is a user table.
 
 ### Who loads each file
 
@@ -422,7 +381,7 @@ The released LIME 6 downloads only from `master`, so before the publication each
 | Install over an installed table with learned words | The learned words stay, as today |
 | LIME 6.1.38 with the `.zip` editions it loads | As today |
 | Upgrade the app to LIME 7 | The code is valid; no update is offered for the current edition |
-| The same after a row was added, edited or removed in LIME 6 | The code is removed, the table is legacy, the added and edited rows stay |
+| The same after a row was added, edited or removed in LIME 6 | The code is removed, and the table is a user table. No row changes |
 | Export in LIME 6, import on another device | As today |
 | After the publication: download each file that LIME 6 offers | Success |
 
