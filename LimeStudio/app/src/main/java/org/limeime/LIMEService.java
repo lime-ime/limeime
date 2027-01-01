@@ -1045,6 +1045,9 @@ public class LIMEService extends InputMethodService
                     break;
                 } else if (variation == EditorInfo.TYPE_TEXT_VARIATION_SHORT_MESSAGE) {
                     mEnglishOnly = false;
+                    // A new process has no table and no key mappings yet (#444). MODE_IM then sets the Enter key.
+                    prepareImKeyboardConfigForChineseDraw(true);
+                    initialIMKeyboard();
                     mKeyboardSwitcher.setKeyboardMode(activeIM, LIMEKeyboardSwitcher.MODE_IM, mImeOptions, true, false, false);
                     break;
                 }
