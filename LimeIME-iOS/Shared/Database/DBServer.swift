@@ -30,6 +30,76 @@ extension Notification.Name {
         "org.limeime.coldDatabaseAccessResumed")
 }
 
+// MARK: - DatabaseHost
+
+/// What the data layer needs from the program around it. The iPhone has two programs and two files; the Mac has one of each.
+protocol DatabaseHost {
+    /// The folder of the lime.db that this program writes.
+    var databaseDirectory: URL { get }
+    /// This program is the keyboard, which has its own file.
+    var isKeyboard: Bool { get }
+    /// A change must also reach a second file, for a keyboard in another process.
+    var keepsKeyboardCopy: Bool { get }
+    /// The preferences that the data layer reads and writes.
+    var preferenceSuite: String { get }
+    /// The lime.db that comes with LIME, or nil.
+    var suppliedDatabase: URL? { get }
+    /// The preferences of a backup, as preferences/lime_prefs.json.
+    func preferenceManifest(from defaults: UserDefaults) throws -> Data
+    /// False: the data are not such a manifest.
+    func restorePreferenceManifest(_ data: Data, into defaults: UserDefaults) throws -> Bool
+    /// Runs work that goes on if the user leaves. `expired` true: the system takes the time back.
+    func runInBackground(_ reason: String, _ work: @escaping (_ expired: Bool) -> Void)
+    /// The file that a backup takes: `live` itself, or a complete copy of it in a new folder.
+    func backupSource(of live: URL) throws -> URL
+}
+
+extension DatabaseHost {
+    /// The iPhone zips lime.db with its journal, after it closed its connection.
+    func backupSource(of live: URL) throws -> URL { live }
+}
+
+#if os(iOS)
+struct PhoneDatabaseHost: DatabaseHost {
+    var databaseDirectory: URL {
+        let url = SyncDatabaseLocator.liveDatabaseDirectory()
+        if SyncDatabaseLocator.appGroupDirectory() == nil, !isKeyboard {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            print("[DBServer] App Group unavailable; using persistent fallback database directory: \(url.path)")
+        }
+        return url
+    }
+
+    var isKeyboard: Bool { SyncDatabaseLocator.isKeyboardExtension() }
+
+    var keepsKeyboardCopy: Bool { true }
+
+    var preferenceSuite: String { AppIdentity.group }
+
+    var suppliedDatabase: URL? { SuppliedDatabase.appBundle.url(forResource: "lime", withExtension: "db") }
+
+    func preferenceManifest(from defaults: UserDefaults) throws -> Data {
+        try PreferenceBackupAdapter.exportManifestData(defaults: defaults, sourcePlatform: "ios")
+    }
+
+    func restorePreferenceManifest(_ data: Data, into defaults: UserDefaults) throws -> Bool {
+        try PreferenceBackupAdapter.restoreManifestData(data, defaults: defaults)
+    }
+
+    func runInBackground(_ reason: String, _ work: @escaping (Bool) -> Void) {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: reason, using: work)
+    }
+}
+#endif
+
+enum DatabaseHosting {
+#if os(iOS)
+    static let current: DatabaseHost = PhoneDatabaseHost()
+#else
+    static let current: DatabaseHost = MacDatabaseHost()
+#endif
+}
+
 // MARK: - SharedDatabase
 // Process-local owner for the live LimeDB handle. This mirrors Android's static
 // LimeDB.db shape: DBServer and SearchServer are different facades, but the open
@@ -64,7 +134,7 @@ final class SharedDatabase {
     private var contentChanges = 0
 
     init(dataDirOverride: URL? = nil, datasource: LimeDB? = nil,
-         tracksHotLearning: Bool = SyncDatabaseLocator.isKeyboardExtension()) {
+         tracksHotLearning: Bool = DatabaseHosting.current.isKeyboard) {
         self.dataDirOverride = dataDirOverride
         self.cachedDatasource = datasource
         self.tracksHotLearning = tracksHotLearning
@@ -78,12 +148,8 @@ final class SharedDatabase {
 
     var dataDirURL: URL {
         if let dataDirOverride { return dataDirOverride }
-        let url = SyncDatabaseLocator.liveDatabaseDirectory()
+        let url = DatabaseHosting.current.databaseDirectory
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if SyncDatabaseLocator.appGroupDirectory() == nil,
-           !SyncDatabaseLocator.isKeyboardExtension() {
-            print("[DBServer] App Group unavailable; using persistent fallback database directory: \(url.path)")
-        }
         return url
     }
 
@@ -202,7 +268,7 @@ final class SharedDatabase {
         guard !FileManager.default.fileExists(atPath: dbURL.path) else { return dbURL }
 
         if dataDirOverride == nil,
-           SyncDatabaseLocator.isKeyboardExtension(),
+           DatabaseHosting.current.isKeyboard,
            let bundledURL = SuppliedDatabase.url {
             let legacyURL = SyncDatabaseLocator.appGroupDirectory()?
                 .appendingPathComponent(Self.databaseName)
@@ -286,7 +352,7 @@ final class DBServer {
     private init(database: SharedDatabase) {
         self.database = database
         // Before anything else, so that no copy is in use.
-        if SyncDatabaseLocator.isKeyboardExtension() {
+        if DatabaseHosting.current.isKeyboard {
             DatabaseFile.deleteOldCopiesOfKeyboard(hot: database.dataDirURL,
                                                    appGroup: SyncDatabaseLocator.appGroupDirectory())
         } else {
@@ -312,7 +378,7 @@ final class DBServer {
     }
 
     private func schedulePendingEditorPublicationRecovery() {
-        guard !SyncDatabaseLocator.isKeyboardExtension() else { return }
+        guard !DatabaseHosting.current.isKeyboard else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             self.datasource?.createMissingCodeIndexes()
@@ -398,7 +464,7 @@ final class DBServer {
     var _testImConfigReader: (any ImConfigReading)?
     private var imConfigSource: (any ImConfigReading)? {
         if let injected = _testImConfigReader { return injected }
-        guard SyncDatabaseLocator.isKeyboardExtension(),
+        guard DatabaseHosting.current.isKeyboard,
               let base = SyncDatabaseLocator.appGroupDirectory() else {
             return datasource
         }
@@ -555,7 +621,7 @@ final class DBServer {
     func startFirstStart() {
         guard SuppliedDatabase.hasModel, !database.tracksHotLearning else { return }
         let stop = FirstStart.Stop(), asked = AskedFirstStart()
-        ProcessInfo.processInfo.performExpiringActivity(withReason: "first start of LIME 7") { [weak self] expired in
+        DatabaseHosting.current.runInBackground("first start of LIME 7") { [weak self] expired in
             _ = asked
             guard !expired else { return stop.set() }
             guard let self else { return }
@@ -573,6 +639,7 @@ final class DBServer {
 
     /// Also if no table changed: the keyboard takes the learned rows from this copy.
     private func publishLearnedRows() throws {
+        guard DatabaseHosting.current.keepsKeyboardCopy else { return }
         try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath()), folder = liveURL.deletingLastPathComponent()
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
@@ -583,7 +650,7 @@ final class DBServer {
     }
 
     func markTableChangedAndPublish(_ table: String) throws {
-        guard !table.isEmpty else { return }
+        guard !table.isEmpty, DatabaseHosting.current.keepsKeyboardCopy else { return }
         try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
@@ -653,6 +720,7 @@ final class DBServer {
 
     func publishPendingEditorChanges() throws {
         defer { startFirstStart() }
+        guard DatabaseHosting.current.keepsKeyboardCopy else { return }
         try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             guard try applyEditorFenceBaselineIfNeeded(liveURL: liveURL) || datasource.hasPendingEditorChanges() else { return }
@@ -665,6 +733,7 @@ final class DBServer {
 
     func publishColdSnapshot() throws {
         defer { startFirstStart() }
+        guard DatabaseHosting.current.keepsKeyboardCopy else { return }
         try database.withPublication { datasource in
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             _ = try applyEditorFenceBaselineIfNeeded(liveURL: liveURL)
@@ -1019,6 +1088,7 @@ final class DBServer {
     }
 
     private func publishImJson(from datasource: LimeDB, liveURL: URL) {
+        guard DatabaseHosting.current.keepsKeyboardCopy else { return }
         let gen = (try? SyncMetaStore(databaseURL: liveURL).generation()) ?? 0
         ImJsonPublisher.publish(from: datasource, generation: gen,
                                 to: SyncPaths.imJSON(liveURL.deletingLastPathComponent()))
@@ -1033,6 +1103,7 @@ final class DBServer {
     private func mutateAndPublishColdMetadata(_ mutation: (LimeDB) -> Void) {
         try? database.withPublication { datasource in
             mutation(datasource)
+            guard DatabaseHosting.current.keepsKeyboardCopy else { return }
             let liveURL = URL(fileURLWithPath: datasource.dbPath())
             defer { publishImJson(from: datasource, liveURL: liveURL) }
             try ColdPublisher(liveColdDatabaseURL: liveURL,
@@ -1246,7 +1317,9 @@ final class DBServer {
         }
 
         do {
-            let dbURL = URL(fileURLWithPath: livePath)
+            let live = URL(fileURLWithPath: livePath)
+            let dbURL = try DatabaseHosting.current.backupSource(of: live)
+            defer { if dbURL != live { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) } }
             let journalURL = dbURL.deletingLastPathComponent()
                 .appendingPathComponent(DBServer.databaseJournal)
 
@@ -1415,6 +1488,34 @@ final class DBServer {
         markDatabaseReplaced()
     }
 
+    /// The archive of a backup, before anything is taken out of it: it is a ZIP file, not too large, and each name stays
+    /// in its folder.
+    static func checkRestoreArchive(_ url: URL) throws {
+        let handle = try? FileHandle(forReadingFrom: url)
+        defer { try? handle?.close() }
+        guard (try? handle?.read(upToCount: 4))?.starts(with: [0x50, 0x4B]) == true,
+              let archive = try? Archive(url: url, accessMode: .read) else {
+            throw DBServerError.invalidRestoreArchive(url.path)
+        }
+        var totalBytes: UInt64 = 0
+        var count = 0
+        for entry in archive where entry.type != .directory {
+            count += 1
+            if count > 10_000 { throw DBServerError.zipBombDetected }
+            totalBytes = totalBytes &+ UInt64(entry.uncompressedSize)
+            if totalBytes > 500 * 1024 * 1024 { throw DBServerError.zipBombDetected }
+            if entry.compressedSize > 0 {
+                let ratio = Double(entry.uncompressedSize) / Double(entry.compressedSize)
+                if ratio > 100 { throw DBServerError.zipBombDetected }
+            }
+            let name = DBServer.backupEntryName(entry.path)
+            let components = name.split(separator: "/", omittingEmptySubsequences: true)
+            if name.isEmpty || name.hasPrefix("/") || components.contains(where: { $0 == ".." }) {
+                throw DBServerError.unsafeZipEntry(entry.path)
+            }
+        }
+    }
+
     /// LIME for Android wrote "/databases/lime.db" from 2015 to 2025. Some Windows programs write a backslash for "/".
     static func backupEntryName(_ path: String) -> String {
         let name = path.replacingOccurrences(of: "\\", with: "/")
@@ -1531,15 +1632,16 @@ final class DBServer {
             try FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
-            let data = try PreferenceBackupAdapter.exportManifestData(defaults: defaults, sourcePlatform: "ios")
+            let data = try DatabaseHosting.current.preferenceManifest(from: defaults)
             try writeProtected(data, to: file)
         } catch {
             print("[DBServer] backupPreferenceCompatibilityManifest: error — \(error)")
         }
     }
 
-    private func markDatabaseReplaced() {
-        guard let defaults = UserDefaults(suiteName: DBServer.appGroupID) else { return }
+    /// A process has no suite of its own name, as the input method of the Mac: its standard preferences then.
+    func markDatabaseReplaced(suite: String? = nil) {
+        let defaults = UserDefaults(suiteName: suite ?? DBServer.appGroupID) ?? UserDefaults.standard
         defaults.set(defaults.integer(forKey: DBServer.databaseGenerationKey) + 1,
                      forKey: DBServer.databaseGenerationKey)
         defaults.synchronize()
@@ -1551,7 +1653,7 @@ final class DBServer {
         let defaults = UserDefaults(suiteName: DBServer.appGroupID) ?? UserDefaults.standard
         do {
             let data = try Data(contentsOf: file)
-            return try PreferenceBackupAdapter.restoreManifestData(data, defaults: defaults)
+            return try DatabaseHosting.current.restorePreferenceManifest(data, into: defaults)
         } catch {
             print("[DBServer] restorePreferenceCompatibilityManifest: error — \(error)")
             return false

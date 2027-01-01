@@ -1,0 +1,1 @@
+../../scripts/build_macos_pkg.sh

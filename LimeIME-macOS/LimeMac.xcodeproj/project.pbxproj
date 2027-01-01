@@ -1,0 +1,506 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0B5E4E257609F2D745D06E9E /* ManagementWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D4C7210A4E4A1B954905CD /* ManagementWindow.swift */; };
+		0F2D614A2F3FF49E6AA9764E /* PendingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9C7E1227DA41D8B5ADED0FF /* PendingSettings.swift */; };
+		1AA5851EC29936C4C5DA30E7 /* DatabasePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23D108E7BE0AB076717300A3 /* DatabasePage.swift */; };
+		20DC2142BE6F89261271A17A /* CandidateUI in Frameworks */ = {isa = PBXBuildFile; productRef = 23712797B4F0BEF0AABB45D1 /* CandidateUI */; };
+		29DA98D509578BC4B44936D2 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 69BA6487A815E45094672F9F /* ZIPFoundation */; };
+		38880CBE3E10D7FA83973E19 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */; };
+		5407BB9AB1A6368EB0FABAB5 /* NoticeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE43E49D4D62AEC0486728BB /* NoticeSettings.swift */; };
+		740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80541BB7009A66B81C7EE053 /* DatabaseActions.swift */; };
+		785563013092A941C59A1272 /* SetupPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3916534DF76B3EE881EE1B1B /* SetupPage.swift */; };
+		807F69BC0A635CBF034FEB49 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 72C72098F0FC29606429045F /* GRDB */; };
+		9C8F8E11E2138D9B88AB5FA3 /* LimeInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2262FC0549BE706A32A6C244 /* LimeInputController.swift */; };
+		9DA87F5110F1F1FB8300B521 /* LimeIME in Frameworks */ = {isa = PBXBuildFile; productRef = 2AE719A0DD829965B8B62F95 /* LimeIME */; };
+		A32DF63897C1305D00DF5C40 /* Termination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */; };
+		B0AEE64AABE3CE41BCFE9C8F /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E8564D594E9FCBEAFF4C5D /* Appearance.swift */; };
+		D5FC822CB74B9220C7C961E1 /* MethodsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216B579D68F1858174123A70 /* MethodsPage.swift */; };
+		E1FD9B9F0C61CBA01526BB5F /* TablePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 354FB95B302D7DC1464F9AAA /* TablePages.swift */; };
+		E2B79D8BA920DD3C0C472BAE /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A4E4FB5455AC10E420EEC3 /* Settings.swift */; };
+		E3F93FEAA5AB60FE3F0F34A1 /* AppWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */; };
+		EDC309F78831C54D00A21F0C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01A90334884441802804A20 /* main.swift */; };
+		FD2154EF7B27ED96C44B9E0B /* LimeMacCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9C9A0850ABB4004EFB1B8709 /* LimeMacCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		00FE221ECDAF0C1E75E7C0F5 /* LimeIME-macOS */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "LimeIME-macOS"; path = .; sourceTree = SOURCE_ROOT; };
+		0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindow.swift; sourceTree = "<group>"; };
+		10E8564D594E9FCBEAFF4C5D /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		216B579D68F1858174123A70 /* MethodsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MethodsPage.swift; sourceTree = "<group>"; };
+		2262FC0549BE706A32A6C244 /* LimeInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimeInputController.swift; sourceTree = "<group>"; };
+		23D108E7BE0AB076717300A3 /* DatabasePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasePage.swift; sourceTree = "<group>"; };
+		2CDACED8E89DD4705FAD3990 /* LIME-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LIME-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		354FB95B302D7DC1464F9AAA /* TablePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TablePages.swift; sourceTree = "<group>"; };
+		3916534DF76B3EE881EE1B1B /* SetupPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupPage.swift; sourceTree = "<group>"; };
+		575FF36493E2DD91CD24F039 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		80541BB7009A66B81C7EE053 /* DatabaseActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseActions.swift; sourceTree = "<group>"; };
+		9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Termination.swift; sourceTree = "<group>"; };
+		A1D4C7210A4E4A1B954905CD /* ManagementWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagementWindow.swift; sourceTree = "<group>"; };
+		AE43E49D4D62AEC0486728BB /* NoticeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeSettings.swift; sourceTree = "<group>"; };
+		D9C7E1227DA41D8B5ADED0FF /* PendingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingSettings.swift; sourceTree = "<group>"; };
+		E0A4E4FB5455AC10E420EEC3 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
+		F01A90334884441802804A20 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		3C46D080B7EAB064CF3E0443 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FD2154EF7B27ED96C44B9E0B /* LimeMacCore in Frameworks */,
+				9DA87F5110F1F1FB8300B521 /* LimeIME in Frameworks */,
+				20DC2142BE6F89261271A17A /* CandidateUI in Frameworks */,
+				807F69BC0A635CBF034FEB49 /* GRDB in Frameworks */,
+				29DA98D509578BC4B44936D2 /* ZIPFoundation in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		40B027CE858711B6E103864B /* LIME */ = {
+			isa = PBXGroup;
+			children = (
+				10E8564D594E9FCBEAFF4C5D /* Appearance.swift */,
+				0DFC6A2241C5F58FF1CA0571 /* AppWindow.swift */,
+				80541BB7009A66B81C7EE053 /* DatabaseActions.swift */,
+				23D108E7BE0AB076717300A3 /* DatabasePage.swift */,
+				2262FC0549BE706A32A6C244 /* LimeInputController.swift */,
+				F01A90334884441802804A20 /* main.swift */,
+				A1D4C7210A4E4A1B954905CD /* ManagementWindow.swift */,
+				216B579D68F1858174123A70 /* MethodsPage.swift */,
+				AE43E49D4D62AEC0486728BB /* NoticeSettings.swift */,
+				D9C7E1227DA41D8B5ADED0FF /* PendingSettings.swift */,
+				E0A4E4FB5455AC10E420EEC3 /* Settings.swift */,
+				E4AA3B62F24A3727B5204B82 /* SettingsBackup.swift */,
+				3916534DF76B3EE881EE1B1B /* SetupPage.swift */,
+				354FB95B302D7DC1464F9AAA /* TablePages.swift */,
+				9F529BF7B0CF5BDCFB4FDFAD /* Termination.swift */,
+			);
+			path = LIME;
+			sourceTree = "<group>";
+		};
+		5DDAABE2B86EE9BE266BFE43 = {
+			isa = PBXGroup;
+			children = (
+				575FF36493E2DD91CD24F039 /* Signing.xcconfig */,
+				F90EA43A5455CEFC98FD6559 /* Packages */,
+				B47AF40C0174A8453DC0FF0B /* Sources */,
+				AAC855F86DDEAE163096C5C0 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AAC855F86DDEAE163096C5C0 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2CDACED8E89DD4705FAD3990 /* LIME-macOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B47AF40C0174A8453DC0FF0B /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				40B027CE858711B6E103864B /* LIME */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		F90EA43A5455CEFC98FD6559 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				00FE221ECDAF0C1E75E7C0F5 /* LimeIME-macOS */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		"TEMP_761CF059-DAF8-402D-9F37-D2D0728640BB" /* LimeIME-macOS */ = {
+			isa = PBXGroup;
+			children = (
+				575FF36493E2DD91CD24F039 /* Signing.xcconfig */,
+			);
+			path = "LimeIME-macOS";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		661FF1197AD0B9A468727C16 /* LIME-macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = ADA3763DBD70751CAF25FBFD /* Build configuration list for PBXNativeTarget "LIME-macOS" */;
+			buildPhases = (
+				CF7AAA3F571AB421D4CBC201 /* Build lime-core */,
+				E1F3E049CC32DAC16593452F /* Sources */,
+				3C46D080B7EAB064CF3E0443 /* Frameworks */,
+				9B6D89902FF22F749AF2915A /* Copy lime.db, the menu icon and the licenses */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "LIME-macOS";
+			packageProductDependencies = (
+				9C9A0850ABB4004EFB1B8709 /* LimeMacCore */,
+				2AE719A0DD829965B8B62F95 /* LimeIME */,
+				23712797B4F0BEF0AABB45D1 /* CandidateUI */,
+				72C72098F0FC29606429045F /* GRDB */,
+				69BA6487A815E45094672F9F /* ZIPFoundation */,
+			);
+			productName = "LIME-macOS";
+			productReference = 2CDACED8E89DD4705FAD3990 /* LIME-macOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6B55F280DABEF3A2CE1AE4A9 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					661FF1197AD0B9A468727C16 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = A02B2DC37422345877B869BA /* Build configuration list for PBXProject "LimeMac" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 5DDAABE2B86EE9BE266BFE43;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E2D6F45BFF2C8E3B3FDB8C4D /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+				489FD86D514450329FEE5745 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+				D8F0F20270ABD957F4F1AE21 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = AAC855F86DDEAE163096C5C0 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				661FF1197AD0B9A468727C16 /* LIME-macOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		9B6D89902FF22F749AF2915A /* Copy lime.db, the menu icon and the licenses */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy lime.db, the menu icon and the licenses";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../scripts/macos_resources.sh\" \\\n  \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" \"$SRCROOT/../build/macos\"\n";
+		};
+		CF7AAA3F571AB421D4CBC201 /* Build lime-core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build lime-core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# A clean environment: the variables of Xcode disturb Cargo and the C compiler.\nexec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"${TMPDIR:-/tmp}\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" \\\n  PATH=\"/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/usr/bin:/bin:/usr/sbin:/sbin\" \\\n  RUSTUP_TOOLCHAIN=1.100.1 ${RUSTUP_HOME:+RUSTUP_HOME=\"$RUSTUP_HOME\"} ${CARGO_HOME:+CARGO_HOME=\"$CARGO_HOME\"} \\\n  ${CARGO_BUILD_JOBS:+CARGO_BUILD_JOBS=\"$CARGO_BUILD_JOBS\"} \\\n  \"$SRCROOT/../scripts/build_macos_core.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E1F3E049CC32DAC16593452F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E3F93FEAA5AB60FE3F0F34A1 /* AppWindow.swift in Sources */,
+				B0AEE64AABE3CE41BCFE9C8F /* Appearance.swift in Sources */,
+				740E5F31E7C3A2D82430F73A /* DatabaseActions.swift in Sources */,
+				1AA5851EC29936C4C5DA30E7 /* DatabasePage.swift in Sources */,
+				9C8F8E11E2138D9B88AB5FA3 /* LimeInputController.swift in Sources */,
+				0B5E4E257609F2D745D06E9E /* ManagementWindow.swift in Sources */,
+				D5FC822CB74B9220C7C961E1 /* MethodsPage.swift in Sources */,
+				5407BB9AB1A6368EB0FABAB5 /* NoticeSettings.swift in Sources */,
+				0F2D614A2F3FF49E6AA9764E /* PendingSettings.swift in Sources */,
+				E2B79D8BA920DD3C0C472BAE /* Settings.swift in Sources */,
+				38880CBE3E10D7FA83973E19 /* SettingsBackup.swift in Sources */,
+				785563013092A941C59A1272 /* SetupPage.swift in Sources */,
+				E1FD9B9F0C61CBA01526BB5F /* TablePages.swift in Sources */,
+				A32DF63897C1305D00DF5C40 /* Termination.swift in Sources */,
+				EDC309F78831C54D00A21F0C /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		175877A0DA1309EC6B110C6C /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 575FF36493E2DD91CD24F039 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		3EC0055F077742431AE4D8DA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.inputmethod.LIME;
+				PRODUCT_MODULE_NAME = LIME;
+				PRODUCT_NAME = LIME;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+			};
+			name = Debug;
+		};
+		53CC7E7DF9D22EC8A707D74C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 575FF36493E2DD91CD24F039 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9877EF5998760BB00AD95525 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.limeime.inputmethod.LIME;
+				PRODUCT_MODULE_NAME = LIME;
+				PRODUCT_NAME = LIME;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A02B2DC37422345877B869BA /* Build configuration list for PBXProject "LimeMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				53CC7E7DF9D22EC8A707D74C /* Debug */,
+				175877A0DA1309EC6B110C6C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		ADA3763DBD70751CAF25FBFD /* Build configuration list for PBXNativeTarget "LIME-macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3EC0055F077742431AE4D8DA /* Debug */,
+				9877EF5998760BB00AD95525 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		D8F0F20270ABD957F4F1AE21 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		489FD86D514450329FEE5745 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/weichsel/ZIPFoundation";
+			requirement = {
+				kind = exactVersion;
+				version = 0.9.20;
+			};
+		};
+		E2D6F45BFF2C8E3B3FDB8C4D /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/groue/GRDB.swift";
+			requirement = {
+				kind = exactVersion;
+				version = 6.29.3;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		23712797B4F0BEF0AABB45D1 /* CandidateUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CandidateUI;
+		};
+		2AE719A0DD829965B8B62F95 /* LimeIME */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LimeIME;
+		};
+		69BA6487A815E45094672F9F /* ZIPFoundation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 489FD86D514450329FEE5745 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
+			productName = ZIPFoundation;
+		};
+		72C72098F0FC29606429045F /* GRDB */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E2D6F45BFF2C8E3B3FDB8C4D /* XCRemoteSwiftPackageReference "GRDB.swift" */;
+			productName = GRDB;
+		};
+		9C9A0850ABB4004EFB1B8709 /* LimeMacCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LimeMacCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 6B55F280DABEF3A2CE1AE4A9 /* Project object */;
+}

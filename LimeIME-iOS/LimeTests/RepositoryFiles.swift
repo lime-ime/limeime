@@ -9,6 +9,10 @@ import ZIPFoundation
 enum RepositoryFiles {
     /// A folder with the layout of the repository, unpacked one time in each test process
     static let root: URL = {
+#if SWIFT_PACKAGE // The Mac has no build phase for the archive, and its tests run in the checkout.
+        // LimeIME-macOS/Tests/LimeDataTests/RepositoryFiles.swift, a link to this file.
+        return (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+#else
         guard let archive = Bundle(for: Marker.self).url(forResource: "RepositoryFiles", withExtension: "zip") else {
             fatalError("RepositoryFiles.zip is not in the test bundle")
         }
@@ -19,6 +23,7 @@ enum RepositoryFiles {
             fatalError("RepositoryFiles.zip cannot be unpacked: \(error)")
         }
         return folder
+#endif
     }()
 
     private final class Marker {}
@@ -34,8 +39,13 @@ func projectFileURL(_ path: String) -> URL { RepositoryFiles.url("LimeIME-iOS/" 
 /// ends, it can write, publish and discard files beside its database, and it holds the lock of the first start of the app. A test
 /// calls this before it deletes or replaces such files, or starts a first start of its own.
 func waitForFirstStarts(file: StaticString = #filePath, line: UInt = #line) {
+#if SWIFT_PACKAGE // The tests of the Mac (Package.swift) have one copy of the sources.
+    let groups = [DBServer.askedFirstStarts]
+#else
     // LimeTests compiles some sources of the app a second time, so there are two of them.
-    for group in [LimeIME.DBServer.askedFirstStarts, LimeTests.DBServer.askedFirstStarts] {
+    let groups = [LimeIME.DBServer.askedFirstStarts, LimeTests.DBServer.askedFirstStarts]
+#endif
+    for group in groups {
         XCTAssertEqual(group.wait(timeout: .now() + 120), .success, "a first start does not end", file: file, line: line)
     }
 }

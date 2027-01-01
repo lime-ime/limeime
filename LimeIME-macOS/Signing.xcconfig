@@ -1,0 +1,2 @@
+// Local.xcconfig is not in git. It can set DEVELOPMENT_TEAM. See docs/LIME_MACOS_INSTALLER.md.
+#include? "Local.xcconfig"

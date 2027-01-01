@@ -1,0 +1,80 @@
+# The Xcode project of LIME for the Mac, for Xcode Cloud. See docs/LIME_MACOS_INSTALLER.md.
+# The app target only. The libraries are those of Package.swift. Regenerate with: xcodegen generate
+name: LimeMac
+
+options:
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+
+packages:
+  LimeKit:
+    path: .
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    exactVersion: 6.29.3
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    exactVersion: 0.9.20
+
+# The developer team is not in the repository. Signing.xcconfig includes Local.xcconfig if it is there.
+fileGroups: [Signing.xcconfig]
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  LIME-macOS:
+    type: application
+    platform: macOS
+    sources: [Sources/LIME]
+    dependencies:
+      - package: LimeKit
+        product: LimeMacCore
+      - package: LimeKit
+        product: LimeIME
+      - package: LimeKit
+        product: CandidateUI
+      - package: GRDB
+      - package: ZIPFoundation
+    preBuildScripts:
+      - name: Build lime-core
+        basedOnDependencyAnalysis: false
+        script: |
+          # A clean environment: the variables of Xcode disturb Cargo and the C compiler.
+          exec /usr/bin/env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEVELOPER_DIR" \
+            PATH="/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            RUSTUP_TOOLCHAIN=1.100.1 ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} \
+            ${CARGO_BUILD_JOBS:+CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
+            "$SRCROOT/../scripts/build_macos_core.sh"
+    postBuildScripts:
+      - name: Copy lime.db, the menu icon and the licenses
+        basedOnDependencyAnalysis: false
+        script: |
+          "$SRCROOT/../scripts/macos_resources.sh" \
+            "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH" "$SRCROOT/../build/macos"
+    settings:
+      base:
+        PRODUCT_NAME: LIME
+        PRODUCT_MODULE_NAME: LIME
+        PRODUCT_BUNDLE_IDENTIFIER: org.limeime.inputmethod.LIME
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SKIP_INSTALL: NO
+
+schemes:
+  LIME-macOS:
+    build:
+      targets:
+        LIME-macOS: all
+    run:
+      config: Debug
+    archive:
+      config: Release

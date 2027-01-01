@@ -1,0 +1,20 @@
+#!/bin/bash
+# After the new LIME.app is in /Library/Input Methods. It never touches ~/Library/Application Support/LIME.
+# Installer gives the target volume as the third argument. Nothing to do for another volume.
+[[ "${3:-/}" == / ]] || exit 0
+
+# A copy of the signed-in user (from LIME.zip) has the same identifier. Keep it under another name.
+user=$(stat -f %Su /dev/console)
+if [[ -n "$user" && "$user" != root ]]; then
+    home=$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')
+    old="$home/Library/Input Methods/LIME.app"
+    if [[ -n "$home" && -d "$old" && ! -L "$old" &&
+          "$(plutil -extract CFBundleIdentifier raw "$old/Contents/Info.plist" 2>/dev/null)" == org.limeime.inputmethod.LIME ]]; then
+        sudo -u "$user" mv -n "$old" "$home/Library/Input Methods/LIME-replaced-$(date +%Y%m%d-%H%M%S).app-backup" ||
+            echo "LIME: the old copy in the user folder stays"
+    fi
+fi
+
+# SIGTERM lets LIME write its waiting learned words. macOS starts the new one when it is needed.
+pkill -TERM -f '/Library/Input Methods/LIME\.app/Contents/MacOS/LIME' || true
+exit 0
