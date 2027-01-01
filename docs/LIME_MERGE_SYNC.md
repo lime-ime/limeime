@@ -24,7 +24,8 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | Learned words and phrases, their counts and their order | Yes | **Decided** |
 | Removed words, phrases and pairs | Yes | **Decided** |
 | A removed input method | Yes, it is removed on all devices | **Decided** |
-| The language model and supplied tables | No. They come with the app or are downloaded again | **Decided** |
+| The language model | No. It comes with the app | **Decided** |
+| Supplied tables | Only a note with name and version. The table is downloaded from GitHub | **Decided** |
 | The 大易 of Windows | No. The 大易 of LIME syncs between LIME devices | **Decided** |
 | Settings | Decided on December 28: phone to phone and desktop to desktop, each setting by itself. To be confirmed for this design | **Open** |
 | Tables that the user imported | Yes. The table is a `.limedb` file in the folder `tables`. A note about it goes through bridge, merge, `outbound.db` and `main.db` | **Decided** |
@@ -39,7 +40,7 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 |---|---|---|---|
 | `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, a note for each table that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
-| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
+| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records, and the notes of the installed tables. No table and no language model |
 | `tables/<name>.limedb` | The device that imported the table | All devices, read-only | One imported table |
 | claim | The merge runner | All devices | Who is merging |
 
@@ -52,6 +53,19 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 A bridge has one row for each word, phrase or pair that its device taught or removed, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user, not with each use.
 
 So `main.db` and `outbound.db` can be built again from the bridges at any time. This replaces the earlier rule that a device removes a row after all others have it. That rule could lose words: an old `main.db` that arrived months late could replace the new one when no bridge had the rows any more.
+
+### `main.db` is not a full `lime.db`
+
+**Decided by the owner (January 1, 2027):** `main.db` has the learned records, the removals and, for each installed table, a note with its name, version and source. It has no rows of a table.
+
+A new device reads the notes and gets each table from its source:
+
+| Table | Source |
+|---|---|
+| Supplied by LIME | GitHub. It gets the version that GitHub has now, which can be newer than the one in the note |
+| Imported by the user | The folder `tables` in the cloud folder |
+
+Then it applies the learned records. A table that cannot be downloaded yet does not stop the others, and the device tries again in the next run.
 
 ### Imported tables
 
@@ -347,6 +361,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | A restore of an old backup does not win over newer changes |
 | All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
 | All | An imported table reaches every device, also a new one; the note arrives before the file; a newer import shows 更新 and changes nothing before the user starts it; a removal removes the table; two different tables in one place: no table is lost |
+| All | A new device gets all tables of the group, from GitHub and from the folder `tables`; GitHub is not reachable: the words arrive and the tables follow |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
