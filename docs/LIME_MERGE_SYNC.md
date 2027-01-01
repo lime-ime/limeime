@@ -182,25 +182,29 @@ All are **proposed** details.
 
 ## 7. Setup
 
-**Decided:** the user chooses a cloud service, not a folder. LIME finds the services that are present and creates its folder. The first device seeds it. Every other device chooses the service, and LIME checks if the seeded database is there.
+**Decided:** the user chooses a cloud service, not a folder. The first device seeds the folder of LIME. Every other device chooses the same service and account, and LIME checks if the seeded database is there.
 
 ### Choose the service
 
-| | Computers | Phones |
+**Decided by the owner (January 1, 2027):** LIME 7 and DIME 2 offer two services, Google Drive and OneDrive. Both exist on every platform. iCloud and Dropbox are not offered. The user signs in and authorizes LIME. There is no server of LIME: each device talks to the service of the user directly.
+
+| | Google Drive | OneDrive |
 |---|---|---|
-| How LIME finds it | The synced folder of iCloud Drive, OneDrive, Google Drive or Dropbox. Not the program: it can be installed without an account | The cloud apps that are installed and already set up |
-| Access | A folder on the disk | iCloud on iPhone needs no further step. For the others the user picks the sync folder once in the file picker of the system, and the cloud app does the rest |
+| Access that LIME asks for | `drive.file`: only files that LIME created, or that the user opened with it | `Files.ReadWrite.AppFolder`: only the folder of LIME |
+| Folder | LIME creates it | The service creates it under `Apps` |
+| Phones | Sign-in | Sign-in |
+| Computers | Sign-in. A file that a computer puts into its synced folder is probably not visible with `drive.file` (**not tested**) | Sign-in (**proposed**), or the synced folder |
 
-- **Decided by the owner (January 1, 2027):** no sign-in inside LIME. The phone uses the cloud service that the user has already set up.
-- **Not tested:** whether each cloud app lets another app pick a folder, or single files only. With single files, the user picks `outbound.db` and `main.db` and saves the bridge of the phone. Such a phone syncs, but it cannot be a merge runner, because it does not see the other bridges. A group needs at least one device that sees the whole folder.
-
-- **Proposed:** computers also offer 其他資料夾, for example for a network disk.
-- A synced folder does not prove that an account is signed in. LIME shows when the last file of another device arrived.
-- **Decided:** a service can have more than one account. The user chooses the account, for example OneDrive（個人） or OneDrive with the name of the company. The list has one line for each. All devices must use the same account.
-- **Proposed:** the personal account comes first. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
-- LIME and DIME 2 must use the same folder name and place in each service. The name is **open**.
-- **Not tested:** whether the iCloud folder that an iPhone app can write without a question is visible to DIME on Windows. If not, iCloud serves Apple devices only.
-- **Proposed order:** iCloud and OneDrive first. Google Drive waits until it is known that a phone can read the files that a computer put there.
+- This replaces the earlier plan to use the cloud app of the phone through the file picker. Developers report that on iPhone the folders of Google Drive and OneDrive cannot be picked by another app.
+- **Proposed:** sign-in on computers for OneDrive too. Then the setup is the same on every device, the user does not need the sync program of the service, and LIME knows when a file has arrived at the service.
+- The sign-in page is opened in the browser of the system. LIME never sees the password. The sign-in is stored in the protected storage of each system, never in `lime.db`, in a sync file or in a backup.
+- The sign-in is in the settings app. The keyboard itself does not sign in.
+- LIME and DIME 2 must use one common registration at each service, so that both see the same files (**not tested**).
+- **Decided:** a service can have more than one account. The user chooses the account at the sign-in. LIME shows its name on the 同步 page. All devices must use the same account.
+- OneDrive of a company or school: the documents of Microsoft disagree on whether the folder access works there (**not tested**). A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
+- If the authorization ends, LIME says so and asks for a new sign-in. Typing and learning go on, and the next sync carries everything.
+- The user can sign out on the 同步 page. The files in the cloud stay.
+- LIME for Android had a sign-in of this kind for its backup to Google Drive and Dropbox until version 5. The old code cannot be used again, because the services changed their interfaces.
 
 ### First device or join
 
@@ -256,7 +260,7 @@ If another device removes the active input method, LIME changes to the first ena
 ### 10.1 Android
 
 - One WorkManager job each day, if possible at night and while charging, a run when the app opens, and 立即同步. The system can delay the job. A force stop ends it until the app opens.
-- Access to the cloud files is **open** (section 7). If a phone cannot read and write all files of the folder, it cannot be a merge runner.
+- The settings app signs in to the service (section 7). It can read and write all files of the folder, so a phone can be a merge runner.
 - After a merge into `lime.db` the keyboard reads its caches again.
 
 ### 10.2 iPhone and iPad
@@ -280,7 +284,7 @@ The keyboard has its own database, and the app has another one. The exchange bet
 
 - The input method runs while the user types with LIME. A timer in it, and the wake of the Mac, start a run. If LIME does not run, there is no sync that day.
 - The Mac has one `lime.db`. The merge is a transaction in it while the user can type.
-- macOS can ask the user once for access to a cloud folder.
+- The sign-in is made in the settings app. The input method must be able to use it, because it does the daily run.
 - **Proposed:** the built-in 行列, 注音 and 倉頡 stay when another device removes them, as in DIME. Whether 大易 stays is **open**.
 
 ## 11. What must be built first in lime-core
@@ -335,7 +339,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 ## 14. Open for the owner
 
 1. How long a claim is valid.
-2. Which service comes first, after the trial on phones (section 7).
+2. Whether computers also sign in for OneDrive, or use its synced folder (section 7).
 3. Whether the user's own imported tables go into `main.db` for a new device.
 4. Whether settings, added table rows, recent emoji and English scores sync too.
 5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
