@@ -5,7 +5,7 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 ## 1. Decided
 
 - **[owner]** One engine (lime-core) and one `lime.db` format on all platforms.
-- **[owner]** Each device downloads its input tables from GitHub. **The daily sync does not carry them.** The shared design of backup, restore and sync is `docs/DESIGN_MERGE_SYNC.md` in lime-core; the LIME parts are `LIME_MERGE_SYNC.md` (branch `jrywu/docs-merge-sync`).
+- **[owner]** Each device downloads its input tables from GitHub. **The daily sync does not carry them.** A table that the user imported is the exception (`LIME_MERGE_SYNC.md`, section 2). The shared design of backup, restore and sync is `docs/DESIGN_MERGE_SYNC.md` in lime-core; the LIME parts are `LIME_MERGE_SYNC.md` (branch `jrywu/docs-merge-sync`).
 - **[proposed]** A restore and a new device download the listed tables at their latest version and then apply the user's rows. So published tables stay on GitHub.
 - **[owner]** Each input table gets incremental updates, not only 三碼 and 行列.
 - **[owner]** The base is the full table on `master`, with one upgrade package that is a diff against it.
@@ -26,6 +26,22 @@ Design only. Nothing here is built. **[owner]** = said by the owner. **[proposed
 - One package upgrades one input method.
 - An upgrade never replaces or upgrades `lime.db` as a whole. It leaves the other input methods, the language model and the learning alone.
 - A schema change in a first upgrade is limited to what that input method needs. The version codes need none: they are rows of `im`. **One addition is for all tables at once:** the record of the user's decisions (section 6). It is one new table, which comes with a normal database upgrade (section 6), not with a package.
+
+## Base version and user version
+
+**[owner]** (January 1, 2027) Each table has a user version on top of its base version. When the user adds a record, the user version goes up by one.
+
+| Code | Row of `im` | Goes up when |
+|---|---|---|
+| Base version | `tableversion` | The table is installed or upgraded |
+| User version | `tableuserversion` | The user adds a record by hand. **[proposed]** An edit and a removal by hand count too |
+
+- User version 0: the user changed nothing, so an upgrade can replace the rows of the table without a question.
+- User version above 0: an upgrade changes the base and then puts the user's changes on top again. 倉頡 goes from base 5, user 3 to base 6, user 3.
+- The code says that the user changed something, not what. The record of section 6 has the changes, each with its user version.
+- A table without the row `tableuserversion` comes from before this design. Its user changes are unknown, so the first upgrade finds the added rows by a comparison (section 5).
+- The user version counts on one device. Two devices can have the same number with different changes, so the sync never compares it between devices.
+- An import, a download, an upgrade, a merge and the learning of LIME do not change it.
 
 ## 2. Version codes **[proposed]**
 
@@ -159,11 +175,11 @@ Different versions of each file in the git history of `master` and `lime7` (some
 
 Today `lime.db` does not mark them **[exists]**. A table row has `code`, `word`, `score` and `basescore`. A row that the user adds gets no `basescore`, but an edit keeps the old one, and a delete leaves no record. `related` has `pair_decision` for this; input tables have nothing.
 
-**[proposed]** lime-core adds a record of the user's decisions for input tables, in the way of `pair_decision`: table, code, word, added or removed, the place, and the time. lime-core owns the schema, and dime must agree.
+**[proposed]** lime-core adds a record of the user's decisions for input tables, in the way of `pair_decision`: table, code, word, added or removed, the place, and the user version of the change. lime-core owns the schema, and dime must agree. The record and the new user version are written in the same transaction as the row.
 
 - Only **a single action on one row** makes a record. An import, a download, an update or a merge makes none.
 - An edit is a removal and an addition. An added or edited row keeps its place in the record.
-- The later time wins. For equal times a removal wins.
+- On one device the later user version wins. Between devices the rules of the daily sync decide (`LIME_MERGE_SYNC.md`, section 4). No clock is used.
 - **[proposed]** The backup and sync file carries these records. For edits from before the record exists, deleted rows cannot be found (shared design, section 5).
 - An update never changes a row against this record.
 - A removed or installed input method has its own record, `table_decision`. It stays separate. **Code:** it is in lime-core `9c17584` (`table_decision.rs`, `lime_table_decide`); the daily sync file carries it (lime-core `876940c`), and LIME does not call it yet. A removal there keeps the learned words and the `@#table/code` places.
@@ -367,6 +383,6 @@ The released LIME 6 downloads only from `master`, so before the publication each
 
 1. Is it acceptable that an official row that the user deleted in the past can come back at the first upgrade?
 2. Do the new editions of 行列, 倉頡 and 注音 on `master` keep their present rows and get only the code (proposed), or take the common rows of dime, which changes what LIME 6 users type?
-3. Tables that the user imported have no download. Do they go into the backup and sync file whole (proposed)?
+3. Answered on January 1, 2027: for the sync, an imported table is a `.limedb` file of its own in the cloud folder (`LIME_MERGE_SYNC.md`, section 2).
 
 **Off or limited:** a table that the user made is never updated. 大易 gets no data update. iOS promises no daily run.
