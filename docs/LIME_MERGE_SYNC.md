@@ -30,7 +30,8 @@ The database rules belong to the shared design, [DESIGN_MERGE_SYNC.md](../native
 | Settings | Decided on December 28: phone to phone and desktop to desktop, each setting by itself. To be confirmed for this design | **Open** |
 | Tables that the user imported | Yes. The table is a `.limedb` file in the folder `tables`. A note about it goes through bridge, merge, `outbound.db` and `main.db` | **Decided** |
 | The upgrade of a table to a newer version | No. The user does it on each device with 更新 | **Decided** |
-| Rows that the user added to a supplied table, recent emoji, scores of English words | Not part of the new design so far | **Open** |
+| Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db` | **Decided** |
+| Recent emoji, scores of English words | Not part of the new design so far | **Open** |
 
 ## 2. The files
 
@@ -88,6 +89,15 @@ Then it applies the learned records. A table that cannot be downloaded yet does 
 - **DIME 2 (decided):** a `.cin` that the user imports goes into the table of that input method in `lime.db`, and DIME types from there. The `.cin` stays as fallback, as for the built-in tables. Today DIME reads an imported `.cin` from the file, so this must be built before its tables can sync.
 
 **The upgrade is not part of the sync (decided).** LIME keeps the mechanism of its own tables: it compares the version, shows 更新, and the user starts the update on each device. The rows, the picks and the settings of the user stay. A newer import of an own table is offered with the same button. The sync never changes the version of an installed table by itself.
+
+### Words that the user added by hand
+
+**Decided by the owner (January 1, 2027):** a word that the user adds to a table, with its code, syncs as a learned word. It needs no file of its own.
+
+- To add and to remove such a word are decisions in the sense of section 4. A removal on one device removes the word on all devices.
+- The row names its table. If a device does not have that table, it keeps the row and uses it when the table is installed.
+- An upgrade of the table keeps these words, as today.
+- DIME 2 keeps the 自建詞庫 in files. They must also go into `lime.db`, with the files as fallback, before they can sync.
 
 ### Old copies and recovery
 
@@ -368,6 +378,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 | All | An imported table reaches every device, also a new one; the note arrives before the file; a newer import shows 更新 and changes nothing before the user starts it; a removal removes the table; two different tables in one place: no table is lost |
 | All | A new device gets all tables of the group, from GitHub and from the folder `tables`; GitHub is not reachable: the words arrive and the tables follow |
 | All | Two devices with different versions of the language model: the learned rows arrive on both, and no row of the model that the user never used is in a sync file |
+| All | A word added by hand reaches every device and stays after an upgrade of the table; its removal removes it everywhere |
 | All | Remove a device; it comes back; a dead device stays in the list |
 | iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
@@ -383,6 +394,6 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 ## 14. Open for the owner
 
-1. Whether settings, added table rows, recent emoji and English scores sync too.
+1. Whether settings, recent emoji and English scores sync too.
 2. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
 3. Whether the Mac keeps 大易 when another device removes it.
