@@ -193,13 +193,15 @@ All are **proposed** details.
 | Access that LIME asks for | `drive.file`: only files that LIME created, or that the user opened with it | `Files.ReadWrite.AppFolder`: only the folder of LIME |
 | Folder | LIME creates it | The service creates it under `Apps` |
 | Phones | Sign-in | Sign-in |
-| Computers | Sign-in. A file that a computer puts into its synced folder is probably not visible with `drive.file` (**not tested**) | Sign-in (**proposed**), or the synced folder |
+| Computers | Sign-in. A file that a computer puts into its synced folder is probably not visible with `drive.file` (**not tested**) | Sign-in |
 
 - This replaces the earlier plan to use the cloud app of the phone through the file picker. Developers report that on iPhone the folders of Google Drive and OneDrive cannot be picked by another app.
-- **Proposed:** sign-in on computers for OneDrive too. Then the setup is the same on every device, the user does not need the sync program of the service, and LIME knows when a file has arrived at the service.
+- **Decided by the owner (January 1, 2027):** every device signs in, computers too, for both services. Then the setup is the same on every device, the user does not need the sync program of the service, and LIME knows when a file has arrived at the service.
 - The sign-in page is opened in the browser of the system. LIME never sees the password. The sign-in is stored in the protected storage of each system, never in `lime.db`, in a sync file or in a backup.
 - The sign-in is in the settings app. The keyboard itself does not sign in.
-- LIME and DIME 2 must use one common registration at each service, so that both see the same files (**not tested**).
+- LIME and DIME 2 use one common registration at each service, so that both see the same files (**not tested**). **Decided:** the registration is new. The one of the old LIME for Android is not used again.
+- The terms of Google do not allow developer credentials in an open source project. So they are not in the repository. The official builds add them at build time. Who builds LIME from the source needs an own registration for the sync, and everything else works without one.
+- **Cost:** none for the user. Google says that the standard level of the Drive API has no cost and needs no billing account. The charges from April 1, 2027 apply only to projects that choose the paid level. Above the limit of the standard level, requests are slowed down, so LIME tries again later. The limit is 1,000,000 units in a minute for all users together. A daily sync of one device needs about 1,500 (**estimate**), so devices start at different minutes.
 - **Decided:** a service can have more than one account. The user chooses the account at the sign-in. LIME shows its name on the 同步 page. All devices must use the same account.
 - OneDrive of a company or school: the documents of Microsoft disagree on whether the folder access works there (**not tested**). A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
 - If the authorization ends, LIME says so and asks for a new sign-in. Typing and learning go on, and the next sync carries everything.
@@ -341,8 +343,7 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 ## 14. Open for the owner
 
 1. How long a claim is valid.
-2. Whether computers also sign in for OneDrive, or use its synced folder (section 7).
-3. Whether the user's own imported tables go into `main.db` for a new device.
-4. Whether settings, added table rows, recent emoji and English scores sync too.
-5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-6. Whether the Mac keeps 大易 when another device removes it.
+2. Whether the user's own imported tables go into `main.db` for a new device.
+3. Whether settings, added table rows, recent emoji and English scores sync too.
+4. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+5. Whether the Mac keeps 大易 when another device removes it.
