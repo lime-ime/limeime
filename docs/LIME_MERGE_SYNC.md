@@ -36,26 +36,40 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 
 | File | Writer | Readers | Content |
 |---|---|---|---|
-| `bridge-<id>.db` | That device only | The merge runner | The changes of this device (inbound delta), and what it has applied |
+| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word that this device taught, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
 | `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
-| claim | The merge runner | All devices | Who is merging, and since when |
+| claim | The merge runner | All devices | Who is merging |
 
-- **Decided:** the databases are plain SQLite with fixed names. They need no version in the file name, no day code and no kept copies. Versions are on the rows.
-- **Decided:** each row has its source device, the running number of that device and the time of the change.
-- **Decided:** the running base is the oldest version that any active device has. `outbound.db` starts there. It is one number for each source device, not one number for all.
-- **Proposed:** `<id>` is a random device ID. The name of the device is inside the database, because a file name is visible to others who share the folder.
+- **Decided:** the databases are plain SQLite with fixed names. They need no version in the file name, no day code and no kept copies.
+- **Decided (January 1, 2027):** versions decide, not dates. A date can be wrong, and an old file that arrives late has a new date.
+- **Proposed:** `<id>` is a random device ID. The name of the device is inside the database.
+
+### A bridge is not cleaned up
+
+A bridge has one row for each word, phrase or pair that its device taught or removed, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user, not with each use.
+
+So `main.db` and `outbound.db` can be built again from the bridges at any time. This replaces the earlier rule that a device removes a row after all others have it. That rule could lose words: an old `main.db` that arrived months late could replace the new one when no bridge had the rows any more.
+
+### Versions
+
+- Each merge gives `main.db` the next version. The runner takes one more than the highest version that it finds in `main.db`, `outbound.db`, any bridge or its own `lime.db`.
+- Each merge also has a random code. Two runners can make the same version; the code tells them apart. `outbound.db` has the version and the code of its `main.db`.
+- `main.db` records, for each bridge, the change number that it has merged. Each bridge counts its changes.
+- `outbound.db` lists the versions with codes that it can start from. The oldest is the running base: **decided**, the oldest version that any active device has. A device whose version and code are in the list applies `outbound.db`. Any other device takes `main.db`.
 
 ## 3. The daily run
 
-1. A device reads `outbound.db` if it has changed. It merges the rows it lacks into its own `lime.db`, and records what it has applied in the same transaction.
-2. It writes its changes, and what it has applied, into its own bridge, and uploads it once a day.
+1. A device reads `outbound.db` if it is newer than what it has applied. It merges the rows into its own `lime.db` and records the version and code in the same transaction. It ignores a file with a lower version.
+2. It writes its bridge and uploads it once a day, if it has changes.
 3. If a merge is due and there is no valid claim, it becomes the merge runner. Any active device can do this; none is fixed. It writes the claim.
-4. The runner merges the bridges into `main.db`, updates `outbound.db` from the running base, and removes the claim.
+4. The runner merges the bridges and its own published rows into `main.db`, updates `outbound.db`, applies the result to its own `lime.db`, and removes the claim.
 
-**Hold period (decided):** while a device sees a valid claim, it uploads no new bridge. It keeps learning into its own `lime.db` and uploads after the claim ends. Two runners then usually read the same bridges and get the same result.
+A merge is due if a bridge has a higher change number than `main.db` records for it, or if the version or code of `main.db` and `outbound.db` do not match, or if one of them is missing or older than a version that the device knows. So an overwrite is also repaired on a day when nobody typed.
 
-**Time limit:** a claim ends after a limit, so a runner that was closed or cut off stops nobody. The length is **open**. **Proposed:** each device counts the limit from the moment when it first saw the claim, because the clock of another device can be wrong.
+**Hold period (decided):** while a device sees a valid claim, it uploads no new bridge. It keeps learning and uploads after the claim ends.
+
+**The claim** has its own random code. Each device saves when it first saw a claim, and counts the limit from then, also over several starts of the program. After the limit the claim is ignored. The limit is **open**. A runner stops if its own time is over when it wants to publish, for example after the computer slept. It removes only its own claim.
 
 ### When
 
@@ -68,42 +82,74 @@ Cloud storage works on whole files, and each device works on a local copy. A fil
 | At night | A phone claims and merges, if possible while charging |
 | In the morning | The first active device looks for the merge of last night. If there is none, it claims and merges. This can be a computer |
 
-- Sending and merging are each due once per calendar day. Nothing is sent or merged if nothing changed. A new "applied" record is a change too, so that a device that only reads still reports.
+- The date is used only to plan the runs. A wrong date makes a run early or late, and changes no result.
 - **Proposed:** the first device in the morning waits a few minutes, so that the cloud service can deliver a merge of last night.
-- **Proposed:** 立即同步 reads, sends and merges at once, and waits while another claim is valid.
+- **Proposed:** 立即同步 sends, merges and reads at once, and waits while another claim is valid.
 - Expected delay: most words arrive the next day. Words typed on a computer after it has sent go out the next day it is on.
 
-## 4. Two runners at the same time
+## 4. Which change wins
 
-A device does not know that it is disconnected, and it can miss a claim. So two devices can merge at the same time, and the cloud service can replace the file of one with the file of the other. **Decided: this is accepted.**
+Each row has the version that its device knew when the user made the change, a step, the device ID and the change number.
 
-- **Same bridges, same result.** The replacement changes nothing.
-- **Different bridges.** The file that stays can lack rows that only the other runner saw. They are still in the bridge of their device. The next run merges them again, and devices that already have them skip them.
+For the same word, this order decides. The first difference wins:
 
-Example: A starts at minute 0 and loses its connection. Its claim ends, B merges and finishes at minute 12. The files of A arrive at minute 15 and replace those of B. Rows that only B had read come back with the next run.
+1. The higher version. That device knew more.
+2. The higher step. A decision of the user (remove, add again, reject) gets one step more than the row that it changes, if both have the same version. A normal use gets no step.
+3. A removal over a use.
+4. The higher count.
+5. The device ID, then the change number.
+
+| The same word | Result |
+|---|---|
+| Removed on the PC at version 90, used on a laptop that stayed at version 20 | Removed |
+| Removed on the PC and used on the phone, both at version 90 | Removed |
+| Removed and added again on one device at version 90 | There, by the step |
+| Rejected on the PC, so that its count goes from 10 to 5, and used on the phone, both at version 90 | 5, by the step |
+| Used on two devices at version 90, counts 7 and 9 | 9. Uses are not added |
+
+The result is the same in any order and when repeated. It needs no clock. It also answers the question of a rejected word.
+
+- A decision about a phrase counts for all its key codes. A pair and its count travel together.
+- A new language model, an upgrade or a local clearing of the learning is no change of the user. It makes no row and no removal.
+- **Joining:** the records from before the sync have no version. Once, the device compares them with `main.db`: a removal wins, else the larger count. What the device keeps from its own side is sent as a new change.
+- **The limit:** if a device was offline and two devices changed the same word, the change of the device with the older version is lost for that word, also if it was made later.
+
+## 5. Two runners at the same time
+
+A device does not know that it is disconnected, and it can miss a claim. So two devices can merge at the same time, and the cloud service can replace the file of one with the file of the other. A computer that wakes after months can also upload an old result as a new file. **Decided: this is accepted, and the next run repairs it.**
+
+Example: `main.db` has version 110. A laptop wakes after three months and its waiting upload replaces it with version 20.
+
+1. Each device knows a higher version and ignores the file.
+2. The next device that runs sees version 20 and that the bridges have newer change numbers than it records.
+3. It merges all bridges and makes version 111. Nothing is lost.
+4. The devices do not find their version in the list of the new `outbound.db`, so they take `main.db` once.
+
+This works also if the laptop itself is the next runner, and if the devices that made the changes are switched off.
 
 ### Rules that make this safe
 
-1. **The same merge gives the same result,** in any order and when repeated. For the same record the later change wins; with equal times, the device ID and then the running number decide. A removal is a change and stays as a row.
-2. **Proposed:** a device removes a row from its bridge only after every active device has applied it. `outbound.db` carries what each device has applied, so that a device can know this.
-3. **Proposed:** a runner never publishes less than it knows. It merges `main.db`, all bridges and its own `lime.db`. If `main.db` or a bridge is there but cannot be read, for example because it is not downloaded yet, the runner does not publish.
-4. **Proposed:** no gaps. Each file states, for each source device, which range it covers. A device that lacks an earlier part does not mark a later part as applied. It takes `main.db`, or waits for the next run.
-5. **Proposed:** `main.db` keeps each removal and each device's last merged number without a time limit.
-6. **Proposed:** no live database in the cloud folder. A file is built locally, closed, and then put in place. To read, LIME first copies the file. A damaged file changes nothing in `lime.db`.
-7. **Proposed:** the runner may delete conflict copies of `main.db` and `outbound.db` after it has merged every bridge. A conflict copy of a bridge means that two devices use one ID. Its rows are merged first, and one device gets a new ID.
-8. **Proposed:** a restore gives the device a new ID and makes it read `main.db`, because its old numbers no longer fit.
+All are **proposed** details.
 
-## 5. Absent, dead and removed devices
+1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner builds it again from the bridges.
+2. **No live database in the cloud folder.** A file is built locally, closed, and then put in place. To read, LIME first copies the file and checks it. A damaged file changes nothing in `lime.db`.
+3. **Conflict copies.** The runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A conflict copy of a bridge that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
+4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their old versions, so an old backup does not win over newer changes.
+5. **A newer file format** of any file stops the sync of an older program before it writes anything.
+6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped.
+
+## 6. Absent, dead and removed devices
 
 - **Decided:** a device can be away for months or years and still sync correctly. No device expires.
 - **Decided:** a device that is too far behind for `outbound.db` takes `main.db` once, merges it, and sends what it learned.
-- **Proposed:** the limit is 14 missed merges for every device. It counts merges, not days, because no merge runs while all devices are off. After that a device no longer holds the running base back.
-- **Decided:** a dead device stops nobody, and its bridge can stay forever. Its rows are merged already and the file never changes. What it had not sent is lost with it.
+- **Proposed:** after 14 missed merges a device no longer holds the running base back. This only keeps `outbound.db` small.
+- **Decided:** a dead device stops nobody, and its bridge stays. What it had not sent is lost with it.
 - **Decided:** LIME keeps the list of devices itself, from the bridges in the folder. The user can remove a device and never has to. There is no separate list file, because every device would write to it.
-- **Proposed:** to remove a device, another device writes the removal into its own bridge. The next runner merges the last rows of the removed device, notes the removal in `main.db` and `outbound.db`, and deletes its bridge.
-- **Proposed:** a removed device that comes back stops its sync and says so. The user can turn sync on again there.
+- **Proposed:** to remove a device hides it from the list. Its bridge stays, because it can be the only source of its words. Another device writes the removal into its own bridge, and `main.db` and `outbound.db` carry it.
+- **Proposed:** a removed device that comes back stops its sync and says so. If the user turns sync on again there, it gets a new ID.
+- To remove a device does not stop its access to the cloud folder. The screen says so.
 
-## 6. Setup
+## 7. Setup
 
 **Decided:** the user chooses a cloud service, not a folder. LIME finds the services that are present and creates its folder. The first device seeds it. Every other device chooses the service, and LIME checks if the seeded database is there.
 
@@ -115,7 +161,9 @@ Example: A starts at minute 0 and loses its connection. Its claim ends, B merges
 | Access | A folder on the disk | iCloud on iPhone without a sign-in. The others probably need a sign-in inside LIME (**open**) |
 
 - **Proposed:** computers also offer 其他資料夾, for example for a network disk.
-- A synced folder does not prove that an account is signed in. A service can also have more than one account. The user confirms the account, and LIME shows when the last file of another device arrived.
+- A synced folder does not prove that an account is signed in. LIME shows when the last file of another device arrived.
+- **Decided:** a service can have more than one account. The user chooses the account, for example OneDrive（個人） or OneDrive with the name of the company. The list has one line for each. All devices must use the same account.
+- **Proposed:** the personal account comes first. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
 - LIME and DIME 2 must use the same folder name and place in each service. The name is **open**.
 - **Not tested:** whether the iCloud folder that an iPhone app can write without a question is visible to DIME on Windows. If not, iCloud serves Apple devices only.
 - **Proposed order:** iCloud and OneDrive first. Google Drive waits until it is known that a phone can read the files that a computer put there.
@@ -125,28 +173,28 @@ Example: A starts at minute 0 and loses its connection. Its claim ends, B merges
 | LIME finds | What it does |
 |---|---|
 | A `main.db` that passes its check | Shows the devices with their last sync date, as far as their bridges have arrived. After the user confirms, it merges `main.db`, writes its own bridge and turns sync on |
-| Any bridge, or a `main.db` that is not complete or not downloaded yet | Waits and says so. It never seeds over it |
+| A bridge without a usable `main.db`, or files that are not downloaded yet | Waits and says so. It never seeds over them. If `main.db` does not come, for example because the first device stopped half way, the user can continue, and LIME builds `main.db` from the bridges |
 | Files of a newer format | Asks for an update of LIME and changes nothing |
-| Nothing | Asks if this is the first device. If not, the user chooses again, or LIME checks again later |
+| Nothing | Names the account that it looked in, and asks if this is the first device. If not, the user chooses again, or LIME checks again later |
 
 **Seed.** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the upload is complete, where the service can report that, it tells the user to turn on sync on the other devices, with the same service and account.
 
 - Which device is first makes no difference. Each later device keeps its data and adds it.
-- If two devices seed at the same time, the next merge adds the rest from the bridges. A second `main.db` that the service kept as a conflict copy is not deleted before both bridges have arrived.
+- If two devices seed at the same time, the next merge adds the rest from the bridges.
 - "Nothing" and "not downloaded yet" can look the same just after a sign-in. This is why LIME asks, and does not decide by itself.
 
-## 7. Backup, restore and 合併
+## 8. Backup, restore and 合併
 
 These are separate from the daily sync and use a file that the user keeps.
 
 - **Decided:** the texts of 合併 in the shared design. 合併 keeps the data of the device and adds the backup.
-- **Decided:** an optional password for backup and restore, off by default. It does not protect the sync files, which are plain SQLite. Whether the sync files need protection is **open**. They hold words that the user typed.
+- **Decided:** an optional password for backup and restore, off by default. It does not protect the sync files, which are plain SQLite. Whether the sync files need protection is **open**. They hold words that the user typed, also removed ones. The cloud service and everyone with access to the folder can read them.
 - **Proposed:** 還原 pauses the sync on that device until the user turns it on again, and says why. Else the next run brings back what the restore removed.
 - **Proposed:** LIME makes a safety backup before 還原, before 合併 and before the first merge of `main.db`. The daily runs keep their own, so that they do not push out the others.
 - **Code:** the Mac makes a safety backup before 還原 and keeps three (`SafetyBackup`). Android and iPhone make none.
 - **Code:** no screen on a phone offers 合併. `lime_merge_files` is wrapped on all platforms.
 
-## 8. Screens [to build]
+## 9. Screens [to build]
 
 All labels are **proposed**, except those of 合併.
 
@@ -159,15 +207,15 @@ All labels are **proposed**, except those of 合併.
 
 If another device removes the active input method, LIME changes to the first enabled one.
 
-## 9. Platforms [to build]
+## 10. Platforms [to build]
 
-### 9.1 Android
+### 10.1 Android
 
 - One WorkManager job each day, if possible at night and while charging, a run when the app opens, and 立即同步. The system can delay the job. A force stop ends it until the app opens.
-- Access to the cloud files is **open** (section 6). If a phone cannot read and write all files of the folder, it cannot be a merge runner.
+- Access to the cloud files is **open** (section 7). If a phone cannot read and write all files of the folder, it cannot be a merge runner.
 - After a merge into `lime.db` the keyboard reads its caches again.
 
-### 9.2 iPhone and iPad
+### 10.2 iPhone and iPad
 
 The keyboard has its own database, and the app has another one. The exchange between them stays as it is. Only the app syncs.
 
@@ -180,48 +228,54 @@ The keyboard has its own database, and the app has another one. The exchange bet
 - iOS promises no run each night. The morning rule of section 3 covers a missed one. A test of one week on a real iPhone comes before any promise.
 - The merge holds the lock between keyboard and app. If iOS ends the time of a background run, the merge stops, changes nothing and releases the lock.
 - Files must be readable in a background run on a locked iPhone. The restore path uses complete protection, which does not allow that.
-- The keyboard must also get removed words, removed input methods and changed tables. Whether the present exchange brings removed words is **not checked**.
+- **To build:** the exchange must also carry lower counts, removed words, removed input methods, changed tables and the versions of the rows. **Code:** today it only raises counts, except after a reset, so the keyboard would keep an old high count.
+- The app and the keyboard keep their own copies, because without Full Access iOS does not let the keyboard write to the shared one, and learning there would stop.
+- **Open:** words that the keyboard learned before the user allowed Full Access go to the app after that, and then into the sync.
 
-### 9.3 macOS
+### 10.3 macOS
 
 - The input method runs while the user types with LIME. A timer in it, and the wake of the Mac, start a run. If LIME does not run, there is no sync that day.
 - The Mac has one `lime.db`. The merge is a transaction in it while the user can type.
 - macOS can ask the user once for access to a cloud folder.
 - **Proposed:** the built-in 行列, 注音 and 倉頡 stay when another device removes them, as in DIME. Whether 大易 stays is **open**.
 
-## 10. What must be built first in lime-core
+## 11. What must be built first in lime-core
 
 This list comes from a reading of lime-core by DIME. The shared design has the details.
 
-- `ngram` has no source device, running number or change time. They need a place, and every writer of `ngram` must keep them.
+- `ngram` has no place for the source device, the known version, the step or the change number. Every writer of `ngram` must keep them, for changes of the user only.
 - Removals are not all recorded today. Some writers delete the row.
-- Today's merge keeps the larger count, not the later one, and its result for the order of phrases depends on the order of the merges. Rule 1 needs a change.
-- **Open:** a count that was lowered because the user rejected a word. "The later change wins" keeps it low. The older proposal, where the side with more rejections wins, does not fit rule 1.
-- The records of what a device has applied, a count of merges, the device ID, the four files, and the replacement of a file under a fixed name.
+- Today's merge keeps the larger count, and its result for the order of phrases depends on the order of the merges. Section 4 replaces it.
+- The records of what a device has applied, the device ID, the four files, and the replacement of a file under a fixed name.
+- A shared way to know the keyed words of the 大易 of Windows. DIME does not send its own ones, and it passes on those of LIME unchanged.
 
-LIME must also record each installation and removal of an input method by the user with `lime_table_decide`. The wrappers exist (**Code**).
+**Code:** LIME calls `lime_table_decide` after an installation or removal by the user, in a second step. If the app stops between the two steps, the other devices do not learn of it. Both must be saved together.
 
-## 11. Off or limited
+## 12. Off or limited
 
 Nothing of the sync exists yet, so nothing is switched off. With this design:
 
 - Words learned on an iPhone without Full Access do not leave its keyboard.
 - No platform guarantees a run each day.
 - Uses of one word on two devices are not added.
-- A wrong clock can make an older change win.
+- If two devices change the same word while one is offline, one of the changes is lost for that word (section 4).
 - A device without its cloud service cannot sync.
 
-## 12. Tests [to build]
+## 13. Tests [to build]
 
 | Platform | Test |
 |---|---|
 | All | Two runners at once; the late file replaces the newer one; all rows are on all devices after the next run |
 | All | The same bridges in each order, and twice: the same rows |
 | All | A removed phrase stays removed after a device returns from a long absence |
-| All | A gap in `outbound.db`; `main.db` not downloaded; a damaged file; a newer format |
-| All | Seed, join, two seeds at once, wrong account |
+| All | An old `main.db`, an old `outbound.db` or both come back after months, with each device as the next runner and no typing: nothing is lost, and a removed phrase stays removed |
+| All | `main.db` not downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two different runs |
+| All | A runner stops after each step; its claim ends also if the program starts only once a day |
+| All | Wrong clocks on one device: no change in any result |
+| All | A restore of an old backup does not win over newer changes |
+| All | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` |
 | All | Remove a device; it comes back; a dead device stays in the list |
-| iPhone | Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
+| iPhone | A lower count and a removal reach the keyboard. Typing during a merge, a stop at each step, a locked phone, Full Access off and on, one week of daily use |
 | Android | Typing during a merge, battery saver, force stop, a restart |
 | macOS | The input method not running for days; typing during the first merge of `main.db` |
 | Each service | Delay of a small file, two uploads of one name, files that are not downloaded, offline use |
@@ -233,12 +287,11 @@ Nothing of the sync exists yet, so nothing is switched off. With this design:
 - The size of the files with real learned data.
 - The access of a phone to each service, and the limited permission that each service offers.
 
-## 13. Open for the owner
+## 14. Open for the owner
 
 1. How long a claim is valid.
 2. Whether a sign-in on phones is acceptable, and for which service first.
 3. Whether the user's own imported tables go into `main.db` for a new device.
 4. Whether settings, added table rows, recent emoji and English scores sync too.
-5. Which rule decides for a word that the user rejected.
-6. Whether the sync files need a password.
-7. Whether the Mac keeps 大易 when another device removes it.
+5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+6. Whether the Mac keeps 大易 when another device removes it.
