@@ -61,10 +61,13 @@ A package always replaces the installed `LIME.app`, whatever its version, and no
 
 1. A copy in `~/Library/Input Methods` of the signed-in user (from `LIME.zip`) has the same identifier.
    It is renamed to `LIME-replaced-<time>.app-backup` in the same folder. Nothing is deleted.
-2. A running LIME gets `SIGTERM`. It writes the waiting learned words, then ends. The new one is started with
-   `--background` (no window): macOS does not start it again for the apps that are open.
+2. A running LIME gets `SIGTERM`. It writes the waiting learned words, then ends.
 3. It runs `LIME --register` as root and as the signed-in user, so that Input Sources lists LIME without a new
    login (#454). The list of Keyboard settings comes from the cache of the system, which needs the root call.
+4. If LIME was not running, it ends the signed-in user's `imklaunchagent`, and macOS starts a new one. The old
+   one could not start a LIME that was installed after the login (`LaunchInputMethod() Error, status=-50`).
+   Another input method in an open app can then compose its next word wrong.
+5. It starts LIME with `--background` (no window): macOS does not start it for the apps that are open.
 
 The package is a product package (`productbuild`): its last page says to log out and in if LIME is not listed.
 

@@ -17,13 +17,29 @@ final class InputSourceRegistrationTests: XCTestCase {
         XCTAssertNil(InputSourceRegistration.run(["LIME"], bundle: app) { _ in XCTFail("registered"); return 0 })
     }
 
-    /// The real postinstall, with the system commands replaced by stubs that only write what they were asked.
+    private let register =
+        "env /Library/Input Methods/LIME.app/Contents/MacOS/LIME --register\n" +
+        "launchctl asuser 501 sudo -u someone /Library/Input Methods/LIME.app/Contents/MacOS/LIME --register\n"
+    private let start =
+        "launchctl asuser 501 sudo -u someone open -g /Library/Input Methods/LIME.app --args --background\n"
+
     func testPostinstallRegistersAsRootAndAsTheSignedInUser() throws {
+        XCTAssertEqual(try postinstall(running: true), register + start)
+    }
+
+    func testPostinstallRestartsTheInputMethodAgentWhenLIMEWasNotRunning() throws {
+        XCTAssertEqual(try postinstall(running: false),
+                       register + "launchctl asuser 501 sudo -u someone killall imklaunchagent\n" + start)
+    }
+
+    /// The real postinstall, with the system commands replaced by stubs that only write what they were asked.
+    /// `pkill` succeeds when LIME was running.
+    private func postinstall(running: Bool) throws -> String {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
         let log = work.appendingPathComponent("log")
-        let stubs = ["stat": "echo someone", "id": "echo 501", "dscl": "true", "pkill": "true", "pgrep": "false",
+        let stubs = ["stat": "echo someone", "id": "echo 501", "dscl": "true", "pkill": "\(running)", "pgrep": "false",
                      "env": "echo \"env $*\" >> \"$LOG\"",
                      "launchctl": "echo \"launchctl $*\" >> \"$LOG\""]
         for (name, body) in stubs {
@@ -40,9 +56,6 @@ final class InputSourceRegistrationTests: XCTestCase {
         try run.run()
         run.waitUntilExit()
         XCTAssertEqual(run.terminationStatus, 0)
-        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8),
-                       "env /Library/Input Methods/LIME.app/Contents/MacOS/LIME --register\n" +
-                       "launchctl asuser 501 sudo -u someone /Library/Input Methods/LIME.app/Contents/MacOS/LIME --register\n" +
-                       "launchctl asuser 501 sudo -u someone open -g /Library/Input Methods/LIME.app --args --background\n")
+        return try String(contentsOf: log, encoding: .utf8)
     }
 }

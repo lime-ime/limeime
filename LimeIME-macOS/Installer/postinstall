@@ -33,10 +33,14 @@ env "$lime" --register || echo "LIME: not registered; log out and in if LIME is 
 if [[ -n "$user" && "$user" != root && "$user" != loginwindow ]]; then
     launchctl asuser "$(id -u "$user")" sudo -u "$user" "$lime" --register ||
         echo "LIME: not registered; log out and in if LIME is not listed"
-    # macOS does not start it again for the apps that are open: without this they type plain letters.
-    if $running; then
-        launchctl asuser "$(id -u "$user")" sudo -u "$user" open -g "/Library/Input Methods/LIME.app" --args --background ||
-            echo "LIME: not started; log out and in"
+    # imklaunchagent starts input methods. One that already ran before this install can fail to start an input
+    # method that is new to it: the apps then lose the keys until the next login. A new one can (#454). Not when
+    # LIME was running, as it is known then. Another input method in an open app can compose its next word wrong.
+    if ! $running; then
+        launchctl asuser "$(id -u "$user")" sudo -u "$user" killall imklaunchagent 2>/dev/null
     fi
+    # macOS does not start it for the apps that are open: without this they type plain letters.
+    launchctl asuser "$(id -u "$user")" sudo -u "$user" open -g "/Library/Input Methods/LIME.app" --args --background ||
+        echo "LIME: not started; log out and in"
 fi
 exit 0
