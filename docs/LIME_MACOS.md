@@ -19,7 +19,13 @@ The script packages the `lime.db` of LIME 7 on a phone, which `scripts/phone_dat
 
 ## Use
 
-Unpack the ZIP and run `Install.command` on the test Mac. In System Settings → Keyboard → Text Input → Edit, add **LIME**. If it is missing, sign out and sign in again. A new installation has no input table: LIME opens 輸入法與資料庫, where you download or import any method or table of the iPad. Then select one from the input menu or cycle with Control–Shift–Space. With the macOS Caps Lock input-source setting enabled, macOS switches between LIME and the last Latin input source.
+Install with the package, or unpack the ZIP and run `Install.command` on the test Mac. At the end of a first installation with the package, LIME.app opens its 設定 page as a setup guide, before LIME is an input source. The guide has three numbered steps, each marked when it is done:
+
+1. Add **LIME** in System Settings → Keyboard → Text Input → Edit. 前往設定 opens the Keyboard pane. If LIME is not listed, sign out and sign in again.
+2. Select LIME. 選用萊姆輸入法 does it.
+3. Download or import a method or table of the iPad in 輸入法. A new installation has no input table.
+
+An update of an added LIME opens no window. Opening LIME.app later opens the same page. With more than one method, select one from the input menu or cycle with Control–Shift–Space. With the macOS Caps Lock input-source setting enabled, macOS switches between LIME and the last Latin input source.
 
 Type a code and press Space or Return to convert it. 注音 tones also convert on entry. Use candidate numbers, arrows, or the mouse to select, and Escape to cancel. In an open 注音 list of more than one page, Space turns to the next page; in a list of one page it picks. 行列 shows candidates while typing and accepts `w` or `hg` followed by a digit for symbols. In 大易, the keys `` ` `` `'` `[` `]` `-` and `\` type 巷號路街鄉鎮, or ：，。？、； with 地址鍵輸入符號.
 

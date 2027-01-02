@@ -20,8 +20,6 @@ SettingsBackup.register()
 MacSettingsHooks.install()
 let termination = Termination()
 application.delegate = termination
-// The installer starts LIME again after an upgrade, with no window.
-if CommandLine.arguments.contains("--background") { termination.opened = { if $0 { SettingsWindow.show(.setup) } } }
 termination.watchSignal()
 
 // The server answers at once. Preparing the database takes seconds when a table is added (#416).

@@ -7,7 +7,8 @@ final class Termination: NSObject, NSApplicationDelegate {
     private var signalled: DispatchSourceSignal?
     /// What follows the last write. A test does not end its process.
     var end: () -> Void = { exit(0) }
-    /// The user opens LIME.app itself, not the input method through macOS.
+    /// LIME.app has started, or the user opens it again. A start while LIME is not an input source, as the one at the
+    /// end of the first installation, shows the setup guide; an update shows nothing.
     var opened: (_ again: Bool) -> Void = { again in
         if again || !InputSource.current().isAdded { SettingsWindow.show(.setup) }
     }

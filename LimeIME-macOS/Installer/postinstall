@@ -39,8 +39,12 @@ if [[ -n "$user" && "$user" != root && "$user" != loginwindow ]]; then
     if ! $running; then
         launchctl asuser "$(id -u "$user")" sudo -u "$user" killall imklaunchagent 2>/dev/null
     fi
-    # macOS does not start it for the apps that are open: without this they type plain letters.
-    launchctl asuser "$(id -u "$user")" sudo -u "$user" open -g "/Library/Input Methods/LIME.app" --args --background ||
-        echo "LIME: not started; log out and in"
+    # macOS does not start it for the apps that are open: without this they type plain letters. A LIME that is not yet
+    # an input source shows its setup guide. Not when macOS has started it already: a second open shows that guide
+    # also after an update.
+    if ! pgrep -f '/Library/Input Methods/LIME\.app/Contents/MacOS/LIME' >/dev/null; then
+        launchctl asuser "$(id -u "$user")" sudo -u "$user" open -g "/Library/Input Methods/LIME.app" ||
+            echo "LIME: not started; log out and in"
+    fi
 fi
 exit 0

@@ -385,8 +385,11 @@ struct SetupTabView: View {
 #endif
 
                     // ── Installed-IM status (§4.3) ────────────────────────
+                    // On the Mac it is the third step of `macSteps`.
+#if os(iOS)
                     imStatusSection
                         .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+#endif
 
                     // ── Rating prompt (§4.4) ──────────────────────────────
                     // Only once the keyboard works end-to-end (enabled + current +
@@ -510,43 +513,71 @@ struct SetupTabView: View {
         if now != source { source = now }
     }
 
-    /// The layout of the iPad's steps: a status, what to do, and a button.
+    /// The three steps of a new installation, each with its state. The first one that is not done is the next.
     @ViewBuilder
     private var macSteps: some View {
+        let added = source.added, selected = added && source.current, ready = imStatusState == .ok
+        let next = !added ? 1 : !selected ? 2 : !ready ? 3 : 0
         VStack(spacing: SettingsMetrics.aboutFooterSpacing) {
-            macStatus(source.added, source.added ? "萊姆輸入法已加入輸入方式" : "尚未加入萊姆輸入法")
-            if !source.added {
-                Label("打開系統設定的「鍵盤」，在「文字輸入方式」按「編輯…」，按「＋」，在「繁體中文」選「LIME」後按「加入」。",
-                      systemImage: "keyboard")
-                    .labelStyle(LimeRowLabelStyle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("列表中沒有 LIME 時，請先登出再登入。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                Button { MacSettings.openKeyboardSettings() } label: { Text("前往設定") }
-                    .buttonStyle(LimeCapsuleButtonStyle(wide: true))
-            } else {
-                macStatus(source.current, source.current ? "萊姆輸入法已啟用且為目前輸入法 ✓" : "已啟用，但尚未切換萊姆輸入法")
-                if !source.current {
+            macStep(1, done: added, next: next, added ? "萊姆輸入法已加入輸入方式" : "尚未加入萊姆輸入法") {
+                if !added {
+                    macNote("打開系統設定的「鍵盤」，在「文字輸入方式」按「編輯…」，按「＋」，在「繁體中文」選「LIME」後按「加入」。")
+                    macNote("列表中沒有 LIME 時，請先登出再登入。")
+                    Button { MacSettings.openKeyboardSettings() } label: { Text("前往設定") }
+                        .buttonStyle(LimeCapsuleButtonStyle(wide: true))
+                }
+            }
+            macStep(2, done: selected, next: next,
+                    selected ? "萊姆輸入法已啟用且為目前輸入法 ✓" : added ? "已啟用，但尚未切換萊姆輸入法" : "選用萊姆輸入法") {
+                if added && !selected {
                     Button { MacSettings.selectInputSource(); refreshSource() } label: { Text("選用萊姆輸入法") }
                         .buttonStyle(LimeCapsuleButtonStyle(wide: true))
-                    Text("從選單列的輸入法選單選「LIME」，或用 macOS 切換輸入方式的快速鍵。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+                    macNote("從選單列的輸入法選單選「LIME」，或用 macOS 切換輸入方式的快速鍵。")
                 }
+            }
+            macStep(3, done: ready, next: next, imStatusState == .none ? "下載或匯入輸入法" : imStatusText) {
+                if let cta = imStatusCTA {
+                    if next == 3 { macNote("在「輸入法」分頁下載輸入法，或匯入自己的字根表。") }
+                    Button { navManager.selectTab(1) } label: { Text(cta) }
+                        .buttonStyle(LimeCapsuleButtonStyle(wide: true))
+                }
+            }
+            if next == 0 {
+                Text("設定完成，可以開始輸入了。")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(SettingsTheme.successInk)
             }
         }
     }
 
-    private func macStatus(_ done: Bool, _ text: String) -> some View {
-        Label(text, systemImage: done ? "checkmark.circle.fill" : "xmark.circle.fill")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundColor(done ? SettingsTheme.successInk : SettingsTheme.dangerInk)
-            .padding(.vertical, SettingsMetrics.statusVerticalPadding)
-            .padding(.horizontal, SettingsMetrics.statusHorizontalPadding)
+    private func macNote(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(done ? SettingsTheme.statusTintGreen : SettingsTheme.statusTintRed)
-            .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.groupedSectionCornerRadius))
+    }
+
+    private func macStep<Content: View>(_ number: Int, done: Bool, next: Int, _ title: String,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.aboutFooterSpacing) {
+            HStack {
+                Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle\(number == next ? ".fill" : "")")
+                    .foregroundColor(done ? SettingsTheme.successInk : number == next ? .accentColor : .secondary)
+                Text(title)
+                    .foregroundColor(done ? SettingsTheme.successInk : number == next ? .primary : .secondary)
+                Spacer()
+                if number == next { Text("下一步").font(.footnote).foregroundColor(.accentColor) }
+            }
+            .font(.system(size: 15, weight: .semibold))
+            content()
+        }
+        .padding(.vertical, SettingsMetrics.statusVerticalPadding)
+        .padding(.horizontal, SettingsMetrics.statusHorizontalPadding)
+        .background(done ? SettingsTheme.statusTintGreen : Color(UIColor.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.groupedSectionCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.groupedSectionCornerRadius)
+            .strokeBorder(number == next ? Color.accentColor : .clear, lineWidth: 1.5))
     }
 #endif
 

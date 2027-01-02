@@ -67,7 +67,10 @@ A package always replaces the installed `LIME.app`, whatever its version, and no
 4. If LIME was not running, it ends the signed-in user's `imklaunchagent`, and macOS starts a new one. The old
    one could not start a LIME that was installed after the login (`LaunchInputMethod() Error, status=-50`).
    Another input method in an open app can then compose its next word wrong.
-5. It starts LIME with `--background` (no window): macOS does not start it for the apps that are open.
+5. It starts LIME, if macOS has not started it meanwhile: macOS does not start it for the apps that are open. LIME
+   shows the setup guide if it is not yet an input source (first installation), else no window. A second `open` of a
+   running LIME is a reopen, which always shows the guide, so the script does not send one. With no one signed in,
+   steps 4 and 5 are left out.
 
 The package is a product package (`productbuild`): its last page says to log out and in if LIME is not listed.
 
