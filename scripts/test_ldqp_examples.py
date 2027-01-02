@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ACTIONS = {"keys": str, "each": list, "pick": str, "erase": int, "end": bool}
 RESULTS = {"first": list, "contains": list, "within": dict, "after": dict, "same": str, "differs": str,
-           "character": int, "absent": list, "taken": dict, "text": str}
+           "character": int, "absent": list, "taken": dict, "text": str,
+           "top": int}
 CASE = {"id": str, "rule": str, "data": str, "smart": bool, "steps": list, "tests": list}
 OPTIONAL = {"rows": list, "related": list, "keyboard": str, "learned": list, "platforms": list, "core": dict}
 

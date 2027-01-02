@@ -107,6 +107,19 @@ def cargo(system, wanted, env):
     return [rustup, "run", RUST, "cargo"]
 
 
+def unshallow(core=CORE, env=None):
+    """lime-core takes the third number of its version from the number of its commits. CI and Xcode Cloud clone only the last one."""
+    env = clean_environment(os.environ) if env is None else env
+    git = ["git", "-C", str(core)]
+    # A copy without its own checkout is not touched. There the build of lime-core says what is missing.
+    found = subprocess.run([*git, "rev-parse", "--show-prefix", "--is-shallow-repository", "HEAD"], env=env, capture_output=True, text=True)
+    lines = found.stdout.split("\n")
+    if found.returncode != 0 or lines[:2] != ["", "true"]:
+        return
+    print("lime-core: the clone is shallow, so its history comes first", flush=True)
+    run([*git, "fetch", "--unshallow", "--no-tags", "origin", lines[2]], env)
+
+
 def headers_name(core):
     """A name for the version and the headers of this lime-core. It is the same on Windows, where git can change the ends of the lines."""
     if not (core / "Cargo.toml").is_file():
@@ -141,6 +154,7 @@ def write_mark(folder, name):
 
 def build_library(start, target, env):
     """Cargo itself finds out if something changed."""
+    unshallow(env=env)
     env = dict(env, CARGO_TARGET_DIR=str(CARGO_TARGET))
     run([*start, "rustc", "--manifest-path", CORE / "Cargo.toml", "--locked", "--release", "--features", "backup,continuous",
          "--target", target, "--lib", "--crate-type", "staticlib"], env)

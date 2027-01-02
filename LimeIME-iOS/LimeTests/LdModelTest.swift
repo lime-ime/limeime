@@ -42,7 +42,7 @@ final class LdModelTest: XCTestCase {
             let keys: String?, each: [String]?, erase: Int?
             let first: [String]?, contains: [String]?, absent: [String]?
             let within: [String: Int]?, after: [String: [String]]?, taken: [String: Int]?
-            let same: String?, differs: String?, character: Int?
+            let same: String?, differs: String?, character: Int?, top: Int?
         }
         struct Core: Decodable { let steps: [Step] }
         struct Entry: Decodable {
@@ -278,7 +278,7 @@ final class LdModelTest: XCTestCase {
             func expect(_ isRight: Bool, _ what: @autoclosure () -> String) { if !isRight { wrong.append("\(at): \(what())") } }
             if let first = step.first { expect(Array(words.prefix(first.count)) == first, "\(words.prefix(first.count)), expected \(first)") }
             for word in step.absent ?? [] { expect(!words.contains(word), "\(word) is in the list") }
-            if let same = step.same { expect(words == others[same], "other list than \(same)") }
+            if let same = step.same { expect(words.prefix(step.top ?? .max) == others[same]?.prefix(step.top ?? .max), "other list than \(same)") }
             if let other = step.differs { expect(words != others[other], "same list as \(other)") }
             for (limit, late) in step.after ?? [:] {
                 let place = words.firstIndex(of: limit)

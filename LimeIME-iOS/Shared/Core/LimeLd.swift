@@ -112,7 +112,10 @@ final class LimeLd {
             Self.withText(table) { table in
                 var options = LimeLdTable(database: database, table: table, keyboard: keyboard.rawValue, build: build ? 1 : 0,
                                           quick: quick ? 1 : 0, sort: sort ? 1 : 0, near_codes: near ? 1 : 0)
-                return lime_ld_open_table(&options, &handle)
+                let result = lime_ld_open_table(&options, &handle)
+                // Without 智慧組詞, the list has only rows of the table. With `sort`, the picks of the user move them.
+                guard result.code == LIME_OK, !build else { return result }
+                return lime_ld_rows_only(handle, 1)
             }
         }
         guard result.code == LIME_OK else { throw Failure(result) }

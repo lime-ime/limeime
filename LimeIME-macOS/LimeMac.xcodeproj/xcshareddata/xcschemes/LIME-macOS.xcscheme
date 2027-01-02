@@ -6,6 +6,24 @@
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
       runPostActionsOnFailure = "NO">
+      <PreActions>
+         <ExecutionAction
+            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent
+               title = "Build lime-core"
+               scriptText = "exec /usr/bin/env -i HOME=&quot;$HOME&quot; TMPDIR=&quot;${TMPDIR:-/tmp}&quot; DEVELOPER_DIR=&quot;$DEVELOPER_DIR&quot; \&#10;  PATH=&quot;/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/usr/bin:/bin:/usr/sbin:/sbin&quot; \&#10;  RUSTUP_TOOLCHAIN=1.100.1 ${RUSTUP_HOME:+RUSTUP_HOME=&quot;$RUSTUP_HOME&quot;} ${CARGO_HOME:+CARGO_HOME=&quot;$CARGO_HOME&quot;} \&#10;  ${CARGO_BUILD_JOBS:+CARGO_BUILD_JOBS=&quot;$CARGO_BUILD_JOBS&quot;} \&#10;  &quot;$SRCROOT/../scripts/build_macos_core.sh&quot;&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference
+                     BuildableIdentifier = "primary"
+                     BlueprintIdentifier = "661FF1197AD0B9A468727C16"
+                     BuildableName = "LIME-macOS.app"
+                     BlueprintName = "LIME-macOS"
+                     ReferencedContainer = "container:LimeMac.xcodeproj">
+                  </BuildableReference>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PreActions>
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"

@@ -176,6 +176,14 @@ Java_org_limeime_core_LimeLd_open(JNIEnv *env, jclass type, jbyteArray database,
         LimeLdTable options = {.database = path, .table = name, .keyboard = number[0], .build = number[1], .quick = number[2],
                                .sort = number[3], .near_codes = number[4]};
         result = lime_ld_open_table(&options, &session);
+        /* Without 智慧組詞, the list has only rows of the table. With sort, the picks of the user move them. */
+        if (result.code == LIME_OK && !options.build) {
+            result = lime_ld_rows_only(session, 1);
+            if (result.code != LIME_OK) {
+                lime_ld_close(session, NULL);
+                session = NULL;
+            }
+        }
     }
     give_back(env, table, name);
     give_back(env, database, path);

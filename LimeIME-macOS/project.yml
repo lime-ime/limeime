@@ -75,6 +75,17 @@ schemes:
     build:
       targets:
         LIME-macOS: all
+      # The Swift packages compile before the scripts of the app, and they need lime-core/include/lime_build.h,
+      # which the build of lime-core writes. So it runs before the whole build. The script of the app shows its errors.
+      preActions:
+        - name: Build lime-core
+          settingsTarget: LIME-macOS
+          script: |
+            exec /usr/bin/env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEVELOPER_DIR" \
+              PATH="/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+              RUSTUP_TOOLCHAIN=1.100.1 ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} \
+              ${CARGO_BUILD_JOBS:+CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
+              "$SRCROOT/../scripts/build_macos_core.sh"
     run:
       config: Debug
     archive:

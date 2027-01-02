@@ -6624,6 +6624,8 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         boolean sort = softKeyboard ? mLIMEPref.getSortSuggestions() : mLIMEPref.getPhysicalKeyboardSortSuggestions();
         LdSearch.Options options = new LdSearch.Options(table, keyboard, build, sort, mLIMEPref.getSimilarCodeCandidates() > 0);
         int most = !getAllRecords ? SHORT_LIST : typed.equals(longKeys) ? 4 * longMost : LONG_LIST;
+        // With no similar codes, LIME picks the longest start from the complete list of rows.
+        if (!build && mLIMEPref.getSimilarCodeCandidates() <= 0) most = 0;
         List<LimeLd.Found> list = LD_SEARCH.search(typed, options, turn, most);
         if (list == null) return null;
         if (list.isEmpty()) return Collections.emptyList();
@@ -6636,6 +6638,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             break;
         }
         List<Mapping> result = new LinkedList<>();
+        // Without 智慧組詞, lime-core gives rows of the table, and LIME lists them as LIME 6 did.
+        int similar = build ? Integer.MAX_VALUE : mLIMEPref.getSimilarCodeCandidates(), similarShown = 0;
+        int front = !build && similar > 0 && phonetic && keyboard != LimeLd.KEYS_HSU && keyboard != LimeLd.KEYS_ETEN26
+                ? firstSyllableLength(preProcessingRemappingCode(typed)) : 0;
+        boolean isCut = false;
+        // With no similar codes and no row of the typed code, LIME 6 showed the rows of the longest start that has rows.
+        int start = 0;
+        if (!build && similar <= 0) for (LimeLd.Found found : list) {
+            if (isRowOfLime6(table, found)) start = Math.max(start, found.keys);
+        }
         for (LimeLd.Found found : list) {
             boolean unfinished = (found.flags & LimeLd.UNFINISHED) != 0;
             Mapping mapping = new Mapping();
@@ -6651,13 +6663,41 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             mapping.setReadings(PhraseLearning.readings(found.text, found.code, cuts, phonetic, unfinished && (phonetic || cutShort)));
             if (found.keys == typed.length() && !unfinished) mapping.setExactMatchToCodeRecord();
             else mapping.setPartialMatchToCodeRecord();
+            if (!build) {
+                if (!isRowOfLime6(table, found)) continue;
+                // The characters of the first syllable of 注音 do not count, as in LIME 6.
+                boolean isFront = front > 0 && found.keys == front && front < typed.length()
+                        && found.text.codePointCount(0, found.text.length()) == 1;
+                if (mapping.isPartialMatchToCodeRecord()
+                        && !(similar <= 0 ? start < typed.length() && found.keys == start : isFront || similarShown++ < similar)) {
+                    isCut = true;
+                    continue;
+                }
+            }
             result.add(mapping);
         }
-        boolean hasMore = list.size() == most;
+        // In 注音, rows that take all keys can follow the similar codes.
+        boolean hasMore = list.size() == most && (phonetic || !isCut);
         longKeys = getAllRecords && hasMore ? typed : "";
         longMost = most;
         if (hasMore) result.add(moreRecords());
-        return result;
+        return result.isEmpty() ? null : result;
+    }
+
+    /** LIME 6 listed no word of white space, and in 行列 no word that is the name of its key. */
+    private boolean isRowOfLime6(String table, LimeLd.Found found) {
+        if (found.text.trim().isEmpty()) return false;
+        return !(LIME.DB_TABLE_ARRAY.equals(table) && found.code.length() == 1 && found.text.equals(keyToKeyName(found.code, table, false)));
+    }
+
+    /** The number of standard 注音 keys of the first syllable, with its tone: su3cl3 gives 3, sucl3 gives 2. */
+    private static int firstSyllableLength(String keys) {
+        int end = 0;
+        for (String part : new String[]{"1qaz2wsxedcrfv5tgbyhn", "ujm", "8ik,9ol.0p;/-"}) {
+            if (end < keys.length() && part.indexOf(keys.charAt(end)) >= 0) end++;
+        }
+        if (end > 0 && end < keys.length() && "3467 ".indexOf(keys.charAt(end)) >= 0) end++;
+        return end;
     }
 
     /** The result can give the reading on the screen. A prediction has keys that the user did not type yet, so it gives none. */

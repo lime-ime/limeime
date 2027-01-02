@@ -169,12 +169,12 @@ public class DefaultChoiceTest {
         });
     }
 
-    /** Whole codes, issues 50 and 96, and characters in a row. Since LIME 7, a known phrase comes also with 智慧組詞 off. */
+    /** Whole codes, issues 50 and 96, and characters in a row. With 智慧組詞 off, only rows of the table count, as in LIME 6. */
     private static final String[][] CHINESE = {
             {"array10", "387833", "測", "測"},
             {"array10", ",", "，", "，"},
             {"array10", ".", "。", "。"},
-            {"array10", "21548", "好人", "好人"},
+            {"array10", "21548", "好人", "好|8"},
             {"array10", "0361986754", "中文字", null},
             {"cj", "onfvnd", "你好", null},
             {"cj", "ONFVND", "你好", null},
@@ -184,14 +184,14 @@ public class DefaultChoiceTest {
             {"scj", "jjnohegi", "輸入法", null},
             {"array", "lokjc", "我你", "我|kjc"},
             {"array", "kq.jfup", "使用者", null},
-            {"dayi", "lga", "好人", "好人"},
+            {"dayi", "lga", "好人", "好|a"},
             {"dayi", "o1kxmg", "中文字", null},
-            {"ez", "vbo", "好人", "好人"},
+            {"ez", "vbo", "好人", "好|o"},
             {"ez", "9d..7/", "9d..7/", null}, // A name that no source knows. It stays on offer.
-            {"phonetic", "su3cl3", "你好", "你好"},
-            {"phonetic", "w96j0bp6", "台灣人", "台灣人"},
-            {"phonetic", "56j4", null, "植物"},
-            {"phonetic:eten", "ne3hz3", "你好", "你好"},
+            {"phonetic", "su3cl3", "你好", "你|cl3"},
+            {"phonetic", "w96j0bp6", "台灣人", "台|j0bp6"},
+            {"phonetic", "56j4", null, "直|j4"},
+            {"phonetic:eten", "ne3hz3", "你好", "你|hz3"},
     };
 
     @Test(timeout = 120000)
@@ -225,7 +225,7 @@ public class DefaultChoiceTest {
         check(false, new String[][]{
                 {"cj", "amyoo,", null, "是|o,"},
                 {"cj", "amyoo.", null, "是|o."},
-                {"dayi", "kxa2,", null, "文件|,"},
+                {"dayi", "kxa2,", null, "文|a2,"},
         });
     }
 
@@ -233,12 +233,30 @@ public class DefaultChoiceTest {
     @Test(timeout = 60000)
     public void threeCharactersNeedAKnownPhrase() throws Exception {
         check(true, new String[][]{
-                {"cj", "ojlkbqjka", null, "使用者"},
-                {"array", "kq.jfup", null, "使用者"},
-                {"dayi", "o1kxmg", null, "中文字"},
+                {"cj", "ojlkbqjka", null, "ojlkbqjka"},
+                {"array", "kq.jfup", null, "kq.jfup"},
+                {"dayi", "o1kxmg", null, "o1kxmg"},
                 {"ez", "9d..7/", null, "9d..7/"},
-                {"array10", "0361986754", null, "中文字"},
+                {"array10", "0361986754", null, "0361986754"},
         });
+    }
+
+    /** With 智慧組詞 off, the setting for similar codes limits the rows that are not of the typed code, as in LIME 6. */
+    @Test(timeout = 60000)
+    public void similarCodesLimitTheRowsWithoutPhrases() throws Exception {
+        try {
+            for (int most : new int[]{0, 2}) {
+                assertTrue(prefs.edit().putString("similiar_list", String.valueOf(most)).commit());
+                int similar = 0;
+                for (Mapping row : type("cj", "amyo", false)) if (row.isPartialMatchToCodeRecord()) similar++;
+                assertEquals(most, similar);
+            }
+            // Without a row of the typed code, the rows of the longest start that has rows stay.
+            assertTrue(prefs.edit().putString("similiar_list", "0").commit());
+            check(false, new String[][]{{"cj", "amyoo", null, "是|o"}});
+        } finally {
+            assertTrue(prefs.edit().putString("similiar_list", "20").commit());
+        }
     }
 
     /** A phrase that the user picked before is a row of the table. The related table does not know this one. */
@@ -254,6 +272,27 @@ public class DefaultChoiceTest {
             check(true, new String[][]{{"array10", "12345", "㔿十石", "㔿十石"}});
         } finally {
             db.deleteRecord("array10", "word = ?", new String[]{"㔿十石"});
+        }
+    }
+
+    /** 選字排序 is its own setting: with 智慧組詞 off, a pick moves its row only with it on. */
+    @Test(timeout = 60000)
+    public void aPickMovesARowOnlyWithSort() throws Exception {
+        try {
+            assertTrue(prefs.edit().putBoolean("learning_switch", true).commit());
+            Mapping picked = null;
+            for (Mapping row : type("ez", "oy", false)) if ("令".equals(row.getWord())) picked = row;
+            assertNotNull(picked);
+            server.learnRelatedPhraseAndUpdateScore(picked);
+            server.postFinishInput();
+            long end = android.os.SystemClock.elapsedRealtime() + 10000;
+            while (db.countRecords("ez", "code = 'oy' AND word = '令' AND score > 0", null) == 0
+                    && android.os.SystemClock.elapsedRealtime() < end) Thread.sleep(50);
+            assertEquals("令", words(type("ez", "oy", false)).get(1));
+            assertTrue(prefs.edit().putBoolean("learning_switch", false).commit());
+            assertEquals(Arrays.asList("仆", "令"), words(type("ez", "oy", false)).subList(1, 3));
+        } finally {
+            assertTrue(prefs.edit().remove("learning_switch").commit());
         }
     }
 

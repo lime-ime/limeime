@@ -65,6 +65,7 @@ Then the result after the action. Each field is optional:
 | `character` | The last permitted place of the first single character |
 | `after` | `{"拓": ["諸", "豬"]}`: 拓 is in the list. The other words are not, or they come after it |
 | `same`, `differs` | The list is equal, or not equal, to the list for these keys in a new input |
+| `top` | With `same`: only this number of first places must be equal |
 | `taken` | Word and number of keys that its pick takes |
 | `text` | The text in the field, together with the keys that are left |
 

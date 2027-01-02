@@ -10,6 +10,7 @@ if [[ ! -f "$core/Cargo.lock" ]]; then
     git submodule update --init native/lime-core
 fi
 mkdir -p "$out"
+python3 -I -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import build_lime_core as b; b.unshallow()' "$root/scripts"
 cd "$core"
 libs=()
 for arch in aarch64 x86_64; do

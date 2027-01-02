@@ -126,7 +126,13 @@ final class LdExamples {
         List<String> start = words.subList(0, Math.min(first.size(), words.size()));
         if (!first.equals(start)) wrong.add(at + start + ", expected " + first);
         for (String word : strings(step.optJSONArray("absent"))) if (words.contains(word)) wrong.add(at + word + " is in the list");
-        if (step.has("same") && !words.equals(others.get(step.getString("same")))) wrong.add(at + "other list than " + step.getString("same"));
+        if (step.has("same")) {
+            List<String> other = others.get(step.getString("same"));
+            int top = step.optInt("top", Integer.MAX_VALUE);
+            if (!words.subList(0, Math.min(top, words.size())).equals(other.subList(0, Math.min(top, other.size())))) {
+                wrong.add(at + "other list than " + step.getString("same"));
+            }
+        }
         if (step.has("differs") && words.equals(others.get(step.getString("differs")))) wrong.add(at + "same list as " + step.getString("differs"));
         for (String limit : keys(step, "after")) {
             int place = words.indexOf(limit);

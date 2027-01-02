@@ -1556,7 +1556,9 @@ final class LimeDB {
         guard learnsWithLimeCore, isValidTableName(table), !Thread.isMainThread else { return nil }
         let isPhonetic = table == "phonetic"
         let options = LdSearch.Options(table: table, keyboard: keyboard(of: table), build: build, sort: sortSuggestions, unfinished: similarCodeCandidatesCap > 0)
-        guard let list = ldSearch.search(typed, options, turn: turn, most: most) else { return nil }
+        // With no similar codes, LIME picks the longest start from the complete list of rows.
+        let wanted = !build && similarCodeCandidatesCap <= 0 ? 0 : most
+        guard let list = ldSearch.search(typed, options, turn: turn, most: wanted) else { return nil }
         guard !list.isEmpty else { return [] }
 
         lastCode = typed
@@ -1564,7 +1566,7 @@ final class LimeDB {
         let read = Self.shownReading(list.lazy.map { (code: $0.code, keys: $0.keys, flags: $0.flags) })
         lastReading = LimeDB.isDualCodeKeyboard(phoneticKeyboardType) && isPhonetic
             ? read.map { $0.code + preProcessingRemappingCode(String(typed.dropFirst($0.keys))) } : nil
-        return list.map {
+        let results = list.map {
             let isFinished = $0.flags & LimeLd.unfinished == 0
             var result = Mapping(id: 0, code: $0.code, word: $0.text, score: 0, baseScore: 0,
                                  recordType: isFinished && $0.keys == typed.count ? Mapping.RecordType.exactMatchToCode
@@ -1576,6 +1578,42 @@ final class LimeDB {
                                             isPhonetic: isPhonetic, isFinished: isFinished)
             return result
         }
+        guard !build else { return results }
+        let listed = listedWithoutPhrases(results, typed, table)
+        return listed.isEmpty ? nil : listed
+    }
+
+    /// Without 智慧組詞, lime-core gives rows of the table, and LIME lists them as LIME 6 did.
+    private func listedWithoutPhrases(_ results: [Mapping], _ typed: String, _ table: String) -> [Mapping] {
+        let keyboard = keyboard(of: table)
+        let front = similarCodeCandidatesCap > 0 && table == "phonetic" && keyboard != .hsu && keyboard != .eten26
+            ? Self.firstSyllableLength(preProcessingRemappingCode(typed)) : 0
+        var similarShown = 0
+        // No word of white space, and in 行列 no word that is the name of its key.
+        let rows = results.filter {
+            !$0.word.allSatisfy(\.isWhitespace) && !(table == "array" && $0.code.count == 1 && $0.word == keyToKeyName($0.code, table, false))
+        }
+        // With no similar codes and no row of the typed code, LIME 6 showed the rows of the longest start that has rows.
+        let start = rows.map { $0.found?.keys ?? 0 }.max() ?? 0
+        return rows.filter {
+            // The characters of the first syllable of 注音 do not count, as in LIME 6.
+            let isFront = front > 0 && $0.found?.keys == front && front < typed.count && $0.word.count == 1
+            guard $0.isPartialMatchToCodeRecord, !isFront else { return true }
+            if similarCodeCandidatesCap <= 0 { return start < typed.count && $0.found?.keys == start }
+            similarShown += 1
+            return similarShown <= similarCodeCandidatesCap
+        }
+    }
+
+    /// The number of standard 注音 keys of the first syllable, with its tone: su3cl3 gives 3, sucl3 gives 2.
+    private static func firstSyllableLength(_ keys: String) -> Int {
+        var rest = Substring(keys), length = 0
+        for part in ["1qaz2wsxedcrfv5tgbyhn", "ujm", "8ik,9ol.0p;/-"] where rest.first.map({ part.contains($0) }) == true {
+            rest = rest.dropFirst()
+            length += 1
+        }
+        if length > 0, rest.first.map({ "3467 ".contains($0) }) == true { length += 1 }
+        return length
     }
 
     private func keyboard(of table: String) -> LimeLd.Keyboard {

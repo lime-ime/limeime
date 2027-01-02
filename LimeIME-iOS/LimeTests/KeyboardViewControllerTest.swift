@@ -1890,18 +1890,18 @@ final class KeyboardViewControllerTest: XCTestCase {
         try checkGuess("phonetic", [("hello", "hello", "hello"), ("server", "server", "server")])
     }
 
-    /// Whole codes, issues 50 and 96, and characters in a row. The model knows all of these phrases except 是人 and 我你, so 智慧組詞 has no effect
-    /// on them. In 快倉, 人 and 像 have the code o, and 好像 is the more common word.
+    /// Whole codes, issues 50 and 96, and characters in a row. With 智慧組詞 off, only rows of the
+    /// table count, as in LIME 6. In 快倉, 人 and 像 have the code o, and 好像 is the more common word.
     @MainActor
     private func checkChinese(endKey: Bool) throws {
-        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好人"),
-                                   ("0361986754", "中文字", "中文字")], endKey: endKey)
-        try checkGuess("cj", [("onfvnd", "你好", "你好"), ("amyoo", "是人", "是|o"), ("irevfno", "台灣人", "台灣人")], endKey: endKey)
-        try checkGuess("scj", [("vdo", "好像", "好像"), ("jjnohegi", "輸入法", "輸入法")], endKey: endKey)
-        try checkGuess("array", [("lokjc", "我你", "我|kjc"), ("kq.jfup", "使用者", "使用者")], endKey: endKey)
-        try checkGuess("dayi", [("lga", "好人", "好人"), ("o1kxmg", "中文字", "中文字")], endKey: endKey)
-        try checkGuess("ez", [("vbo", "好人", "好人")], endKey: endKey)
-        try checkGuess("phonetic", [("su3cl3", "你好", "你好"), ("w96j0bp6", "台灣人", "台灣人"), ("56j4", "植物", "植物")],
+        try checkGuess("array10", [("387833", "測", "測"), (",", "，", "，"), (".", "。", "。"), ("21548", "好人", "好|8"),
+                                   ("0361986754", "中文字", nil)], endKey: endKey)
+        try checkGuess("cj", [("onfvnd", "你好", nil), ("amyoo", "是人", "是|o"), ("irevfno", "台灣人", nil)], endKey: endKey)
+        try checkGuess("scj", [("vdo", "好像", nil), ("jjnohegi", "輸入法", nil)], endKey: endKey)
+        try checkGuess("array", [("lokjc", "我你", "我|kjc"), ("kq.jfup", "使用者", nil)], endKey: endKey)
+        try checkGuess("dayi", [("lga", "好人", "好|a"), ("o1kxmg", "中文字", nil)], endKey: endKey)
+        try checkGuess("ez", [("vbo", "好人", "好|o")], endKey: endKey)
+        try checkGuess("phonetic", [("su3cl3", "你好", "你|cl3"), ("w96j0bp6", "台灣人", "台|j0bp6"), ("56j4", "植物", "直|j4")],
                        endKey: endKey)
     }
 
@@ -2137,14 +2137,37 @@ final class KeyboardViewControllerTest: XCTestCase {
     @MainActor
     func testCommaAfterTwoCharactersKeepsTheFirst() throws {
         try checkGuess("cj", [("amyoo,", nil, "是|o,"), ("amyoo.", nil, "是|o.")], endKey: false)
-        try checkGuess("dayi", [("kxa2,", nil, "文件|,")], endKey: false)
+        try checkGuess("dayi", [("kxa2,", nil, "文|a2,")], endKey: false)
     }
 
-    /// Three characters that no source knows look like a number or a word, with 智慧組詞 on and off. LIME writes the keys there, except in 注音.
+    /// Three characters that no source knows look like a number or a word. With 智慧組詞 off, this
+    /// is each such input without a row of the table. LIME writes the keys there, except in 注音.
     @MainActor
     func testThreeCharactersWithoutPhrasesStayTyped() throws {
         try checkGuess("ez", [("9d..7/", "9d..7/", "9d..7/")])
-        try checkGuess("cj", [("ojlkbqjka", "使用者", "使用者")])
+        try checkGuess("cj", [("ojlkbqjka", "使用者", "ojlkbqjka")])
+    }
+
+    /// With 智慧組詞 off, the setting for similar codes limits the rows that are not of the typed code, as in LIME 6.
+    @MainActor
+    func testSimilarCodesLimitTheRowsWithoutPhrases() throws {
+        let (_, searchServer) = try shippedTable("cj")
+        searchServer.smartChineseInput = false
+        for most in [0, 2] {
+            searchServer.similiarList = most
+            searchServer.applyPrefsToDatabase()
+            searchServer.initialCache()
+            var list: [Mapping] = []
+            for end in 1...4 { list = searchServer.getMappingByCode(String("amyo".prefix(end))) }
+            XCTAssertEqual(list.filter(\.isPartialMatchToCodeRecord).count, most)
+        }
+        // Without a row of the typed code, the rows of the longest start that has rows stay.
+        searchServer.similiarList = 0
+        searchServer.applyPrefsToDatabase()
+        let (controller, field) = typeKeys("amyoo", searchServer, smart: false)
+        controller._testDriveKey(LimeKeyCode.space.rawValue)
+        XCTAssertEqual(field.text, "是o")
+        XCTAssertEqual(controller._testComposing, "o")
     }
 
     /// The typed case is written.
@@ -2229,6 +2252,27 @@ final class KeyboardViewControllerTest: XCTestCase {
             next._testDriveKey(LimeKeyCode.space.rawValue)
             XCTAssertEqual(field.text, "㔿十石", "smart=\(smart)")
         }
+    }
+
+    /// 選字排序 is its own setting: with 智慧組詞 off, a pick moves its row only with it on.
+    @MainActor
+    func testAPickMovesARowOnlyWithSort() throws {
+        let (_, searchServer) = try shippedTable("ez")
+        func words() -> [String] {
+            searchServer.initialCache()
+            return searchServer.getMappingByCode("oy").dropFirst().map(\.word)
+        }
+        searchServer.sortSuggestions = true
+        searchServer.applyPrefsToDatabase()
+        let (controller, _) = typeKeys("oy", searchServer, smart: false)
+        controller._testPick(try XCTUnwrap(controller._testCandidates.first { $0.word == "令" }))
+        let learned = expectation(description: "the learning has ended")
+        searchServer.postFinishInput { learned.fulfill() }
+        wait(for: [learned], timeout: 20)
+        XCTAssertEqual(words().first, "令")
+        searchServer.sortSuggestions = false
+        searchServer.applyPrefsToDatabase()
+        XCTAssertEqual(Array(words().prefix(2)), ["仆", "令"])
     }
 
     /// 輕鬆 has its own keys. With 倚天 41 for 注音, v and b gave 濟, not 好.
