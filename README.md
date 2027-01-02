@@ -27,18 +27,43 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 - APK：[LIMEHD2026-6.1.38.apk](https://github.com/lime-ime/limeime/releases/download/v6.1.38/LIMEHD2026-6.1.38.apk)
 
 <!-- LIME7_NIGHTLY_START -->
-### LIME 7 夜間建置 (nightly build pre-release)（更新日期：2027-01-02）
+### LIME 7 夜間建置（更新日期：2027-01-02）
 
 這是測試版本，安裝前請先備份輸入法資料。
 
-| 平台 | 版本 | 下載 | SHA-256 |
-|------|------|------|---------|
-| Android | (nightly build pre-release) 7.0.1 (300000008) | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/393d442651ce7ef88983face103b0385f380c312/installer/LIME7-Android.apk) | `409ca2080efe0fcb5cc4e8eb76a8474196d733380e7cc381520b7f2332c4bbcc` |
-| macOS | (nightly build pre-release) 7.0.2 (2) | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-macOS.pkg) | `41b2d6fb2331e82c14951f4947cb596003ce290cc6617ca56f7e5de171c46237` |
+| 平台 | 版本 | 建置日期 | 下載 | SHA-256 |
+|------|------|----------|------|---------|
+| Android | 7.0.1 (300000008) | 2027-01-02 | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/393d442651ce7ef88983face103b0385f380c312/installer/LIME7-Android.apk) | `409ca2080efe0fcb5cc4e8eb76a8474196d733380e7cc381520b7f2332c4bbcc` |
+| macOS（較舊的版本） | 7.0.2 (2) | 2027-01-01 | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-macOS.pkg) | `41b2d6fb2331e82c14951f4947cb596003ce290cc6617ca56f7e5de171c46237` |
 
-macOS：安裝後請登出再登入，才能在系統設定中加入萊姆輸入法。
+#### Android
 
-Android：安裝後的名稱是「萊姆輸入法N」，可與其他版本的萊姆並存。它一開始沒有您的學習紀錄；可先在原本的萊姆備份，再於這個版本還原。
+- 原始碼：[`56b207b5`](https://github.com/lime-ime/limeime/commit/56b207b53a3176ba208c5df46e943ce0c340eea1)；lime-core：[`a58623b2`](https://github.com/jrywu/lime-core/commit/a58623b2a1c0896253a4886b255e2eee91f2fc44)
+- 測試狀態：此安裝檔通過另一次獨立檢查（模擬器上：覆蓋安裝前一版夜間建置並保留學習紀錄、表情符號、基本打字、學習次數）；未在實機測試。同一原始碼的完整自動測試未全部通過：部分是測試本身的錯誤（已修正），其餘是下列已知問題。
+- 安裝後的名稱是「萊姆輸入法N」，可與其他版本的萊姆並存。它一開始沒有您的學習紀錄；可先在原本的萊姆備份，再於這個版本還原。
+- 已知問題：
+  - [#450](https://github.com/lime-ime/limeime/issues/450) 關閉「智慧組詞」時，倉頡 amyoo 仍會組成「是個」
+  - [#452](https://github.com/lime-ime/limeime/issues/452) 倉頡 amyoo 寫出「是個」，應為「是人」
+  - [#462](https://github.com/lime-ime/limeime/issues/462) 部分 wb 字根的候選字順序與 LIME 6 不同
+  - [lime-core #34](https://github.com/jrywu/lime-core/issues/34) 注音連打時，首音節的單字排得很後面
+  - [#468](https://github.com/lime-ime/limeime/issues/468) 表情符號搜尋後，輸入的字根留在訊息欄
+  - [#445](https://github.com/lime-ime/limeime/issues/445) 部分對話框與設定頁仍顯示版權文字
+  - [#443](https://github.com/lime-ime/limeime/issues/443) 下載的碼表缺少注音符號清單與行列簡碼、特別碼、詞彙
+  - [#438](https://github.com/lime-ime/limeime/issues/438) 「匯入預設字庫」仍讀取 LIME 6 資料庫
+  - [#433](https://github.com/lime-ime/limeime/issues/433) 首次啟動期間輸入的詞語配對可能遺失
+  - [#460](https://github.com/lime-ime/limeime/issues/460) 長時間匯入或備份期間選的字不會學習
+  - [#434](https://github.com/lime-ime/limeime/issues/434) 還原對話框沒有說明現有資料會全部被取代
+  - [#399](https://github.com/lime-ime/limeime/issues/399) 擴充區字根之後，組字提示少顯示一個字根
+
+#### macOS
+
+- 原始碼：[`d36c3fb1`](https://github.com/lime-ime/limeime/commit/d36c3fb1817a84778abd92c41269c5c551fd3798)；lime-core：[`02359895`](https://github.com/jrywu/lime-core/commit/02359895aae59bfe0be0521ade41877a11b52118)
+- 測試狀態：此安裝檔通過另一次獨立檢查（全新虛擬機：安裝、下載注音並打字、密碼欄不學習）。之後的修正不在此版本中。
+- 安裝後請登出再登入，才能在系統設定中加入萊姆輸入法。
+- 已知問題：
+  - [#446](https://github.com/lime-ime/limeime/issues/446)、[#447](https://github.com/lime-ime/limeime/issues/447)、[#449](https://github.com/lime-ime/limeime/issues/449) 面板文字、備份時的「文件」權限詢問與版權說明頁的修正不在此版本中
+  - [#453](https://github.com/lime-ime/limeime/issues/453) 設定視窗與 iPad 版不同
+  - [#454](https://github.com/lime-ime/limeime/issues/454) 安裝後可能未列出輸入法，移除後留下空白項目
 <!-- LIME7_NIGHTLY_END -->
 
 ## 版本與相容性
