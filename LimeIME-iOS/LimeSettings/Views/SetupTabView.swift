@@ -1089,14 +1089,14 @@ struct SetupTabView: View {
     // MARK: - Version
 
     private func appVersion() -> String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+        let v = AppIdentity.shownVersion()
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         return "\(v) (\(b))"
     }
 
     /// "6.1.15 - 2026" — short version + current year, for the © footer banner.
     private func copyrightLine() -> String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+        let v = AppIdentity.shownVersion()
         let year = Calendar.current.component(.year, from: Date())
         return "\(v) - \(year)"
     }

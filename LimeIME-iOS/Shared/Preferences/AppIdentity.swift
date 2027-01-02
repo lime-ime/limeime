@@ -30,6 +30,13 @@ enum AppIdentity {
     static let urlScheme = value("LIMEURLScheme")
     static let tableBranch = value("LIMETableBranch")
 
+    /// The version as the app shows it. A nightly says so before the number. Its build sets LIMENightly in
+    /// Info.plist; the version fields stay numbers.
+    static func shownVersion(_ info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        return info?["LIMENightly"] as? Bool == true ? "(nightly build) " + version : version
+    }
+
     /// There is no default. With the values of another LIME, the app would use the data of that LIME.
     private static func value(_ key: String) -> String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String, !value.isEmpty else {

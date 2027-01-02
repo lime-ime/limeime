@@ -6,6 +6,8 @@ cd "$(dirname "$0")/../.."
 # LIME 6 branches do not build a Rust core.
 [ -f scripts/build_lime_core.py ] || exit 0
 
+/bin/sh LimeIME-iOS/ci_scripts/nightly_label.sh
+
 if ! command -v rustup >/dev/null 2>&1; then
     brew install rustup
     export PATH="$(brew --prefix rustup)/bin:$PATH"
