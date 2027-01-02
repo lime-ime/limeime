@@ -224,7 +224,7 @@ Inspired by Gboard's setup screen: a single scrollable screen with the LimeIME l
 
 **Rating prompt (§4.4)**: the `RateCard` tonal card (喜歡萊姆輸入法嗎？ + five-star row + App Store deep link) sits between the installed-IM status section and the About footer. Shown **only** when the keyboard is enabled (Banner 1 orange/green — Full Access optional), LIME is the current keyboard (Banner 2 green), **and** an IM is installed and enabled (Banner 3 green); see §4.4.
 
-**About footer**: a full-bleed `Divider`, then three equal-width `LinkChip`s — **使用手冊** (`manualURL`, in-app), **版權說明** (`licenseURL` = `https://lime-ime.github.io/limeime/pages/license.html`, in-app), **原始碼** (`githubURL`, external), then the link **相關字詞的資料來源與授權** (`RelatedLicenseLink`, the text is in the app, a sheet without internet) — above a one-line copyright banner `© LIME 萊姆輸入法 \(copyrightLine())` (`CFBundleShortVersionString - <year>`). Detailed in the layout tree below.
+**About footer**: a full-bleed `Divider`, then three equal-width `LinkChip`s — **使用手冊** (`manualURL`, in-app), **版權說明** (`licenseURL` = `https://lime-ime.github.io/limeime/pages/license.html`, in-app), **原始碼** (`githubURL`, external) — above a one-line copyright banner `© LIME 萊姆輸入法 \(copyrightLine())` (`CFBundleShortVersionString - <year>`). Detailed in the layout tree below.
 
 Full layout structure:
 
@@ -412,7 +412,7 @@ to `RecognizerIntent`. This is **not** part of the iOS setup tab.
 
 **Rating prompt (§4.4)**: the `RateCard` tonal card (喜歡萊姆輸入法嗎？ + five-star row) sits below the optional voice-permission section and above the About footer; tapping it opens the Google Play listing (`https://play.google.com/store/apps/details?id=org.limeime`, `market://` preferred with an `https` fallback). Shown **only** when the LIME keyboard is enabled (Android has no Full Access, so the status card's enabled state is enough) **and** an IM is installed and enabled (Banner 3 green); see §4.4.
 
-**About footer** (`fragment_setup.xml` + `SetupFragment.java`): a full-bleed separator, then three equal-width tonal link chips (使用手冊 / 版權說明 / 原始碼 — icon over label) above a one-line copyright banner `© LIME 萊姆輸入法 <version> - <year>`. Chip labels use `?attr/colorPrimary` (Material You). **使用手冊** (`https://lime-ime.github.io/limeime/pages/index.html`) and **版權說明** (`https://lime-ime.github.io/limeime/pages/license.html`) open **in-place** via Chrome Custom Tabs (`openInAppTab()` — `CustomTabsIntent.Builder().setShowTitle(true)`, with an `ACTION_VIEW` fallback). **原始碼** (`txtGithubUrl`) opens **externally** via `ACTION_VIEW`. Under the chips, the link **相關字詞的資料來源與授權** (`txtRelatedLicense`) shows `res/raw/related_words_license.txt` in a dialog, without internet.
+**About footer** (`fragment_setup.xml` + `SetupFragment.java`): a full-bleed separator, then three equal-width tonal link chips (使用手冊 / 版權說明 / 原始碼 — icon over label) above a one-line copyright banner `© LIME 萊姆輸入法 <version> - <year>`. Chip labels use `?attr/colorPrimary` (Material You). **使用手冊** (`https://lime-ime.github.io/limeime/pages/index.html`) and **版權說明** (`https://lime-ime.github.io/limeime/pages/license.html`) open **in-place** via Chrome Custom Tabs (`openInAppTab()` — `CustomTabsIntent.Builder().setShowTitle(true)`, with an `ACTION_VIEW` fallback). **原始碼** (`txtGithubUrl`) opens **externally** via `ACTION_VIEW`. Sources and licenses are only on the 版權說明 page.
 
 ### 4.2 Status Sections
 

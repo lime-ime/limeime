@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The license files of the APK. No code names them, so shrinkResources would remove them. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/related_words_license,@raw/lime_core_license,@raw/sqlite_bindings_license" />

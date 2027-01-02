@@ -192,45 +192,6 @@ private struct LinkChip: View {
 }
 
 #if os(iOS)
-// MARK: - LicenseLink
-
-/// The sources of the related words, of lime-core or of the language model. The text is in the app, because it must be readable without internet.
-private struct LicenseLink: View {
-    @State private var isOpen = false
-    let title: String
-    /// A file that is not in this build is left out, for example the list of contributors in a build for tests.
-    let files: [String]
-
-    private var text: String {
-        files.compactMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
-            .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-    }
-
-    var body: some View {
-        Button(title) { isOpen = true }
-            .font(.subheadline)
-            .tint(SettingsTheme.accent)
-            .frame(minHeight: 44)
-            .sheet(isPresented: $isOpen) {
-                NavigationView {
-                    ScrollView {
-                        Text(text)
-                            .font(.footnote)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                    }
-                    .navigationTitle(title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("完成") { isOpen = false } }
-                    }
-                }
-                .navigationViewStyle(.stack)
-            }
-    }
-}
-
 // MARK: - SafariView (in-app Safari)
 
 /// Presents a URL in an in-app `SFSafariViewController` so the user stays within
@@ -419,13 +380,8 @@ struct SetupTabView: View {
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.top, SettingsMetrics.aboutCopyrightTopPadding)
-// License, credit and copyright text is only on the 版權說明 page of the Mac.
+// Sources and licenses are only on the 版權說明 page. The © banner is not on the Mac.
 #if os(iOS)
-                        LicenseLink(title: "相關字詞的資料來源與授權", files: ["related_words_license"])
-                        LicenseLink(title: "lime-core 的資料來源與授權", files: ["lime_core_license"])
-                        if SuppliedDatabase.hasModel {
-                            LicenseLink(title: "選字詞庫的資料來源與授權", files: ["ld_model_license", "ld_model_contributors"])
-                        }
                         Text("© LIME 萊姆輸入法 \(copyrightLine())")
                             .font(.footnote)
                             .foregroundColor(.secondary)

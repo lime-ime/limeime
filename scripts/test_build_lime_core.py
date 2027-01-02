@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests build_lime_core.py without a compiler. Run: python3 scripts/test_build_lime_core.py"""
+import html
 import os
 import re
 import tempfile
@@ -118,15 +119,16 @@ class BuildTest(unittest.TestCase):
         copy = build.ROOT / "LimeStudio/app/src/main/res/raw/related_words_license.txt"
         self.assertEqual(copy.read_text(encoding="utf-8").splitlines(), source.read_text(encoding="utf-8-sig").splitlines())
 
-    def test_the_apps_show_the_licences_of_lime_core(self):
-        """Both apps have the complete text, with OpenCC and the emoji. A new pin can change it."""
+    def test_the_apps_have_the_licences_of_lime_core(self):
+        """Both apps keep the complete text, and the license page shows it. A new pin can change it."""
         if not (build.CORE / "LICENSE").exists():
             self.skipTest("the submodule is not there")
         parts = [(build.CORE / name).read_text(encoding="utf-8-sig").rstrip() for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
         self.assertEqual(self.text("LimeStudio/app/src/main/res/raw/lime_core_license.txt"), "\n\n\n".join(parts) + "\n")
         self.assertIn("## OpenCC", parts[1])
-        self.assertIn("R.raw.lime_core_license", self.text("LimeStudio/app/src/main/java/org/limeime/ui/view/SetupFragment.java"))
-        self.assertIn('"lime_core_license"', self.text("LimeIME-iOS/LimeSettings/Views/SetupTabView.swift"))
+        self.assertIn("@raw/lime_core_license", self.text("LimeStudio/app/src/main/res/raw/keep.xml"))
+        page = html.unescape(self.text("docs/pages/license.html"))
+        self.assertIn("\n\n\n".join(parts), page)
         self.assertEqual(self.text("LimeIME-iOS/LimeIME.xcodeproj/project.pbxproj").count("lime_core_license.txt in Resources */"), 2)
 
 
