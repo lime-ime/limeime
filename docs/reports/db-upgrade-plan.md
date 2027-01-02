@@ -27,15 +27,43 @@ One `lime.db`, one format, one lime-core for DIME 2 and LIME 7.
 3. Already 106: stop. (Step 2 also repairs a table that lost its column.)
 4. Both `lime_learning` values present and equal (a nightly file at 105, already converted): **do not convert**. Take only the scores that grew, as `update` does today.
 5. Else convert the old scores, as `convert` does today.
-6. Write 106, **last**, after the `userversion` columns and the learning merge. A DIME file with a model only (1 to 3) gets its missing tables and then 106 in the same way.
+6. Write 106, **last**, after the `userversion` columns and the learning merge. A DIME file with a model only (1 to 3) gets its missing tables and then 106, in more than one transaction (below).
 
 For a live file, "converted" means `user_version` 106 or more. A 105 package is still tested by the two old values.
 
-**This is a real new 105 to 106 step.** With `VERSION` raised alone, a 105 common file is rejected: `is_common` asks for the exact number and `add_tables` accepts only 1 to 3 (`common.rs`). For DIME the learning merge is new work inside its upgrade: it keeps the larger count, as `cj::take_places` does for `cj` today (converter rows follow the same rule). `common::upgrade` runs `take_places` after the data step in its own transaction; it must be part of the step before 106 is written.
+**This is a real new 105 to 106 step.** With `VERSION` raised alone, a 105 common file is rejected: `is_common` asks for the exact number and `add_tables` accepts only 1 to 3 (`common.rs`). A DIME file does not convert its table scores (below). `common::upgrade` runs `take_places` after the data step in its own transaction; it must be part of the step before 106 is written.
 
 Until step 6 succeeds the file is a working 105 file: every program part must accept 105 **and** 106.
 
 **What stays.** `lime_scores`, `lime_reset`, `lime_deleted` and `lime_forgotten_scores/*` in `lime_core` are the memory that stops reset or deleted learning from coming back.
+
+### A DIME file at 105
+
+**[agreed]** with dime, approved by LIME. It replaces steps 4 and 5 for such a file:
+
+- write no `ngram` rows from table scores;
+- keep `cj::take_places` (DIME 2.0's selections of `cj`);
+- store the present scores as the base;
+- know a DIME file by an option of the call, or by the platform.
+
+### Found by dime (code reading, not built)
+
+Line numbers are at lime-core `c38d0d8`. All **[build]**.
+
+- `common.rs:493-497` returns early for a ready file. Test `user_version < 106` before that return.
+- 105 to 106 must not require the seed.
+- `is_complete` must check tables **and columns**. An `ALTER TABLE` step adds `userversion`.
+- A DIME file of version 1 to 3 cannot be upgraded in one transaction. `userversion`, `take_places`, the base and 106 go in the last one.
+- A 105 backup may use `upgrade_private` if that has the 105 step.
+- Marked rows (`userversion` set) must survive:
+
+| Place | Path |
+|---|---|
+| `dayi.rs:147-182` | Dayi table written again |
+| `renew/table.rs:97-101` | Table renewal |
+| `renew.rs:391`, `429-437` | Pair renewal |
+| `common.rs:615` `remove_supplied` | Supplied tables taken out of a package |
+| `table_decision.rs:218-241` | Learned rows copied to `<table>_user` |
 
 ### When scores arrive after the upgrade
 
@@ -74,7 +102,7 @@ The manifest field `converter` then carries an empty text, as today for unconver
 | `common.rs` `COMMON_SCHEMA`, `is_complete`, `give_form` | Number 3 | Remove; check presence |
 | `check.rs` `inspect` | Anything above 3 that is not 105 is "newer" | Accept 105 and 106 |
 | `check.rs` `check_version` | Trial DIME manifests with exactly 105. A schema `dime` package with `ngram_schema` above 3 is refused | Accept 105 and 106, and the **old-nightly safety backup** of a 106 file: schema `dime`, `schema_version` 106, `ngram_schema` 106 |
-| `dbserver.rs` (`common`, `upgrade_copy`) | `== 105` | Accept both; a 105 package must not go to `upgrade_private` |
+| `dbserver.rs` (`common`, `upgrade_copy`) | `== 105` | Accept both; a 105 package may go to `upgrade_private` only if that has the 105 step |
 | `renew.rs` `has_model`, `accepts_model` | `== 105` | Accept both |
 | `cj.rs`, `renew/supplied.rs` | `is_common` | Follow `is_common` |
 | `lime_files.rs`, `lime_package.rs` | Refuse above `VERSION` | Refuse above 106 |
@@ -105,7 +133,7 @@ The manifest field `converter` then carries an empty text, as today for unconver
 
 ## 4. Still to build around it
 
-- **Calls.** Today Android and iPhone call lime-core only from first start, which is skipped without a new model; `lime_convert_files` is called only by the macOS restore. Apps ask at each start (a read when the file is 106), independent of the model and its build switch. DIME gets it through `lime_model_upgrade`. **DIME must confirm** that converting its table scores is right for its files.
+- **Calls.** Today Android and iPhone call lime-core only from first start, which is skipped without a new model; `lime_convert_files` is called only by the macOS restore. Apps ask at each start (a read when the file is 106), independent of the model and its build switch. DIME gets it through `lime_model_upgrade`. A DIME file converts no table scores (section 1).
 - **Order.** Upgrade before the first search that reads `userversion`.
 - **Readers**: every search, list, count and export skips removed rows; lime-core and each app.
 - **Writers:** add, edit and remove set `userversion` and raise the counter in one transaction. Today remove deletes the row.
@@ -137,7 +165,7 @@ The manifest field `converter` then carries an empty text, as today for unconver
 
 ## 6. Safety and cost
 
-**Atomic:** one transaction, so a stop or a full disk leaves the old file and the next start repeats it. The old-score read comes before the write lock, as today.
+**Atomic:** one transaction, so a stop or a full disk leaves the old file and the next start repeats it (a DIME file of version 1 to 3: section 1). The old-score read comes before the write lock, as today.
 
 **Safety copy: none new.** The upgrade adds columns and `ngram` rows and rewrites no table row. Merge does not need a new one either: restore and merge keep their present safety backup and private copy.
 
@@ -150,7 +178,7 @@ The split is **[proposed]** until dime agrees.
 
 | Step | DIME | LIME |
 |---|---|---|
-| 1 | Agree columns, 106, marks, Dayi; confirm converting DIME table scores | Agree the same |
+| 1 | Agree columns, 106, marks, Dayi | Agree the same |
 | 2 | | Build scripts: fill zero `basescore`, write `tableversion`, `tablefile`, `manifest.json`, the 18 copies. Owner approves the candidate-order list, then publication. Needs no schema change |
 | 3 | lime-core: upgrade to 106, `userversion`, version checks, copies, reader filter | Android helper fix, so no app stamps 106 back to 105 |
 | 4 | DIME: new core before release, filter, writers | Android, iPhone, Mac: call the upgrade at start, writers, filter, copies |
@@ -182,7 +210,11 @@ Steps 6 and 7 ship only with step 5.
 | `upgrade_adds_userversion_and_leaves_basescore` | Agreed schema |
 | `removed_rows_absent_from_each_reader` | Filter |
 | `safety_backup_of_old_nightly_is_accepted` | 106 / 106 manifest |
-| `dime_upgrade_keeps_larger_cj_counts` | Learning merge before 106 |
+| `dime_upgrade_keeps_larger_cj_counts` | `take_places` before 106 |
+| `dime_upgrade_writes_no_ngram_from_table_scores` | Scores stay, stored as the base |
+| `upgrade_105_without_seed` | No seed needed, no early return |
+| `upgrade_adds_missing_column` | `is_complete` checks columns |
+| `marked_rows_survive_rewrites` | The five paths of section 1 |
 | `app_calls_upgrade_at_start` (each app) | Calls |
 | `restore_and_import_lime6_files` | Old files into LIME 7 |
 
@@ -210,7 +242,7 @@ Nothing is switched off. Differences:
 | The `tablefile` row, the show-更新 rules, and whether extra input tables count as rows | LIME proposes |
 | Whether "everything in 7.0.1" also means the daily sync of `LIME_MERGE_SYNC.md` | Owner |
 | No forced offer code | Owner |
-| The agreement and split (sections 7 and 8), and converting DIME table scores | dime |
+| The agreement and split (sections 7 and 8) | dime |
 | A test build with a live `learning.sqlite`; the DIME repository | Not checked |
 | Upgrade time on a phone | To measure |
 
