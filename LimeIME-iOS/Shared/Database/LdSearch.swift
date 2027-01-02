@@ -150,6 +150,8 @@ final class LdSearch {
         #endif
         do {
             guard let session = try open(wanted) else { return nil }
+            // lime-core searches the keys of the session. Without 智慧組詞, LIME can leave out a space of the typed ones.
+            if !wanted.build { lock.withLock { if turn == newest { session.type(keys) } } }
             var found: [LimeLd.Found]?
             do {
                 found = try session.results(most: most)

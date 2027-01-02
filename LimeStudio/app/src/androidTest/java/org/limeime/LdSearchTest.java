@@ -1433,6 +1433,15 @@ public class LdSearchTest {
                 singles(search("5j"), "直值職植"));
     }
 
+    /** Issue 450: without 智慧組詞, a space that says nothing changes nothing, as in LIME 6.1.39. */
+    @Test(timeout = 60000)
+    public void withoutPhrasesASpaceThatSaysNothingChangesNothing() {
+        addPhrasesWithOneStart();
+        assertEquals(Arrays.asList("植物", "職務", "植", "職", "直"), first(5, "56 j4"));
+        assertEquals(words(searchWithoutBuild("sucl")), words(searchWithoutBuild("sucl ")));
+        assertEquals("with the space", 5, find(searchWithoutBuild("56 j4"), "植物").getFound().keys);
+    }
+
     private void addPhrasesWithOneStart() {
         String[] characters = {"直", "值", "職", "植"};
         for (int i = 0; i < characters.length; i++) addRow("56", "5", characters[i], 90 - i);

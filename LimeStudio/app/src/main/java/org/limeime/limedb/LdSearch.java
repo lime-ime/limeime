@@ -209,6 +209,10 @@ public final class LdSearch {
         if (turn != newest.get()) return Collections.emptyList();
         LimeLd current = open(wanted);
         if (current == null) return null;
+        // lime-core searches the keys of the session. Without 智慧組詞, LIME can leave out a space of the typed ones.
+        if (!wanted.build) synchronized (input) {
+            if (turn == newest.get()) current.type(keys);
+        }
         current.limit(most);
         for (boolean again = false; ; again = true) {
             try {

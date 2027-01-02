@@ -1297,6 +1297,21 @@ final class LdSearchTest: XCTestCase {
                        "without a tone, the characters keep the order of the table")
     }
 
+    /// Issue 450: without 智慧組詞, a space that says nothing changes nothing, as in LIME 6.1.39.
+    func testWithoutPhrasesASpaceThatSaysNothingChangesNothing() throws {
+        for (i, word) in ["直", "值", "職", "植"].enumerated() { add("56", "5", word, 90 - i) }
+        for (code, toneless, word, base) in [("j4", "j", "物", 50), ("j4", "j", "務", 40), ("5j", "5j", "植物", 2), ("5j", "5j", "職務", 1)] {
+            add(code, toneless, word, base)
+        }
+        XCTAssertEqual(words("56 j4", build: false).prefix(5), ["植物", "職務", "植", "職", "直"])
+        XCTAssertEqual(words("sucl ", build: false), words("sucl", build: false))
+        let server = SearchServer(db: datasource)
+        server.setTableName("phonetic")
+        server.smartChineseInput = false
+        let pick = try XCTUnwrap(find("植物", server, "56 j4"))
+        XCTAssertEqual(server.getRealCodeLength(mapping: pick, composing: "56 j4"), 5, "with the space")
+    }
+
     /// Order rule B: a phrase that the table has can be first before all keys of its last syllable are there.
     func testAnUnfinishedPhraseOfTheTableIsFirst() throws {
         XCTAssertEqual(words("su3c", build: false).prefix(2), ["你好", "你"])

@@ -6626,7 +6626,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         int most = !getAllRecords ? SHORT_LIST : typed.equals(longKeys) ? 4 * longMost : LONG_LIST;
         // With no similar codes, LIME picks the longest start from the complete list of rows.
         if (!build && mLIMEPref.getSimilarCodeCandidates() <= 0) most = 0;
-        List<LimeLd.Found> list = LD_SEARCH.search(typed, options, turn, most);
+        // Without 智慧組詞, LIME 6 searched 注音 without the spaces that say nothing.
+        int[] places = !build && phonetic && keyboard != LimeLd.KEYS_HSU && keyboard != LimeLd.KEYS_ETEN26
+                ? placesWithoutPickingSpace(typed) : null;
+        String keys = typed;
+        if (places != null) {
+            StringBuilder said = new StringBuilder();
+            for (int place : places) said.append(typed.charAt(place));
+            keys = said.toString();
+        }
+        List<LimeLd.Found> list = LD_SEARCH.search(keys, options, turn, most);
         if (list == null) return null;
         if (list.isEmpty()) return Collections.emptyList();
 
@@ -6641,7 +6650,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         // Without 智慧組詞, lime-core gives rows of the table, and LIME lists them as LIME 6 did.
         int similar = build ? Integer.MAX_VALUE : mLIMEPref.getSimilarCodeCandidates(), similarShown = 0;
         int front = !build && similar > 0 && phonetic && keyboard != LimeLd.KEYS_HSU && keyboard != LimeLd.KEYS_ETEN26
-                ? firstSyllableLength(preProcessingRemappingCode(typed)) : 0;
+                ? firstSyllableLength(preProcessingRemappingCode(keys)) : 0;
         boolean isCut = false;
         // With no similar codes and no row of the typed code, LIME 6 showed the rows of the longest start that has rows.
         int start = 0;
@@ -6654,22 +6663,23 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             mapping.setWord(found.text);
             mapping.setCode(found.code);
             mapping.setCodeorig(typed);
-            mapping.setFound(found);
+            // A pick takes the typed keys up to its last one.
+            mapping.setFound(places == null || found.keys == 0 ? found : found.taking(places[Math.min(found.keys, places.length) - 1] + 1));
             // One key of 快拼 is no reading. The learning then takes the first row of each character.
             int[] cuts = (found.flags & LimeLd.SHORT_CODE) != 0 ? new int[0] : found.cuts;
             // Without tones, an unfinished result has the complete code of its row. A prediction has more code than the user typed, and
             // its last cut has only the typed keys.
             boolean cutShort = cuts.length > 1 && Arrays.stream(cuts).sum() < found.code.length();
             mapping.setReadings(PhraseLearning.readings(found.text, found.code, cuts, phonetic, unfinished && (phonetic || cutShort)));
-            if (found.keys == typed.length() && !unfinished) mapping.setExactMatchToCodeRecord();
+            if (found.keys == keys.length() && !unfinished) mapping.setExactMatchToCodeRecord();
             else mapping.setPartialMatchToCodeRecord();
             if (!build) {
                 if (!isRowOfLime6(table, found)) continue;
                 // The characters of the first syllable of 注音 do not count, as in LIME 6.
-                boolean isFront = front > 0 && found.keys == front && front < typed.length()
+                boolean isFront = front > 0 && found.keys == front && front < keys.length()
                         && found.text.codePointCount(0, found.text.length()) == 1;
                 if (mapping.isPartialMatchToCodeRecord()
-                        && !(similar <= 0 ? start < typed.length() && found.keys == start : isFront || similarShown++ < similar)) {
+                        && !(similar <= 0 ? start < keys.length() && found.keys == start : isFront || similarShown++ < similar)) {
                     isCut = true;
                     continue;
                 }
@@ -6688,6 +6698,98 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     private boolean isRowOfLime6(String table, LimeLd.Found found) {
         if (found.text.trim().isEmpty()) return false;
         return !(LIME.DB_TABLE_ARRAY.equals(table) && found.code.length() == 1 && found.text.equals(keyToKeyName(found.code, table, false)));
+    }
+
+    /**
+     * The places of the typed keys without the spaces that say nothing, or null if each key says something. As LIME 6:
+     * a space after a tone says nothing. After other keys it is the first tone if the table has such a reading and every
+     * earlier syllable has a tone or a space. Otherwise it only starts a pick. 5 ul4 is 只要, so that space stays.
+     */
+    private int[] placesWithoutPickingSpace(String typed) {
+        String standard = preProcessingRemappingCode(typed).toLowerCase(Locale.US);
+        if (standard.indexOf(' ') < 0 || standard.length() != typed.length()) return null;
+        int[] places = new int[standard.length()];
+        int count = 0;
+        StringBuilder kept = new StringBuilder();
+        boolean tonesTyped = true;
+        for (int at = 0, size; at < standard.length(); at += size) {
+            size = firstSyllableLength(standard.substring(at));
+            if (size == 0) {
+                size = 1;
+                if (standard.charAt(at) != ' ' || count == 0) {
+                    places[count++] = at;
+                    kept.append(standard.charAt(at));
+                }
+                continue;
+            }
+            String syllable = standard.substring(at, at + size);
+            int taken = size;
+            if (!syllable.endsWith(" ")) {
+                tonesTyped &= size > 1 && "3467 ".indexOf(syllable.charAt(size - 1)) >= 0;
+            } else {
+                String keys = syllable.substring(0, size - 1), next = standard.substring(at + size).replaceAll("^ +", "");
+                String joined = (keys + next).substring(0, firstSyllableLength(keys + next));
+                boolean firstTone = joined.replaceAll("[3467 ]+$", "").length() > keys.length();
+                if (!firstTone && tonesTyped) {
+                    firstTone = count == 0 ? hasRow("SELECT 1 FROM phonetic WHERE code=? AND length(word)=1", keys)
+                            : hasPhrase(kept + syllable, !next.isEmpty());
+                }
+                if (!firstTone) taken--;
+            }
+            for (int i = 0; i < taken; i++) places[count++] = at + i;
+            kept.append(standard, at, at + taken);
+        }
+        return count == standard.length() ? null : Arrays.copyOf(places, count);
+    }
+
+    private boolean hasRow(String sql, String... arguments) {
+        Boolean found = readNow((db, signal) -> {
+            try (Cursor row = db.rawQuery(sql, arguments, signal)) {
+                return row.moveToFirst();
+            }
+        });
+        return found != null && found;
+    }
+
+    /** As {@code tonedPhrases} of LIME 6: is there a phrase for these keys that can use the tone at their end? */
+    private boolean hasPhrase(String typed, boolean moreMayFollow) {
+        StringBuilder conditions = new StringBuilder(), all = new StringBuilder();
+        List<String> readings = new ArrayList<>(), codes = new ArrayList<>();
+        for (String rest = typed; !rest.isEmpty(); ) {
+            String syllable = rest.substring(0, firstSyllableLength(rest));
+            if (syllable.isEmpty()) return false;
+            rest = rest.substring(syllable.length());
+            char tone = syllable.charAt(syllable.length() - 1);
+            boolean toned = syllable.length() > 1 && "3467 ".indexOf(tone) >= 0;
+            String keys = toned ? syllable.substring(0, syllable.length() - 1) : syllable;
+            codes.add(all.append(keys).toString());
+            if (!toned) continue;
+            boolean anyTone = tone == '7' && codes.size() > 1;
+            conditions.append(" AND (length(word)<").append(codes.size()).append(" OR substr(word,").append(codes.size())
+                    .append(",1) IN (SELECT word FROM phonetic WHERE ").append(anyTone ? "code3r" : "code").append("=?))");
+            readings.add(anyTone ? keys : syllable.trim());
+        }
+        int count = codes.size();
+        if (count < 2 || readings.isEmpty()) return false;
+        String plain = all.toString();
+        StringBuilder clause = new StringBuilder("(code3r>=? AND code3r<? AND length(word)>=" + count + ")");
+        List<String> arguments = new ArrayList<>();
+        arguments.add(plain);
+        arguments.add(plain.substring(0, plain.length() - 1) + (char) (plain.charAt(plain.length() - 1) + 1));
+        for (int i = 2; i < count; i++) {
+            clause.append(" OR (code3r=? AND length(word)=").append(i).append(")");
+            arguments.add(codes.get(i - 1));
+        }
+        arguments.addAll(readings);
+        arguments.add(plain);
+        String sql = "SELECT length(word) FROM phonetic WHERE (" + clause + ")" + conditions + " ORDER BY length(word)>" + count
+                + ", min(length(code3r)," + plain.length() + ") DESC, code3r=? DESC, _id LIMIT 1";
+        Integer length = readNow((db, signal) -> {
+            try (Cursor row = db.rawQuery(sql, arguments.toArray(new String[0]), signal)) {
+                return row.moveToFirst() ? row.getInt(0) : 0;
+            }
+        });
+        return length != null && length > 0 && (moreMayFollow || length == count);
     }
 
     /** The number of standard 注音 keys of the first syllable, with its tone: su3cl3 gives 3, sucl3 gives 2. */

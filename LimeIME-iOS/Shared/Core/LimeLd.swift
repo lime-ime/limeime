@@ -53,6 +53,11 @@ final class LimeLd {
             (self.session, self.revision, self.place) = (session, revision, place)
         }
 
+        /// The same result, for a pick that takes another number of the typed keys
+        func taking(_ typedKeys: Int) -> Found {
+            Found(text: text, keys: typedKeys, sources: sources, flags: flags, cuts: cuts, code: code, session: session, revision: revision, place: place)
+        }
+
         /// A result without a session, whose code is the keys that a pick takes
         init(_testText text: String, code: String) {
             self.init(text: text, keys: code.count, sources: 0, flags: 0, cuts: [], code: code, place: 0)

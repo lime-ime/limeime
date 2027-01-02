@@ -1558,7 +1558,10 @@ final class LimeDB {
         let options = LdSearch.Options(table: table, keyboard: keyboard(of: table), build: build, sort: sortSuggestions, unfinished: similarCodeCandidatesCap > 0)
         // With no similar codes, LIME picks the longest start from the complete list of rows.
         let wanted = !build && similarCodeCandidatesCap <= 0 ? 0 : most
-        guard let list = ldSearch.search(typed, options, turn: turn, most: wanted) else { return nil }
+        // Without 智慧組詞, LIME 6 searched 注音 without the spaces that say nothing.
+        let places = !build && isPhonetic && !LimeDB.isDualCodeKeyboard(phoneticKeyboardType) ? placesWithoutPickingSpace(typed) : nil
+        let keys = places.map { places in String(places.map { Array(typed)[$0] }) } ?? typed
+        guard let list = ldSearch.search(keys, options, turn: turn, most: wanted) else { return nil }
         guard !list.isEmpty else { return [] }
 
         lastCode = typed
@@ -1569,7 +1572,7 @@ final class LimeDB {
         let results = list.map {
             let isFinished = $0.flags & LimeLd.unfinished == 0
             var result = Mapping(id: 0, code: $0.code, word: $0.text, score: 0, baseScore: 0,
-                                 recordType: isFinished && $0.keys == typed.count ? Mapping.RecordType.exactMatchToCode
+                                 recordType: isFinished && $0.keys == keys.count ? Mapping.RecordType.exactMatchToCode
                                      : Mapping.RecordType.partialMatchToCode,
                                  codeorig: typed)
             result.found = $0
@@ -1579,7 +1582,13 @@ final class LimeDB {
             return result
         }
         guard !build else { return results }
-        let listed = listedWithoutPhrases(results, typed, table)
+        var listed = listedWithoutPhrases(results, keys, table)
+        if let places {
+            // A pick takes the typed keys up to its last one.
+            for index in listed.indices {
+                if let found = listed[index].found, found.keys > 0 { listed[index].found = found.taking(places[min(found.keys, places.count) - 1] + 1) }
+            }
+        }
         return listed.isEmpty ? nil : listed
     }
 
@@ -1603,6 +1612,82 @@ final class LimeDB {
             similarShown += 1
             return similarShown <= similarCodeCandidatesCap
         }
+    }
+
+    /// The places of the typed keys without the spaces that say nothing, or nil if each key says something. As LIME 6:
+    /// a space after a tone says nothing. After other keys it is the first tone if the table has such a reading and every
+    /// earlier syllable has a tone or a space. Otherwise it only starts a pick. 5 ul4 is 只要, so that space stays.
+    private func placesWithoutPickingSpace(_ typed: String) -> [Int]? {
+        let standard = Array(preProcessingRemappingCode(typed).lowercased())
+        guard standard.contains(" "), standard.count == typed.count else { return nil }
+        let tones: Set<Character> = ["3", "4", "6", "7", " "]
+        var places: [Int] = [], tonesTyped = true, at = 0
+        while at < standard.count {
+            let size = Self.firstSyllableLength(String(standard[at...]))
+            if size == 0 {
+                if standard[at] != " " || places.isEmpty { places.append(at) }
+                at += 1
+                continue
+            }
+            let syllable = String(standard[at..<at + size])
+            if !syllable.hasSuffix(" ") {
+                tonesTyped = tonesTyped && size > 1 && tones.contains(standard[at + size - 1])
+                places += at..<at + size
+                at += size
+                continue
+            }
+            let keys = String(syllable.dropLast()), next = String(standard[(at + size)...].drop { $0 == " " })
+            var joined = String((keys + next).prefix(Self.firstSyllableLength(keys + next)))
+            while let last = joined.last, tones.contains(last) { joined.removeLast() }
+            var firstTone = joined.count > keys.count
+            if !firstTone, tonesTyped {
+                if places.isEmpty {
+                    firstTone = hasRow("SELECT 1 FROM phonetic WHERE code=? AND length(word)=1", [keys])
+                } else {
+                    firstTone = hasPhrase(String(places.map { standard[$0] }) + syllable, moreMayFollow: !next.isEmpty)
+                }
+            }
+            places += at..<at + (firstTone ? size : size - 1)
+            at += size
+        }
+        return places.count == standard.count ? nil : places
+    }
+
+    private func hasRow(_ sql: String, _ arguments: [String]) -> Bool {
+        (try? dbQueue.read { try Row.fetchOne($0, sql: sql, arguments: StatementArguments(arguments)) }) != nil
+    }
+
+    /// As `tonedPhrases` of LIME 6: is there a phrase for these keys that can use the tone at their end?
+    private func hasPhrase(_ typed: String, moreMayFollow: Bool) -> Bool {
+        var conditions = "", readings: [String] = [], codes: [String] = [], all = "", rest = Substring(typed)
+        while !rest.isEmpty {
+            let syllable = String(rest.prefix(Self.firstSyllableLength(String(rest))))
+            guard let tone = syllable.last else { return false }
+            rest = rest.dropFirst(syllable.count)
+            let toned = syllable.count > 1 && "3467 ".contains(tone)
+            let keys = toned ? String(syllable.dropLast()) : syllable
+            all += keys
+            codes.append(all)
+            guard toned else { continue }
+            let anyTone = tone == "7" && codes.count > 1
+            conditions += " AND (length(word)<\(codes.count) OR substr(word,\(codes.count),1) IN"
+                + " (SELECT word FROM phonetic WHERE \(anyTone ? "code3r" : "code")=?))"
+            readings.append(anyTone ? keys : syllable.trimmingCharacters(in: .whitespaces))
+        }
+        let count = codes.count
+        guard count > 1, !readings.isEmpty, let last = all.unicodeScalars.last,
+              let following = Unicode.Scalar(last.value + 1) else { return false }
+        var clause = "(code3r>=? AND code3r<? AND length(word)>=\(count))"
+        var arguments = [all, String(all.dropLast()) + String(Character(following))]
+        for length in 2..<max(2, count) {
+            clause += " OR (code3r=? AND length(word)=\(length))"
+            arguments.append(codes[length - 1])
+        }
+        let sql = "SELECT length(word) FROM phonetic WHERE (\(clause))\(conditions) ORDER BY length(word)>\(count),"
+            + " min(length(code3r),\(all.count)) DESC, code3r=? DESC, _id LIMIT 1"
+        let found = try? dbQueue.read { try Int.fetchOne($0, sql: sql, arguments: StatementArguments(arguments + readings + [all])) }
+        guard let length = found ?? nil else { return false }
+        return moreMayFollow || length == count
     }
 
     /// The number of standard 注音 keys of the first syllable, with its tone: su3cl3 gives 3, sucl3 gives 2.

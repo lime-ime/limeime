@@ -86,6 +86,11 @@ public final class LimeLd {
             this.code = code;
         }
 
+        /** The same result, for a pick that takes another number of the typed keys */
+        public Found taking(int typedKeys) {
+            return new Found(session, revision, place, text, typedKeys, sources, flags, cuts, code);
+        }
+
         @Override
         public String toString() {
             return text + "/" + keys + "/" + sources + "/" + flags;
