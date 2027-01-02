@@ -34,7 +34,7 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 | 平台 | 版本 | 建置日期 | 下載 | SHA-256 |
 |------|------|----------|------|---------|
 | Android | 7.0.1 (300000008) | 2027-01-02 | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/393d442651ce7ef88983face103b0385f380c312/installer/LIME7-Android.apk) | `409ca2080efe0fcb5cc4e8eb76a8474196d733380e7cc381520b7f2332c4bbcc` |
-| macOS（較舊的版本） | 7.0.2 (2) | 2027-01-01 | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-macOS.pkg) | `41b2d6fb2331e82c14951f4947cb596003ce290cc6617ca56f7e5de171c46237` |
+| macOS | 7.0.1 (5) | 2027-01-02 | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/80c1090231591af7693e3028c7a965c4d66eb8b8/installer/LIME7-macOS.pkg) | `be5272678ce7489fa84c89c7f6ea39f8f5ad55effd0d9180f9a7a51fb9db9631` |
 
 #### Android
 
@@ -57,13 +57,15 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 
 #### macOS
 
-- 原始碼：[`d36c3fb1`](https://github.com/lime-ime/limeime/commit/d36c3fb1817a84778abd92c41269c5c551fd3798)；lime-core：[`02359895`](https://github.com/jrywu/lime-core/commit/02359895aae59bfe0be0521ade41877a11b52118)
-- 測試狀態：此安裝檔通過另一次獨立檢查（全新虛擬機：安裝、下載注音並打字、密碼欄不學習）。之後的修正不在此版本中。
-- 安裝後請登出再登入，才能在系統設定中加入萊姆輸入法。
+- 原始碼：[`077715e1`](https://github.com/lime-ime/limeime/commit/077715e1)；lime-core：[`a58623b2`](https://github.com/jrywu/lime-core/commit/a58623b2a1c0896253a4886b255e2eee91f2fc44)
+- 測試狀態：此安裝檔通過另一次獨立檢查（全新 macOS 26 虛擬機：安裝、下載注音與倉頡並打字、密碼欄不學習、移除後沒有空白項目，安裝後不需登出）。未在 macOS 27 測試。
 - 已知問題：
-  - [#446](https://github.com/lime-ime/limeime/issues/446)、[#447](https://github.com/lime-ime/limeime/issues/447)、[#449](https://github.com/lime-ime/limeime/issues/449) 面板文字、備份時的「文件」權限詢問與版權說明頁的修正不在此版本中
+  - [#454](https://github.com/lime-ime/limeime/issues/454) macOS 27 安裝後可能仍需登出再登入，才能加入輸入法
+  - [#470](https://github.com/lime-ime/limeime/issues/470) 輸入英數時，按 Shift 無法切回中文
+  - [#469](https://github.com/lime-ime/limeime/issues/469) ␣ 標記可能不在空白鍵實際選取的候選字旁
+  - [#471](https://github.com/lime-ime/limeime/issues/471) 行列 的部分字集查詢範圍沒有資料（行列40 打不出字）
+  - [#472](https://github.com/lime-ime/limeime/issues/472) 安裝檔沒有移除工具，Remove.command 不回報錯誤
   - [#453](https://github.com/lime-ime/limeime/issues/453) 設定視窗與 iPad 版不同
-  - [#454](https://github.com/lime-ime/limeime/issues/454) 安裝後可能未列出輸入法，移除後留下空白項目
 <!-- LIME7_NIGHTLY_END -->
 
 ## 版本與相容性
