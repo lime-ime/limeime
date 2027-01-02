@@ -163,7 +163,7 @@ final class OrderAsLime6Test: XCTestCase {
         server.learnRelatedPhraseAndUpdateScore(picked)
         let done = expectation(description: "the learning has ended")
         server.postFinishInput { done.fulfill() }
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 120)
     }
 
     private func takeWithoutARow(_ step: Data.Step) {

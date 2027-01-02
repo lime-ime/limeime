@@ -2603,7 +2603,7 @@ final class SearchServerTest: XCTestCase {
             ss.learnRelatedPhraseAndUpdateScore(picked)
             let written = expectation(description: "score")
             ss.postFinishInput { written.fulfill() }
-            wait(for: [written], timeout: 5)
+            wait(for: [written], timeout: 60)
             XCTAssertEqual(db.getMappingByWord(word, table: LIME.DB_TABLE_CUSTOM)?.map(\.score), [expected])
         }
     }

@@ -1422,15 +1422,15 @@ public class LdSearchTest {
     public void aUsedPhraseAndItsCharacterMoveUp() {
         addPhrasesWithOneStart();
         for (String keys : new String[]{"56j4", "56j4 ", "56j", "56 j4"}) {
-            assertEquals(keys, Arrays.asList("植物", "職務", "直", "植", "職"), first(5, keys));
+            assertEquals(keys, Arrays.asList("植物", "職務", "直", "植", "職"), words(search(keys)).subList(0, 5));
         }
         SearchServer server = new SearchServer(context);
         server.setTableName(LIME.DB_TABLE_PHONETIC, true, true);
-        server.learnRelatedPhraseAndUpdateScore(find(searchWithoutBuild("56j4"), "職務")); // as each way to take a candidate
+        server.learnRelatedPhraseAndUpdateScore(find(search("56j4"), "職務")); // as each way to take a candidate
         waitForScore("職務", 1);
-        assertEquals(Arrays.asList("職務", "植物", "直", "職", "植"), first(5, "56j4"));
+        assertEquals(Arrays.asList("職務", "植物", "直", "職", "植"), words(search("56j4")).subList(0, 5));
         assertEquals("without a tone, the characters keep the order of the table", Arrays.asList("直", "值", "職", "植"),
-                singles(searchWithoutBuild("5j"), "直值職植"));
+                singles(search("5j"), "直值職植"));
     }
 
     private void addPhrasesWithOneStart() {

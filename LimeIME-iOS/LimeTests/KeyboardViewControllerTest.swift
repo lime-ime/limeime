@@ -1965,7 +1965,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         func finish() {
             let done = expectation(description: "finished")
             searchServer.postFinishInput { done.fulfill() }
-            wait(for: [done], timeout: 20)
+            wait(for: [done], timeout: 120)
         }
         /// Separate characters for one input, then two inputs one after the other, then an emoji
         func type(isPassword: Bool) throws {

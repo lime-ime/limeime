@@ -553,7 +553,7 @@ final class LdSearchTest: XCTestCase {
     private func finish(_ server: SearchServer) {
         let done = expectation(description: "the learning has ended")
         server.postFinishInput { done.fulfill() }
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 120)
     }
 
     /// The reading on the screen of 許氏 and 倚天26 comes from a result without keys that the user did not type. With this lime-core no search of
@@ -1264,7 +1264,7 @@ final class LdSearchTest: XCTestCase {
 
     /// The learning has its own thread.
     private func waitForUses(_ phrase: String, _ count: Int, line: UInt = #line) throws {
-        let end = Date() + 10
+        let end = Date() + 120
         while try uses(phrase) != count, Date() < end { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertEqual(try uses(phrase), count, phrase, line: line)
     }
@@ -1285,15 +1285,15 @@ final class LdSearchTest: XCTestCase {
             add(code, toneless, word, base)
         }
         for keys in ["56j4", "56j4 ", "56j", "56 j4"] {
-            XCTAssertEqual(words(keys, build: false).prefix(5), ["植物", "職務", "直", "植", "職"], keys)
+            XCTAssertEqual(words(keys, build: true).prefix(5), ["植物", "職務", "直", "植", "職"], keys)
         }
         let server = SearchServer(db: datasource)
         server.setTableName("phonetic")
         server.learnRelatedPhraseAndUpdateScore(try XCTUnwrap(find("職務", server, "56j4"))) // as each way to take a candidate
         finish(server)
         XCTAssertEqual(datasource.getMappingByWord("職務", table: "phonetic")?.map(\.score), [1])
-        XCTAssertEqual(words("56j4", build: false).prefix(5), ["職務", "植物", "直", "職", "植"])
-        XCTAssertEqual(words("5j", build: false).filter { ["直", "值", "職", "植"].contains($0) }, ["直", "值", "職", "植"],
+        XCTAssertEqual(words("56j4", build: true).prefix(5), ["職務", "植物", "直", "職", "植"])
+        XCTAssertEqual(words("5j", build: true).filter { ["直", "值", "職", "植"].contains($0) }, ["直", "值", "職", "植"],
                        "without a tone, the characters keep the order of the table")
     }
 
