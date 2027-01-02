@@ -64,6 +64,8 @@ public struct Page {
     public var keypadFrom = Int.max
     /// A candidate list always has a selection. The next-word list has one only after the user moved in it.
     public var marked = true
+    /// Space takes the highlighted candidate. It does not while Space turns the page.
+    public var spaceTakes = true
     public var start: Int { selected / keys.count * keys.count }
     public var columns: Int { horizontal ? (expanded ? min(6, keys.count) : keys.count) : 1 }
     public var shortcutStart: Int { expanded ? selected / columns * columns : start }
@@ -308,10 +310,10 @@ public struct Options: Equatable {
     public var errorNotice = true
     /// 候選字提示音, for 大易.
     public var candidateSound = false
-    /// 在桌面模式顯示浮動中英切換視窗
-    public var modeNotice = true
     /// 候選字包含表情符號
     public var emoji = false
+    /// 以 Shift 鍵切換中／英. The floating window of 中文 and 英數 belongs to it.
+    public var shiftSwitches = true
     public var shiftDigit: ShiftDigitMode = .capsOffSymbol
     public var shiftPunctuation: ShiftPunctuationMode = .capsOffBase
     public var fullHalf: FullHalfMode = .halfWidth

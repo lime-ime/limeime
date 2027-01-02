@@ -43,13 +43,12 @@ final class SettingsBackupTests: XCTestCase {
             set(2, PreferenceKey.fullHalf)
             set(1, PreferenceKey.defaultInput)
             set(2, PreferenceKey.numericKeypad)
-            set("leftShift", PreferenceKey.englishShortcut)
             set(method == .phonetic ? "cj" : "phonetic", PreferenceKey.reverseLookup)
             set(3, PreferenceKey.colorMode)
             set(0x112233, PreferenceKey.color(.item))
             set("Menlo-BoldItalic", PreferenceKey.fontName)
             set(21.0, PreferenceKey.fontSize)
-            for key in ["doBeep", "doBeepNotify", "showNotifyDesktop"] { set(false, key) }
+            for key in ["doBeep", "doBeepNotify", "shiftSwitchesEnglish"] { set(false, key) }
             for key in ["doBeepOnCandi", "emojiCandidate"] { set(true, key) }
         }
         func set(_ value: Any, _ key: String, _ method: InputMethod) { result.set(value, forKey: Preferences.key(key, method)) }
@@ -88,7 +87,6 @@ final class SettingsBackupTests: XCTestCase {
             XCTAssertEqual(Preferences.options(from: new, for: method), Preferences.options(from: old, for: method), method.rawValue)
             XCTAssertEqual(Preferences.candidateStyle(from: new, for: method),
                            Preferences.candidateStyle(from: old, for: method), method.rawValue)
-            XCTAssertEqual(Preferences.englishShortcut(from: new, for: method), .leftShift)
         }
     }
 

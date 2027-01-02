@@ -149,6 +149,14 @@ final class LimeInputController: IMKInputController {
     private lazy var palette = Palette { Preferences.candidateStyle() }
     private var notice: String?
     private var shiftTap = ShiftTap()
+    private var shiftPressed: TimeInterval = 0
+    /// True if a key or a mouse button went down in the last `seconds`, also one that did not come to LIME, such as
+    /// Shift-click or a shortcut of a menu. Tests replace it.
+    static var pressedSince: (TimeInterval) -> Bool = { seconds in
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < seconds
+        }
+    }
     private var canPresent = true
     private enum Stage { case opening, replacing, ready }
     private static var stage = Stage.ready
@@ -655,13 +663,9 @@ final class LimeInputController: IMKInputController {
         super.inputControllerWillClose()
     }
 
+    /// Always with Shift. The application asks once, when its session starts.
     override func recognizedEvents(_ sender: Any!) -> Int {
-        // The application asks once. A switch of the method must not lose its Shift key, so any method counts.
-        let shift = InputMethod.allCases.contains {
-            Preferences.englishShortcut(from: .standard, for: $0).observesShift
-        }
-        let events: NSEvent.EventTypeMask = shift ? [.keyDown, .flagsChanged] : .keyDown
-        return Int(events.rawValue)
+        Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -682,9 +686,11 @@ final class LimeInputController: IMKInputController {
             case kVK_RightShift: side = .right
             default: side = nil
             }
+            if flags.contains(.shift) { shiftPressed = ProcessInfo.processInfo.systemUptime }
             if shiftTap.changed(side: side, shift: flags.contains(.shift),
-                                otherModifiers: !flags.subtracting(.shift).isEmpty,
-                                shortcut: Preferences.englishShortcut) {
+                                otherModifiers: !flags.subtracting(.shift).isEmpty),
+               Preferences.options.shiftSwitches,
+               !Self.pressedSince(ProcessInfo.processInfo.systemUptime - shiftPressed) {
                 toggleEnglish(input)
             }
             return false
@@ -804,14 +810,14 @@ final class LimeInputController: IMKInputController {
         palette.present(nil, notice: message, at: Client(input).caret()) { _, _ in }
     }
 
-    /// 在桌面模式顯示浮動中英切換視窗 (LanguageBar.cpp, showChnEngNotify). The setting is read when the window is due,
-    /// so a change applies at once.
+    /// The floating window of 中文 and 英數 (LanguageBar.cpp, showChnEngNotify). It belongs to 以 Shift 鍵切換中／英,
+    /// which is read when the window is due, so a change applies at once.
     private func showMode(after delay: Double, input: IMKTextInput?) {
         modeNotice?.cancel()
         modeNotice = nil
         guard let input else { return }
         let task = DispatchWorkItem { [weak self, weak target = input as AnyObject] in
-            guard let self, let input = target as? IMKTextInput, Preferences.options.modeNotice,
+            guard let self, let input = target as? IMKTextInput, Preferences.options.shiftSwitches,
                   !Self.secureInput() else { return }
             self.palette.notify(Self.english ? "英數" : "中文", seconds: 1.5, at: Client(input).caret()) { [weak self] in
                 self?.toggleEnglish(input)

@@ -78,6 +78,11 @@ public final class Document {
                         marked: list != .next || browsing)
         // 二碼模式 with 即時選字: the selection keys give marks, so the keypad takes the emoji.
         if list == .twoCode && !listOpened && emojiCount > 0 { page.keypadFrom = wordCount }
+        // The lists in which `handle` turns the page with Space.
+        let follows = list == .preview && !code.isEmpty
+            && (options.array40 || options.live || code.contains(where: { "*?".contains($0) }))
+        page.spaceTakes = !(options.spacePages && wordCount > keyboard.keys.count
+            && (list == .correction || list == .converted || follows))
         return page
     }
 

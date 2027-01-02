@@ -378,18 +378,28 @@ final class TypingTests: Fixture {
         XCTAssertEqual(client.text, "二，們")
     }
 
-    func testShiftShortcutOnlyTogglesOnTheSelectedUnmodifiedTap() {
+    func testShiftTogglesOnlyWhenTappedAlone() {
         var tap = ShiftTap()
-        XCTAssertFalse(tap.changed(side: .left, shift: true, otherModifiers: false, shortcut: .rightShift))
-        XCTAssertFalse(tap.changed(side: .left, shift: false, otherModifiers: false, shortcut: .rightShift))
-        XCTAssertFalse(tap.changed(side: .right, shift: true, otherModifiers: false, shortcut: .rightShift))
-        XCTAssertTrue(tap.changed(side: .right, shift: false, otherModifiers: false, shortcut: .rightShift))
-        XCTAssertFalse(tap.changed(side: .left, shift: true, otherModifiers: false, shortcut: .eitherShift))
+        func change(_ side: ShiftTap.Side?, _ shift: Bool, other: Bool = false) -> Bool {
+            tap.changed(side: side, shift: shift, otherModifiers: other)
+        }
+        for side in [ShiftTap.Side.left, .right] {
+            XCTAssertFalse(change(side, true))
+            XCTAssertTrue(change(side, false))
+        }
+        XCTAssertFalse(change(.left, true))
         tap.cancel()
-        XCTAssertFalse(tap.changed(side: .left, shift: false, otherModifiers: false, shortcut: .eitherShift))
-        XCTAssertFalse(tap.changed(side: .left, shift: true, otherModifiers: true, shortcut: .eitherShift))
-        XCTAssertFalse(tap.changed(side: .left, shift: false, otherModifiers: false, shortcut: .eitherShift))
-        XCTAssertFalse(tap.changed(side: .left, shift: true, otherModifiers: false, shortcut: .system))
-        XCTAssertFalse(tap.changed(side: .left, shift: false, otherModifiers: false, shortcut: .system))
+        XCTAssertFalse(change(.left, false))
+        XCTAssertFalse(change(.left, true, other: true))
+        XCTAssertFalse(change(.left, false))
+        // Both keys: one switch at most.
+        XCTAssertFalse(change(.left, true))
+        XCTAssertFalse(change(.right, true))
+        XCTAssertFalse(change(.left, true))
+        XCTAssertTrue(change(.left, false))
+        // A release that did not come does not lose the next tap.
+        XCTAssertFalse(change(.right, true))
+        XCTAssertFalse(change(.right, true))
+        XCTAssertTrue(change(.right, false))
     }
 }

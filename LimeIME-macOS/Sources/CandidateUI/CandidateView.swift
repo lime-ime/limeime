@@ -63,13 +63,27 @@ public final class CandidateView: NSView {
         style.palette(dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
+    /// How much taller a line of `face` is than a line at the default size, or how much lower.
+    static func extraHeight(_ face: NSFont) -> CGFloat {
+        func line(_ face: NSFont) -> CGFloat { ceil(face.ascender - face.descender + face.leading) }
+        return line(face) - line(.systemFont(ofSize: CandidateStyle.defaultSize))
+    }
+
+    /// The rounded box with its thin border, also that of a notice.
+    static func drawBox(_ bounds: NSRect, radius: CGFloat, colors: CandidatePalette) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        color(colors[.itemBackground]).setFill()
+        shape.fill()
+        color(colors.border).setStroke()
+        shape.stroke()
+    }
+
     public init(page: Page, maxWidth: CGFloat, style: CandidateStyle = CandidateStyle()) {
         self.page = page
         self.style = style
         textFont = Self.font(for: style)
         keyFont = textFont
-        func line(_ face: NSFont) -> CGFloat { ceil(face.ascender - face.descender + face.leading) }
-        extra = line(textFont) - line(.systemFont(ofSize: CandidateStyle.defaultSize))
+        extra = Self.extraHeight(textFont)
         footer = 24 + extra
         let grid = page.expanded
         let columns = max(1, min(page.columns, page.range.count))
@@ -86,8 +100,10 @@ public final class CandidateView: NSView {
             ceil((string as NSString).size(withAttributes: [.font: face]).width)
         }
         // The active shortcut row can change without a change of page.
+        // Room for ␣ beside each key, so the columns stay when the highlight moves.
+        let space = page.spaceTakes && page.keys.contains(" ") ? "␣" : ""
         let keyWidth = page.keys.prefix(page.shortcutCount).map {
-            measure((page.suggestions ? "⇧" : "") + ($0 == " " ? "␣" : String($0)), small)
+            measure((page.suggestions ? "⇧" : "") + space + ($0 == " " ? "" : String($0)), small)
         }.max() ?? 0
         let inset: CGFloat = horizontal ? keyWidth + (grid ? 8 : 6) : keyWidth + 8
         textInset = inset
@@ -152,7 +168,9 @@ public final class CandidateView: NSView {
         // The keypad digit of the place, 0 for the tenth.
         if index >= page.keypadFrom { return String((offset + 1) % 10) }
         let key = page.keys[offset]
-        return (page.suggestions ? "⇧" : "") + (key == " " ? "␣" : String(key))
+        // ␣ goes with the candidate that Space takes, not with the place. DIME 2 shows a blank for that key.
+        let takes = page.spaceTakes && page.marked && index == page.selected && page.keys.contains(" ")
+        return (page.suggestions ? "⇧" : "") + (takes ? "␣" : "") + (key == " " ? "" : String(key))
     }
 
     var thumb: NSRect? {
@@ -169,15 +187,11 @@ public final class CandidateView: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         let radius: CGFloat = page.expanded ? 12 : 11
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         let colors = Self.palette(style, effectiveAppearance)
         let background = colors[.itemBackground], selection = colors[.selectedBackground]
         func text(_ value: Int, on base: Int) -> NSColor { Self.color(CandidatePalette.readable(value, on: base)) }
         let border = Self.color(colors.border)
-        Self.color(background).setFill()
-        shape.fill()
-        border.setStroke()
-        shape.stroke()
+        Self.drawBox(bounds, radius: radius, colors: colors)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         if page.expanded {
@@ -311,6 +325,41 @@ public final class Palette {
     /// A click on the 中英 notice changes the mode, as in DIME 2.
     private final class NoticeView: NSView {
         var click: (() -> Void)?
+        private let style: CandidateStyle
+        private let label: NSTextField
+
+        /// The box of the candidate strip: its height, font, padding, corners, border and colours.
+        init(_ text: String, style: CandidateStyle) {
+            self.style = style
+            label = NSTextField(labelWithString: text)
+            label.font = CandidateView.font(for: style)
+            label.sizeToFit()
+            // A row of the strip and its 2 points above and below. A notice of more lines is as high as its text.
+            let height = max(28 + CandidateView.extraHeight(CandidateView.font(for: style)), label.frame.height + 8)
+            // 5 points to the text, as before the first key of the strip. The field has 2 of them inside.
+            label.setFrameOrigin(NSPoint(x: 3, y: floor((height - label.frame.height) / 2)))
+            super.init(frame: NSRect(x: 0, y: 0, width: label.frame.width + 6, height: height))
+            addSubview(label)
+            colorText()
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        private func colorText() {
+            let colors = CandidateView.palette(style, effectiveAppearance)
+            label.textColor = CandidateView.color(
+                CandidatePalette.readable(colors[.item], on: colors[.itemBackground]))
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            colorText()
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            CandidateView.drawBox(bounds, radius: 11, colors: CandidateView.palette(style, effectiveAppearance))
+        }
         override func mouseDown(with event: NSEvent) { click?() }
         // DIME 2 closes its 中英 window at a right click on it too.
         override func rightMouseDown(with event: NSEvent) { if click != nil { window?.orderOut(nil) } }
@@ -334,22 +383,9 @@ public final class Palette {
         }
     }
 
-    /// The window of a notice, with the font and the colours of the candidates, as in DIME 2.
+    /// The window of a notice, in the style of the candidate window.
     public static func noticeView(_ text: String, style: CandidateStyle) -> NSView {
-        let colors = CandidateView.palette(style, NSApp?.effectiveAppearance ?? .currentDrawing())
-        let label = NSTextField(labelWithString: text)
-        label.font = style.fontName.isEmpty
-            ? .systemFont(ofSize: style.fontSize, weight: .medium) : CandidateView.font(for: style)
-        label.textColor = CandidateView.color(
-            CandidatePalette.readable(colors[.item], on: colors[.itemBackground]))
-        label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: 14, y: 9))
-        let view = NoticeView(frame: NSRect(x: 0, y: 0, width: label.frame.width + 28, height: label.frame.height + 18))
-        view.wantsLayer = true
-        view.layer?.backgroundColor = CandidateView.color(colors[.itemBackground]).cgColor
-        view.layer?.cornerRadius = 9
-        view.addSubview(label)
-        return view
+        NoticeView(text, style: style)
     }
 
     /// The windows do not stay behind their owner.

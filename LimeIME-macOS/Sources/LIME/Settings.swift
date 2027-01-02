@@ -12,7 +12,6 @@ enum PreferenceKey {
     static let horizontal = "horizontalCandidates"
     static let arrayExtensions = "arrayExtensions"
     static let simplified = "simplifiedOutput"
-    static let englishShortcut = "englishShortcut"
     static let arraySpecialOnly = "arrayForceSP"
     static let arraySpecialHint = "arrayNotifySP"
     static let reverseLookup = "reverseLookup"
@@ -117,26 +116,6 @@ enum Preferences {
         result.dayiTwoCodeLiveList = own(PreferenceKey.dayiTwoCodeLiveList) as? Bool ?? true
         readNotices(into: &result, own)
         return result
-    }
-
-    static func englishShortcut(from defaults: UserDefaults, for method: InputMethod) -> EnglishShortcut {
-        let value = defaults.string(forKey: stored(PreferenceKey.englishShortcut, method, defaults)) ?? ""
-        return EnglishShortcut(rawValue: value) ?? .system
-    }
-
-    /// The shortcut of the chosen input method.
-    static var englishShortcut: EnglishShortcut { englishShortcut(from: .standard, for: options.method) }
-}
-
-private extension EnglishShortcut {
-    var title: String {
-        switch self {
-        case .system: return "「中／英」鍵（macOS Caps Lock）"
-        case .eitherShift: return "左右 Shift 鍵"
-        case .leftShift: return "左 Shift 鍵"
-        case .rightShift: return "右 Shift 鍵"
-        case .controlSpace: return "僅 Control–空白鍵"
-        }
     }
 }
 
@@ -401,7 +380,6 @@ struct SettingsForm: View {
         // The values that the shown method has now, for the controls whose own key is not written yet.
         let values = Preferences.options(from: .standard, for: shown)
         let simplifiedKey = Preferences.key(PreferenceKey.simplified, shown)
-        let shortcutKey = Preferences.key(PreferenceKey.englishShortcut, shown)
         let horizontalKey = Preferences.key(PreferenceKey.horizontal, shown)
         Section("輸入設定") {
                 if fixed == nil {
@@ -419,16 +397,6 @@ struct SettingsForm: View {
                 Stored(twoCodeKey, values.dayiTwoCode) { twoCode in
                     inputControls(shown, values, twoCode: twoCode)
                 }.id(twoCodeKey)
-                Stored(shortcutKey, Preferences.englishShortcut(from: .standard, for: shown)) { shortcut in
-                    Picker("中英切換熱鍵", selection: shortcut) {
-                        ForEach(EnglishShortcut.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    Text(shortcut.wrappedValue == .system
-                         ? "在 macOS 的鍵盤設定啟用 Caps Lock 切換輸入方式。"
-                         : "Control–空白鍵須避開 macOS 的輸入方式快捷鍵。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }.id(shortcutKey)
                 widthControls(shown, values)
                 NoticeSettings(method: shown, values: values)
                 Stored(simplifiedKey, values.simplified) { simplified in

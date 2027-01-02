@@ -5,7 +5,7 @@ import Carbon
 @testable import LimeMacCore
 
 /// The keys are written out, so these tests also build without per-method settings, and fail there.
-private let shared = ["selectionMode", "horizontalCandidates", "simplifiedOutput", "englishShortcut"]
+private let shared = ["selectionMode", "horizontalCandidates", "simplifiedOutput"]
 private let methods = ["phonetic", "array", "cj", "dayi"]
 
 final class PerMethodSettingsTests: XCTestCase {
@@ -160,15 +160,6 @@ final class PerMethodControllerTests: Fixture {
         XCTAssertNil(UserDefaults.standard.object(forKey: "simplifiedOutput-array"))
         XCTAssertNil(UserDefaults.standard.object(forKey: "simplifiedOutput"))
         XCTAssertNil(UserDefaults.standard.object(forKey: "selectionMode"))
-    }
-
-    func testAShiftShortcutOfOneMethodIsItsOwnAndStillObserved() {
-        Preferences.availableMethods = InputMethod.allCases
-        UserDefaults.standard.set("leftShift", forKey: "englishShortcut-array")
-        XCTAssertEqual(Preferences.englishShortcut, .system)
-        XCTAssertNotEqual(controller.recognizedEvents(host) & Int(NSEvent.EventTypeMask.flagsChanged.rawValue), 0)
-        UserDefaults.standard.set("array", forKey: "method")
-        XCTAssertEqual(Preferences.englishShortcut, .leftShift)
     }
 
     /// The next key uses a value that changed while the keyboard runs.

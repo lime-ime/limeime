@@ -91,15 +91,14 @@ enum SettingsBackup {
             "DoBeep": flag(options.errorSound),
             "DoBeepNotify": flag(options.errorNotice),
             "DoBeepOnCandi": flag(options.candidateSound),
-            "ShowNotifyDesktop": flag(options.modeNotice),
             "EmojiCandidate": flag(options.emoji),
+            "MacShiftSwitchesEnglish": flag(options.shiftSwitches),
             "ShiftEnglishDigitMode": options.shiftDigit.rawValue,
             "ShiftEnglishPunctuationMode": options.shiftPunctuation.rawValue,
             "DoubleSingleByteMode": options.fullHalf.rawValue,
             "ActivatedKeyboardMode": flag(options.defaultInput == .chinese),
             "NumericPad": options.numericKeypad.rawValue,
             "ReverseLookup": options.reverseLookup?.rawValue ?? "",
-            "MacEnglishShortcut": Preferences.englishShortcut(from: defaults, for: method).rawValue,
             "ColorMode": style.mode.rawValue,
             "FontSize": Int(style.fontSize.rounded()),
             "MacFontName": style.fontName,
@@ -257,8 +256,8 @@ enum SettingsBackup {
         flag("DoBeep", "doBeep")
         flag("DoBeepNotify", "doBeepNotify")
         flag("DoBeepOnCandi", "doBeepOnCandi")
-        flag("ShowNotifyDesktop", "showNotifyDesktop")
         flag("EmojiCandidate", "emojiCandidate")
+        flag("MacShiftSwitchesEnglish", "shiftSwitchesEnglish")
         choice("ShiftEnglishDigitMode", PreferenceKey.shiftDigit, ShiftDigitMode.self)
         choice("ShiftEnglishPunctuationMode", PreferenceKey.shiftPunctuation, ShiftPunctuationMode.self)
         choice("DoubleSingleByteMode", PreferenceKey.fullHalf, FullHalfMode.self)
@@ -269,9 +268,6 @@ enum SettingsBackup {
         if let source = values["ReverseLookup"] as? String,
            source.isEmpty || (InputMethod(rawValue: source) != nil && source != method.rawValue) {
             set(source, PreferenceKey.reverseLookup)
-        }
-        if let shortcut = values["MacEnglishShortcut"] as? String, EnglishShortcut(rawValue: shortcut) != nil {
-            set(shortcut, PreferenceKey.englishShortcut)
         }
         applyAppearance(values, to: method, defaults)
         switch method {

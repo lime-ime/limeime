@@ -25,7 +25,7 @@ Type a code and press Space or Return to convert it. 注音 tones also convert o
 
 Open 設定 from the input menu or with Control–Backslash. 輸入法與資料庫… in the same menu opens the tables and the backup (below). Choose 手動選字 (the default), 聯想預選, or 智慧選字. 聯想預選 highlights the first-page candidate that comes first among the next words after the preceding text, and preserves the table order. In 智慧選字, move with the arrow keys, use Down to correct a word, and press Return to commit.
 
-Each input method has its own values for 重碼選字方式, 橫向排列候選字, 輸出字元 and 中英切換熱鍵, as in DIME 2. A method without its own value uses the one that all methods shared before, so an update changes nothing.
+Each input method has its own values for 重碼選字方式, 橫向排列候選字, 輸出字元 and 以 Shift 鍵切換中／英, as in DIME 2. A method without its own value uses the one that all methods shared before, so an update changes nothing.
 
 These options also belong to one input method, with the labels and defaults of DIME 2:
 
@@ -104,7 +104,7 @@ These settings follow DIME 2. Each input method has its own values, and a change
 | 錯誤提示音 | On | 輸入錯誤字根時發出提示音. The sound for a code without a word, a key past the length limit, an empty place of a list, a word that 僅接受輸入特別碼 rejects, and a key that 二碼模式 cannot use. |
 | 錯誤提示音顯示通知 | On | 提示音發出時同時顯示桌面通知視窗. Shows 錯誤組字 for a code without a word, a key past the length limit and an empty place of a list, and 此碼的字不在字集查詢範圍內 for a hidden code. A 注音 error, a rejected word and a key of 二碼模式 give only the sound, except for the hidden code. It does not depend on 錯誤提示音. |
 | 候選字提示音 | Off | For 大易 without 二碼模式. 顯示候選字視窗時發出提示音: after a code is converted to more than one candidate. It does not depend on 錯誤提示音. |
-| 在桌面模式顯示浮動中英切換視窗 | On | Shows 中文 or 英數 for 1.5 seconds after a change of the mode, half a second after a text field gets the focus, and 3 seconds after the last key. A click on it changes the mode. A click outside it, or a right click on it, closes it. It does not come while the codes of 反查輸入字根 or 特別碼 are shown, so it does not remove them. Password fields show nothing. DIME 2 also shows nothing when a read-only field gets the focus; macOS gives an input method no sign for such a field, so LIME cannot leave it out. 全形, 半形 and 繁轉簡 notices do not depend on it. |
+| 以 Shift 鍵切換中／英 | On | Either Shift key, pressed and released alone, switches 中文 and 英數 inside LIME. The floating window of 中文 or 英數 belongs to this setting. It shows for 1.5 seconds after a change of the mode, half a second after a text field gets the focus, and 3 seconds after the last key. It looks like the candidate window. A click on it changes the mode. A click outside it, or a right click on it, closes it. It does not come while the codes of 反查輸入字根 or 特別碼 are shown, so it does not remove them. Password fields show nothing. DIME 2 also shows nothing when a read-only field gets the focus; macOS gives an input method no sign for such a field, so LIME cannot leave it out. 全形, 半形 and 繁轉簡 notices do not depend on it. |
 | 候選字包含表情符號 | Off | 列出相關的表情符號. At most 8 emoji after the words of a candidate list. See below. |
 
 **Emoji.** The emoji come from the table `emoji_data` of `lime.db` through lime-core. If the personal `lime.db` has no rows there, LIME reads the installed one without writing to it.
@@ -193,7 +193,7 @@ With the defaults, these behave differently from earlier builds, as in DIME 2:
 - An empty place of the 行列 簡碼 list clears the code.
 - 行列40 takes five codes instead of four.
 
-Settings also control candidate orientation, 行列30 extension ranges or 行列40 Big5, 繁轉簡, and the Chinese/English shortcut. Control–Shift–Backslash toggles 繁轉簡. Control–Space toggles LIME’s English mode when the macOS input-source shortcut leaves it available. You can also enable either or both Shift keys as taps that toggle LIME’s English mode.
+Settings also control candidate orientation, 行列30 extension ranges or 行列40 Big5, 繁轉簡, and Shift switching of 中文 and 英數. Control–Shift–Backslash toggles 繁轉簡. Control–Space toggles LIME’s English mode when the macOS input-source shortcut leaves it available. Either Shift key, tapped alone, also toggles it while 以 Shift 鍵切換中／英 is on.
 
 LIME learns in every application. A text counts as committed when LIME sends it, and 聯想預選, the next words (聯想字詞) and learning all use the same `lime.db`. Password fields and macOS Secure Event Input are excluded: LIME takes no key there and keeps nothing. [Learning in every application](LIME_MACOS_LEARNING.md) has the rules.
 
@@ -290,7 +290,7 @@ A backup made on the Mac has `preferences/lime_prefs.json` with `schema` 1 and `
 
 - `preferences` has the names of the phones for the settings with the same meaning, from the chosen input method: `han_convert_option` (1: 繁轉簡), `similiar_enable` (提示聯想字詞), `phonetic_keyboard_type` and `<table>_im_reverselookup`. A phone applies these and no other part.
 - `methods` has one object each for `phonetic`, `array`, `cangjie` and `dayi`, with every setting of that method under the name and with the number of the DIME settings file, and an object `generic` for 自建, which has no settings on the Mac. Yes and no are 1 and 0. Colours are `0x00BBGGRR` as in DIME.
-- Names that DIME does not have: `ReverseLookup` (the name of a method, or empty), `MacEnglishShortcut` (中英切換熱鍵) and `MacFontName`.
+- Names that DIME does not have: `ReverseLookup` (the name of a method, or empty), `MacShiftSwitchesEnglish` (以 Shift 鍵切換中／英) and `MacFontName`.
 
 A restore on the Mac reads `methods`. The names of `preferences` apply to a method that has no value of its own there, as from a phone. A missing name or a value that the Mac does not have changes nothing. The chosen input method is not in a backup. A field that the Mac does not know is kept at a restore, also through later restores of files without it, and written into the next backup. DIME does not read this file yet. An iPhone does not fit its 注音 keyboard to a backup from the Mac, as it does for one from an iPhone.
 

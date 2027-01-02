@@ -1,4 +1,5 @@
 import XCTest
+@testable import CandidateUI
 @testable import LimeMacCore
 
 /// Space in a candidate list, as in DIME 2: it takes the highlighted word.
@@ -74,6 +75,28 @@ final class SpaceKeyTests: Fixture {
         XCTAssertNil(doc.page)
         XCTAssertEqual(client.marked, word)
         XCTAssertTrue(client.text.isEmpty)
+    }
+
+    func testTheSpaceMarkIsOnTheWordThatSpaceTakes() throws {
+        func labels(_ doc: Document) throws -> [String] {
+            let view = CandidateView(page: try XCTUnwrap(doc.page), maxWidth: 900)
+            return try XCTUnwrap(view.accessibilityValue() as? String).components(separatedBy: "，")
+        }
+        let doc = document(.dayi, .manual)
+        press(imo, doc)
+        XCTAssertEqual(try labels(doc).prefix(2), ["␣ 榕", "' 桐"])
+        press([.right], doc)
+        XCTAssertEqual(try labels(doc).prefix(2), [" 榕", "␣' 桐"])
+
+        var options = Options()
+        options.method = .dayi
+        options.composeWhileTyping = true
+        options.spaceAsPageDown = true
+        let paging = Document(model: model, next: nil, options: options) { _ in }
+        press([.character("i")], paging)
+        let page = try XCTUnwrap(paging.page)
+        XCTAssertGreaterThan(page.words.count, page.keys.count)
+        XCTAssertFalse(try labels(paging).contains { $0.contains("␣") })
     }
 
     func testWhatDoesNotChange() throws {

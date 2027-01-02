@@ -266,16 +266,20 @@ final class NoticeOptionTests: Fixture {
 final class NoticeControllerTests: Fixture {
     private let host = TestHost()
     private var controller: LimeInputController!
+    private let secureInput = LimeInputController.secureInput
     private var saved: [String: Any?] = [:]
     private var available: [InputMethod] = []
     private let queue = DispatchQueue(label: "org.limeime.tests.notices")
     private let keys = ["method", "smart", "selectionMode", "selectionMode-cj", "defaultInputMode-cj", "autoCompose-cj",
-                        "doBeepNotify-cj", "showNotifyDesktop-cj", "emojiCandidate-cj",
+                        "doBeepNotify-cj", "emojiCandidate-cj",
+                        "shiftSwitchesEnglish-cj", "shiftSwitchesEnglish-phonetic",
                         "reverseLookup-cj"]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         _ = NSApplication.shared
+        // Another program of the Mac can hold secure input while the tests run.
+        LimeInputController.secureInput = { false }
         available = Preferences.availableMethods
         for key in keys {
             saved[key] = UserDefaults.standard.object(forKey: key)
@@ -304,6 +308,7 @@ final class NoticeControllerTests: Fixture {
         controller.commitComposition(host)
         controller.hidePalettes()
         controller = nil
+        LimeInputController.secureInput = secureInput
         queue.sync {}
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         for key in keys { UserDefaults.standard.set(saved[key] ?? nil, forKey: key) }
@@ -340,16 +345,61 @@ final class NoticeControllerTests: Fixture {
         return shown(text)
     }
 
-    func testTheModeNoticeSays中文Or英數AndCanBeOff() throws {
-        try press(kVK_Space, " ", [.control])
-        XCTAssertTrue(shown("英數"))
+    private func shift(_ code: Int, down: Bool) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: down ? [.shift] : [], timestamp: 0, windowNumber: 0, context: nil, characters: "",
+            charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+        XCTAssertFalse(controller.handle(event, client: host))
+    }
+
+    private func tap(_ code: Int) throws {
+        try shift(code, down: true)
+        try shift(code, down: false)
+    }
+
+    /// On by default. The stored row of an earlier build does not turn the window off.
+    func testEitherShiftSwitchesBothWaysAndShowsTheMode() throws {
+        let since = LimeInputController.pressedSince
+        defer { LimeInputController.pressedSince = since }
+        LimeInputController.pressedSince = { _ in false }
         UserDefaults.standard.set(false, forKey: "showNotifyDesktop-cj")
+        for code in [kVK_Shift, kVK_RightShift] {
+            try tap(code)
+            XCTAssertTrue(shown("英數"))
+            XCTAssertFalse(try press(kVK_ANSI_A, "a"))
+            try tap(code)
+            XCTAssertTrue(shown("中文"))
+        }
+        let shiftEvents = Int(NSEvent.EventTypeMask.flagsChanged.rawValue)
+        XCTAssertNotEqual(controller.recognizedEvents(host) & shiftEvents, 0)
+    }
+
+    func testShiftSwitchOffNeitherSwitchesNorShowsTheWindowForItsMethodOnly() throws {
+        let since = LimeInputController.pressedSince
+        defer { LimeInputController.pressedSince = since }
+        LimeInputController.pressedSince = { _ in false }
+        UserDefaults.standard.set(false, forKey: "shiftSwitchesEnglish-cj")
+        try tap(kVK_Shift)
+        XCTAssertFalse(shown("英數"))
+        // Control+Space still switches. The window does not show.
         try press(kVK_Space, " ", [.control])
-        XCTAssertFalse(shown("中文"))
-        XCTAssertFalse(shown("中文模式"))
-        UserDefaults.standard.set(true, forKey: "showNotifyDesktop-cj")
-        try press(kVK_Space, " ", [.control])
-        XCTAssertTrue(shown("英數"))
+        XCTAssertFalse(shown("英數"))
+        XCTAssertFalse(try press(kVK_ANSI_A, "a"))
+        XCTAssertTrue(Preferences.options(from: .standard, for: .phonetic).shiftSwitches)
+    }
+
+    func testShiftWithAKeyOrAClickDoesNotSwitch() throws {
+        let since = LimeInputController.pressedSince
+        defer { LimeInputController.pressedSince = since }
+        LimeInputController.pressedSince = { _ in false }
+        try shift(kVK_Shift, down: true)
+        _ = try press(kVK_ANSI_A, "A", [.shift])
+        try shift(kVK_Shift, down: false)
+        XCTAssertFalse(shown("英數"))
+        // A click, or a key that does not come to LIME.
+        LimeInputController.pressedSince = { _ in true }
+        try tap(kVK_Shift)
+        XCTAssertFalse(shown("英數"))
     }
 
     private func click(in window: NSWindow) throws {

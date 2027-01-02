@@ -6,8 +6,8 @@ private enum NoticeKey {
     static let errorSound = "doBeep"
     static let errorNotice = "doBeepNotify"
     static let candidateSound = "doBeepOnCandi"
-    static let modeNotice = "showNotifyDesktop"
     static let emoji = "emojiCandidate"
+    static let shiftSwitches = "shiftSwitchesEnglish"
 }
 
 extension Preferences {
@@ -15,7 +15,7 @@ extension Preferences {
         result.errorSound = own(NoticeKey.errorSound) as? Bool ?? true
         result.errorNotice = own(NoticeKey.errorNotice) as? Bool ?? true
         result.candidateSound = own(NoticeKey.candidateSound) as? Bool ?? false
-        result.modeNotice = own(NoticeKey.modeNotice) as? Bool ?? true
+        result.shiftSwitches = own(NoticeKey.shiftSwitches) as? Bool ?? true
         result.emoji = own(NoticeKey.emoji) as? Bool ?? false
     }
 }
@@ -40,14 +40,15 @@ private struct NoticeSwitch: View {
     }
 }
 
-/// The two rows that DIME 2 has in 輸入設定.
+/// The switch of Shift and the row of DIME 2 for emoji in 輸入設定.
 struct NoticeSettings: View {
     let method: InputMethod
     let values: Options
 
     var body: some View {
-        NoticeSwitch("在桌面模式顯示浮動中英切換視窗", nil, key: NoticeKey.modeNotice, method: method, value: values.modeNotice)
-            .id(Preferences.key(NoticeKey.modeNotice, method))
+        NoticeSwitch("以 Shift 鍵切換中／英", "並顯示浮動中英切換視窗。", key: NoticeKey.shiftSwitches, method: method,
+                     value: values.shiftSwitches)
+            .id(Preferences.key(NoticeKey.shiftSwitches, method))
         NoticeSwitch("候選字包含表情符號", "列出相關的表情符號。", key: NoticeKey.emoji, method: method, value: values.emoji)
             .id(Preferences.key(NoticeKey.emoji, method))
     }
