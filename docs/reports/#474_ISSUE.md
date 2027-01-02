@@ -32,3 +32,5 @@ Not run: an Xcode Cloud run, and a look at the screen of the Mac app.
 
 ## Limits compared with the previous build and DIME 2
 None: no feature is removed, hidden or limited.
+
+2027-01-02: the iPhone nightly is started with the workflow "LIME 7 Internal TestFlight". `nightly_label.sh` now sets the label for that workflow and for `Default`, both only on `lime7`.

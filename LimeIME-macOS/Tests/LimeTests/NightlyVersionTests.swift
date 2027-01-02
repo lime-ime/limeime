@@ -67,8 +67,11 @@ final class NightlyVersionTests: XCTestCase {
         XCTAssertEqual(AppIdentity.shownVersion(["CFBundleShortVersionString": "7.0.1",
                                                  "LIMENightly": nightly["LIMENightly"] ?? false]),
                        "(nightly build) 7.0.1")
+        let testFlight = try builtForPhone(["CI_WORKFLOW": "LIME 7 Internal TestFlight", "CI_BRANCH": "lime7"])
+        XCTAssertEqual(testFlight["LIMENightly"] as? Bool, true)
         for other in [["CI_WORKFLOW": "Default", "CI_BRANCH": "master"], ["CI_WORKFLOW": "Default", "CI_TAG": "v7.0.1"],
-                      ["CI_WORKFLOW": "Release", "CI_BRANCH": "lime7"], [:]] {
+                      ["CI_WORKFLOW": "Release", "CI_BRANCH": "lime7"],
+                      ["CI_WORKFLOW": "LIME 7 Internal TestFlight", "CI_BRANCH": "master"], [:]] {
             XCTAssertNil(try builtForPhone(other)["LIMENightly"], "\(other)")
         }
     }
