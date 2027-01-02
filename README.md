@@ -34,7 +34,7 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 | 平台 | 版本 | 建置日期 | 下載 | SHA-256 |
 |------|------|----------|------|---------|
 | Android | 7.0.1 (300000010) | 2027-01-03 | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/d95367dc2f2001dad57ab9a6ba2c34f5324710b3/installer/LIME7-Android.apk) | `99549ffbb9673111b04980a6c3ef32e905b0c3acb675f50fa8040e49fea55a0d` |
-| macOS | 7.0.1 (5) | 2027-01-02 | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/80c1090231591af7693e3028c7a965c4d66eb8b8/installer/LIME7-macOS.pkg) | `be5272678ce7489fa84c89c7f6ea39f8f5ad55effd0d9180f9a7a51fb9db9631` |
+| macOS | 7.0.1 (6) | 2027-01-03 | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/032a3378fed00e35e8f89e97260bb9630820ddc4/installer/LIME7-macOS.pkg) | `5909878cc62b0a82440620db8835c9105b3f408ffa67af423295d914ce5e3275` |
 
 #### Android
 
@@ -58,11 +58,13 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 
 #### macOS
 
-- 原始碼：[`077715e1`](https://github.com/lime-ime/limeime/commit/077715e1)；lime-core：[`a58623b2`](https://github.com/jrywu/lime-core/commit/a58623b2a1c0896253a4886b255e2eee91f2fc44)
-- 測試狀態：此安裝檔通過另一次獨立檢查（全新 macOS 26 虛擬機：安裝、下載注音與倉頡並打字、密碼欄不學習、移除後沒有空白項目，安裝後不需登出）。未在 macOS 27 測試。
+- 原始碼：[`ee78bec5`](https://github.com/lime-ime/limeime/commit/ee78bec5f1db9a75a5c9cefbf9bacf817808ba44)；lime-core：[`c38d0d85`](https://github.com/jrywu/lime-core/commit/c38d0d854e26472b3ca20fb7bfd792d6bc9fe240)
+- 測試狀態：此安裝檔通過另一次獨立檢查（全新 macOS 27.3.1 虛擬機：安裝、下載注音與倉頡並打字、密碼欄不學習、自前一版更新後保留學習紀錄、移除後沒有空白項目）。未在 Intel 機型與其他 macOS 版本測試。
 - 已知問題：
-  - [#454](https://github.com/lime-ime/limeime/issues/454) macOS 27 安裝後可能仍需登出再登入，才能加入輸入法
-  - [#470](https://github.com/lime-ime/limeime/issues/470) 輸入英數時，按 Shift 無法切回中文
+  - [#477](https://github.com/lime-ime/limeime/issues/477) 更新後不沿用舊的「中英切換熱鍵」設定，Shift 會開始切換中／英；不能再只選左 Shift 或右 Shift
+  - [#478](https://github.com/lime-ime/limeime/issues/478) 移除後未登出就重新安裝，輸入法選單看不到萊姆；登出再登入即可
+  - [#475](https://github.com/lime-ime/limeime/issues/475) 部分詞語學習的自動測試未通過，原因尚未確定；學習功能請視為未完全驗證
+  - [#473](https://github.com/lime-ime/limeime/issues/473) 關閉「智慧組詞」時，部分注音鍵盤的候選字順序與 LIME 6 不同
   - [#469](https://github.com/lime-ime/limeime/issues/469) ␣ 標記可能不在空白鍵實際選取的候選字旁
   - [#471](https://github.com/lime-ime/limeime/issues/471) 行列 的部分字集查詢範圍沒有資料（行列40 打不出字）
   - [#472](https://github.com/lime-ime/limeime/issues/472) 安裝檔沒有移除工具，Remove.command 不回報錯誤
