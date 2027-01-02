@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIME 7 macOS settings: mockup</title>
+<style>
+:root{color-scheme:light;
+ --desk:#d9dfdb;--desk-ink:#26302a;--win:#f5f5f4;--side:#e7e9e7;--card:#fff;--line:#00000014;--edge:#00000024;
+ --ink:#1d1d1f;--dim:#65656b;--accent:#00833e;--tint:#00702f;--on:#00833e;--off:#00000026;--btn:#fff;--btn-edge:#0000002b;
+ --sel:#00833e;--badge:#77777c;--red:#c62828;--ok:#2e7d32;--warn:#b45309;--field:#fff;--note:#6b4a00;--note-bg:#ffe9b8;--shade:0 24px 60px #00000038;--pick:#fff}
+:root[data-theme=dark]{color-scheme:dark;
+ --desk:#141816;--desk-ink:#cfd6d1;--win:#1f2120;--side:#2a2d2b;--card:#2a2c2b;--line:#ffffff14;--edge:#ffffff26;
+ --ink:#f2f2f2;--dim:#a5a8a6;--accent:#00833e;--tint:#63cf92;--on:#0f9a4e;--off:#ffffff33;--btn:#484b49;--btn-edge:#ffffff1f;
+ --sel:#00833e;--badge:#7d807e;--red:#ff8a80;--ok:#9cd67d;--warn:#ffb951;--field:#1a1c1b;--note:#ffdf9b;--note-bg:#4d3a10;--shade:0 24px 60px #000000a0;--pick:#7a7e7b}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--desk);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif;padding:16px}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
+#bar{max-width:880px;margin:0 auto 14px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;color:var(--desk-ink);font-size:12px}
+#bar b{font-weight:600}#bar label{display:flex;gap:6px;align-items:center}
+#bar select{background:var(--btn);border:1px solid var(--btn-edge);border-radius:6px;padding:2px 6px}
+.win{position:relative;max-width:880px;height:660px;margin:0 auto;display:grid;grid-template-columns:222px minmax(0,1fr);background:var(--win);border-radius:14px;box-shadow:var(--shade),0 0 0 1px var(--edge);overflow:hidden}
+.side{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.lights{display:flex;gap:8px;padding:18px 18px 12px;flex:none}.lights i{width:12px;height:12px;border-radius:50%;background:var(--off)}.lights i:first-child{background:#ff5f57}
+nav{flex:1;overflow:auto;padding:0 10px 14px;min-height:0}
+nav h2{font-size:11px;font-weight:600;color:var(--dim);margin:14px 8px 4px}
+nav button{display:flex;gap:8px;align-items:center;width:100%;height:30px;padding:0 8px;border:0;background:none;border-radius:7px;text-align:left}
+nav button[aria-current=page]{background:var(--sel);color:#fff}
+nav button.isoff{color:var(--dim)}nav button.isoff[aria-current=page]{color:#ffffffd9}
+.ind{margin-left:auto;flex:none;width:22px;height:12px;border-radius:6px;background:var(--on);position:relative}.ind:after{content:"";position:absolute;top:1.5px;left:11.5px;width:9px;height:9px;border-radius:50%;background:#fff}.isoff .ind{background:var(--off)}.isoff .ind:after{left:1.5px}nav button[aria-current=page] .ind{box-shadow:0 0 0 1px #ffffffb3}
+.bd{flex:none;width:20px;height:20px;border-radius:5px;background:var(--badge);color:#fff;font-size:12px;font-weight:500;display:grid;place-items:center;line-height:1}
+.bd svg{width:13px;height:13px;fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.bd.big{width:36px;height:36px;border-radius:9px;font-size:20px}.bd.txt{font-size:10px}.bd.big.txt{font-size:17px}.dim{opacity:.5}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0}
+.top{height:52px;flex:none;display:flex;align-items:center;padding:0 22px;border-bottom:1px solid var(--line)}
+.top h1{font-size:15px;font-weight:600;margin:0}
+.body{overflow:auto;padding:18px 22px 26px;min-height:0;flex:1}
+.in{max-width:600px;margin:0 auto}
+.grp{margin:0 0 20px}.grp>h3{font-size:13px;font-weight:600;margin:0 0 6px 2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:flex;align-items:center;gap:14px;min-height:42px;padding:7px 12px}
+.row+.row,.row+.grid,.grid+.row,.fam+.fam,.fam>.row+.kid{border-top:1px solid var(--line)}
+.row.kid{padding-left:30px}
+.row .lb{flex:1;min-width:0}.row .lb small{display:block;font-size:11.5px;color:var(--dim);margin-top:1px}
+.row .val{color:var(--dim);text-align:right}
+.foot{font-size:11.5px;color:var(--dim);margin:6px 2px 0}
+.bt{height:26px;padding:0 12px;border-radius:7px;background:var(--btn);border:1px solid var(--btn-edge);white-space:nowrap;flex:none}
+.bt:active{filter:brightness(.92)}.bt:disabled{opacity:.45}
+.bt.pri{background:var(--accent);border-color:transparent;color:#fff}.bt.del{color:var(--red)}
+.pop{position:relative;flex:none;max-width:58%}
+.pop select{appearance:none;-webkit-appearance:none;height:26px;max-width:100%;padding:0 26px 0 10px;border-radius:7px;background:var(--btn);border:1px solid var(--btn-edge);text-overflow:ellipsis}
+.pop:after{content:"";position:absolute;right:9px;top:6px;width:8px;height:14px;pointer-events:none;background:currentColor;opacity:.7;clip-path:polygon(50% 0,100% 36%,0 36%,0 64%,100% 64%,50% 100%,0 64%,0 36%)}
+.sw{appearance:none;-webkit-appearance:none;width:32px;height:18px;border-radius:9px;background:var(--off);position:relative;flex:none;margin:0;transition:background .15s}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0005;transition:left .15s}
+.sw:checked{background:var(--on)}.sw:checked:after{left:16px}
+.sw.reg{width:40px;height:22px;border-radius:11px}.sw.reg:after{width:18px;height:18px}.sw.reg:checked:after{left:20px}
+.fld{height:26px;width:210px;border-radius:6px;border:1px solid var(--btn-edge);background:var(--field);padding:0 8px;text-align:right}
+.num{width:52px}
+.seg{display:flex;width:max-content;margin:0 auto 18px;padding:2px;border-radius:8px;background:var(--off)}
+.seg button{border:0;background:none;height:24px;padding:0 16px;border-radius:6px}.seg button[aria-selected=true]{background:var(--pick);box-shadow:0 1px 2px #0003;font-weight:600}
+.seg.s{margin:0}.seg.s button{height:20px;padding:0 10px}
+.find{display:flex;gap:10px;margin:0 0 8px}.find input{flex:1;height:26px;border-radius:7px;border:1px solid var(--btn-edge);background:var(--field);padding:0 9px;min-width:0}
+table{border-collapse:collapse;width:100%;table-layout:fixed}th{font-size:11.5px;font-weight:600;color:var(--dim);text-align:left;border-bottom:1px solid var(--line)}th,td{padding:4px 12px;height:26px}
+td:first-child.code{font-family:ui-monospace,Menlo,monospace}tr.pick td{background:var(--sel);color:#fff}tbody tr{cursor:default}
+.tbl{height:218px;overflow:auto}
+.tf{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:5px 8px}.tf .n{margin-left:auto;color:var(--dim);font-size:11.5px}.ic{width:26px;padding:0;font-size:15px;line-height:1}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:10px 12px 12px 30px}.grid label{display:flex;justify-content:space-between;align-items:center;gap:8px}.grid input{width:40px;height:22px;padding:0;border:1px solid var(--btn-edge);border-radius:5px;background:none}
+.prev{display:flex;gap:18px;align-items:center;justify-content:center;min-height:86px;padding:14px;background:color-mix(in srgb,var(--win) 60%,var(--card))}
+.cand{display:flex;border-radius:7px;padding:4px;box-shadow:0 2px 8px #0004,0 0 0 1px #8884;font-size:15px}.cand.v{flex-direction:column}.cand span{padding:3px 9px;border-radius:5px;white-space:nowrap}.cand i{font-style:normal;font-size:12px;margin-right:5px}
+.ico{flex:none;width:18px;height:18px;border-radius:50%;color:var(--card);display:grid;place-items:center;font-size:11px;font-weight:700}.ico.ok{background:var(--ok)}.ico.no{background:var(--red)}.ico.wa{background:var(--warn)}
+.hero{display:flex;gap:12px;align-items:center;margin:0 2px 18px}.hero img{width:52px;height:52px}.hero b{font-size:18px;display:block}.hero span{color:var(--dim)}
+.tag{display:none;margin-left:7px;font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--note-bg);color:var(--note);font-weight:500;white-space:nowrap;vertical-align:1px}.notes .tag{display:inline-block}
+.disc{border:0;background:none;display:flex;gap:12px;align-items:center;flex:1;text-align:left;padding:0;min-height:28px}.disc:after{content:"";margin-left:auto;width:7px;height:7px;border:solid var(--dim);border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}.disc[aria-expanded=true]:after{transform:rotate(45deg)}
+#note{max-width:880px;margin:14px auto 0;color:var(--desk-ink);font-size:12.5px;display:none}.notes #note{display:block}#note b{font-weight:600}
+.veil{position:absolute;inset:0;background:#0000004d;display:grid;place-items:center;z-index:3}.dlg{width:330px;background:var(--win);border-radius:12px;box-shadow:var(--shade),0 0 0 1px var(--edge);padding:20px}.dlg h4{margin:0 0 6px;font-size:13px}.dlg p{margin:0 0 14px;white-space:pre-line}.dlg .fr{display:flex;justify-content:space-between;align-items:center;margin:0 0 10px}.dlg .ac{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+#say{position:absolute;bottom:16px;left:calc(50% + 111px);transform:translateX(-50%);background:var(--ink);color:var(--win);border-radius:8px;padding:6px 12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:4;white-space:nowrap}#say.on{opacity:1}
+
+.gap{height:14px}
+.gi{text-align:center;margin-bottom:22px}.gi img{width:72px}.gi h2{font-size:20px;margin:4px 0 2px}.gi p{color:var(--dim);margin:0}
+.step{display:flex;gap:14px;text-align:left;padding:14px 16px}.step+.step{border-top:1px solid var(--line)}.step>div{flex:1}.step b{display:block}.step ol{margin:6px 0 10px;padding-left:18px}.step small{display:block;color:var(--dim);font-size:11.5px;margin-top:8px}.step.later b{color:var(--dim);font-weight:400}
+.no{flex:none;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:600;font-size:12px}.later .no{background:var(--badge)}.no.ok{background:var(--ok);color:var(--card)}
+.top{display:flex;align-items:center;gap:8px}.top h1{flex:1}.back,.exp{flex:none;border:0;background:none;border-radius:6px;width:30px;height:28px;display:grid;place-items:center;padding:0}.back:hover,.exp:hover{background:var(--off)}.back svg,.exp svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.disc .v{margin-left:auto;color:var(--dim)}.disc .v+i{display:none}.disc .v~*{margin-left:0}.disc:has(.v):after{margin-left:0}.sub .tbl{height:436px}
+.nd{flex:none;width:7px;height:7px;border-radius:50%;background:var(--tint)}nav button[aria-current=page] .nd{background:#fff}.row progress{width:110px;accent-color:var(--accent)}.er{color:var(--red)!important}.dlg .wl{min-height:36px}.dlg .wl p{display:flex;gap:8px;align-items:flex-start;margin:0 0 8px;font-size:11px;line-height:1.45}.dlg .wl .ico{flex:none}.dlg .fr.ek label{flex:none;width:106px}.dlg .fr.ek .val{flex:1;min-width:0;padding-left:8px;overflow-wrap:anywhere;white-space:normal}
+.bt.rm{display:block;width:100%;height:32px}
+#ways{max-width:880px;margin:14px auto 0;display:none;align-items:center;gap:10px 14px;flex-wrap:wrap;color:var(--desk-ink);font-size:12px}.notes #ways{display:flex}.how{max-width:170px}
+.app{border:0;background:none;display:grid;justify-items:center;gap:3px;padding:4px}.app img{width:44px;height:44px;padding:5px;background:#fff;border-radius:11px;box-shadow:0 1px 4px #0004}
+.menu{background:var(--card);color:var(--ink);border-radius:8px;box-shadow:0 2px 8px #0004;padding:4px;display:grid}.menu button{border:0;background:none;text-align:left;padding:3px 14px;border-radius:5px}.menu button:hover{background:var(--sel);color:#fff}
+@media(max-width:700px){body{padding:8px}.win{grid-template-columns:150px minmax(0,1fr)}.row{flex-wrap:wrap}.pop{max-width:100%}.body{padding:14px 12px}.grid{grid-template-columns:1fr}.fld{width:130px}.seg button{padding:0 8px}#say{left:50%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body class="notes">
+<div id="bar" lang="en"><b>Mockup controls</b>
+<label>Appearance <select id="cTheme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<label>State of LIME <select id="cState"><option value="ok">Set up</option><option value="add">New: not added to macOS</option><option value="cur">New: added, not selected</option><option value="none">New: selected, no input method installed</option><option value="strip">Later: another input source is in use</option><option value="off">Later: all input methods off</option></select></label>
+<label>Table of 倉頡 <select id="cUp"><option value="new">Newer version available</option><option value="load">Downloading</option><option value="imp">Installing</option><option value="done">Just updated</option><option value="err">Update failed</option><option value="cur">Up to date</option></select></label>
+<label>Common settings <select id="cMix"><option value="">Same in all methods</option><option value="1">Different after an upgrade</option></select></label>
+<label><input type="checkbox" id="cNotes" checked> Design notes</label></div>
+<div class="win" id="win" role="application" aria-label="LIME 設定"><div class="side"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><nav aria-label="設定頁面"></nav></div>
+<div class="pane"><header class="top"></header><div class="body"><div class="in"></div></div></div><div id="say" role="status"></div></div>
+<div id="ways" lang="en"><b>Ways to this one window</b><button class="app" data-w="app"><img alt=""><span>LIME.app</span></button><span class="how">Before LIME is set up: the installer opens LIME.app, which shows the page 萊姆輸入法 with the steps</span>
+<div class="menu" lang="zh-Hant"><button data-w="set">設定…</button><button data-w="data">輸入法與資料庫…</button></div><span class="how">After that: the input menu of LIME</span></div>
+<p id="note" lang="en"></p>
+<noscript>This mockup needs JavaScript.</noscript>
+<script>
+const LOGO="data:image/png;base64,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";
+const $=(q,e=document)=>e.querySelector(q),esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* ---- data: labels are those of the present LIME and of DIME 2 ---- */
+const FAM=[ // table, badge, name, rows, variants [name, rows, size], sample rows
+["phonetic","ㄅ","注音",97925,[["注音字根","97,925","1.8 MB"]],[["18","八"],["183","把"],["184","爸"],["186","拔"]]],
+["cj","倉","倉頡",119087,[["倉頡字根","119,087","1.9 MB"]],[["a","日"],["ab","明"],["b","月"],["c","金"],["d","木"],["dd","林"],["ddd","森"],["e","水"],["f","火"],["ff","炎"],["g","土"]]],
+["cj4","倉","四碼倉頡",33044,[["哈哈倉頡","33,044","496 KB"]],[]],
+["cj5","倉","倉頡五代",35871,[["倉頡五代字根","35,871","592 KB"]],[]],
+["scj","倉","快倉",74250,[["快倉字根","74,250","1.4 MB"]],[]],
+["ecj","速","速成",13119,[["簡易速成","13,119","136 KB"],["速成香港字字根","27,853","210 KB"]],[]],
+["dayi","易","大易",18638,[["OpenVanilla 大易字根","18,638","486 KB"],["Unicode 3+4 碼單字版","27,198","584 KB"],["Unicode 3+4 碼詞庫版","117,766","2.6 MB"]],[["1fg.","詩"],["7eo5","國"]]],
+["tricode","三","三碼",23614,[["三碼字元","23,614","372 KB"]],[]],
+["ez","輕","輕鬆",14422,[["輕鬆字根","14,422","237 KB"]],[]],
+["array","行","行列",32851,[["老刀行列字根","32,851","1.3 MB"]],[["aaex","武"]]],
+["array10","10","行列10",32120,[["老刀行列10字根","32,120","558 KB"]],[]],
+["wb","筆","筆順",26378,[["筆順五碼字根","26,378","267 KB"]],[]],
+["hs","華","華象",183659,[["華象完整版","183,659","3.5 MB"],["華象一版","50,845","830 KB"],["華象二版","50,838","834 KB"],["華象三版","64,324","1000 KB"]],[]],
+["pinyin","拼","拼音",34753,[["拼音字根","34,753","509 KB"],["拼音字根 (簡體GB)","34,753","502 KB"]],[["hao","好"],["ma","媽"],["ni","你"],["zhong","中"]]],
+["custom","自","自建",5,[],[["nasa","美國國家航空暨太空總署"],["tw","台灣"],["un","聯合國"],["usa","美國"],["wto","世界貿易組織"]]]
+].map(([id,ch,name,n,vars,rows])=>({id,ch,name,n,vars,rows}));
+const F=id=>FAM.find(f=>f.id===id);
+const SEL=["手動選字","聯想預選","智慧選字"],LEN=["8 字","16 字","32 字","64 字"],
+SCOPE={phonetic:["Big5 繁體中文","Unicode ExtA","Unicode ExtAB"],cj:["完整字集","Big5 繁體中文"],
+array:["行列30 Big5 (繁體中文)","行列30 Unicode Ext-A","行列30 Unicode Ext-AB","行列30 Unicode Ext-A~D","行列30 Unicode Ext-A~J","行列40 Big5"]};
+SCOPE.dayi=SCOPE.custom=SCOPE.cj;
+const MODES=["跟隨系統模式","淡色模式","深色模式","自訂"],
+COL=[["item","候選字文字","#000000","#dcdcdc"],["sel","選取文字","#ffffff","#ffffff"],["bg","候選字背景","#ffffff","#1e1e1e"],["phrase","聯想詞文字","#008000","#90ee90"],["num","編號文字","#b4b4b4","#808080"],["selbg","選取背景","#63b4fb","#0078d7"]];
+const APP0=()=>({horizontal:true,mode:0,col:Object.fromEntries(COL.map(c=>[c[0],c[2]]))});
+let installed=["phonetic","cj","dayi","array","array10","pinyin","custom"],off=new Set(["pinyin"]),page="prefs",tab="opt",open=new Set(["ecj"]),ext=false,byCode=true,query="",pick=-1,current="phonetic";
+const G={shift:true,input:0,width:1,emoji:false,err:true,errn:true},A=APP0(),S={};
+const MIX=new Set(),MT="各輸入法的設定不同。選擇後會套用到所有輸入法。";
+/* End keys: TE = endkey of the table, read-only; s.lend = limeendkey, editable as today; s.end = extraendkey, the added keys. FREE = the keys without a job, from extra-end-keys.md. */
+const AZ="abcdefghijklmnopqrstuvwxyz",TE={phonetic:"3467'[]\\=<>?:\"{}|~!@#$%^&*()_+",array:"1234567890",scj:AZ},
+FREE={"":"!\"#$%&'()+,-./:;<=>@[\\]^_`{|}~",phonetic:"`",array:"!\"#$%&()+-:<=>@[\\]^_`{|}~",array10:"!\"#$%&'()+,-./:;<=>@[\\]^_`{|}~"+AZ+AZ.toUpperCase(),dayi:"!#$%&()+:<=>@^`|~",ez:"#%@",wb:"!\"#$%&'()+-:;<=>@[\\]^_`{|}~",hs:"!\"#$%&()+:<>@^_`{|}~",tricode:"!\"#$%&()+-:<=>@[\\]^_`{|}~"};
+const endWarn=(m,v,lend)=>{const g={},put=(t,c)=>(g[t]??=[]).push(c),E="，加入後組字時按下會送出文字，";
+ for(const c of new Set(v)){if(c==" ")put("原本用來查字、選字或換頁"+E+"不再做這些事。",c);else if(c<"!"||c>"~")put("不是鍵盤上的半形按鍵，不會有作用。",c);else if(lend.includes(c))put("已經是結束鍵。",c);else if("?*".includes(c))put("原本是萬用字元"+E+"不再代表任意字根。",c);else if(!(FREE[m]||FREE[""]).includes(c))
+  m!="phonetic"&&"1234567890".includes(c)||m=="dayi"&&"'[]-\\\"{}_".includes(c)?put("原本是選字鍵"+E+"不再選字。",c):put("原本是字根"+E+"不再輸入字根。",c)}
+ return Object.entries(g).map(([t,k])=>k.map(c=>c==" "?"空白鍵":`「${c}」`).join("")+t)};
+const endTx=m=>[(TE[m]||"").length>12?TE[m].slice(0,10)+"…":TE[m],st(m).lend,st(m).end].filter(Boolean).join("　＋　")||"-";
+const st=m=>S[m]??={lend:["array10","scj"].includes(m)?",.":"",end:"",out:0,two:false,live:true,mode:0,len:m=="phonetic"?1:0,compose:m=="array",suggest:true,reverse:0,scope:m=="array"?1:0,beep:false,first:false,kb:0,punct:true,max:m=="cj"?5:4,only:false,hint:true,four:false,quote:false,addr:false,ten:0,digit:false,sym:false,full:false,clear:true,arrow:true,space:m=="phonetic",space1:m=="custom",pad:0,sd:0,sp:0,bak:true,rest:true};
+/* ---- rows ---- */
+const sw=(k,l,d,o={})=>({t:"sw",k,l,d,...o}),pop=(k,l,opts,d,o={})=>({t:"pop",k,l,opts,d,...o}),bt=(l,d,b,act,o={})=>({t:"bt",l,d,b,act,...o}),val=(l,v)=>({t:"val",l,v});
+const D={dime:1}; // in DIME 2, not on the Mac yet
+function options(m,s){
+ const two=m=="dayi"&&s.two,smart=s.mode==2,arr=m=="array",a40=arr&&s.scope==5,big5=arr&&(s.scope==0||a40),n=!two;
+ const others=installed.filter(x=>x!=m).map(x=>F(x).name);
+ return [["電話鍵盤設定",[m=="array10"&&pop("ten","自動上屏",["無","4碼","5碼","6碼","7碼","8碼","9碼","10碼"],"輸入字根符合設定數則自動送出組字")]],
+ ["字根對應設定",m=="custom"?[sw("digit","數字字根對應","允許使用數字為輸入法字根"),sw("sym","符號字根對應","允許使用符號為輸入法字根")]:[]],
+ ["選字",[
+  m=="dayi"&&sw("two","二碼模式","輸入首碼和末碼就轉換。Enter 會學習送出的文字。"),
+  two&&sw("live","即時選字","持續顯示候選字。關閉時按 ↓ 開啟候選字。",{kid:1}),
+  n&&pop("mode","重碼選字方式",SEL),
+  (two||smart)&&pop("len","智慧選字保留長度",LEN,"",{kid:1}),
+  n&&!smart&&(!arr||a40)&&sw("compose","打字時同步組字","",{kid:1}),
+  n&&!smart&&sw("suggest","提示聯想字詞","列出常接在後面的字詞，並學習您的習慣。",{kid:1}),
+  n&&!smart&&pop("reverse","反查輸入字根",["(無)",...others],"",{kid:1}),
+  SCOPE[m]&&pop("scope","字集查詢範圍",SCOPE[m],"小範圍不列罕用字",m=="custom"?D:{}),
+  pop("out","輸出字元",["不轉換","繁轉簡"]),
+  n&&["phonetic","cj","dayi","array","custom"].includes(m)&&sw("first","自建詞優先","",D),
+  n&&m=="dayi"&&sw("beep","候選字提示音","顯示候選字視窗時發出提示音")]],
+ ["組字",[
+  m=="phonetic"&&pop("kb","鍵盤對應選擇",["標準鍵盤","倚天鍵盤"]),
+  m=="phonetic"&&sw("punct","注音標點符號","按 Shift 搭配符號鍵輸入中文標點，按反引號（`）開啟符號表。"),
+  n&&["cj","dayi","custom"].includes(m)&&{t:"num",k:"max",l:"組字區最大長度",...(m=="custom"?D:{})},
+  arr&&!a40&&sw("only","僅接受輸入特別碼"),arr&&!a40&&sw("hint","特別碼提示"),
+  big5&&sw("four","打滿四碼自動上字"),
+  arr&&!a40&&!(big5&&s.four)&&sw("quote","以'鍵查詢自建詞庫","",D),
+  n&&m=="dayi"&&sw("addr","地址鍵輸入符號"),
+  m=="custom"&&sw("full","滿碼自動上字","打滿碼表的最長字碼時自動查字。只有一個候選字時直接上字。",D),
+  n&&sw("clear","錯誤組字時清除字根")]],
+ ["按鍵",n?[
+  sw("arrow","以方向鍵換頁"),sw("space","以空白鍵換頁"),m=="custom"&&sw("space1","空白鍵為第一選字鍵","",D),
+  pop("pad","九宮格數字鍵盤",["數字鍵盤輸入數字符號","數字鍵盤輸入字根","僅用數字鍵盤輸入字根"]),
+  pop("sd","Shift英數模式數字鍵行為",["CapsLock 關輸出符號","CapsLock 關輸出數字","永遠輸出符號"]),
+  pop("sp","Shift英數模式其他符號鍵行為",["CapsLock 關輸出基礎符號","CapsLock 關輸出上排符號","永遠輸出上排符號"])]:[]]];
+}
+let uid=0;
+function row(r,s,src){ if(!r)return"";
+ const id="r"+(++uid),key=src+"."+r.k,tg=r.dime?'<span class="tag" lang="en">DIME 2, not on the Mac yet</span>':"";
+ const mix=MIX.has(key);if(mix)r={...r,t:r.t=="bt"?"bt":"mix",d:(r.d?r.d+(/[。]$/.test(r.d)?"":"。"):"")+MT};
+ const lb=`<div class="lb"><label for="${id}">${esc(r.l)}</label>${tg}${r.d?`<small>${esc(r.d)}</small>`:""}</div>`;
+ const c={sw:()=>`<input class="sw" type="checkbox" role="switch" id="${id}" data-k="${key}" ${s?.[r.k]?"checked":""}>`,
+  pop:()=>`<span class="pop"><select id="${id}" data-k="${key}">${r.opts.map((o,i)=>`<option value="${i}" ${s[r.k]==i?"selected":""}>${esc(o)}</option>`).join("")}</select></span>`,
+  mix:()=>`<span class="pop"><select id="${id}" data-k="${key}" ${r.opts?"":'data-b="1"'}><option value="" selected disabled hidden>各自不同</option>${(r.opts||["關閉","開啟"]).map((o,i)=>`<option value="${i}">${esc(o)}</option>`).join("")}</select></span>`,
+  num:()=>`<input class="fld num" type="number" min="1" max="20" id="${id}" data-k="${key}" value="${s[r.k]}">`,
+  bt:()=>`<button class="bt ${r.c||""}" id="${id}" data-a="${r.act}">${esc(r.b)}</button>`,
+  fld:()=>`<input class="fld" id="${id}" value="${esc(r.v)}">`,
+  val:()=>`<span class="val" id="${id}">${esc(r.v)}</span>`}[r.t]();
+ return `<div class="row${r.kid?" kid":""}">${r.ic?`<span class="ico ${r.ic}" aria-hidden="true">${r.ic=="ok"?"✓":r.ic=="no"?"✕":"!"}</span>`:""}${lb}${c}</div>`}
+const grp=(t,inner,foot)=>inner?`<section class="grp">${t?`<h3>${esc(t)}</h3>`:""}<div class="card">${inner}</div>${foot?`<p class="foot">${esc(foot)}</p>`:""}</section>`:"";
+const rows=(t,l,s,src,foot)=>grp(t,l.map(r=>row(r,s,src)).join(""),foot);
+const P={back:"M10 3L5 8l5 5",exp:"M8 10V2M5 4.6L8 1.8l3 2.8M5 7H3.2v7h9.6V7H11",tbl:"M2 3h12v10H2zM2 6.3h12M2 9.6h12M6.5 3v10",pen:"M3 13l.6-2.8L11 2.8l2.2 2.2-7.4 7.4z",info:"M8 2a6 6 0 100 12A6 6 0 008 2M8 7.3v3.7M8 5h.01",gear:"M8 5.2a2.8 2.8 0 100 5.6 2.8 2.8 0 000-5.6M8 1v2.2M8 12.8V15M1 8h2.2M12.8 8H15M3 3l1.6 1.6M11.4 11.4L13 13M13 3l-1.6 1.6M4.6 11.4L3 13",sl:"M2 4h6M12 4h2M2 12h2M8 12h6M10 2.3v3.4M6 10.3v3.4",pal:"M8 2a6 6 0 100 12c1.6 0 1-1.6 1.6-2.3C10.4 10.8 14 12 14 8a6 6 0 00-6-6M5 7h.01M8 5h.01M11 7h.01",plus:"M8 3v10M3 8h10",bub:"M2 3h12v8H7l-3 3v-3H2z",box:"M2 3h12v3H2zM3 6v7h10V6M6.5 9h3",doc:"M4 2h5l3 3v9H4zM6 8h4M6 11h4"};
+const svg=p=>`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${P[p]}"/></svg>`;
+const bd=(f,big)=>`<span class="bd ${big?"big":""} ${f.ch.length>1?"txt":""}">${f.ch}</span>`;
+function table(kind,data,total,h){
+ const q=query.trim().toLowerCase(),list=data.filter(r=>!q||(kind=="code"?r[byCode?0:1]:r.join("")).toLowerCase().includes(q));
+ return `<div class="find"><input type="search" id="q" aria-label="搜尋" placeholder="${kind=="rel"?"搜尋詞彙":"搜尋"}" value="${esc(query)}">${kind=="code"?`<div class="seg s" role="group" aria-label="搜尋模式"><button aria-selected="${byCode}" data-a="by1">字根</button><button aria-selected="${!byCode}" data-a="by0">文字</button></div>`:""}</div>
+ <div class="card"><div class="tbl"><table><thead><tr><th>${h[0]}</th><th>${h[1]}</th></tr></thead><tbody>${list.map((r,i)=>`<tr data-r="${i}" class="${i==pick?"pick":""}"><td class="${kind=="code"?"code":""}">${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join("")||`<tr><td colspan="2" class="lic">${q?"":"…"}</td></tr>`}</tbody></table></div>
+ <div class="tf"><button class="bt ic" aria-label="新增資料列" title="新增資料列" data-a="add:${kind}">＋</button><button class="bt ic" aria-label="刪除" title="刪除" ${pick<0?"disabled":""} data-a="del">−</button><button class="bt" ${pick<0?"disabled":""} data-a="edit:${kind}">編輯…</button><span class="n">${total.toLocaleString()} 筆</span></div></div>`}
+/* ---- pages ---- */
+const state=()=>$("#cState").value,live=()=>fresh()||state()=="off"?[]:installed.filter(m=>!off.has(m));
+const warn=(ic,t,d,b)=>`<section class="grp"><div class="card"><div class="row"><span class="ico ${ic}" aria-hidden="true">!</span><div class="lb">${t}${d?`<small>${d}</small>`:""}</div>${b||""}</div></div></section>`;
+let upd=false;const VER={phonetic:"lime-core-phonetic-35b041c2a1da9ff2",cj:"lime-core-cj-5-41ff4f3dcd-ec759057",array:"lime-core-array-15b9a5edd166434d",array10:"array10a-v2023-1.0"},TV={cj:"2027.01.02.01",phonetic:"2027.01.02.02",dayi:"2027.01.02.01",array:"2027.01.02.01",array10:"2027.01.02.01"},NEW="2027.01.15.01",upS=m=>m=="cj"&&!fresh()&&installed.includes(m)?$("#cUp").value:"cur",hasUp=m=>!["done","cur"].includes(upS(m)),tvOf=m=>m=="cj"&&upS(m)=="done"||m=="cj"&&upd?NEW:TV[m];
+const upTx=m=>({new:`版本 ${NEW}。您加入的字和學習記錄會保留。`,load:"正在下載。完成前，您可以繼續使用目前的字根表。",imp:"正在安裝。您加入的字和學習記錄會保留。",err:'<span class="er">無法更新。目前的字根表沒有改變。</span>',done:"您加入的字和學習記錄都已保留。"})[upS(m)];
+const upBt=m=>({new:`<button class="bt pri" data-k="up.${m}" data-a="upd">更新</button>`,load:`<progress max="100" value="${upP}" aria-label="下載進度"></progress><button class="bt" data-k="up.${m}" data-a="updx">取消</button>`,imp:'<progress aria-label="正在安裝"></progress>',err:`<button class="bt pri" data-k="up.${m}" data-a="upd">重試</button>`,done:'<span class="no ok" aria-hidden="true">✓</span>'})[upS(m)];
+let upP=40,upT;
+const fresh=()=>["add","cur","none"].includes(state());
+function steps(){const s=state(),a=s!="add",c=a&&s!="cur"&&s!="strip",n=installed.length,ok=!fresh()&&s!="off",next=!a?1:!c?2:!ok?3:0;
+ const st=(i,done,t,x)=>`<div class="step ${!done&&i!=next?"later":""}"><span class="no ${done?"ok":""}" aria-label="${done?"完成":"步驟 "+i}">${done?"✓":i}</span><div><b>${t}</b>${i==next?x:""}</div></div>`;
+ return st(1,a,a?"萊姆輸入法已加入輸入方式":"尚未加入萊姆輸入法",`<ol><li>打開系統設定的「鍵盤」。</li><li>在「文字輸入方式」按「編輯…」，按「＋」。</li><li>在「繁體中文」選「LIME」後按「加入」。</li></ol><button class="bt pri" data-a="say:打開系統設定的「鍵盤」">前往設定…</button><small>列表中沒有 LIME 時，請先登出再登入。</small>`)
+ +st(2,c,c?"萊姆輸入法已啟用且為目前輸入法":a?"已啟用，但尚未切換萊姆輸入法":"選用萊姆輸入法",`<small style="margin:4px 0 10px">從選單列的輸入法選單選「LIME」，或用 macOS 切換輸入方式的快速鍵。</small><button class="bt pri" data-a="okstate">選用萊姆輸入法</button>`)
+ +st(3,ok,ok?`已安裝 ${n} 個輸入法`:s=="off"?`已安裝 ${n} 個輸入法，但全部停用`:"尚未安裝任何輸入法",s=="off"?`<button class="bt pri" style="margin-top:8px" data-p="${installed[0]}">啟用輸入法…</button>`:`<button class="bt pri" style="margin-top:8px" data-p="install">安裝輸入法…</button>`)}
+const PAGES={
+prefs:{n:"喜好設定",i:"sl",note:"<b>Scope: all of LIME</b> (decided, also for DIME 2). 輸出字元 stays on the page of each method. Set “Common settings” above to “Different” to see a user whose methods had different values: nothing is changed until the user picks a value. 使用中的輸入法 is common today and is the same choice as in the input menu.",f:()=>
+ (live().length?grp("輸入法",`<div class="row"><div class="lb"><label for="cur">使用中的輸入法</label><small>也可以從選單列的輸入法選單選擇。</small></div><span class="pop"><select id="cur">${live().map(m=>`<option value="${m}" ${m==current?"selected":""}>${F(m).name}</option>`).join("")}</select></span></div>`):"")
+ +rows("中英與全半形",[sw("shift","以 Shift 鍵切換中／英","並顯示浮動中英切換視窗。"),pop("input","預設輸入模式",["中文模式","英數模式"]),pop("width","全半形輸入模式",["以 Shift-Space 熱鍵切換","半型","全型"])],G,"G")
+ +rows("候選字",[sw("emoji","候選字包含表情符號","列出相關的表情符號。")],G,"G")
+ +rows("聲音與通知",[sw("err","錯誤提示音","輸入錯誤字根時發出提示音"),sw("errn","錯誤提示音顯示通知","提示音發出時同時顯示桌面通知視窗")],G,"G")},
+look:{n:"外觀設定",i:"pal",note:"<b>Scope: all of LIME.</b> One look for the candidate window (decided, also for DIME 2). Where the methods still differ, the preview shows the method in use. 色彩 shows only with 自訂.",f(){
+ const dark=document.documentElement.dataset.theme=="dark",k=A.mode==3?null:(A.mode==2||A.mode==0&&dark)?3:2,c=Object.fromEntries(COL.map(x=>[x[0],k?x[k]:A.col[x[0]]]));
+ const pv=`<div class="prev" aria-label="預覽"><div class="cand ${A.horizontal?"":"v"}" style="background:${c.bg};color:${c.item}">${[..."國過鍋裹"].map((w,i)=>`<span style="${i?"":`background:${c.selbg};color:${c.sel}`}"><i style="color:${i?c.num:c.sel}">${i+1}</i>${w}</span>`).join("")}</div><div class="cand" style="background:${c.bg};color:${c.item}"><span>中文</span></div></div>`;
+ return grp("預覽",pv)+grp("候選字視窗",row(sw("horizontal","橫向排列候選字"),A,"A")+row({...bt(MIX.has("A.font")?"字型設定":"字型設定 — 系統字型, 15pt","候選字視窗顯示字型","變更字型…","font"),k:"font"},A,"A")+row(pop("mode","色彩模式",MODES,"設定候選字視窗色彩主題"),A,"A")
+ +(A.mode==3&&!MIX.has("A.mode")?(MIX.has("A.col")?`<div class="row"><div class="lb">色彩<small>${MT}</small></div></div>`:"")+`<div class="grid">${COL.map(x=>`<label>${x[1]}<input type="color" data-c="${x[0]}" value="${A.col[x[0]]}"></label>`).join("")}</div>`:""))
+ +rows("",[bt("還原預設值","將所有外觀設定還原為預設值","還原預設值","reset")])}},
+install:{n:"下載 / 匯入輸入法",i:"plus",note:"One collapsed list instead of the present open list. <b>匯入檔案…</b> takes .limedb, .cin and .lime: the two import buttons of each family are one. 還原已學習記錄 stays for each table. An installed table with a newer version has 更新 here too: the same action and the same state as on its page.",f(){
+ const q=query.trim().toLowerCase();
+ return `<div class="find"><input type="search" id="q" aria-label="搜尋輸入法" placeholder="搜尋輸入法" value="${esc(query)}"></div>`+grp("",FAM.filter(f=>!q||f.name.includes(q)||f.vars.some(v=>v[0].toLowerCase().includes(q))).map(f=>{
+  const ins=!fresh()&&installed.includes(f.id),o=open.has(f.id)&&!ins;
+  return `<div class="fam"><div class="row">${ins?`${bd(f)}<div class="lb">${f.name}${hasUp(f.id)?`<small>有新版字根。${upTx(f.id)}</small>`:""}</div>${hasUp(f.id)?upBt(f.id):`<span class="val">已安裝</span>`}`:`<button class="disc" aria-expanded="${o}" data-a="fam:${f.id}">${bd(f)}<span>${f.name}</span></button>`}</div>${o?f.vars.map(v=>`<div class="row kid"><div class="lb">${esc(v[0])}<small>${v[1]} 字 · ${v[2]}</small></div><button class="bt" data-a="inst:${f.id}">安裝</button></div>`).join("")+row({...sw("rest","還原已學習記錄"),kid:1},st(f.id),"M:"+f.id)+row({...bt("從檔案匯入",".limedb、.cin、.lime","匯入檔案…","inst:"+f.id),kid:1}):""}</div>`}).join(""))}},
+related:{n:"關聯字庫",i:"bub",note:"<b>Scope: all of LIME</b>, as in DIME 2. No 清除. 匯入 moved here from the download page, so this page has everything about 關聯字庫.",f:()=>`<section class="grp">${table("rel",[["生日","快樂"],["台灣","大學"],["電","腦"],["電","話"],["輸入","法"],["謝","謝"]],6,["詞彙","關聯字"])}</section>`
+ +rows("匯入與匯出",[bt("匯出關聯字庫",".limedb","匯出…","say:選擇匯出的位置"),bt("匯入關聯字庫","檔案裡的關聯字會取代萊姆內建的關聯字。您學習過和自己加入的關聯字會保留。","匯入…","relimp"),bt("聯想詞彙表","載入自己的聯想詞彙表，和內建的聯想詞一起顯示","載入…","say:選擇碼表檔案",D)])},
+data:{n:"資料庫",i:"box",note:"One database for input tables, 關聯字庫 and everything LIME learned. 還原預設資料庫 is gone. The result of an action shows on this page below the group.",f:()=>
+ rows("備份與還原",[bt("備份資料庫","備份包含所有字根、關聯字及喜好設定。","備份…","say:資料庫備份完成"),bt("還原資料庫","可還原 LIME 或 DIME 的備份檔。","還原…","restore")],null,"","備份檔沒有加密，任何取得檔案的人都能讀取內容。")
+ +rows("安全備份",[bt("顯示安全備份","還原前會先做安全備份，保留最近 3 份。","在 Finder 中顯示","say:在 Finder 打開安全備份檔案夾")])},
+about:{n:"萊姆輸入法",i:"info",note:"Version, the state of the setup, 使用手冊, 原始碼 and 版權說明. While a step is open, this is the guide, and the installer opens the window here. The steps follow macOS by themselves. 版權說明 opens the web page, as on iPhone and iPad. The window has no license text.",f:()=>`<div class="gi"><img src="${LOGO}" alt=""><p>版本 7.0.1</p></div>`+grp("設定萊姆輸入法",steps(),state()=="ok"?"":"完成這三個步驟，就可以開始使用。")+grp("",`<div class="row"><div class="lb">使用手冊</div><button class="bt" data-a="say:打開使用手冊">開啟…</button></div><div class="row"><div class="lb">原始碼</div><button class="bt" data-a="say:打開 GitHub">開啟…</button></div><div class="row"><div class="lb">版權說明</div><button class="bt" data-a="say:打開網頁《版權說明》">開啟…</button></div>`)}
+};
+function method(m){const f=F(m),s=st(m);
+ const head=(state()=="off"?warn("wa",`已安裝 ${installed.length} 個輸入法，但全部停用`,"打開下方的開關，就可以使用這個輸入法。"):"")+`<section class="grp"><div class="card"><div class="row">${bd(f,1)}<div class="lb"><label for="on"><b>${f.name}</b></label><small>${off.has(m)||state()=="off"?"已停用，不在輸入法選單中":"在輸入法選單中"}</small></div><input class="sw reg" type="checkbox" role="switch" id="on" data-on="${m}" ${off.has(m)||state()=="off"?"":"checked"}></div></div></section>`;
+ const X=["特別碼碼表","簡碼碼表","Unicode Ext. B 碼表","Unicode Ext. CD 碼表","Unicode Ext. E-J 碼表","行列40碼表","行列詞庫碼表"],TG='<span class="tag" lang="en">DIME 2, not on the Mac yet</span>',dm=["phonetic","cj","dayi","array","custom"].includes(m);
+ if(tab=="tab")return `<div class="sub"><section class="grp">${table("code",f.rows,f.n,["字根","文字"])}</section></div>`;
+ if(tab=="own")return `<div class="sub"><p class="foot" style="margin:-8px 2px 12px">${TG}</p><section class="grp">${table("own",F("custom").rows,5,["輸入碼","詞彙"])}</section></div>`+rows("",[bt("匯出自建詞庫","匯出自建詞庫至檔案","匯出…","say:選擇匯出的位置"),bt("匯入自建詞庫","從檔案匯入（覆蓋現有內容）","匯入…","say:選擇詞庫檔案")]);
+ const ed=(k,l,v)=>`<div class="row"><button class="disc" data-k="meta.${k}" data-a="meta:${k}"><span>${l}</span><span class="v">${esc(v)}</span></button></div>`,link=(t,l,ic,tg="")=>`<div class="row"><button class="disc" data-k="open.${t}" data-a="tab:${t}"><span class="bd">${svg(ic)}</span><span>${l}${tg}</span></button></div>`;
+ return head+grp("輸入法資訊",ed("name","名稱",f.name)+(tvOf(m)?`<div class="row"><div class="lb">版本</div><span class="val">${tvOf(m)}</span></div>`:"")+(upS(m)!="cur"?`<div class="row nu"><div class="lb">${hasUp(m)?"有新版字根":"已更新"}<small>${upTx(m)}</small></div>${upBt(m)}</div>`:"")+ed("ver","備註",(s.ver??VER[m])||"—")+ed("end","結束鍵",endTx(m))+`<div class="row"><div class="lb">筆數</div><span class="val">${f.n.toLocaleString("en")}</span></div>`)
+ +options(m,s).map(([t,l])=>rows(t,l.filter(Boolean),s,"M:"+m)).join("")
+ +grp("字根資料表",link("tab","瀏覽 / 編輯資料表","tbl")+link("own","瀏覽 / 編輯自建詞庫","pen",TG)+(dm?row(bt(f.name+"主碼表",m=="cj"?"載入倉頡碼表，取代內建的倉頡三代碼表":"載入或更新"+f.name+"輸入法主碼表","載入…","say:選擇碼表檔案",D)):"")
+ +(m=="array"?`<div class="row"><button class="disc" aria-expanded="${ext}" data-a="ext"><span>行列擴充碼表${TG}</span></button></div>`+(ext?X.map(x=>row({...bt(x,"","載入…","say:選擇碼表檔案"),kid:1})).join(""):""):""))
+ +grp("選項",`<div class="row"><div class="lb"><label for="bk">刪除時備份已學習記錄</label></div><input id="bk" class="sw" type="checkbox" role="switch" ${s.bak?"checked":""}></div>`)+`<button class="bt del rm" data-a="remove">移除輸入法…</button>`}
+const note=m=>`<b>Scope: ${F(m).name} only.</b> One page in the order of the iPad. The two rows 瀏覽 / 編輯 open a table in this window, and ‹ goes back. 匯出 is the symbol at the top right. The switch here turns the method on or off; the small one in the sidebar only shows the state. `+(m=="dayi"?"Turn on 二碼模式 to see it hide the rows that it does not use. ":m=="array"?"Change 字集查詢範圍 to 行列40 Big5 or 行列30 Big5 to see the dependent rows. ":"Choose 智慧選字 to see the dependent rows change. ")+"Marked rows are in DIME 2 and need work in LIME first. Rows of tables are samples.";
+function nav(){
+ const b=(id,ic,n,o,u)=>`<button data-p="${id}" ${id==page?'aria-current="page"':""} ${o==null?"":`${o?'class="isoff"':""} title="${o?"已停用":"已啟用"}${u?"，有新版字根":""}" aria-label="${n}，${o?"已停用":"已啟用"}${u?"，有新版字根":""}"`}>${ic}<span>${n}</span>${u?'<i class="nd" aria-hidden="true"></i>':""}${o==null?"":'<i class="ind" aria-hidden="true"></i>'}</button>`,p=id=>b(id,`<span class="bd">${svg(PAGES[id].i)}</span>`,PAGES[id].n);
+ const list=fresh()?[]:installed;
+ $("nav").innerHTML=p("prefs")+p("look")+"<h2>輸入法</h2>"+list.map(m=>{const o=off.has(m)||state()=="off";return b(m,bd(F(m)),F(m).name,o,hasUp(m))}).join("")+p("install")+'<div class="gap"></div>'+p("related")+p("data")+"<h2>關於</h2>"+p("about")}
+function draw(keep){const b=$(".body"),y=b.scrollTop,a=document.activeElement,k=a?.dataset?.k,id=a?.id=="q"?"q":a?.id=="on"?"on":"";uid=0;
+ const P=PAGES[page];nav();const sub=!P&&tab!="opt";$(".top").innerHTML=(sub?`<button class="back" data-k="back" data-a="tab:opt" title="返回" aria-label="返回${esc(F(page).name)}">${svg("back")}</button>`:"")+`<h1>${esc(P?P.n:sub?F(page).name+(tab=="own"?"：自建詞庫":"：字根資料表"):F(page).name)}</h1>`+(!P&&!sub?`<button class="exp" data-a="export" title="匯出…" aria-label="匯出…">${svg("exp")}</button>`:"");$(".in").innerHTML=P?P.f():method(page);$("#note").innerHTML=P?P.note:note(page);b.scrollTop=keep?y:0;
+ const e=!keep?null:k?$(`[data-k="${k}"]`):id?$("#"+id):null;if(e){e.focus();if(id=="q")e.setSelectionRange(query.length,query.length)}
+ history.replaceState(null,"","#"+new URLSearchParams({page,tab,theme:$("#cTheme").value}))}
+let at=0;const go=p=>{page=p;query="";pick=-1;tab="opt";if($("#cUp").value=="done"){$("#cUp").value="cur";upd=true}draw()};
+let tm;const say=t=>{const e=$("#say");e.textContent=t;e.classList.add("on");clearTimeout(tm);tm=setTimeout(()=>e.classList.remove("on"),1800)};
+function ask(t,p,btns,form=""){const back=document.activeElement,v=document.createElement("div");v.className="veil";
+ v.innerHTML=`<div class="dlg" role="alertdialog" aria-modal="true" aria-label="${esc(t)}"><h4>${esc(t)}</h4>${p?`<p>${esc(p)}</p>`:""}${form}<div class="ac">${btns.map((b,i)=>`<button class="bt ${b[1]||""}" data-i="${i}">${b[0]}</button>`).join("")}</div></div>`;
+ const end=f=>{v.remove();back?.isConnected&&back.focus();f?.()};
+ v.addEventListener("click",e=>{const i=e.target.dataset?.i;e.stopPropagation();if(i!=null)end(btns[i][2])});
+ v.addEventListener("keydown",e=>{if(e.key=="Escape")end();if(e.key=="Tab"){const l=[...v.querySelectorAll("button,input")],i=l.indexOf(document.activeElement);e.preventDefault();l[(i+(e.shiftKey?l.length-1:1))%l.length].focus()}});
+ $("#win").append(v);(v.querySelector("input")||v.querySelector(".ac .bt")).focus()}
+const fr=(l,v="")=>`<div class="fr"><label>${l}</label><input class="fld" aria-label="${l}" value="${esc(v)}" style="text-align:left"></div>`;
+const ACT={say,go,tab(t){const was=tab;if(was=="opt")at=$(".body").scrollTop;tab=t;query="";pick=-1;draw();if(t=="opt"){$(".body").scrollTop=at;$(`[data-k="open.${was}"]`)?.focus({preventScroll:true})}else $(".back").focus()},
+ meta(k){if(k=="end")return ACT.endk();const s=st(page),l={name:"名稱",ver:"備註",end:"結束鍵"}[k];let v=k=="name"?F(page).name:s[k]??(k=="ver"&&VER[page]||"");ask("編輯"+l,"",[["取消"],["儲存","pri",()=>{if(k=="name"){if(v.trim())F(page).name=v.trim()}else s[k]=v.trim();draw(1)}]],fr(l,v));$(".dlg input").oninput=e=>v=e.target.value},fam(f){open.has(f)?open.delete(f):open.add(f);draw(1)},ext(){ext=!ext;draw(1)},by1(){byCode=true;draw(1)},by0(){byCode=false;draw(1)},
+ endk(){const m=page,s=st(m),old=s.end;let v=old,w=s.lend;const F2=(l,x)=>fr(l,x).replace('"fr"','"fr ek"');ask("編輯結束鍵","打完字根後按結束鍵，就會送出文字。您可以加入其他按鍵。",[["取消"],["儲存","pri",()=>{s.lend=w.trim();s.end=[...new Set(v)].join("");draw(1)}]],`<div class="fr ek"><label>字根表的結束鍵</label><span class="val" style="text-align:left">${esc(TE[m]||"-")}</span></div>`+F2("結束鍵",w)+F2("額外結束鍵",old)+'<div class="wl" role="status"></div>');
+  const [a,i]=document.querySelectorAll(".dlg input"),up=()=>{w=a.value;v=i.value;$(".dlg .wl").innerHTML=endWarn(m,v,w).map(t=>`<p><span class="ico wa" aria-hidden="true">!</span><span>${esc(t)}</span></p>`).join("")};a.oninput=i.oninput=up;up()},
+ okstate(){const c=$("#cState");c.value=c.value=="cur"?"none":"ok";c.onchange()},inst(f){if(fresh()){installed=[];if(state()=="none")$("#cState").value="ok"}installed=FAM.map(x=>x.id).filter(x=>installed.includes(x)||x==f);draw(1);say("已安裝"+F(f).name)},
+ upd(){clearInterval(upT);upP=0;$("#cUp").value="load";draw(1);upT=setInterval(()=>{upP+=5;document.querySelectorAll(".in progress").forEach(e=>e.value=upP);if(upP>=100){clearInterval(upT);$("#cUp").value="imp";draw(1);upT=setTimeout(()=>{$("#cUp").value="done";draw(1)},900)}},90)},
+ updx(){clearInterval(upT);$("#cUp").value="new";draw(1)},
+ font(){MIX.delete("A.font");draw(1);say("打開 macOS 字體面板")},
+ reset(){ask("還原預設值","將所有外觀設定還原為預設值，並套用到所有輸入法。",[["取消"],["還原預設值","",()=>{Object.assign(A,APP0());[...MIX].forEach(k=>k[0]=="A"&&MIX.delete(k));draw()}]])},
+ remove(){const m=page,n=F(m).name;ask("移除輸入法",st(m).bak?`此操作將清除「${n}」的所有對應資料。已學習記錄將先備份，可在重新匯入時還原。確定繼續？`:`此操作將清除「${n}」的所有對應資料，無法還原。確定繼續？`,[["取消"],["移除","del",()=>{installed=installed.filter(x=>x!=m);if(current==m)current=installed[0];go(installed[0]||"install")}]])},
+ restore(){ask("確認還原","還原後目前所有資料將被取代，確定繼續？",[["取消"],["還原","del",()=>say("資料庫還原完成")]])},
+ relimp(){ask("匯入關聯字庫","檔案裡的關聯字會取代萊姆內建的關聯字。您學習過和自己加入的關聯字會保留。",[["取消"],["繼續…","pri",()=>say("選擇 .limedb 檔案")]])},
+ export(){ask("匯出格式","",[["取消"],[".lime（文字）…","",()=>say("選擇匯出的位置")],[".limedb（資料庫）…","",()=>say("選擇匯出的位置")]])},
+ add(k){const h=k=="rel"?["詞彙","關聯字"]:k=="own"?["輸入碼","詞彙"]:["字根","文字"];ask("新增資料列","",[["取消"],["新增","pri"]],fr(h[0])+fr(h[1]))},
+ edit(k){const c=[...$("tr.pick").children].map(x=>x.textContent),h=k=="rel"?["詞彙","關聯字"]:k=="own"?["輸入碼","詞彙"]:["字根","文字"];ask("編輯資料列","",[["取消"],["儲存","pri"]],fr(h[0],c[0])+fr(h[1],c[1]))},
+ del(){const c=[...$("tr.pick").children].map(x=>x.textContent);ask("確認刪除",page=="related"?`確定要刪除「${c[0]} → ${c[1]}」？`:`確定要刪除「${c[1]}」(${c[0]})？`,[["取消"],["刪除","del"]])}};
+$("#win").addEventListener("click",e=>{const b=e.target.closest("[data-p],[data-a],[data-r]");if(!b)return;if(b.dataset.p)return go(b.dataset.p);if(b.dataset.r){pick=+b.dataset.r;return draw(1)}
+ const a=b.dataset.a,i=a.indexOf(":");i<0?ACT[a]():ACT[a.slice(0,i)](a.slice(i+1))});
+$("#win").addEventListener("change",e=>{const t=e.target,k=t.dataset.k;
+ if(t.id=="cur"){current=t.value;return}
+ if(t.id=="bk"){st(page).bak=t.checked;return}
+ if(t.dataset.on){if(state()=="off")installed.forEach(m=>off.add(m));t.checked?off.delete(t.dataset.on):off.add(t.dataset.on);if($("#cState").value=="off")$("#cState").value="ok";return draw(1)}
+ if(t.dataset.c){if(MIX.delete("A.col"))draw(1);return}
+ if(!k)return;MIX.delete(k);const i=k.lastIndexOf("."),src=k.slice(0,i),o=src=="G"?G:src=="A"?A:st(src.slice(2));
+ o[k.slice(i+1)]=t.dataset.b?t.value=="1":t.type=="checkbox"?t.checked:t.type=="number"?Math.min(20,Math.max(1,+t.value||1)):+t.value;draw(1)});
+$("#win").addEventListener("input",e=>{if(e.target.id=="q"){query=e.target.value;pick=-1;if(!e.isComposing)draw(1)}if(e.target.dataset.c){A.col[e.target.dataset.c]=e.target.value}});
+$("#win").addEventListener("compositionend",e=>{if(e.target.id=="q"){query=e.target.value;draw(1)}});
+const mq=matchMedia("(prefers-color-scheme: dark)"),theme=()=>{const v=$("#cTheme").value;document.documentElement.dataset.theme=v=="auto"?(mq.matches?"dark":"light"):v;draw(1)};
+mq.addEventListener("change",theme);$("#cTheme").onchange=theme;$("#cState").onchange=()=>{if(state()!="ok")page="about";draw()};$("#cUp").onchange=()=>{upd=false;clearInterval(upT);upP=40;draw(1)};$("#cMix").onchange=e=>{MIX.clear();if(e.target.value)["G.shift","G.input","G.errn","A.horizontal","A.font","A.mode","A.col"].forEach(k=>MIX.add(k));draw(1)};$("#cNotes").onchange=e=>document.body.classList.toggle("notes",e.target.checked);
+const h=new URLSearchParams(location.hash.slice(1));if(PAGES[h.get("page")]||installed.includes(h.get("page")))page=h.get("page");if(!PAGES[page]&&["tab","own"].includes(h.get("tab")))tab=h.get("tab");if(["light","dark"].includes(h.get("theme")))$("#cTheme").value=h.get("theme");if(h.get("state"))$("#cState").value=h.get("state");
+$("#ways img").src=LOGO;$("#ways").onclick=e=>{const w=e.target.closest("[data-w]")?.dataset.w;if(!w)return;if(w=="data")go("install");else if(w=="set")go(installed.includes(current)?current:"install");else{$("#cState").value="add";go("about")}if(w!="app")say("同一個視窗")};
+theme();
+</script>
+</body></html>
