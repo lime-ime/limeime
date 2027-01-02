@@ -167,7 +167,7 @@ jobs:
           [[ $CORE =~ ^[0-9a-f]{40}$ ]]
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
           code=$((300000000 + GITHUB_RUN_NUMBER))
-          label="(nightly build pre-release) $VERSION"
+          label="(nightly build) $VERSION"
           # There is exactly one file.
           apk=$(find "$RUNNER_TEMP/out" -name '*.apk')
 
