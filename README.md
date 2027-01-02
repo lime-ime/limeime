@@ -23,8 +23,8 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 
 ### 最新正式版（GitHub Release）
 
-- 版本：v6.1.38
-- APK：[LIMEHD2026-6.1.38.apk](https://github.com/lime-ime/limeime/releases/download/v6.1.38/LIMEHD2026-6.1.38.apk)
+- 版本：v6.1.39
+- APK：[LIMEHD2026-6.1.39.apk](https://github.com/lime-ime/limeime/releases/download/v6.1.39/LIMEHD2026-6.1.39.apk)
 
 <!-- LIME7_NIGHTLY_START -->
 ### LIME 7 夜間建置（更新日期：2027-01-02）
