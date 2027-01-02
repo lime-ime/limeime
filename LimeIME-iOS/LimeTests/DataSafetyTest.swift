@@ -2142,6 +2142,7 @@ final class DataSafetyTest: XCTestCase {
     func testImportWorksWhileTheFirstStartAfterAnUpdateCompares() throws {
         let hotServer = try makeHotCopy()
         try server.publishColdSnapshot()
+        waitForFirstStarts() // The one of the publication writes the deleted marker again.
         try execute("DELETE FROM sync_meta WHERE key = 'editor_fence_protocol'", in: coldURL)
         try leaveSnapshotOfLime6(coldURL)
 

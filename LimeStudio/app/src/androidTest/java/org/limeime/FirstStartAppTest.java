@@ -42,6 +42,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.limeime.core.LimePairs;
+import org.limeime.data.Mapping;
 import org.limeime.data.Related;
 import org.limeime.global.LIME;
 import org.limeime.data.ImConfig;
@@ -131,6 +132,8 @@ public class FirstStartAppTest {
 
     @After
     public void tearDown() throws Exception {
+        LimeDB.beforePairWriteForTesting = null;
+        LimeDB.pairWriteIsBusyForTesting = null;
         FirstStart.enabled = false;
         waitForTask();
         File[] files = dir.listFiles();
@@ -654,7 +657,90 @@ public class FirstStartAppTest {
         assertEquals(Collections.emptyList(), shown);
     }
 
+    // A write of a pair that meets the end of the first start, or another writer
+
+    @Test(timeout = 240000)
+    public void aPairThatTheUserLearnsAsTheFirstStartEndsIsThere() {
+        finishBeforeTheWrite();
+        datasource.addOrUpdateRelatedPhraseRecord("晚間", "世界");
+        assertFalse("the first start ran between the question and the write", needed());
+        assertEquals(Collections.singletonList("1"), uses("晚間", "世界"));
+    }
+
+    @Test(timeout = 120000)
+    public void aPairIsKeptWhileAnotherWriterHasTheDatabase() {
+        AtomicInteger busy = new AtomicInteger();
+        try (SQLiteDatabase other = open(live())) {
+            LimeDB.beforePairWriteForTesting = () -> {
+                LimeDB.beforePairWriteForTesting = null;
+                other.beginTransactionNonExclusive();
+            };
+            LimeDB.pairWriteIsBusyForTesting = () -> {
+                if (busy.getAndIncrement() == 0) other.endTransaction();
+            };
+            try {
+                assertEquals(1, datasource.addOrUpdateRelatedPhraseRecord("晚間", "世界"));
+            } finally {
+                if (other.inTransaction()) other.endTransaction();
+            }
+        }
+        assertEquals("the write waited for the other writer", 1, busy.get());
+        assertEquals(Collections.singletonList("1"), score("晚間", "世界"));
+    }
+
+    @Test(timeout = 240000)
+    public void aPickedPairIsNotRaisedInRelatedWhenTheFirstStartEnds() {
+        Mapping picked = null;
+        for (Mapping next : datasource.getRelatedPhrase("你好", false)) if ("世界".equals(next.getWord())) picked = next;
+        assertNotNull(picked);
+        List<String> after = new ArrayList<>();
+        finishBeforeTheWrite(() -> after.addAll(score("你好", "世界")));
+        datasource.addScore(picked);
+        assertEquals(1, after.size());
+        assertEquals(after, score("你好", "世界"));
+    }
+
+    @Test(timeout = 240000)
+    public void aPairThatTheUserDeletesAsTheFirstStartEndsStaysAway() {
+        SearchServer search = new SearchServer(context);
+        ManageImController controller = new ManageImController(search);
+        Related old = null;
+        for (Related pair : search.searchRelatedForManagement("你好", 100, 0)) if ("世界".equals(pair.getCword())) old = pair;
+        assertNotNull(old);
+        finishBeforeTheWrite();
+        controller.deleteRelatedPhrase(old);
+        assertFalse(needed());
+        assertEquals(Collections.emptyList(), uses("你好", "世界"));
+    }
+
+    @Test(timeout = 240000)
+    public void aListThatTheUserEmptiesAsTheFirstStartEndsStaysEmpty() {
+        finishBeforeTheWrite();
+        datasource.clearTable(RELATED);
+        assertFalse(needed());
+        assertEquals(Collections.emptyList(), uses("你好", "世界"));
+    }
+
     // Helpers
+
+    private void finishBeforeTheWrite() {
+        finishBeforeTheWrite(() -> { });
+    }
+
+    /** The complete first start runs once, between the question where a pair goes and the write. */
+    private void finishBeforeTheWrite(Runnable then) {
+        LimeDB.beforePairWriteForTesting = () -> {
+            LimeDB.beforePairWriteForTesting = null;
+            try {
+                finish();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+            // As in a build of LIME 7, the switch stays on. The write asks it again. tearDown turns it off.
+            FirstStart.enabled = true;
+            then.run();
+        };
+    }
 
     /** Runs the first start until it is done. */
     private void finish() throws IOException {

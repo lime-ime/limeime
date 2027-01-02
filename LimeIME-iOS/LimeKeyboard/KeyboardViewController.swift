@@ -600,7 +600,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
             return
         }
-        searchServer.postFinishInput { [syncQueue] in
+        // 20 of the 30 seconds of the activity, so that the flush still fits.
+        searchServer.postFinishInput(trying: 20) { [syncQueue] in
             Self.flushPendingLearning(on: syncQueue, hasFullAccess: currentHasFullAccess) { saved.signal() }
         }
     }

@@ -117,6 +117,8 @@ final class SharedDatabase {
     /// role through this production open path.
     let tracksHotLearning: Bool
     private var cachedDatasource: LimeDB?
+    /// Closed for a new one. Its learned words that wait go to that one.
+    private var replaced: LimeDB?
     // st_ino the cached datasource is bound to, recorded at open. If another process
     // replaces lime.db (full-replace = move → new inode), this lets a warm process
     // notice its handle points at the old, now-unlinked inode (#86, cross-process).
@@ -160,6 +162,7 @@ final class SharedDatabase {
         defer { lock.unlock() }
         if cachedDatasource == nil {
             cachedDatasource = openDatasource()
+            handOver()
         }
         return cachedDatasource
     }
@@ -215,12 +218,21 @@ final class SharedDatabase {
     func setCurrent(_ datasource: LimeDB?) {
         lock.lock()
         cachedDatasource = datasource
+        handOver()
         lock.unlock()
+    }
+
+    /// Only with `lock`. It does not wait.
+    private func handOver() {
+        guard let old = replaced, let new = cachedDatasource, old !== new else { return }
+        old.moveLdWords(to: new)
+        replaced = nil
     }
 
     func closeCurrentForReplacement() {
         lock.lock()
         let datasource = cachedDatasource
+        if let datasource { replaced = datasource }
         lock.unlock()
         do {
             try datasource?.closeForReplacement()
@@ -767,16 +779,21 @@ final class DBServer {
     }
 
     func performTableLifecycleMutation(_ mutation: TableLifecycleMutation) throws {
-        try database.withLiveAccess { datasource in
-            let type = preferences.phoneticKeyboardType
-            try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
-            if case let .replaceFromStaging(table, file, nil, _, _) = mutation {
-                try SuppliedInputTables.copy(from: file, table: table, into: datasource.dbPath())
-            }
-            if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
-                let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
-                let read = LimeDB.phoneticType(type, forImportedLayout: layout)
-                if read != type { preferences.phoneticKeyboardType = read }
+        // A first start writes this database too. On a slow phone, longer than this change would wait for it.
+        Self.appFirstStart.lock()
+        do {
+            defer { Self.appFirstStart.unlock() } // Before the publication: a first start takes the two in this order.
+            try database.withLiveAccess { datasource in
+                let type = preferences.phoneticKeyboardType
+                try datasource.performTableLifecycleMutation(mutation, phoneticType: type)
+                if case let .replaceFromStaging(table, file, nil, _, _) = mutation {
+                    try SuppliedInputTables.copy(from: file, table: table, into: datasource.dbPath())
+                }
+                if case .replaceFromStaging("phonetic", _, _, _, _) = mutation {
+                    let layout = datasource.getImConfigList("phonetic", "keyboard").first?.keyboard
+                    let read = LimeDB.phoneticType(type, forImportedLayout: layout)
+                    if read != type { preferences.phoneticKeyboardType = read }
+                }
             }
         }
         if mutation.publishImmediately {

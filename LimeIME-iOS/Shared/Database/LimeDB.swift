@@ -195,6 +195,7 @@ final class LimeDB {
         dbQueue.onWrite = { [weak ldSearch] in ldSearch?.tableChanged($0) }
         LimeDB.emojiChanged()
         try migrate()
+        ldSearch.noteData()
     }
 
     // MARK: - Schema Migration
@@ -706,7 +707,17 @@ final class LimeDB {
         guard !checkDBConnection() else { throw DBServerError.datasourceUnavailable }
         if keepsPairsInCore, let result = try changePairs(mutation) { return result }
         if case let .updateMapping(table, id, old, code, word) = mutation { return try changeMapping(table: table, id: id, code: code, word: word, old: old) }
-        return try dbQueue.write { db in
+        #if DEBUG
+        _beforePairWriteForTesting?()
+        #endif
+        var isOfPairs = false
+        switch mutation {
+        case .addRelated, .updateRelated, .deleteRelated, .clearTable("related"): isOfPairs = true
+        default: break
+        }
+        let result = try dbQueue.write { db -> EditorMutationResult? in
+            // The first start can have read `related` since the question above.
+            if isOfPairs, try pairsAreInCore(db) { return nil }
             try ensureColdIntentTables(db)
             switch mutation {
             case let .addMapping(table, code, word):
@@ -724,6 +735,9 @@ final class LimeDB {
                 return try clearEditorTable(table, db: db)
             }
         }
+        if let result { return result }
+        guard let result = try changePairs(mutation) else { throw DBServerError.datasourceUnavailable }
+        return result
     }
 
     // MARK: The pairs of the user
@@ -732,6 +746,12 @@ final class LimeDB {
     /// has only what LIME 6 or an import wrote, and the first start brings it to lime-core. The same as on Android.
     var keepsPairsInCore: Bool {
         Self.givesNextWords && learnsWithLimeCore && !checkDBConnection() && (try? dbQueue.read(FirstStart.canSearch)) == true
+    }
+
+    /// `keepsPairsInCore` inside a write
+    private func pairsAreInCore(_ db: Database) throws -> Bool {
+        guard Self.givesNextWords, learnsWithLimeCore else { return false }
+        return try FirstStart.canSearch(db)
     }
 
     private var live: URL { URL(fileURLWithPath: dbPath()) }
@@ -2014,6 +2034,14 @@ final class LimeDB {
     /// Another database takes the place of this one.
     func forgetLdPhrases() { ldSearch.forgetPhrases() }
 
+    /// See `LdSearch.whenWritten`.
+    func whenLdWritten(within seconds: TimeInterval, _ done: @escaping () -> Void) {
+        if learnsWithLimeCore { ldSearch.whenWritten(within: seconds, done) } else { done() }
+    }
+
+    /// The file is open again in `new`. See `LdSearch.hand`.
+    func moveLdWords(to new: LimeDB) { ldSearch.hand(to: new.ldSearch) }
+
     private var learnsWithLimeCore: Bool { LimeCore.hasUsableSQLite }
 
     // MARK: - Mapping Queries
@@ -2180,6 +2208,12 @@ final class LimeDB {
         return m
     }
 
+#if DEBUG
+    /// Only for tests: between the question where a pair goes and the write, and after a write that found the database busy
+    var _beforePairWriteForTesting: (() -> Void)?
+    var _whenPairWriteIsBusyForTesting: (() -> Void)?
+#endif
+
     /// Add or update a pword→cword related phrase. Returns new score or -1.
     /// Mirrors Android addOrUpdateRelatedPhraseRecord(pword, cword) branch-for-branch.
     @discardableResult
@@ -2193,9 +2227,20 @@ final class LimeDB {
             ldSearch.learnPair(pword, cword)
             return usesOf(pword, cword)
         }
-        var score = 1
+        var score = 1, isInCore = false
+        #if DEBUG
+        _beforePairWriteForTesting?()
+        #endif
+        // A write that finds the database busy keeps the pair and tries again, so no pair is dropped.
+        while true {
+        (score, isInCore) = (1, false)
         do {
             try dbQueue.write(.none) { db in
+                // Ask again with the write lock. The first start writes its mark with it, so while this writes `related`, it reads it later.
+                if let cword, !cword.isEmpty, try pairsAreInCore(db) {
+                    isInCore = true
+                    return
+                }
                 let munit = try isRelatedPhraseExist(pword, cword, db: db)
                 if let m = munit {
                     score = m.score + 1
@@ -2210,9 +2255,22 @@ final class LimeDB {
                     try journalHotLearning(db, table: "related", k1: pword, k2: cword)
                 }
             }
+            break
+        } catch let error as DatabaseError where (error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED)
+                    && FileManager.default.fileExists(atPath: databasePath) {
+            NSLog("LimeDB: a learned pair of words waits for the database: %@", "\(error)")
+            #if DEBUG
+            _whenPairWriteIsBusyForTesting?()
+            #endif
+            waitForOtherWriter()
         } catch {
             NSLog("LimeDB: a learned pair of words was not saved: %@", "\(error)")
             return -1
+        }
+        }
+        if isInCore, let cword {
+            ldSearch.learnPair(pword, cword)
+            return usesOf(pword, cword)
         }
         return score
     }
@@ -2269,7 +2327,12 @@ final class LimeDB {
     /// If the table has the pair twice, the shown one is the one that comes first.
     func raisePickedPair(_ picked: Mapping) throws {
         guard !keepsPairsInCore, let pword = picked.pword, !pword.isEmpty, !picked.word.isEmpty else { return }
+        #if DEBUG
+        _beforePairWriteForTesting?()
+        #endif
         try dbQueue.write { db in
+            // Asked again, as for a new pair. Then the commit is the use of the pair.
+            guard try !pairsAreInCore(db) else { return }
             try db.execute(sql: """
                 UPDATE related SET score = COALESCE(score, 0) + 1
                 WHERE _id = (SELECT _id FROM related WHERE pword = ? AND cword = ?

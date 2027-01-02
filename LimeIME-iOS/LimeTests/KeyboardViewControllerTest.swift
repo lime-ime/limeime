@@ -1840,7 +1840,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         field.attach(to: controller)
         for key in input.utf8 {
             controller._testDriveKey(Int(key))
-            let end = Date() + 5
+            let end = Date() + 60
             while Date() < end, controller._testCandidates.first?.word != controller._testComposing {
                 RunLoop.current.run(until: Date() + 0.005)
             }
@@ -1971,7 +1971,7 @@ final class KeyboardViewControllerTest: XCTestCase {
         func type(isPassword: Bool) throws {
             let (controller, field) = typeKeys("w96j0bp6", searchServer, smart: true, isPassword: isPassword)
             func pick(_ word: String) throws {
-                let end = Date() + 5
+                let end = Date() + 60
                 while Date() < end, !controller._testCandidates.contains(where: { $0.word == word }) {
                     RunLoop.current.run(until: Date() + 0.005)
                 }

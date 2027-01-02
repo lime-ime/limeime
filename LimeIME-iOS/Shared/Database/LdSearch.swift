@@ -51,6 +51,11 @@ final class LdSearch {
     private static let longestWait: TimeInterval = 0.05
     /// Keep the ended input alive until another writer or first start lets it reach lime.db.
     private static let decisionTries = 3, pause: TimeInterval = 0.1
+    /// Bound retry work on the queue shared by every input method.
+    private static let longestRetry: TimeInterval = 2
+    private static let longestDelay: TimeInterval = 60
+    /// Between the tries at the end of an input. The queue is free then.
+    private static let endPause: TimeInterval = 0.5
 
     /// What a session depends on. Another value needs another session.
     struct Options: Equatable {
@@ -101,6 +106,7 @@ final class LdSearch {
 
     /// What waits for the database. `lock` is for it too.
     private struct Use {
+        let id = UUID()
         enum Kind {
             case phrase(isPicked: Bool), pair(first: String), pick(Pick)
         }
@@ -118,6 +124,14 @@ final class LdSearch {
     }
     private var batches: [LimeLearn] = []
     private var uses: [Use] = []
+    /// Only on `ends`.
+    private var delay: TimeInterval = 0, isTryPlanned = false
+    /// The object that has the file now. What waits here goes to it. `lock` is for this and the next two.
+    private var successor: LdSearch?
+    /// Other data took the place of the file, so nothing from here may go to it.
+    private var isForgotten = false
+    /// lime-core's number of the data of the file, as this object saw it last. A restore or a reset gives another one.
+    private var generation: Int?
 
     /// For the words after a commit, of each table. Only with `nextLock`.
     private var next: LimeNext?
@@ -352,6 +366,8 @@ final class LdSearch {
     func decide(_ work: (URL) throws -> Void) -> Bool {
         let isDone = Self.ends.sync { () -> Bool in
             write()
+            // The decision comes after the words before it. They can still wait after the time of one write.
+            guard lock.withLock({ batches.isEmpty && uses.allSatisfy { $0.pick != nil } }) else { return false }
             for attempt in 1...Self.decisionTries {
                 if attempt > 1 { Thread.sleep(forTimeInterval: Self.pause) }
                 guard !isOnHold() else { continue }
@@ -381,9 +397,11 @@ final class LdSearch {
 
     private func keep(_ batch: LimeLearn?) {
         guard let batch else { return }
-        lock.withLock {
-            batches.append(batch)
+        let next = lock.withLock { () -> LdSearch? in
+            if successor == nil { batches.append(batch) }
+            return successor
         }
+        next?.keep(batch)
     }
 
     private func keep(_ phrase: String, isPicked: Bool, _ off: LimeLearn.Off) {
@@ -391,56 +409,161 @@ final class LdSearch {
     }
 
     private func keep(_ use: Use) {
-        lock.withLock {
-            uses.append(use)
+        let next = lock.withLock { () -> LdSearch? in
+            if successor == nil { uses.append(use) }
+            return successor
+        }
+        next?.keep(use)
+    }
+
+    private var waiting: Int {
+        let (own, next) = lock.withLock { (batches.count + uses.count, successor) }
+        return own + (next?.waiting ?? 0)
+    }
+
+    private static func generation(_ db: Database) throws -> Int {
+        guard try db.tableExists("metadata") else { return 0 }
+        return try Int.fetchOne(db, sql: "SELECT value FROM metadata WHERE key='generation'") ?? 0
+    }
+
+    /// Right after the file is open.
+    func noteData() {
+        guard let number = try? database.read(Self.generation) else { return }
+        lock.withLock { generation = number }
+    }
+
+    /// The file is open again, in `new`. With the same data, what waits goes there, in front of what `new` has, and also what comes here later.
+    /// Words of other data are cleared. After `close`. It does not wait.
+    func hand(to new: LdSearch) {
+        Self.ends.async { [self] in
+            let other = new.lock.withLock { new.generation }
+            let moved = lock.withLock { () -> (uses: [Use], batches: [LimeLearn]) in
+                defer {
+                    uses = []
+                    batches = []
+                }
+                if let mine = generation, let other, mine != other { isForgotten = true }
+                guard !isForgotten else { return ([], []) }
+                successor = new
+                return (uses, batches)
+            }
+            guard !moved.uses.isEmpty || !moved.batches.isEmpty else { return }
+            new.lock.withLock {
+                new.uses.insert(contentsOf: moved.uses, at: 0)
+                new.batches.insert(contentsOf: moved.batches, at: 0)
+            }
+            new.write()
         }
     }
 
-    private var waiting: Int { lock.withLock { batches.count + uses.count } }
+    /// For the end of an input, while iOS lets the process run: tries again while words wait, at the longest for `seconds`, and then calls
+    /// `done`. Between the tries, the queues are free.
+    func whenWritten(within seconds: TimeInterval, _ done: @escaping () -> Void) {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        func attempt() {
+            guard self.waiting > 0, ProcessInfo.processInfo.systemUptime < end else { return done() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.endPause) {
+                self.finishWriting()
+                attempt()
+            }
+        }
+        attempt()
+    }
 
-    /// Only on `ends`; retries do not make a key or search wait for the pause.
+    /// Only on `ends`; retries do not make a key or search wait for a long pause.
     private func write() {
+        if let next = lock.withLock({ successor }) { return next.write() }
+        let before = waiting
+        let end = ProcessInfo.processInfo.systemUptime + Self.longestRetry
         while waiting > 0 {
-            guard writeOnce() else { break }
+            guard writeOnce(until: end), ProcessInfo.processInfo.systemUptime + Self.pause < end else { break }
             Thread.sleep(forTimeInterval: Self.pause)
         }
         let left = waiting
-        if left > 0 { NSLog("LdSearch: %ld inputs are not in the database yet, and wait for the next one", left) }
+        if left == 0 || left < before { delay = 0 }
+        guard left > 0 else { return }
+        NSLog("LdSearch: %ld inputs are not in the database yet, and wait", left)
+        tryLater()
     }
 
-    /// Neither this process nor another one can replace the file during it. It returns true if a new try can help soon.
-    private func writeOnce() -> Bool {
-        // Without the file no new try can help, and SQLite gives only errors for a database that was deleted while it was open. What waits stays.
-        // The pauses of new tries would hold `ends`, which each instance shares.
+    /// Only contention or a closed file is tried again at once. An unfinished first start waits for tryLater.
+    private func writeOnce(until end: TimeInterval) -> Bool {
+        // Without the file no new try at once can help, and SQLite gives only errors for a database that was deleted while it was open. What waits
+        // stays, for a later try.
         guard !isOnHold(), FileManager.default.fileExists(atPath: database.path) else { return false }
+        var scores = raiseScores(until: end)
         do {
-            try raiseScores()
-            return try database.gate.useNow {
-                guard let canWrite = try database.readNow(within: Self.longestWait, FirstStart.canSearch) else { return true }
-                guard canWrite else {
-                    // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too. No new try
-                    // here, because the first start can take long or be paused: `DBServer.runFirstStart` writes them at its end.
-                    return waiting(\.pick) != nil // It came in between, and the next try raises its score.
-                }
-                try write(to: URL(fileURLWithPath: database.path))
-                return false
-            } ?? true
+            // Neither this process nor another one can replace the file during it.
+            let status = try database.gate.useNow { () -> (unavailable: Bool, canWrite: Bool) in
+                let read = try database.readNow(within: Self.longestWait) { (try FirstStart.canSearch($0), try Self.generation($0)) }
+                guard let read else { return (true, false) }
+                let (canWrite, number) = read
+                lock.withLock { generation = number }
+                // The first start takes learned rows from tables. Phrases and pairs have no table row, so they wait here too.
+                guard canWrite else { return (false, false) }
+                // Nothing later may be written before the pick that found the database busy.
+                guard !scores.isBusy else { return (false, true) }
+                try write(to: URL(fileURLWithPath: database.path), leaving: scores.failed, until: end)
+                return (false, true)
+            } ?? (unavailable: true, canWrite: false)
+            if status.unavailable { return true }
+            if let error = scores.error { NSLog("LdSearch: a pick waits: %@", "\(error)") }
+            return status.canWrite && scores.isBusy
         } catch {
             NSLog("LdSearch: the phrases wait: %@", "\(error)")
-            return !Self.isDamage(error)
+            return Self.isBusy(error)
         }
     }
 
-    private func waiting<T>(_ value: (Use) -> T?) -> T? { lock.withLock { uses.lazy.compactMap(value).first } }
+    /// Another writer has the database. Only then a new try can help soon.
+    private static func isBusy(_ error: Error) -> Bool {
+        if let error = error as? DatabaseError { return error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED }
+        return (error as? LimeLd.Failure)?.code == Int(LIME_DATABASE_BUSY)
+    }
 
-    private func raiseScores() throws {
-        while let pick = waiting(\.pick), try raiseScore(pick) {
-            lock.withLock { if let first = uses.firstIndex(where: { $0.pick != nil }) { uses.remove(at: first) } }
+    private func tryLater() {
+        guard !isTryPlanned else { return }
+        isTryPlanned = true
+        delay = min(max(delay * 2, 1), Self.longestDelay)
+        Self.ends.asyncAfter(deadline: .now() + delay) { [self] in
+            isTryPlanned = false
+            write()
         }
     }
 
-    private func write(to live: URL) throws {
-        while let use = lock.withLock({ uses.first }) {
+    private struct ScoreAttempt {
+        var failed = Set<UUID>()
+        var error: Error?
+        var isBusy = false
+    }
+
+    /// A pick that fails stays queued, and the later ones get their own attempt. After a busy database they wait too, in their order.
+    private func raiseScores(until end: TimeInterval) -> ScoreAttempt {
+        let picks = lock.withLock { uses.compactMap { use in use.pick.map { (use.id, $0) } } }
+        var result = ScoreAttempt()
+        for (id, pick) in picks {
+            guard ProcessInfo.processInfo.systemUptime < end else { break }
+            do {
+                guard try raiseScore(pick) else { continue }
+                lock.withLock { uses.removeAll { $0.id == id } }
+            } catch {
+                result.failed.insert(id)
+                if result.error == nil { result.error = error }
+                guard !Self.isBusy(error) else {
+                    result.isBusy = true
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    /// In the order of the inputs. It stops at the first failure, so that no later word is written before an earlier one. Only a pick that
+    /// failed above is left out. At least one use and one batch are tried, also after slow picks.
+    private func write(to live: URL, leaving failedPicks: Set<UUID>, until end: TimeInterval) throws {
+        let pending = lock.withLock { uses.filter { !failedPicks.contains($0.id) } }
+        for (index, use) in pending.enumerated() {
+            guard index == 0 || ProcessInfo.processInfo.systemUptime < end else { break }
             let batch = try LimeLearn(database: live, off: use.off)
             let isUsed = switch use.kind {
             case .phrase(let isPicked): batch.addPhrase(use.text, isPicked: isPicked)
@@ -448,9 +571,10 @@ final class LdSearch {
             case .pick(let pick): batch.addPlace(pick.table, pick.code, pick.word)
             }
             if isUsed { keep(batch) }
-            lock.withLock { if !uses.isEmpty { uses.removeFirst() } }
+            lock.withLock { uses.removeAll { $0.id == use.id } }
         }
-        while let batch = lock.withLock({ batches.first }) {
+        for (index, batch) in lock.withLock({ batches }).enumerated() {
+            guard index == 0 || ProcessInfo.processInfo.systemUptime < end else { break }
             do {
                 try batch.apply(to: live)
             } catch let error as LimeLd.Failure where error.code == LIME_OUTDATED {} // A restore came after it.
@@ -507,12 +631,15 @@ final class LdSearch {
 
     /// Another database takes the place of the old one. What the user typed before does not belong to it. After `close`.
     func forgetPhrases() {
-        lock.withLock {
-            input.picks = 0
-            input.committed = ""
-            input.isForeign = false
-            batches.removeAll()
-            uses.removeAll()
+        Self.ends.sync {
+            lock.withLock {
+                input.picks = 0
+                input.committed = ""
+                input.isForeign = false
+                isForgotten = true
+                batches.removeAll()
+                uses.removeAll()
+            }
         }
     }
 

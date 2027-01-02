@@ -33,6 +33,7 @@ import android.database.Cursor;
 import org.sqlite.database.sqlite.SQLiteDatabase;
 import org.sqlite.database.sqlite.SQLiteStatement;
 import org.sqlite.database.sqlite.SQLiteException;
+import org.sqlite.database.sqlite.SQLiteDatabaseLockedException;
 import android.os.CancellationSignal;
 import android.os.Looper;
 import android.os.OperationCanceledException;
@@ -205,6 +206,16 @@ public class LimeDB extends LimeSQLiteOpenHelper {
     public static final int SHORT_LIST = 50;
     @VisibleForTesting
     public static final int LONG_LIST = 200;
+    /** Only for tests: between the question where a pair goes and the write, and after a write that found the database busy */
+    @VisibleForTesting
+    public static volatile Runnable beforePairWriteForTesting, pairWriteIsBusyForTesting;
+
+    /** The write found the database busy. */
+    private static final int IS_BUSY = -2;
+
+    private static void run(Runnable hook) {
+        if (hook != null) hook.run();
+    }
     /** The keys of the last long list that was not complete, and its length */
     private String longKeys = "";
     private int longMost;
@@ -1155,7 +1166,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             Log.i(TAG, "clearTable()");
         waitForTextImport();
 
-        if (LIME.DB_TABLE_RELATED.equals(tableName) && keepsPairsInCore()) changePair(LimePairs::clear);
+        if (LIME.DB_TABLE_RELATED.equals(tableName)) run(beforePairWriteForTesting);
         if (countRecords(tableName, null, null) > 0) {
             db.beginTransaction();
             try {
@@ -1167,6 +1178,9 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             }
         }
 
+
+        // After the table: the first start can end during the delete, and then it has read these pairs.
+        if (LIME.DB_TABLE_RELATED.equals(tableName) && keepsPairsInCore()) changePair(LimePairs::clear);
 
         finish = false;
         resetImConfig(tableName);
@@ -1348,7 +1362,10 @@ public class LimeDB extends LimeSQLiteOpenHelper {
      * @return The updated score after the operation, or -1 if operation was skipped
      */
     public int addOrUpdateRelatedPhraseRecord(String pword, String cword) {
-        return write(-1, () -> learnPair(pword, cword), Change.NONE);
+        int score;
+        // No pair is dropped: each try waits in SQLite for the other writer, and the lock of this object is free between two tries.
+        while ((score = write(-1, () -> learnPair(pword, cword), Change.NONE)) == IS_BUSY) run(pairWriteIsBusyForTesting);
+        return score;
     }
 
     private synchronized int learnPair(String pword, String cword) {
@@ -1361,6 +1378,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         if (!mLIMEPref.getLearnRelatedWord() && cword != null) return -1;
 
         // Remove all the chinese symbols from the related words. lime-core has its own rule for them.
+        final String typed = cword; // lime-core has its own rule for signs.
         if (mLIMEPref.getLearnRelatedWord() && !keepsPairsInCore()) {
             try {
                 // Remove Punctuation
@@ -1388,23 +1406,26 @@ public class LimeDB extends LimeSQLiteOpenHelper {
         }
 
         int score = 1;
+        boolean isNew = false, isInCore = false;
 
         ContentValues cv = new ContentValues();
+        run(beforePairWriteForTesting);
         try {
             // An import between the search and the write could give the number of the row to another pair.
             db.beginTransaction();
             try {
-                Mapping munit = this.isRelatedPhraseExistOnDB(db, pword, cword);
+                // Ask again with the write lock. The first start writes its mark with it, so while this writes `related`, it reads it later.
+                isInCore = givesNextWords() && FirstStart.canSearch(db);
+                Mapping munit = isInCore ? null : this.isRelatedPhraseExistOnDB(db, pword, cword);
 
-                if (munit == null) {
+                if (isInCore) {
+                    if (DEBUG) Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): the pair goes to lime-core");
+                } else if (munit == null) {
                     cv.put(LIME.DB_RELATED_COLUMN_PWORD, pword);
                     cv.put(LIME.DB_RELATED_COLUMN_CWORD, cword);
                     cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
                     db.insert(LIME.DB_TABLE_RELATED, null, cv);
-                    dictotal++;
-                    mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal));
-                    if (DEBUG)
-                        Log.i(TAG, "addOrUpdateRelatedPhraseRecord(): new record, dictotal:" + dictotal);
+                    isNew = true;
                 } else {//the item exist in preload related database.
                     score = munit.getScore() + 1;
                     cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
@@ -1417,10 +1438,18 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             } finally {
                 db.endTransaction();
             }
+        } catch (SQLiteDatabaseLockedException e) {
+            Log.w(TAG, "A learned pair of words waits for the database", e);
+            return IS_BUSY;
         } catch (Exception e) {
             Log.e(TAG, "Error in addOrUpdateRelatedPhraseRecord() database operation", e);
         }
 
+        if (isInCore) {
+            LD_SEARCH.learnPair(pword, typed);
+            return usesOf(pword, typed);
+        }
+        if (isNew) mLIMEPref.setTotalUserdictRecords(String.valueOf(dictotal + 1));
         return score;
 
 
@@ -1551,11 +1580,21 @@ public class LimeDB extends LimeSQLiteOpenHelper {
                 if (srcUnit.isRelatedPhraseRecord()) {
                     // learnPair counts this commit as a use of the pair.
                     if (keepsPairsInCore()) return;
+                    run(beforePairWriteForTesting);
                     // An import can have replaced the related words since the candidate was read, and then its row number
                     // belongs to another pair. So the two words decide, and the number only between equal pairs.
-                    db.execSQL("UPDATE related SET score = IFNULL(score, 0) + 1 WHERE _id = (SELECT _id FROM related"
-                            + " WHERE pword = ? AND cword = ? ORDER BY _id = ? DESC, _id LIMIT 1)",
-                            new Object[]{srcUnit.getPword(), srcUnit.getWord(), srcUnit.getId()});
+                    // Asked again with the write lock, as for a new pair. Then the commit is the use of the pair.
+                    db.beginTransaction();
+                    try {
+                        if (!givesNextWords() || !FirstStart.canSearch(db)) {
+                            db.execSQL("UPDATE related SET score = IFNULL(score, 0) + 1 WHERE _id = (SELECT _id FROM related"
+                                    + " WHERE pword = ? AND cword = ? ORDER BY _id = ? DESC, _id LIMIT 1)",
+                                    new Object[]{srcUnit.getPword(), srcUnit.getWord(), srcUnit.getId()});
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
                 } else {
                     if (!isValidTableName(table)) return;
                     if (isBuilt(srcUnit)) { // It has no row. Before the first start is complete, this raises the scores of its starts.
@@ -5590,6 +5629,7 @@ public class LimeDB extends LimeSQLiteOpenHelper {
             return -1;
         }
         
+        if (LIME.DB_TABLE_RELATED.equals(table)) run(beforePairWriteForTesting);
         try {
             return db.delete(table, whereClause, whereArgs);
         } catch (Exception e) {

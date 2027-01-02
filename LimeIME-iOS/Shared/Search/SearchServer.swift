@@ -776,7 +776,7 @@ final class SearchServer {
     // MARK: - Finish Input (spec §13 postFinishInput)
 
     /// Flush all pending learning when the text field loses focus.
-    func postFinishInput(completion: (() -> Void)? = nil) {
+    func postFinishInput(trying seconds: TimeInterval = 0, completion: (() -> Void)? = nil) {
         scorelistLock.lock()
         let snapshot = scorelist
         scorelist.removeAll()
@@ -793,7 +793,8 @@ final class SearchServer {
         learningQueue.async { [self] in
             defer {
                 db.finishLdWriting()
-                completion?()
+                // A keyboard that closes keeps trying while words wait. The learning queue is free meanwhile.
+                db.whenLdWritten(within: seconds) { completion?() }
             }
             if snapshot.count > 1 { db.waitForOtherWriter() }
             // Mirrors Android postFinishInput ordering: related pairs first.

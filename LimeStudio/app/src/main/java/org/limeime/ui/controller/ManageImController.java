@@ -318,8 +318,9 @@ public class ManageImController extends BaseController {
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
             cv.put(LIME.DB_RELATED_COLUMN_USERSCORE, score);
-            if (searchServer.keepsPairsInCore()) {
-                result = searchServer.addPair(pWord, cWord) ? 0 : -1;
+            boolean inCore = searchServer.keepsPairsInCore();
+            if (inCore) {
+                // lime-core only, below
             } else if (searchServer.hasRelated(pWord, cWord)) {
                 // With 0 it would still count as one of our pairs, and a newer table of LIME could remove it.
                 score = Math.max(score, 1);
@@ -330,6 +331,8 @@ public class ManageImController extends BaseController {
             } else {
                 result = searchServer.addRecord(LIME.DB_TABLE_RELATED, cv);
             }
+            // Asked again after the write: the first start can have read `related` before it.
+            if (inCore || searchServer.keepsPairsInCore()) result = searchServer.addPair(pWord, cWord) ? 0 : -1;
             if (result == -1) reportUnchangedRelated();
             
             if (manageRelatedView != null) {
@@ -354,8 +357,11 @@ public class ManageImController extends BaseController {
             android.content.ContentValues cv = new android.content.ContentValues();
             cv.put(LIME.DB_RELATED_COLUMN_PWORD, pWord);
             cv.put(LIME.DB_RELATED_COLUMN_CWORD, cWord);
-            boolean changed;
-            if (searchServer.keepsPairsInCore()) {
+            boolean changed = false;
+            boolean inCore = searchServer.keepsPairsInCore();
+            if (!inCore) changed = searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, SAME_RELATED, wordsAndId(old)) > 0;
+            // Asked again after the write, as for a new pair
+            if (inCore || (changed && searchServer.keepsPairsInCore())) {
                 String first = old.getPword(), second = old.getCword();
                 if (!pWord.equals(first) || !cWord.equals(second)) {
                     notInMainThread(() -> searchServer.movePair(first, second, pWord, cWord), moved -> {
@@ -365,8 +371,6 @@ public class ManageImController extends BaseController {
                     return;
                 }
                 changed = searchServer.addPair(pWord, cWord);
-            } else {
-                changed = searchServer.updateRecord(LIME.DB_TABLE_RELATED, cv, SAME_RELATED, wordsAndId(old)) > 0;
             }
             if (!changed) reportUnchangedRelated();
             
@@ -385,8 +389,10 @@ public class ManageImController extends BaseController {
      */
     public void deleteRelatedPhrase(Related old) {
         try {
-            boolean changed = searchServer.keepsPairsInCore() ? searchServer.removePair(old.getPword(), old.getCword())
-                    : searchServer.deleteRecord(LIME.DB_TABLE_RELATED, SAME_WORDS, Arrays.copyOf(wordsAndId(old), 2)) > 0;
+            boolean inCore = searchServer.keepsPairsInCore();
+            boolean changed = !inCore && searchServer.deleteRecord(LIME.DB_TABLE_RELATED, SAME_WORDS, Arrays.copyOf(wordsAndId(old), 2)) > 0;
+            // Asked again after the delete, as for a new pair
+            if (inCore || (changed && searchServer.keepsPairsInCore())) changed = searchServer.removePair(old.getPword(), old.getCword());
             if (!changed) reportUnchangedRelated();
             
             if (manageRelatedView != null) {

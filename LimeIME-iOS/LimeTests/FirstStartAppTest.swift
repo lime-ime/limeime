@@ -23,6 +23,7 @@
 
 import CryptoKit
 import GRDB
+import SQLite3
 import XCTest
 import ZIPFoundation
 @testable import LimeIME
@@ -117,6 +118,74 @@ final class FirstStartAppTest: XCTestCase {
         XCTAssertEqual(words.filter { !found.contains($0) }, [])
         let pairs = Set(try rows(cold, "SELECT context FROM ngram WHERE word='世界' AND userscore>0"))
         XCTAssertEqual(words.filter { !pairs.contains($0) }, [])
+    }
+
+    /// The keyboard learns a pair while the first start ends: the question where the pair goes is older than the write.
+    func testAPairThatTheUserLearnsAsTheFirstStartEndsIsThere() throws {
+        let datasource = try datasource(app), server: DBServer = app
+        try withModel {
+            var isDone = false
+            datasource._beforePairWriteForTesting = { do { isDone = try server.runFirstStart() } catch { XCTFail("\(error)") } }
+            defer { datasource._beforePairWriteForTesting = nil }
+            _ = datasource.addOrUpdateRelatedPhraseRecord("晚間", "世界")
+            XCTAssertTrue(isDone, "the first start ran between the question and the write")
+            datasource.finishLdWriting()
+        }
+        XCTAssertEqual(try rows(cold, "SELECT context FROM ngram WHERE context='晚間' AND word='世界' AND userscore>0"), ["晚間"])
+    }
+
+    /// Another writer keeps the database longer than the write waits. The pair waits, and is written after it.
+    func testAPairIsKeptWhileAnotherWriterHasTheDatabase() throws {
+        let datasource = try datasource(app)
+        var other: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(cold.path, &other), SQLITE_OK)
+        defer { sqlite3_close(other) }
+        var busy = 0
+        datasource._beforePairWriteForTesting = { XCTAssertEqual(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK) }
+        datasource._whenPairWriteIsBusyForTesting = {
+            busy += 1
+            if busy == 1 { XCTAssertEqual(sqlite3_exec(other, "ROLLBACK", nil, nil, nil), SQLITE_OK) }
+        }
+        defer {
+            datasource._beforePairWriteForTesting = nil
+            datasource._whenPairWriteIsBusyForTesting = nil
+        }
+        XCTAssertEqual(datasource.addOrUpdateRelatedPhraseRecord("晚間", "世界"), 1)
+        XCTAssertEqual(sqlite3_get_autocommit(other), 1, "the write waited for the other writer")
+        XCTAssertEqual(try score("晚間", "世界", in: cold), ["1"])
+    }
+
+    /// The user picks a next word while the first start ends. Its count is not written into `related` after lime-core read it.
+    func testAPickedPairIsNotRaisedInRelatedWhenTheFirstStartEnds() throws {
+        let datasource = try datasource(app), server: DBServer = app
+        let picked = try XCTUnwrap(datasource.getRelatedPhraseList("你好", getAllRecords: false).first { $0.word == "世界" })
+        var after: [String] = []
+        try withModel {
+            datasource._beforePairWriteForTesting = {
+                do {
+                    XCTAssertTrue(try server.runFirstStart())
+                    after = try self.score("你好", "世界", in: self.cold)
+                } catch { XCTFail("\(error)") }
+            }
+            defer { datasource._beforePairWriteForTesting = nil }
+            try datasource.raisePickedPair(picked)
+        }
+        XCTAssertEqual(after.count, 1)
+        XCTAssertEqual(try score("你好", "世界", in: cold), after)
+    }
+
+    /// The user deletes a pair in the app while the first start ends.
+    func testAPairThatTheUserDeletesAsTheFirstStartEndsStaysAway() throws {
+        let datasource = try datasource(app), server: DBServer = app
+        let old = LimeIME.Related(id: 0, parentWord: "你好", childWord: "世界", score: 5, baseScore: 0)
+        try withModel {
+            var isDone = false
+            datasource._beforePairWriteForTesting = { do { isDone = try server.runFirstStart() } catch { XCTFail("\(error)") } }
+            defer { datasource._beforePairWriteForTesting = nil }
+            _ = try datasource.performEditorMutation(.deleteRelated(id: 0, old: old))
+            XCTAssertTrue(isDone)
+        }
+        XCTAssertFalse(try LimePairs.list(in: cold).contains { $0.first == "你好" && $0.second == "世界" && !$0.isRemoved })
     }
 
     /// Two keyboards can run at the same time, in two apps. Only one does the work.

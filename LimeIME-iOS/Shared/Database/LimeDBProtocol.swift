@@ -63,6 +63,7 @@ protocol LimeDBProtocol: AnyObject {
     func finishLdWriting()
     /// The texts of the ended inputs with several picks, which lime-core has counted. Not on the main thread.
     func countedLdInputs(taking: Bool) -> [String]
+    func whenLdWritten(within seconds: TimeInterval, _ done: @escaping () -> Void)
 
     // MARK: Related phrases
     func isRelatedPhraseExist(_ pword: String?, _ cword: String?) -> Mapping?
@@ -172,6 +173,7 @@ extension LimeDBProtocol {
     func codeKeys() -> [(key: String, name: String, cap: String)] { [] }
     func changeCode(of word: String, from old: String?, to new: String?, appDatabase: URL?) -> Bool { false }
     func finishLdWriting() {}
+    func whenLdWritten(within seconds: TimeInterval, _ done: @escaping () -> Void) { done() }
 }
 
 // MARK: - LimeDB: LimeDBProtocol

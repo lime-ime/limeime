@@ -1215,6 +1215,181 @@ final class LdSearchTest: XCTestCase {
         XCTAssertEqual(try uses("你好"), old + rounds, "each one counts")
     }
 
+    // MARK: A write that is not possible
+
+    func testMissingTablePickIsWrittenOnceAfterTheTableAppears() throws {
+        try open(lime) {
+            try $0.execute(sql: "DELETE FROM metadata WHERE key='lime_first_start'")
+            try $0.execute(sql: "DROP TABLE phonetic")
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        try datasource.learnPick(Mapping(id: 1, code: "a", word: "學", score: 0, baseScore: 0,
+                                         recordType: Mapping.RecordType.exactMatchToCode), tableName: "phonetic", [])
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 15)
+        try open(lime) {
+            try $0.execute(sql: "CREATE TABLE phonetic(_id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT,code3r TEXT,word TEXT,score INTEGER,basescore INTEGER)")
+            try $0.execute(sql: "INSERT INTO phonetic(_id,code,code3r,word,score,basescore) VALUES(1,'a','a','學',0,0)")
+        }
+        let score = "SELECT score FROM phonetic WHERE code='a' AND word='學'"
+        datasource.finishLdWriting()
+        XCTAssertEqual(try rows(score), ["1"])
+        // Past the later tries of 1 and 2 seconds
+        Thread.sleep(forTimeInterval: 4)
+        datasource.finishLdWriting()
+        XCTAssertEqual(try rows(score), ["1"], "once")
+    }
+
+    func testPhraseBeforeFirstStartDoesNotHoldTheLearningQueue() throws {
+        try open(lime) { try $0.execute(sql: "DELETE FROM metadata WHERE key='lime_first_start'") }
+        datasource.learnLdPhrases(["妳號"], isPicked: false, [])
+        let start = ProcessInfo.processInfo.systemUptime
+        datasource.learnLdPhrases(["號妳"], isPicked: false, [])
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 5)
+        XCTAssertTrue(try datasource.needsFirstStart())
+        XCTAssertTrue(try server.runFirstStart())
+        try waitForUses("妳號", 1)
+        try waitForUses("號妳", 1)
+    }
+
+    func testFailedPickDoesNotHoldTheFollowingPhrase() throws {
+        let path = lime.path
+        let queue = try LimeIME.ReplaceableDatabaseQueue { try DatabaseQueue(path: path) }
+        let search = LdSearch(queue) { false }
+        let lock = NSLock()
+        var isThere = false, raised = 0
+        search.raiseScore = { _ in
+            try lock.withLock {
+                guard isThere else { throw NSError(domain: "LdSearchTest", code: 1) }
+                raised += 1
+                return true
+            }
+        }
+        defer {
+            search.close()
+            try? queue.close()
+        }
+        XCTAssertFalse(search.learnPick(LdSearch.Pick(table: "missing", code: "a", word: "學", row: 1), []))
+        search.learn(["妳號"], isPicked: false, [])
+        try waitForUses("妳號", 1)
+        XCTAssertEqual(search._waitingForTesting, 1, "only the pick waits")
+        lock.withLock { isThere = true }
+        search.finishWriting()
+        search.finishWriting()
+        XCTAssertEqual(search._waitingForTesting, 0)
+        XCTAssertEqual(lock.withLock { raised }, 1)
+        XCTAssertEqual(try uses("妳號"), 1)
+    }
+
+    func testADecisionComesAfterTheWordsThatWait() throws {
+        let path = lime.path
+        let queue = try LimeIME.ReplaceableDatabaseQueue { try DatabaseQueue(path: path) }
+        let search = LdSearch(queue) { false }
+        defer {
+            search.close()
+            try? queue.close()
+        }
+        let other = try DatabaseQueue(path: path)
+        defer { try? other.close() }
+        var decisions = 0
+        try other.inTransaction(.immediate) { _ in
+            search.learn(["妳號"], isPicked: false, [])
+            XCTAssertFalse(search.decide { _ in decisions += 1 })
+            XCTAssertEqual(search._waitingForTesting, 1)
+            return .rollback
+        }
+        XCTAssertEqual(decisions, 0)
+        XCTAssertTrue(search.decide { _ in decisions += 1 })
+        XCTAssertEqual(decisions, 1)
+        XCTAssertEqual(try uses("妳號"), 1)
+    }
+
+    func testTheEndOfAnInputKeepsTryingWhileWordsWait() throws {
+        let other = try DatabaseQueue(path: lime.path)
+        defer { try? other.close() }
+        let held = DispatchSemaphore(value: 0), released = expectation(description: "the other writer has ended")
+        DispatchQueue.global().async {
+            try? other.inTransaction(.immediate) { _ in
+                held.signal()
+                Thread.sleep(forTimeInterval: 10)
+                return .rollback
+            }
+            released.fulfill()
+        }
+        held.wait()
+        let keyboard = SearchServer(db: datasource)
+        datasource.learnLdPhrases(["妳號"], isPicked: false, [])
+        let done = expectation(description: "the end of the input")
+        var written = -1
+        keyboard.postFinishInput(trying: 20) {
+            written = (try? self.uses("妳號")) ?? -1
+            done.fulfill()
+        }
+        wait(for: [done, released], timeout: 40)
+        XCTAssertEqual(written, 1, "written before the keyboard may end")
+    }
+
+    func testWordsThatWaitGoToTheNewDatabaseObject() throws {
+        try open(lime) { try $0.execute(sql: "DELETE FROM metadata WHERE key='lime_first_start'") }
+        let old = try XCTUnwrap(datasource)
+        old.learnLdPhrases(["妳號"], isPicked: false, [])
+        server.reopenDatabaseFromDisk()
+        datasource = try XCTUnwrap(server._datasourceForTesting)
+        XCTAssertFalse(datasource === old)
+        old.learnLdPhrases(["號妳"], isPicked: false, []) // An older controller still types into the old one.
+        XCTAssertTrue(try server.runFirstStart())
+        try waitForUses("妳號", 1)
+        try waitForUses("號妳", 1)
+    }
+
+    /// It passes without the correction too: there the words stay in the closed object.
+    func testWordsThatWaitDoNotGoToOtherData() throws {
+        try open(lime) { try $0.execute(sql: "DELETE FROM metadata WHERE key='lime_first_start'") }
+        datasource.learnLdPhrases(["妳號"], isPicked: false, [])
+        try open(lime) { try $0.execute(sql: "INSERT OR REPLACE INTO metadata(key,value) VALUES('generation','12345')") }
+        server.reopenDatabaseFromDisk()
+        datasource = try XCTUnwrap(server._datasourceForTesting)
+        XCTAssertTrue(try server.runFirstStart())
+        datasource.finishLdWriting()
+        XCTAssertEqual(try uses("妳號"), 0)
+    }
+
+    func testLaterWordsWaitBehindABusyPick() throws {
+        let path = lime.path
+        let queue = try LimeIME.ReplaceableDatabaseQueue { try DatabaseQueue(path: path) }
+        let search = LdSearch(queue) { false }
+        let lock = NSLock()
+        var isBusy = true
+        search.raiseScore = { _ in
+            try lock.withLock {
+                if isBusy { throw DatabaseError(resultCode: .SQLITE_BUSY) }
+                return true
+            }
+        }
+        defer {
+            search.close()
+            try? queue.close()
+        }
+        XCTAssertFalse(search.learnPick(LdSearch.Pick(table: "phonetic", code: "su3", word: "妳", row: 1), []))
+        search.learn(["妳號"], isPicked: false, [])
+        XCTAssertEqual(try uses("妳號"), 0)
+        XCTAssertEqual(search._waitingForTesting, 2)
+        lock.withLock { isBusy = false }
+        search.finishWriting()
+        XCTAssertEqual(search._waitingForTesting, 0)
+        XCTAssertEqual(try uses("妳號"), 1)
+    }
+
+    /// It passes without the repair too.
+    func testTwoEqualPicksRaiseTheScoreTwice() throws {
+        let count = "SELECT userscore FROM ngram WHERE context='@#phonetic/su3' AND word='妳'"
+        let before = Int(try rows(count).first ?? "0") ?? 0
+        let pick = Mapping(id: 1, code: "su3", word: "妳", score: 0, baseScore: 0,
+                           recordType: Mapping.RecordType.exactMatchToCode)
+        try datasource.learnPick(pick, tableName: "phonetic", [])
+        try datasource.learnPick(pick, tableName: "phonetic", [])
+        XCTAssertEqual((Int(try rows(count).first ?? "0") ?? 0) - before, 2)
+    }
+
     /// The thread that gets the keys has nothing to do with the turn of the file.
     func testAKeyDoesNotWaitForAWrite() throws {
         let server = phonetic()
