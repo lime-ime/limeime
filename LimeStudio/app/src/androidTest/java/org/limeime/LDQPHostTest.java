@@ -214,7 +214,7 @@ public class LDQPHostTest {
         pick("好");
         assertEquals("你好", text());
         endInput();
-        expectLearned("你好/2");
+        expectLearned("你好/1");
     }
 
     /** Bug 4. */
@@ -267,7 +267,7 @@ public class LDQPHostTest {
         type("6");
         pick("孩");
         endInput();
-        expectLearned("女孩/2");
+        expectLearned("女孩/1");
         startSession();
         type("sc");
         assertEquals("女孩", candidates().get(0));
@@ -283,7 +283,7 @@ public class LDQPHostTest {
             pick("你");
             pick("好");
             endInput();
-            expectPhrases("你好/" + (round * 2));
+            expectPhrases("你好/" + round);
         }
     }
 
@@ -336,7 +336,7 @@ public class LDQPHostTest {
         assertEquals("一j", text());
         pick("五");
         endInput();
-        expectLearned("一五/2");
+        expectLearned("一五/1");
     }
 
     /** Bug 23 control: a learned phrase starts a longer runtime phrase. */
@@ -489,7 +489,7 @@ public class LDQPHostTest {
 
     private static void expectPairLearned() throws Exception {
         waitFor("the pair is learned, score=" + pairScore(), () -> pairScore() == 21);
-        expectLearned("你好/2");
+        expectLearned("你好/1");
     }
 
     private static int pairScore() {
@@ -513,7 +513,7 @@ public class LDQPHostTest {
         pick("你");
         pick("好");
         endInput();
-        expectLearned("你好/2");
+        expectLearned("你好/1");
         startSession();
         type("ne3hz3");
         assertEquals("ㄋㄧˇㄏㄠˇ", readingLine());
@@ -539,7 +539,7 @@ public class LDQPHostTest {
         pick("你好");
         assertEquals("你好你好", text());
         endInput();
-        expectLearned("你好/2");
+        expectLearned("你好/1");
     }
 
     /** 尼孩, because the model has no such phrase. Review 1: the phrase replaces the lists of the same input that this keyboard process already has. */
@@ -557,7 +557,7 @@ public class LDQPHostTest {
             pick("尼");
             pick("孩");
             endInput();
-            expectLearned("尼孩/2");
+            expectLearned("尼孩/1");
             openField();
             for (int i = 1; i <= 2; i++) {
                 type(input[i]);
@@ -621,14 +621,14 @@ public class LDQPHostTest {
             pick("日");
             endInput();
             List<String> expected = input.length == 2 ? Collections.emptyList()
-                    : Collections.singletonList(input[0].equals("abc") ? "明金/2" : "明金/4");
+                    : Collections.singletonList(input[0].equals("abc") ? "明金/1" : "明金/2");
             long end = SystemClock.uptimeMillis() + 5000;
             while (!learned().equals(expected) && SystemClock.uptimeMillis() < end) SystemClock.sleep(50);
             // A wrong phrase is written later than the right one.
             SystemClock.sleep(1000);
             assertEquals(input[0], expected, learned());
             assertEquals(input[0], input[0].equals("abz") ? Collections.emptyList()
-                    : Collections.singletonList("明金/" + (input[0].equals("abc") ? 2 : 4)), phrases());
+                    : Collections.singletonList("明金/" + (input[0].equals("abc") ? 1 : 2)), phrases());
         }
     }
 
@@ -643,7 +643,7 @@ public class LDQPHostTest {
         pick("天");
         assertEquals("好天", text());
         endInput();
-        expectLearned("好天/2");
+        expectLearned("好天/1");
     }
 
     /** Review 3: the runtime phrase of ETEN takes its own keys only. */
@@ -694,7 +694,7 @@ public class LDQPHostTest {
         pick("物");
         assertEquals("植物", text());
         endInput();
-        expectPhrases("植物/2");
+        expectPhrases("植物/1");
         openField();
         for (String[] input : new String[][]{{"56j4", ""}, {"56j", ""}, {"56j4w", "w"}}) {
             String before = text();
@@ -731,7 +731,7 @@ public class LDQPHostTest {
             waitFor("the rest is picked", () -> !text().contains("j4"));
             String phrase = text().substring(before.length());
             endInput();
-            expectPhrases(phrase + "/" + (smart ? 4 : 2));
+            expectPhrases(phrase + "/" + (smart ? 2 : 1));
         }
     }
 
@@ -951,7 +951,7 @@ public class LDQPHostTest {
         pick("孩");
         endInput();
         // The erased rest closed its phrase, so 女孩 is learned once.
-        expectPhrases("你好/2", "女孩/2");
+        expectPhrases("你好/1", "女孩/1");
         openField();
         String before = text();
         for (String spelling : new String[]{"su3cl3", "sucl", "su3cl", "sucl3"}) {

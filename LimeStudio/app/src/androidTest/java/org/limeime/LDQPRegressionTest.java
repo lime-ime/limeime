@@ -213,7 +213,7 @@ public class LDQPRegressionTest {
         List<Mapping> scores = scoreList();
         scores.add(row("你", "su3", 100));
         scores.add(row("好", "cl3", 100));
-        db.expectedWrites = new CountDownLatch(2);
+        db.expectedWrites = new CountDownLatch(1);
         server.postFinishInput();
         assertTrue("worker did not start", db.entered.await(5, TimeUnit.SECONDS));
         // The next input starts, and finishes one phrase, while the worker is in its related-pair write.
@@ -222,7 +222,7 @@ public class LDQPRegressionTest {
         db.release.countDown();
         assertTrue("first worker", db.expectedWrites.await(5, TimeUnit.SECONDS));
         awaitWorkers();
-        assertEquals(Arrays.asList("ngram 你好", "ngram 你好"), new ArrayList<>(db.writes));
+        assertEquals(Collections.singletonList("ngram 你好"), new ArrayList<>(db.writes));
         db.release = null;
         db.writes.clear();
         server.addLDPhrase(row("孩", "c96", 100), true);
@@ -286,7 +286,7 @@ public class LDQPRegressionTest {
             pickPair();
             events[i].call();
             db.related.clear();
-            finishAndExpect("ngram 你好", "ngram 你好");
+            finishAndExpect("ngram 你好");
             assertEquals("event " + i, Collections.singletonList("你好"), db.related);
         }
     }

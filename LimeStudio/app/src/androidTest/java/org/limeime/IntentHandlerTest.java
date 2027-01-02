@@ -102,7 +102,7 @@ public class IntentHandlerTest {
     }
 
     @Test
-    public void processSupportedFileIntents_showImportDialogInsteadOfUsingFilename() {
+    public void processSupportedFileIntents_showImportDialogInsteadOfUsingFilename() throws Exception {
         String[][] fixtures = new String[][]{
                 {"renamed_db.limedb", "application/zip"},
                 {"renamed_db.zip", "application/zip"},
@@ -112,6 +112,8 @@ public class IntentHandlerTest {
 
         for (String[] fixture : fixtures) {
             try (ActivityScenario<LIMESettings> scenario = ActivityScenario.launch(LIMESettings.class)) {
+                // An import is refused while the first start runs, and the launch can start it.
+                IntegrationTestBackupRestore.awaitFirstStart(InstrumentationRegistry.getInstrumentation().getTargetContext());
                 scenario.onActivity(activity -> {
                     try {
                         File tmp = new File(activity.getCacheDir(), fixture[0]);

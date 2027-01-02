@@ -140,9 +140,8 @@ public class RegressionTest {
         org.limeime.ui.controller.ManageImController tempController =
             new org.limeime.ui.controller.ManageImController(ss);
 
-        // Check Phonetic table
-        int phoneticCount = tempController.countRecords(LIME.IM_PHONETIC);
-        if (phoneticCount == 0) {
+        // Check Phonetic table. An earlier class can leave a few rows of its own in it, without the key that these tests type.
+        if (new org.limeime.limedb.LimeDB(staticContext).countRecords(LIME.IM_PHONETIC, "code=?", new String[]{"1"}) == 0) {
             staticSetupController.clearTable(LIME.IM_PHONETIC, false);
             downloadCloudDbAndImport(LIME.IM_PHONETIC, LIME.DATABASE_CLOUD_IM_PHONETIC, ss, staticDbServer);
         }

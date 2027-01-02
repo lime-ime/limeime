@@ -733,8 +733,12 @@ public class IntegrationTestBackupRestore {
         }
     }
 
-    /** Wait until the asynchronous LIME 7 first start has finished, with a bounded deadline. */
     private void awaitFirstStart() throws Exception {
+        awaitFirstStart(context);
+    }
+
+    /** Wait until the asynchronous LIME 7 first start has finished, with a bounded deadline. */
+    static void awaitFirstStart(Context context) throws Exception {
         long deadline = android.os.SystemClock.uptimeMillis() + 120_000;
         org.limeime.DBServer server = org.limeime.DBServer.getInstance(context);
         while (org.limeime.ui.controller.DataTask.isRunning() || server.needsFirstStart()) {

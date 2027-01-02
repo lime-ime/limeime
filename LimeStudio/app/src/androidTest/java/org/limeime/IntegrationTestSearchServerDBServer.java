@@ -374,7 +374,7 @@ public class IntegrationTestSearchServerDBServer {
      * Tests DBServer.importZippedDbRelated() → LimeDB.importDbRelated()
      */
     @Test
-    public void test_5_2_ImportFlowRelated() {
+    public void test_5_2_ImportFlowRelated() throws Exception {
         // Add related phrase records
         manageController.addRelatedPhrase("測試", "試測", 100);
         File exportFile = new File(context.getFilesDir(), "test_related_" + System.currentTimeMillis() + ".zip");
@@ -385,7 +385,10 @@ public class IntegrationTestSearchServerDBServer {
             assertNotNull("Export related should succeed", exportResult);
             assertTrue("Export file should exist", exportFile.exists());
             int beforeCount = manageController.countRecords(LIME.DB_TABLE_RELATED);
+            IntegrationTestBackupRestore.awaitFirstStart(context); // A change is refused while the first start runs.
             setupController.clearTable(LIME.DB_TABLE_RELATED, false);
+            assertEquals("The related table is empty before the import", 0, manageController.countRecords(LIME.DB_TABLE_RELATED));
+            IntegrationTestBackupRestore.awaitFirstStart(context);
             setupController.importZippedDbRelated(exportFile);
             int afterCount = manageController.countRecords(LIME.DB_TABLE_RELATED);
             assertTrue("Related records should be restored", afterCount > 0);
