@@ -27,16 +27,18 @@ App 僅在功能需要時宣告少數權限（如下載碼表、按鍵震動、�
 - APK：[LIMEHD2026-6.1.38.apk](https://github.com/lime-ime/limeime/releases/download/v6.1.38/LIMEHD2026-6.1.38.apk)
 
 <!-- LIME7_NIGHTLY_START -->
-### LIME 7 夜間建置 (nightly build pre-release)（更新日期：2027-01-01）
+### LIME 7 夜間建置 (nightly build pre-release)（更新日期：2027-01-02）
 
 這是測試版本，安裝前請先備份輸入法資料。
 
 | 平台 | 版本 | 下載 | SHA-256 |
 |------|------|------|---------|
-| Android | (nightly build pre-release) 6.1.38 (7d07b200) | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-Android.apk) | `a0b67e342aa9fb6fbce0184cebc411b10f236864251c61d65a350a2e23f26eb4` |
+| Android | (nightly build pre-release) 7.0.1 (300000008) | [LIME7-Android.apk](https://github.com/lime-ime/limeime/raw/393d442651ce7ef88983face103b0385f380c312/installer/LIME7-Android.apk) | `409ca2080efe0fcb5cc4e8eb76a8474196d733380e7cc381520b7f2332c4bbcc` |
 | macOS | (nightly build pre-release) 7.0.2 (2) | [LIME7-macOS.pkg](https://github.com/lime-ime/limeime/raw/66a4f58d115946be473948959846c0a8c1215a08/installer/LIME7-macOS.pkg) | `41b2d6fb2331e82c14951f4947cb596003ce290cc6617ca56f7e5de171c46237` |
 
 macOS：安裝後請登出再登入，才能在系統設定中加入萊姆輸入法。
+
+Android：安裝後的名稱是「萊姆輸入法N」，可與其他版本的萊姆並存。它一開始沒有您的學習紀錄；可先在原本的萊姆備份，再於這個版本還原。
 <!-- LIME7_NIGHTLY_END -->
 
 ## 版本與相容性
