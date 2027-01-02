@@ -159,6 +159,86 @@
     </table>
     </div>
 
+    <h3>Yahoo! KeyKey</h3>
+    <p><a href="https://github.com/jrywu/lime-core/blob/c38d0d854e26472b3ca20fb7bfd792d6bc9fe240/src/selection.rs" target="_blank" rel="noopener">src/selection.rs</a> is derived from the Manjusri framework in the <a href="https://github.com/YahooArchive/KeyKey/tree/81e05f070c070af65cac21e8da28ca4ff2d58905/YahooKeyKey-Source-1.1.2528" target="_blank" rel="noopener">Yahoo! KeyKey 1.1.2528 source code</a>. The file keeps the notice below.</p>
+    <pre class="cb">Copyright (c) 2012, Yahoo! Inc.  All rights reserved.
+
+Redistribution and use of this software in source and binary forms,
+with or without modification, are permitted provided that the following
+conditions are met:
+
+* Redistributions of source code must retain the above
+  copyright notice, this list of conditions and the
+  following disclaimer.
+
+* Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the
+  following disclaimer in the documentation and/or other
+  materials provided with the distribution.
+
+* Neither the name of Yahoo! Inc. nor the names of its
+  contributors may be used to endorse or promote products
+  derived from this software without specific prior
+  written permission of Yahoo! Inc.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.</pre>
+
+    <h3>Crates for backup and restore</h3>
+    <p>A build with the Cargo feature <code>backup</code> contains the crates below. <code>DIMESettings.exe</code> of DIME is such a build. A build without this feature, for example <code>DIME.dll</code>, contains no crate. This project uses each crate under the MIT License. The crate <code>libsqlite3-sys</code> contains the source of SQLite, which is in the public domain.</p>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Crate</th><th>Version</th><th>Copyright notice</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/oyvindln/adler2" target="_blank" rel="noopener">adler2</a></td><td>2.0.1</td><td>The licence file of the crate has no copyright line.</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/utils" target="_blank" rel="noopener">block-buffer</a></td><td>0.12.3</td><td>Copyright (c) 2018-2025 The RustCrypto Project Developers</td></tr>
+        <tr><td><a href="https://github.com/rust-lang/cfg-if" target="_blank" rel="noopener">cfg-if</a></td><td>1.0.5</td><td>Copyright (c) 2014 Alex Crichton</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/utils" target="_blank" rel="noopener">cpufeatures</a></td><td>0.3.2</td><td>Copyright (c) 2020-2026 The RustCrypto Project Developers</td></tr>
+        <tr><td><a href="https://github.com/srijs/rust-crc32fast" target="_blank" rel="noopener">crc32fast</a></td><td>1.5.6</td><td>Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/traits" target="_blank" rel="noopener">crypto-common</a></td><td>0.2.2</td><td>Copyright (c) 2021-2026 RustCrypto Developers</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/traits" target="_blank" rel="noopener">digest</a></td><td>0.11.3</td><td>Copyright (c) 2017-2025 RustCrypto Developers; Copyright (c) 2017 Artyom Pavlov</td></tr>
+        <tr><td><a href="https://github.com/rust-lang/flate2-rs" target="_blank" rel="noopener">flate2</a></td><td>1.1.11</td><td>Copyright (c) 2014-2026 Alex Crichton</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/hybrid-array" target="_blank" rel="noopener">hybrid-array</a></td><td>0.4.16</td><td>Copyright (c) 2022-2026 The RustCrypto Project Developers</td></tr>
+        <tr><td><a href="https://github.com/dtolnay/itoa" target="_blank" rel="noopener">itoa</a></td><td>1.0.19</td><td>The licence file of the crate has no copyright line.</td></tr>
+        <tr><td><a href="https://github.com/rusqlite/rusqlite" target="_blank" rel="noopener">libsqlite3-sys</a> (Android and Linux only)</td><td>0.35.0</td><td>Copyright (c) 2014 The rusqlite developers</td></tr>
+        <tr><td><a href="https://github.com/BurntSushi/memchr" target="_blank" rel="noopener">memchr</a></td><td>2.8.4</td><td>Copyright (c) 2015 Andrew Gallant</td></tr>
+        <tr><td><a href="https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide" target="_blank" rel="noopener">miniz_oxide</a></td><td>0.9.1</td><td>Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln</td></tr>
+        <tr><td><a href="https://github.com/serde-rs/serde" target="_blank" rel="noopener">serde_core</a></td><td>1.0.230</td><td>The licence file of the crate has no copyright line.</td></tr>
+        <tr><td><a href="https://github.com/serde-rs/json" target="_blank" rel="noopener">serde_json</a></td><td>1.0.157</td><td>The licence file of the crate has no copyright line.</td></tr>
+        <tr><td><a href="https://github.com/RustCrypto/hashes" target="_blank" rel="noopener">sha2</a></td><td>0.11.3</td><td>Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare</td></tr>
+        <tr><td><a href="https://github.com/mcountryman/simd-adler32" target="_blank" rel="noopener">simd-adler32</a></td><td>0.3.10</td><td>Copyright (c) [2021] [Marvin Countryman]</td></tr>
+        <tr><td><a href="https://github.com/paholg/typenum" target="_blank" rel="noopener">typenum</a></td><td>1.20.1</td><td>Copyright (c) 2014 Paho Lurie-Gregg</td></tr>
+        <tr><td><a href="https://github.com/dtolnay/zmij" target="_blank" rel="noopener">zmij</a></td><td>1.0.23</td><td>The licence file of the crate has no copyright line.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <pre class="cb">Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+
     <h3>僅測試用相依套件</h3>
     <div class="table-wrap">
     <table>
